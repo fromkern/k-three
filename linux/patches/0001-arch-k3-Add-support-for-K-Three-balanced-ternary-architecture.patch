@@ -51,7 +51,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/include/asm/div64.h             |   13 +
  arch/k3/include/asm/dma-mapping.h       |   13 +
  arch/k3/include/asm/elf.h               |   27 +
- arch/k3/include/asm/errno.h             |   34 +
+ arch/k3/include/asm/errno.h             |    7 +
  arch/k3/include/asm/fb.h                |   24 +
  arch/k3/include/asm/fcntl.h             |   13 +
  arch/k3/include/asm/flat.h              |   19 +
@@ -79,7 +79,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/include/asm/signal.h            |   67 +
  arch/k3/include/asm/stat.h              |   12 +
  arch/k3/include/asm/statfs.h            |    5 +
- arch/k3/include/asm/string.h            |   46 +
+ arch/k3/include/asm/string.h            |   43 +
  arch/k3/include/asm/switch_to.h         |   21 +
  arch/k3/include/asm/syscall.h           |   48 +
  arch/k3/include/asm/termios.h           |    8 +
@@ -108,7 +108,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c                   |   16 +
  arch/k3/kernel/traps.c                  |   59 +
  arch/k3/kernel/vmlinux.lds.S            |   61 +
- 76 files changed, 3012 insertions(+)
+ 76 files changed, 2982 insertions(+)
 
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
@@ -920,40 +920,13 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/arch/k3/include/asm/errno.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,7 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _ASM_K3_ERRNO_H
 +#define _ASM_K3_ERRNO_H
-+#define EPERM 1
-+#define ENOENT 2
-+#define ESRCH 3
-+#define EINTR 4
-+#define EIO 5
-+#define ENXIO 6
-+#define E2BIG 7
-+#define ENOEXEC 8
-+#define EBADF 9
-+#define ECHILD 10
-+#define EAGAIN 11
-+#define ENOMEM 12
-+#define EACCES 13
-+#define EFAULT 14
-+#define EBUSY 16
-+#define EEXIST 17
-+#define EXDEV 18
-+#define ENODEV 19
-+#define ENOTDIR 20
-+#define EISDIR 21
-+#define EINVAL 22
-+#define ENFILE 23
-+#define EMFILE 24
-+#define ENOTTY 25
-+#define EFBIG 27
-+#define ENOSPC 28
-+#define ESPIPE 29
-+#define EROFS 30
-+#define EMLINK 31
-+#define EPIPE 32
++
++#include <asm-generic/errno.h>
++
 +#endif
 diff --git a/arch/k3/include/asm/fb.h b/arch/k3/include/asm/fb.h
 new file mode 100644
@@ -1714,7 +1687,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/arch/k3/include/asm/string.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,43 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * arch/k3/include/asm/string.h
@@ -1724,9 +1697,6 @@ index 0000000..1111111
 +
 +#ifndef _ASM_K3_STRING_H
 +#define _ASM_K3_STRING_H
-+
-+#include <stddef.h>
-+#include <stdint.h>
 +
 +#define __HAVE_ARCH_MEMSET
 +#define __HAVE_ARCH_MEMCPY
