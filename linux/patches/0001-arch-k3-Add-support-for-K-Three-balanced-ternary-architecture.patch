@@ -32,7 +32,7 @@ Architecture layer implementation:
 
 Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
 ---
- arch/k3/Kconfig                     |   97 +
+ arch/k3/Kconfig                     |   93 +
  arch/k3/Makefile                    |   31 +
  arch/k3/boot.c                      |   89 +
  arch/k3/fs/procfs.c                 |   92 +
@@ -102,14 +102,14 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c               |   16 +
  arch/k3/kernel/traps.c              |   59 +
  arch/k3/kernel/vmlinux.lds.S        |   61 +
- 70 files changed, 2878 insertions(+)
+ 70 files changed, 2874 insertions(+)
 
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/arch/k3/Kconfig
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,93 @@
 +# SPDX-License-Identifier: GPL-2.0
 +#
 +# arch/k3/Kconfig - K-Three Balanced Ternary Linux Architecture Configuration
@@ -117,13 +117,9 @@ index 0000000..1111111
 +
 +config K3
 +	def_bool y
-+	select ARCH_HAS_CPU_FINALIZE_INIT
-+	select ARCH_NO_COHERENT_DMA_MMAP
++	select ARCH_HAS_BINFMT_FLAT
 +	select GENERIC_ATOMIC64
 +	select GENERIC_IRQ_SHOW
-+	select HAVE_ARCH_KGDB
-+	select HAVE_DYNAMIC_FTRACE
-+	select SET_FS
 +	help
 +	  K-Three (Kord-Three) is a 9-trit balanced-ternary RISC processor
 +	  architecture developed as an alternative to binary computing.
