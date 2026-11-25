@@ -36,6 +36,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/Makefile                    |   31 +
  arch/k3/boot.c                      |   89 +
  arch/k3/fs/procfs.c                 |   92 +
+ arch/k3/include/asm/Kbuild          |   12 +
  arch/k3/include/asm/atomic.h        |   65 +
  arch/k3/include/asm/barrier.h       |   27 +
  arch/k3/include/asm/bitops.h        |   65 +
@@ -101,7 +102,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c               |   16 +
  arch/k3/kernel/traps.c              |   59 +
  arch/k3/kernel/vmlinux.lds.S        |   61 +
- 69 files changed, 2866 insertions(+)
+ 70 files changed, 2878 insertions(+)
 
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
@@ -436,6 +437,24 @@ index 0000000..1111111
 +        k3_get_irq_count(4), k3_get_irq_name(4)
 +    );
 +}
+diff --git a/arch/k3/include/asm/Kbuild b/arch/k3/include/asm/Kbuild
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/arch/k3/include/asm/Kbuild
+@@ -0,0 +1,12 @@
++# SPDX-License-Identifier: GPL-2.0
++
++# Interfaces that do not require K-Three-specific implementations.
++generic-y += extable.h
++generic-y += kvm_para.h
++generic-y += parport.h
++generic-y += qrwlock_types.h
++generic-y += qrwlock.h
++generic-y += ring_buffer.h
++generic-y += spinlock_types.h
++generic-y += spinlock.h
++generic-y += user.h
 diff --git a/arch/k3/include/asm/atomic.h b/arch/k3/include/asm/atomic.h
 new file mode 100644
 index 0000000..1111111
