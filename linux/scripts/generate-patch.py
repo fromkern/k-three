@@ -52,20 +52,10 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
 
 def generate_patch():
     file_entries = []
-    
-    # 1. arch/Kconfig entry
-    kconfig_diff = """diff --git a/arch/Kconfig b/arch/Kconfig
-index 0000000..1111111 100644
---- a/arch/Kconfig
-+++ b/arch/Kconfig
-@@ -10,3 +10,5 @@
- source "arch/$SRCARCH/Kconfig"
-+source "arch/k3/Kconfig"
-+
-"""
-    file_entries.append(("arch/Kconfig", 2, kconfig_diff))
 
-    # 2. Walk linux/arch/k3/
+    # The kernel already sources arch/$(SRCARCH)/Kconfig.  Adding a hard-coded
+    # arch/Kconfig entry would be redundant and would not apply to upstream.
+    # Export only the self-contained architecture tree.
     for root, dirs, files in os.walk(ARCH_K3_DIR):
         dirs.sort()
         for f in sorted(files):
