@@ -49,6 +49,10 @@ config HZ
 	help
 	  Hardware timer frequency in ticks per second.
 
+config NR_CPUS
+	int
+	default 1
+
 config K3_MAX_TASKS
 	int "Maximum number of simultaneous tasks"
 	default 8
