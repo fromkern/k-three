@@ -6,7 +6,7 @@
 KBUILD_DEFCONFIG := defconfig
 
 # Architecture compiler flags
-KBUILD_CFLAGS += -pipe -std=c11 -Wall -Wextra -Wpedantic
+KBUILD_CFLAGS += -pipe
 KBUILD_CFLAGS += -D__K3__ -D__linux__
 KBUILD_AFLAGS += -D__K3__
 
@@ -25,7 +25,3 @@ all: vmlinux
 boot := arch/k3/boot
 
 vmlinux: $(head-y) $(core-y)
-
-PHONY += clean
-clean:
-	$(Q)$(MAKE) $(clean)=$(boot)
