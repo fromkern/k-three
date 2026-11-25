@@ -91,6 +91,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/include/asm/unistd.h           |   90 +
  arch/k3/include/asm/vga.h              |   14 +
  arch/k3/include/uapi/asm/byteorder.h   |    7 +
+ arch/k3/include/uapi/asm/ptrace.h      |   24 +
  arch/k3/kernel/Makefile                |    9 +
  arch/k3/kernel/entry.S                 |   77 +
  arch/k3/kernel/init_task.c             |   37 +
@@ -105,7 +106,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c                  |   16 +
  arch/k3/kernel/traps.c                 |   59 +
  arch/k3/kernel/vmlinux.lds.S           |   61 +
- 73 files changed, 2889 insertions(+)
+ 74 files changed, 2913 insertions(+)
 
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
@@ -2176,6 +2177,36 @@ index 0000000..1111111
 +#include <linux/byteorder/little_endian.h>
 +
 +#endif /* _UAPI_ASM_K3_BYTEORDER_H */
+diff --git a/arch/k3/include/uapi/asm/ptrace.h b/arch/k3/include/uapi/asm/ptrace.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/arch/k3/include/uapi/asm/ptrace.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
++#ifndef _UAPI_ASM_K3_PTRACE_H
++#define _UAPI_ASM_K3_PTRACE_H
++
++#include <linux/types.h>
++
++#ifndef __ASSEMBLER__
++struct user_regs_struct {
++	__s64 r0;
++	__s64 r1;
++	__s64 r2;
++	__s64 r3;
++	__s64 r4;
++	__s64 r5;
++	__s64 r6;
++	__s64 r7;
++	__u16 epc;
++	__u16 status;
++	__u8 mode;
++	__s32 orig_r0;
++};
++#endif
++
++#endif /* _UAPI_ASM_K3_PTRACE_H */
 diff --git a/arch/k3/kernel/Makefile b/arch/k3/kernel/Makefile
 new file mode 100644
 index 0000000..1111111
