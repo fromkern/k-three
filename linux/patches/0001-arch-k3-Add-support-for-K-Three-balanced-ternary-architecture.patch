@@ -34,7 +34,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
 ---
  arch/k3/Kconfig                         |   98 +
  arch/k3/Kconfig.debug                   |    3 +
- arch/k3/Makefile                        |   27 +
+ arch/k3/Makefile                        |   25 +
  arch/k3/boot.c                          |   89 +
  arch/k3/configs/defconfig               |    4 +
  arch/k3/fs/procfs.c                     |   92 +
@@ -108,7 +108,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c                   |   16 +
  arch/k3/kernel/traps.c                  |   59 +
  arch/k3/kernel/vmlinux.lds.S            |   61 +
- 76 files changed, 2982 insertions(+)
+ 76 files changed, 2980 insertions(+)
 
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
@@ -228,7 +228,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/arch/k3/Makefile
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,25 @@
 +# SPDX-License-Identifier: GPL-2.0
 +#
 +# arch/k3/Makefile - Linux Architecture Makefile for K-Three (Kord-Three)
@@ -254,8 +254,6 @@ index 0000000..1111111
 +all: vmlinux
 +
 +boot := arch/k3/boot
-+
-+vmlinux: $(head-y) $(core-y)
 diff --git a/arch/k3/boot.c b/arch/k3/boot.c
 new file mode 100644
 index 0000000..1111111
