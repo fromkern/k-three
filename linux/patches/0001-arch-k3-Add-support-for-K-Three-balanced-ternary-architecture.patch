@@ -32,7 +32,7 @@ Architecture layer implementation:
 
 Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
 ---
- arch/k3/Kconfig                         |   94 +
+ arch/k3/Kconfig                         |   98 +
  arch/k3/Kconfig.debug                   |    3 +
  arch/k3/Makefile                        |   27 +
  arch/k3/boot.c                          |   89 +
@@ -108,14 +108,14 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c                   |   16 +
  arch/k3/kernel/traps.c                  |   59 +
  arch/k3/kernel/vmlinux.lds.S            |   61 +
- 76 files changed, 3008 insertions(+)
+ 76 files changed, 3012 insertions(+)
 
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/arch/k3/Kconfig
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,98 @@
 +# SPDX-License-Identifier: GPL-2.0
 +#
 +# arch/k3/Kconfig - K-Three Balanced Ternary Linux Architecture Configuration
@@ -166,6 +166,10 @@ index 0000000..1111111
 +	default 100
 +	help
 +	  Hardware timer frequency in ticks per second.
++
++config NR_CPUS
++	int
++	default 1
 +
 +config K3_MAX_TASKS
 +	int "Maximum number of simultaneous tasks"
