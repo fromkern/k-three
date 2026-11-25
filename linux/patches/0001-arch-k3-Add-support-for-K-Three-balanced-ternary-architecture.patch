@@ -37,6 +37,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/Makefile                        |   25 +
  arch/k3/boot.c                          |   89 +
  arch/k3/configs/defconfig               |    4 +
+ arch/k3/fs/Makefile                     |    3 +
  arch/k3/fs/procfs.c                     |   92 +
  arch/k3/include/asm/Kbuild              |   12 +
  arch/k3/include/asm/atomic.h            |   65 +
@@ -108,7 +109,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c                   |   16 +
  arch/k3/kernel/traps.c                  |   59 +
  arch/k3/kernel/vmlinux.lds.S            |   61 +
- 76 files changed, 2980 insertions(+)
+ 77 files changed, 2983 insertions(+)
 
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
@@ -359,6 +360,15 @@ index 0000000..1111111
 +CONFIG_BINFMT_FLAT=y
 +CONFIG_DEVTMPFS=y
 +CONFIG_DEVTMPFS_MOUNT=y
+diff --git a/arch/k3/fs/Makefile b/arch/k3/fs/Makefile
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/arch/k3/fs/Makefile
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: GPL-2.0
++
++obj-y := procfs.o
 diff --git a/arch/k3/fs/procfs.c b/arch/k3/fs/procfs.c
 new file mode 100644
 index 0000000..1111111
