@@ -6,6 +6,7 @@
 config K3
 	def_bool y
 	select ARCH_HAS_BINFMT_FLAT
+	select BINFMT_FLAT_ARGVP_ENVP_ON_STACK
 	select GENERIC_ATOMIC64
 	select GENERIC_IRQ_SHOW
 	help
