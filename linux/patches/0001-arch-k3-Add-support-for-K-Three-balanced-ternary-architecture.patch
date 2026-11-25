@@ -32,7 +32,6 @@ Architecture layer implementation:
 
 Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
 ---
- arch/Kconfig                        |    2 +
  arch/k3/Kconfig                     |   97 +
  arch/k3/Makefile                    |   31 +
  arch/k3/boot.c                      |   89 +
@@ -102,16 +101,8 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c               |   16 +
  arch/k3/kernel/traps.c              |   59 +
  arch/k3/kernel/vmlinux.lds.S        |   61 +
- 70 files changed, 2868 insertions(+)
+ 69 files changed, 2866 insertions(+)
 
-diff --git a/arch/Kconfig b/arch/Kconfig
-index 0000000..1111111 100644
---- a/arch/Kconfig
-+++ b/arch/Kconfig
-@@ -10,3 +10,5 @@
- source "arch/$SRCARCH/Kconfig"
-+source "arch/k3/Kconfig"
-+
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
 index 0000000..1111111
