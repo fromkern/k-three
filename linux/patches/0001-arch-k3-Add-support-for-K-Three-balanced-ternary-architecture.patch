@@ -36,7 +36,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/Kconfig.debug               |    3 +
  arch/k3/Makefile                    |   31 +
  arch/k3/boot.c                      |   89 +
- arch/k3/configs/defconfig           |   18 +
+ arch/k3/configs/defconfig           |    4 +
  arch/k3/fs/procfs.c                 |   92 +
  arch/k3/include/asm/Kbuild          |   12 +
  arch/k3/include/asm/atomic.h        |   65 +
@@ -104,7 +104,7 @@ Signed-off-by: naevui <deniz@neutronyazilim.com.tr>
  arch/k3/kernel/time.c               |   16 +
  arch/k3/kernel/traps.c              |   59 +
  arch/k3/kernel/vmlinux.lds.S        |   61 +
- 72 files changed, 2896 insertions(+)
+ 72 files changed, 2882 insertions(+)
 
 diff --git a/arch/k3/Kconfig b/arch/k3/Kconfig
 new file mode 100644
@@ -352,25 +352,11 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/arch/k3/configs/defconfig
-@@ -0,0 +1,18 @@
-+# K-Three platform
-+CONFIG_K3_EXTENDED_MEMORY=y
-+CONFIG_K3_RAM_WORDS=16777216
-+CONFIG_K3_KERNEL_WORDS=4194304
-+CONFIG_K3_USER_WORDS=12582912
-+CONFIG_K3_HW_MMIO=y
-+
-+# Boot and userspace
+@@ -0,0 +1,4 @@
 +CONFIG_BLK_DEV_INITRD=y
 +CONFIG_BINFMT_FLAT=y
-+CONFIG_BINFMT_SCRIPT=y
-+
-+# Device and pseudo-filesystem support
 +CONFIG_DEVTMPFS=y
 +CONFIG_DEVTMPFS_MOUNT=y
-+CONFIG_PROC_FS=y
-+CONFIG_SYSFS=y
-+CONFIG_TMPFS=y
 diff --git a/arch/k3/fs/procfs.c b/arch/k3/fs/procfs.c
 new file mode 100644
 index 0000000..1111111
