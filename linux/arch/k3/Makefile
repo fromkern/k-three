@@ -23,5 +23,3 @@ KBUILD_LDS := arch/k3/kernel/vmlinux.lds
 all: vmlinux
 
 boot := arch/k3/boot
-
-vmlinux: $(head-y) $(core-y)
