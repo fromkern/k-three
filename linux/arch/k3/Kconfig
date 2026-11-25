@@ -5,13 +5,9 @@
 
 config K3
 	def_bool y
-	select ARCH_HAS_CPU_FINALIZE_INIT
-	select ARCH_NO_COHERENT_DMA_MMAP
+	select ARCH_HAS_BINFMT_FLAT
 	select GENERIC_ATOMIC64
 	select GENERIC_IRQ_SHOW
-	select HAVE_ARCH_KGDB
-	select HAVE_DYNAMIC_FTRACE
-	select SET_FS
 	help
 	  K-Three (Kord-Three) is a 9-trit balanced-ternary RISC processor
 	  architecture developed as an alternative to binary computing.
