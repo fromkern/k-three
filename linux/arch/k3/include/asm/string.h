@@ -8,9 +8,6 @@
 #ifndef _ASM_K3_STRING_H
 #define _ASM_K3_STRING_H
 
-#include <stddef.h>
-#include <stdint.h>
-
 #define __HAVE_ARCH_MEMSET
 #define __HAVE_ARCH_MEMCPY
 #define __HAVE_ARCH_STRLEN
