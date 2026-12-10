@@ -108,6 +108,14 @@ to install its separately linked user image.
 
 ## Native C user-mode integration
 
+`lib/control.c` bounds register indices and checks device status after every
+staging write. A rejected ASID/flags value must not let a compound command reuse
+the old staging value. The 34-operation guest regression checks rejected
+map/unmap stages, reserved/negative ASIDs, invalid flags, readonly registers,
+alignment and high physical addresses. Callers serialize the shared staging
+registers, including against interrupts; individual checked writes are not a
+transaction or SMP lock.
+
 ```
 make native-boot
 build/k3vm --control --stack 2000000 -d build/native-boot/native-boot.k3b

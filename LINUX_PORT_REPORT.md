@@ -264,7 +264,7 @@ and verifies the same faulting PC executes twice. Three physical PFNs beginning
 at 10460352960 exceed UINT32_MAX and map near the top of the namespace. Exit
 removes all three last aliases, restores backed-frame accounting and fully
 coalesces the allocator. With the checked native word copy routine, the validated
-result halts with r0=42 after 196,301 guest
+result halts with r0=42 after 206,556 guest
 instructions. Missing control hardware is rejected. This is not `start_kernel`,
 a Linux syscall implementation or an upstream Linux boot.
 
@@ -281,7 +281,7 @@ switch all user registers/PC/SP/ASID through protected C records and ERET.
 The independent trace check observes 10 timer preemptions / 10 ASID transitions
 before the first exit, two demand-fault retries, both arithmetic/private-counter
 results, five-frame reclamation and complete buddy coalescence. Release and
-sanitizer runs halt with r0=42 after 567,724 guest instructions. This is bounded
+sanitizer runs halt with r0=42 after 594,191 guest instructions. This is bounded
 single-core round robin, not upstream Linux scheduling or a Linux kernel boot.
 
 Separate native compilation now uses K3O v1 relocatable word objects and
@@ -303,3 +303,11 @@ bounds now prune those prefixes and invalidate on free; the unchanged independen
 oracle dropped from 39,768,914 to 12,206,305 guest instructions. Full sanitizer
 validation then passed. No test cases, assertions or instruction budget were
 removed to hide the failure.
+
+A confirmed native-control wrapper bug ignored rejected register writes and
+could execute a compound command using old ASID/flags. Replaying the old code
+mapped ASID 1, then `unmap(-1, VA)` incorrectly succeeded and removed ASID 1's
+mapping; the subsequent valid unmap failed. Checked writes now return device
+status, and compound helpers stop at the first rejected stage. A 34-operation
+native guest regression passes in release and sanitizer builds. Callers still
+serialize shared staging registers against interrupts/other users.
