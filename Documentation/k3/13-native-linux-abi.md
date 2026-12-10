@@ -49,9 +49,15 @@ ordinary character still occupies one logical word. Signed long has the native
 27-trit range and one-word storage. These are native choices, not an 8-bit-byte
 or binary32 ABI and not a conforming ISO C CHAR_BIT/data model.
 
-Native unsigned int/long, multiword long long, enum, aggregate calling conventions
-and full constant-expression/GNU C semantics are still missing. Unsupported
-unsigned words reject rather than alias signed int. Host predefined types are
+Native unsigned int/long now have range `[0,3^27-1]`, encoded in one word.
+They wrap modulo `3^27` and compare in natural order. Unsigned right shift floors
+by powers of three; signed ISA right shift retains its rounding behavior.
+Multiplication/division/modulo/shift support is compiled from native trit/word
+algorithms, not a host or binary-width compatibility backend.
+
+Multiword long long, enum, aggregate calling conventions and full
+constant-expression/GNU C semantics are still missing. Unsupported wider types
+reject rather than alias a single native word. Host predefined types are
 not evidence of target semantics. See [native types](15-native-types.md).
 
 ## Required generic Linux adaptations

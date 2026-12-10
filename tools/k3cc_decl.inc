@@ -181,6 +181,8 @@ static void parse_external_declaration(FILE *out)
     if(match_tok(TOK_SEMI)) return;
     token *name=NULL;
     int type=parse_declarator_head(base,&name,false);
+    if(!g_parsing_unsigned_runtime && strncmp(name->text,"__k3u_",6)==0)
+        type_error("reserved native unsigned runtime identifier");
     if(!match_tok(TOK_LPAREN)) {
         for(;;) {
             type=parse_array_declarator(type);
@@ -190,6 +192,8 @@ static void parse_external_declaration(FILE *out)
         }
         expect_tok(TOK_SEMI,"';' after global declaration");return;
     }
+    if(!g_parsing_unsigned_runtime && strncmp(name->text,"__k3u_",6)==0)
+        type_error("reserved native unsigned runtime identifier");
     if(find_global(name->text)>=0) type_error("function conflicts with object declaration");
     if(!type_is_integer(type) && g_types[type].kind!=TY_POINTER && g_types[type].kind!=TY_VOID)
         type_error("function result must be a scalar, pointer or void");

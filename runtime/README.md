@@ -62,3 +62,19 @@ instructions. `k3cc --u32-runtime runtime/u32.s` now offers explicit
 `examples/binary_runtime.c`. The compiler embeds the library when used and
 preserves its frame/link around calls. Conforming C types/operator lowering,
 signed/wider legalization and GNU C frontend integration remain work.
+
+## Native unsigned words
+
+`uword.c` implements the natural ternary word domain `0..3^27-1` in encoded
+T27 storage. It is separate from the binary protocol helpers above. `k3cc`
+embeds its native C definitions only when unsigned multiplication, division,
+remainder or shifts need them; it does not compile those operations on the host.
+The definitions are private per native object, including separately linked units.
+
+Products wrap modulo `3^27` using balanced-trit extraction and bounded modular
+addition. Division uses natural base-three long division with an explicit carry
+trit. Shifts use powers of three, with floor rounding for unsigned right shift.
+No `2^32`/`2^64` arithmetic model is substituted for native words. The compiler
+ABI document describes conversions and the experimental zero/out-of-range rules.
+`make unsigned-test` and `make unsigned-debug` compare actual guest operators
+against independent Python arithmetic over 132 full-range pairs at two placements.

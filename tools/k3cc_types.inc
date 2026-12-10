@@ -6,11 +6,11 @@
 #define T_CONST 1u
 #define T_VOLATILE 2u
 
-enum type_kind { TY_INVALID, TY_WORD, TY_CHAR, TY_UCHAR, TY_BOOL, TY_VOID, TY_POINTER, TY_ARRAY, TY_FUNCTION, TY_STRUCT };
+enum type_kind { TY_INVALID, TY_WORD, TY_UNSIGNED_WORD, TY_CHAR, TY_UCHAR, TY_BOOL, TY_VOID, TY_POINTER, TY_ARRAY, TY_FUNCTION, TY_STRUCT };
 typedef struct { enum type_kind kind; int base, count; unsigned qualifiers; } native_type;
 static native_type g_types[MAX_TYPES] = {{TY_INVALID,0,0,0},{TY_WORD,0,0,0},{TY_VOID,0,0,0},
-    {TY_CHAR,0,0,0},{TY_UCHAR,0,0,0},{TY_BOOL,0,0,0}};
-static int g_type_count=6;
+    {TY_CHAR,0,0,0},{TY_UCHAR,0,0,0},{TY_BOOL,0,0,0},{TY_UNSIGNED_WORD,0,0,0}};
+static int g_type_count=7;
 typedef struct { char name[MAX_IDENT]; int type; } type_alias;
 static type_alias g_aliases[MAX_ALIASES];
 typedef struct { int result,count,parameters[MAX_ARGS]; } native_signature;
@@ -49,7 +49,13 @@ static int pointer_type(int base) { return intern_type(TY_POINTER,base,0,0); }
 static bool type_is_integer(int type)
 {
     enum type_kind k=g_types[type].kind;
-    return k==TY_WORD || k==TY_CHAR || k==TY_UCHAR || k==TY_BOOL;
+    return k==TY_WORD || k==TY_UNSIGNED_WORD || k==TY_CHAR || k==TY_UCHAR || k==TY_BOOL;
+}
+static bool type_is_unsigned_word(int type) { return g_types[type].kind==TY_UNSIGNED_WORD; }
+static int integer_result_type(int a,int b)
+{
+    int rank=g_types[a].count>g_types[b].count ? g_types[a].count : g_types[b].count;
+    return intern_type(type_is_unsigned_word(a) || type_is_unsigned_word(b) ? TY_UNSIGNED_WORD : TY_WORD,0,rank,0);
 }
 static bool type_is_pointer(int type) { return g_types[type].kind==TY_POINTER; }
 static int decay_type(int type)
@@ -220,8 +226,12 @@ static int parse_type_specifier(void)
     unsigned qualifiers=parse_qualifiers();
     int type=0;
     if(match_tok(TOK_UNSIGNED)) {
-        if(!match_tok(TOK_CHAR)) type_error("native unsigned word semantics are not implemented; unsigned cannot alias signed int");
-        type=4;
+        if(match_tok(TOK_CHAR)) type=4;
+        else {
+            bool wide=match_tok(TOK_LONG);
+            if(cur_tok()->type==TOK_LONG) type_error("multiword long long ABI is not implemented");
+            (void)match_tok(TOK_INT);type=wide ? intern_type(TY_UNSIGNED_WORD,0,1,0) : 6;
+        }
     } else if(match_tok(TOK_SIGNED)) {
         if(match_tok(TOK_CHAR)) type=3;
         else {
@@ -230,8 +240,9 @@ static int parse_type_specifier(void)
             (void)match_tok(TOK_INT);type=wide ? intern_type(TY_WORD,0,1,0) : 1;
         }
     } else if(match_tok(TOK_LONG)) {
+        bool natural=match_tok(TOK_UNSIGNED);
         if(cur_tok()->type==TOK_LONG) type_error("multiword long long ABI is not implemented");
-        (void)match_tok(TOK_INT);type=intern_type(TY_WORD,0,1,0);
+        (void)match_tok(TOK_INT);type=intern_type(natural ? TY_UNSIGNED_WORD : TY_WORD,0,1,0);
     } else if(match_tok(TOK_CHAR)) type=3;
     else if(match_tok(TOK_BOOL)) type=5;
     else if(match_tok(TOK_INT)) type=1;

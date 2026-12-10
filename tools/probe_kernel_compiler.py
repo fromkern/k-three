@@ -15,6 +15,8 @@ PROBES=[
  ('index_negative_cut','int main(){int *p=(int *)-3812798742493;return (int)&p[-1];}',3812798742493,'mm/page_alloc.c'),
  ('unsigned_int','unsigned int main(){return 42;}',42,'include/linux/types.h'),
  ('unsigned_long','unsigned long main(){return 42;}',42,'lib/math/int_sqrt.c'),
+ ('native_unsigned_wrap','int main(){unsigned value=7625597484986U;return value+1U;}',0,'include/linux/types.h'),
+ ('native_unsigned_division','int main(){unsigned value=7625597484986U;return value/3U;}',2541865828328,'lib/math/lcm.c'),
  ('char_objects','int main(){char value=42;return value;}',42,'lib/argv_split.c'),
  ('const_objects','int main(){const int value=42;return value;}',42,'lib/argv_split.c'),
  ('enum_objects','enum E{VALUE=42};int main(){return VALUE;}',42,'include/linux/irq.h'),

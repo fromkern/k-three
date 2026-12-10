@@ -64,6 +64,8 @@ static int binary_node(token_type op,int left,int right)
     require_value(left);require_value(right);
     int a=value_type(left),b=value_type(right),type=1;
     bool ap=type_is_pointer(a),bp=type_is_pointer(b);
+    if(!ap && !bp && (op==TOK_PLUS || op==TOK_MINUS || op==TOK_STAR || op==TOK_SLASH || op==TOK_PERCENT || op==TOK_SHL || op==TOK_SHR))
+        type=(op==TOK_SHL || op==TOK_SHR) ? integer_result_type(a,1) : integer_result_type(a,b);
     if(op==TOK_PLUS || op==TOK_MINUS) {
         if(ap && bp) {
             if(op==TOK_PLUS || unqualified_type(g_types[a].base)!=unqualified_type(g_types[b].base))
@@ -85,7 +87,10 @@ static int parse_postfix_node(void)
 {
     int n=-1;
     token *tok=cur_tok();
-    if(match_tok(TOK_NUM)) n=number_node(tok->val);
+    if(match_tok(TOK_NUM)) {
+        n=number_node(tok->val);
+        g_nodes[n].type=intern_type(tok->unsigned_literal ? TY_UNSIGNED_WORD : TY_WORD,0,tok->long_literal ? 1 : 0,0);
+    }
     else if(match_tok(TOK_STR)) {
         int index=(int)tok->val;
         while(cur_tok()->type==TOK_STR) {
@@ -267,7 +272,7 @@ static int parse_unary_node(void)
         } else {
             require_value(child);
             if(op!=TOK_NOT && type_is_pointer(value_type(child))) type_error("integer unary operator applied to pointer");
-            n=new_expression(EX_UNARY,1,child,-1);g_nodes[n].op=op;
+            n=new_expression(EX_UNARY,op==TOK_NOT ? 1 : integer_result_type(value_type(child),1),child,-1);g_nodes[n].op=op;
         }
     } else if(op==TOK_LPAREN) {
         size_t saved=g_token_pos;advance_tok();
@@ -313,7 +318,7 @@ static int parse_assignment_node(void)
     if(match_tok(TOK_QUESTION)) {
         require_value(left);int yes=parse_comma_node();expect_tok(TOK_COLON,"':' in conditional expression");
         int no=parse_assignment_node(),type=value_type(yes);
-        if(type_is_integer(type) && type_is_integer(value_type(no))) type=1;
+        if(type_is_integer(type) && type_is_integer(value_type(no))) type=integer_result_type(type,value_type(no));
         else if(type_is_integer(type) && type_is_pointer(value_type(no))) type=value_type(no);
         if(!type_assignable(type,value_type(no))) {
             if(!type_assignable(value_type(no),type)) type_error("incompatible conditional operands");
@@ -361,11 +366,26 @@ static void emit_conversion(FILE *out,int type)
         fprintf(out,"    call __k3_char_convert\n    pop r6\n    pop r5\n    pop r2\n");
     }
 }
+static void emit_unsigned_operation(FILE *out,token_type op)
+{
+    if(op==TOK_PLUS || op==TOK_MINUS) {
+        if(op==TOK_MINUS) fprintf(out,"    neg r1, r1\n");
+        gen_index_addr(out);fprintf(out,"    mov r0, r1\n");return;
+    }
+    g_uses_unsigned_runtime=true;
+    const char *name=op==TOK_STAR ? "mul" : op==TOK_SHL ? "shl" : op==TOK_SHR ? "shr" : "divmod";
+    if(op==TOK_SLASH || op==TOK_PERCENT) fprintf(out,"    ldi r2, #%d\n",op==TOK_PERCENT ? 1 : 0);
+    fprintf(out,"    push r6\n    push r3\n    call fn___k3u_%s\n    pop r3\n    pop r6\n",name);
+}
 /* Operands are r0=left and r1=right. */
 static void emit_binary_value(FILE *out,token_type op,int left_type,int right_type)
 {
     bool ap=type_is_pointer(left_type),bp=type_is_pointer(right_type);
-    if((op==TOK_PLUS || op==TOK_MINUS) && (ap || bp)) {
+    bool natural=!ap && !bp && ((op==TOK_SHL || op==TOK_SHR) ? type_is_unsigned_word(left_type) :
+                 (type_is_unsigned_word(left_type) || type_is_unsigned_word(right_type)));
+    if(natural && (op==TOK_PLUS || op==TOK_MINUS || op==TOK_STAR || op==TOK_SLASH || op==TOK_PERCENT || op==TOK_SHL || op==TOK_SHR)) {
+        emit_unsigned_operation(out,op);
+    } else if((op==TOK_PLUS || op==TOK_MINUS) && (ap || bp)) {
         int pointer=ap ? left_type : right_type;
         int size=type_words(g_types[pointer].base);
         if(ap) fprintf(out,"    mov r2, r0\n    mov r0, r1\n    mov r1, r2\n");
@@ -380,7 +400,7 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
     else if(op==TOK_SHL || op==TOK_SHR) fprintf(out,"    %s r0, r0, r1\n",op==TOK_SHL ? "shl" : "shr");
     else {
         fprintf(out,"    cmp r2, r0, r1\n");
-        if((ap || bp) && op!=TOK_EQ && op!=TOK_NEQ) {
+        if((ap || bp || natural) && op!=TOK_EQ && op!=TOK_NEQ) {
             int negative=++g_label_counter,done=++g_label_counter;
             fprintf(out,"    brn r0, .L%d\n    brp r1, .L%d\n    brz r1, .L%d\n    ldi r2, #-1\n    jmp .L%d\n",negative,done,done,done);
             fprintf(out,".L%d:\n    brn r1, .L%d\n    ldi r2, #1\n.L%d:\n",negative,done,done);
@@ -499,8 +519,8 @@ static void emit_value(FILE *out,int n)
     case EX_INCREMENT:
         emit_address(out,e->left);fprintf(out,"    push r1\n    load r0, [r1]\n");
         if(e->postfix) fprintf(out,"    push r0\n");
-        if(type_is_pointer(e->type)) {
-            int step=type_words(g_types[e->type].base)*(e->op==TOK_INC ? 1 : -1);
+        if(type_is_pointer(e->type) || type_is_unsigned_word(e->type)) {
+            int step=(type_is_pointer(e->type) ? type_words(g_types[e->type].base) : 1)*(e->op==TOK_INC ? 1 : -1);
             fprintf(out,"    mov r1, r0\n    li r0, #%d\n",step);gen_index_addr(out);fprintf(out,"    mov r0, r1\n");
         } else fprintf(out,"    addi r0, #%d\n",e->op==TOK_INC ? 1 : -1);
         emit_conversion(out,e->type);

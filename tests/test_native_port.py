@@ -101,8 +101,17 @@ int main() {
     bad = subprocess.run([sys.executable, str(ROOT / 'tools/k3native.py'), str(missing),
                           '--compiler', CC, '-o', str(protected)], capture_output=True, timeout=20)
     assert bad.returncode != 0 and protected.read_text() == 'preserved\n'
-    missing.write_text('unsigned long main(){return 0;}\n')
+    # Native unsigned long is supported now. A multiword type remains a real
+    # rejection case, with the same output-preservation guarantee.
+    missing.write_text('unsigned long long main(){return 0;}\n')
     bad = subprocess.run([sys.executable, str(ROOT / 'tools/k3native.py'), str(missing),
                           '--compiler', CC, '-o', str(protected)], capture_output=True, timeout=20)
     assert bad.returncode != 0 and protected.read_text() == 'preserved\n'
-print(f'test_native_port: {len(cases)} T27 page/address vectors, {len(cases) * 10} value comparisons, 2 failure-preservation cases, 0 failures')
+    missing.write_text('unsigned long all=7625597484986UL;int main(){return all+1UL;}\n')
+    subprocess.run([sys.executable, str(ROOT / 'tools/k3native.py'), str(missing),
+                    '--compiler', CC, '--stack', str(STACK), '-o', str(protected)], check=True, timeout=30)
+    subprocess.run([ASM, '--base', '1000000', str(protected), '-o', str(image)], check=True, timeout=20)
+    unsigned = subprocess.run([VM, '--stack', str(STACK), '-d', str(image)],
+                              capture_output=True, text=True, check=False, timeout=20)
+    assert unsigned.returncode == 0 and 'r0 = 0\n' in unsigned.stdout and f'r7 = {STACK}\n' in unsigned.stdout, unsigned.stdout
+print(f'test_native_port: {len(cases)} T27 page/address vectors, {len(cases) * 10} value comparisons, 2 failure-preservation cases, native unsigned frontend case, 0 failures')

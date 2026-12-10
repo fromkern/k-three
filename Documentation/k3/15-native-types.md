@@ -10,6 +10,13 @@ the previous independent token-pattern assignment handlers.
 
 - `int` and signed `long`: native 27-trit balanced values, one word each. Long is
   a distinct declaration type, with the same range and storage as int.
+- `unsigned int` and `unsigned long`: the full natural ternary range
+  `[0,7625597484986]`, encoded in one T27 word. Arithmetic wraps modulo `3^27`,
+  comparisons use natural order, and U/L/UL literals retain their types. Signed
+  conversion uses the balanced encoding. Unsigned shifts multiply/divide by
+  powers of three; right shift floors. Counts outside 0..26 yield zero in this
+  experimental unsigned profile. Division/remainder by zero yield zero, matching
+  the existing signed helper's extension.
 - Plain/signed `char`: nine-trit balanced values `[-9841,9841]`; `unsigned char`:
   natural ternary values `[0,19682]`. Both occupy one logical word. Conversion
   reduces modulo `3^9`; signed results use the balanced representation. Character
@@ -46,8 +53,7 @@ pointer conversions. Explicit casts can remove qualifiers, as in C.
 
 ## Limits
 
-This is not a complete ISO C or GNU C compiler. Native unsigned int/long,
-multiword integers, enum, GNU typeof/statement expressions/attributes/inline asm,
+This is not a complete ISO C or GNU C compiler. Multiword integers, enum, GNU typeof/statement expressions/attributes/inline asm,
 variadic calls, VLA, designated/struct/nested aggregate initializers and complete recursive C
 declarators are not implemented. Non-int return types require an earlier
 function declaration. Calls support at most sixteen scalar arguments; aggregate
@@ -60,7 +66,14 @@ Compilation rejects token, identifier, expression-depth and storage limits rathe
 than silently truncating source. Ordinary strings are native code units; binary
 file/network strings still need explicit external encoding boundaries.
 
-The word storage units and nine-trit value domains must not be presented as the
+Unsigned multiply/divide/modulo/shift helpers are pure native C from
+`runtime/uword.c`, embedded as bounded source strings and compiled by this
+frontend only when needed. Helper symbols remain private per K3O object. They
+use balanced trit extraction and natural ternary long division, not host
+arithmetic or binary u32/u64 emulation. Add/sub and comparisons use bounded
+native ring operations. Separately linked objects test duplicate private runtimes.
+
+The word storage units and native ternary value domains must not be presented as the
 binary C byte model expected by existing Linux headers. General Linux adaptations
 and the remaining compiler features must be completed before a real kernel build.
 

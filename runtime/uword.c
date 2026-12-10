@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+/* Native 27-trit unsigned arithmetic, represented by encoded balanced words.
+ * This source is compiled by k3cc, not the host C compiler. The wrapper also
+ * lets k3cc embed these definitions as separate bounded source strings. */
+#if !defined(K3_UWORD_SOURCE) && !defined(__K3_NATIVE_T27__)
+#error This runtime requires the native T27 profile
+#endif
+#ifndef K3_UWORD_SOURCE
+#define K3_UWORD_SOURCE(...) __VA_ARGS__
+#endif
+
+K3_UWORD_SOURCE(
+static int __k3u_add(int a,int b){
+ if(b>=0){
+  if(a<=3812798742493-b)return a+b;
+  return (a-3812798742493)+(b-3812798742493)-1;
+ }
+ if(a>=-3812798742493-b)return a+b;
+ return (a+3812798742493)+(b+3812798742493)+1;
+}
+)
+K3_UWORD_SOURCE(
+static int __k3u_sub(int a,int b){return __k3u_add(a,-b);}
+)
+K3_UWORD_SOURCE(
+static int __k3u_compare(int a,int b){
+ if(a<0 && b>=0)return 1;
+ if(a>=0 && b<0)return -1;
+ if(a<b)return -1;
+ if(a>b)return 1;
+ return 0;
+}
+)
+K3_UWORD_SOURCE(
+static int __k3u_three(int value){
+ int top=value>>26;
+ return (value-(top<<26))<<1;
+}
+)
+K3_UWORD_SOURCE(
+static int __k3u_mul(int a,int b){
+ int result=0;
+ while(b!=0){
+  int q=b>>1;int digit=b-(q<<1);
+  if(digit>0)result=__k3u_add(result,a);
+  if(digit<0)result=__k3u_sub(result,a);
+  b=q;
+  if(b!=0)a=__k3u_three(a);
+ }
+ return result;
+}
+)
+K3_UWORD_SOURCE(
+static int __k3u_shl(int value,int count){
+ if(count<0 || count>=27)return 0;
+ while(count>0){value=__k3u_three(value);count--;}
+ return value;
+}
+)
+K3_UWORD_SOURCE(
+static int __k3u_shr(int value,int count){
+ if(count<0 || count>=27)return 0;
+ while(count>0){
+  int q=value>>1;int digit=value-(q<<1);
+  if(digit<0)q--;
+  if(value<0)q+=2541865828329;
+  value=q;count--;
+ }
+ return value;
+}
+)
+K3_UWORD_SOURCE(
+static int __k3u_top(int value){
+ if(value>=0){if(value<2541865828329)return 0;return 1;}
+ if(value< -2541865828329)return 1;
+ return 2;
+}
+)
+K3_UWORD_SOURCE(
+static int __k3u_divmod(int a,int b,int remainder){
+ if(b==0)return 0;
+ int digits[27];int i=0;
+ while(i<27){
+  int q=a>>1;int digit=a-(q<<1);
+  if(digit<0){digit+=3;q--;}
+  if(a<0)q+=2541865828329;
+  digits[i]=digit;a=q;i++;
+ }
+ int quotient=0;int rest=0;i=26;
+ while(i>=0){
+  int high=__k3u_top(rest);
+  rest=__k3u_add(__k3u_three(rest),digits[i]);
+  quotient=__k3u_three(quotient);
+  int next=0;
+  while(high>0 || __k3u_compare(rest,b)>=0){
+   int borrow=__k3u_compare(rest,b)<0;
+   rest=__k3u_sub(rest,b);high-=borrow;next++;
+  }
+  quotient=__k3u_add(quotient,next);i--;
+ }
+ if(remainder)return rest;
+ return quotient;
+}
+)

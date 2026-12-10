@@ -104,6 +104,7 @@ typedef struct {
     char text[MAX_IDENT];
     int64_t val;
     int line;
+    bool unsigned_literal,long_literal;
 } token;
 
 static token g_tokens[MAX_TOKENS];
@@ -115,6 +116,7 @@ static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
 static bool g_uses_index_addr;
 static bool g_uses_char_conversion;
+static bool g_uses_unsigned_runtime,g_parsing_unsigned_runtime;
 static bool g_no_startup;
 static bool g_link_symbols;
 static const char *g_u32_runtime_path;
@@ -581,7 +583,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
         token *tok = &g_tokens[g_token_count++];
         tok->line = line;
         tok->text[0] = '\0';
-        tok->val = 0;
+        tok->val = 0;tok->unsigned_literal=false;tok->long_literal=false;
 
         if (*p == '"') {
             if (g_string_count >= MAX_STRINGS) {
@@ -629,20 +631,25 @@ static void lex_internal(const char *src, const char *basedir, int depth)
         }
 
         if (isdigit((unsigned char)*p)) {
-            char *end;
-            tok->type = TOK_NUM;
-            errno = 0;
-            tok->val = strtoll(p, &end, 0);
-            if (errno == ERANGE || tok->val > INT64_C(3812798742493)) {
-                fprintf(stderr, "k3cc:%d: error: integer outside 27-trit range\n", line);
-                exit(1);
+            char *end;errno=0;
+            uint64_t natural=strtoull(p,&end,0);
+            bool hexadecimal=p[0]=='0' && (p[1]=='x' || p[1]=='X');
+            const char *suffix=end;
+            if(*suffix=='u' || *suffix=='U') { tok->unsigned_literal=true;suffix++; }
+            if(*suffix=='l' || *suffix=='L') { tok->long_literal=true;suffix++; }
+            if(!tok->unsigned_literal && (*suffix=='u' || *suffix=='U')) { tok->unsigned_literal=true;suffix++; }
+            if(isalnum((unsigned char)*suffix) || *suffix=='_') {
+                fprintf(stderr,"k3cc:%d: error: unsupported or invalid integer literal suffix\n",line);exit(1);
             }
-            p = end;
-            if (isalnum((unsigned char)*p) || *p=='_') {
-                fprintf(stderr,"k3cc:%d: error: unsupported or invalid integer literal suffix\n",line);
-                exit(1);
+            if(hexadecimal && natural>UINT64_C(3812798742493)) tok->unsigned_literal=true;
+            if(errno==ERANGE || natural>=UINT64_C(7625597484987) ||
+               (!tok->unsigned_literal && natural>UINT64_C(3812798742493))) {
+                fprintf(stderr,"k3cc:%d: error: integer outside native 27-trit range\n",line);exit(1);
             }
-            continue;
+            tok->type=TOK_NUM;
+            tok->val=natural<=UINT64_C(3812798742493) ? (int64_t)natural :
+                     (int64_t)natural-INT64_C(7625597484987);
+            p=suffix;continue;
         }
 
         if (isalpha((unsigned char)*p) || *p == '_') {
@@ -819,6 +826,7 @@ static int find_global(const char *name)
 #include "k3cc_types.inc"
 #include "k3cc_expr.inc"
 #include "k3cc_decl.inc"
+#include "k3cc_unsigned.inc"
 
 static void parse_condition(FILE *out)
 {
@@ -1182,6 +1190,7 @@ static void parse_program(FILE *out)
     }
 
     while (cur_tok()->type != TOK_EOF) parse_external_declaration(out);
+    if(g_uses_unsigned_runtime) append_unsigned_runtime(out);
 
     /* Signed division/modulo helper, emitted only when used.
      *

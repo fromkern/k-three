@@ -70,20 +70,48 @@
       "upstream_reference": "include/linux/types.h",
       "source": "unsigned int main(){return 42;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: native unsigned word semantics are not implemented; unsigned cannot alias signed int\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
     },
     {
       "feature": "unsigned_long",
       "upstream_reference": "lib/math/int_sqrt.c",
       "source": "unsigned long main(){return 42;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: native unsigned word semantics are not implemented; unsigned cannot alias signed int\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+    },
+    {
+      "feature": "native_unsigned_wrap",
+      "upstream_reference": "include/linux/types.h",
+      "source": "int main(){unsigned value=7625597484986U;return value+1U;}",
+      "expected_native_result": 0,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 0\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=59 pc=7\n"
+    },
+    {
+      "feature": "native_unsigned_division",
+      "upstream_reference": "lib/math/lcm.c",
+      "source": "int main(){unsigned value=7625597484986U;return value/3U;}",
+      "expected_native_result": 2541865828328,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 2541865828328\nr1 = 1\nr2 = -1\nr3 = 6560\nr4 = 0\nr5 = 2202\nr6 = 7\nr7 = 6560\nstatus=halted steps=46429 pc=7\n"
     },
     {
       "feature": "char_objects",

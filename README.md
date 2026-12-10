@@ -56,8 +56,8 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 The C subset is not ISO C or GNU C. Its `sizeof` and alignment units are logical
 words, matching its storage model. Qualified pointers, struct members, callbacks
 and typed pointer arithmetic are implemented. Characters use nine-trit values in
-one-word storage. Native unsigned words, wide types, enum and GNU language
-features remain incomplete. See [native types](Documentation/k3/15-native-types.md). Binary32/binary64 helpers serve explicit
+one-word storage. Native unsigned words use the full `0..3^27-1` range with
+ternary arithmetic. Wider types, enum and GNU language features remain incomplete. See [native types](Documentation/k3/15-native-types.md). Binary32/binary64 helpers serve explicit
 interoperability formats; they do not replace the native T27 ABI. Read the
 [compiler ABI](Documentation/k3/08-compiler-abi.md) before relying on it.
 
