@@ -354,3 +354,17 @@ truncate the requested output; replaying the old compiler replaced a preserved
 file with partial assembly. Staged code generation now preserves output on
 syntax/semantic/runtime-read failure; actual final-output I/O errors remain
 reported and may leave a partial file.
+
+Local native-word atomics now mask/restore guest interrupts and preflight RAM
+permissions/physical output aliasing. They wrap addition modulo 3^27, retain
+protected updates under 601 actual timer IRQs and reject alias/device/readonly
+and null targets. The independent test checks 177 vectors / 2,136 values; an
+unprotected control loses 384,000 increments. This is single-executor local
+serialization, not SMP/C11 atomics or a Linux memory model implementation.
+
+The reproducible compiler inventory in tools/probe_kernel_compiler.py checks
+17 feature probes tied to real upstream reference paths. Five native semantics
+execute correctly and twelve frontend features reject; no kernel compilation is
+asserted by these probes. Native word/pointer casts were implemented as the first
+closed gap. Compiler coverage is 84 shell groups / 202 total shell groups.
+The persistent resume record is LINUX_PROGRESS.md.

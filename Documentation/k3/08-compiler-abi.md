@@ -114,3 +114,8 @@ succeed. Those failures preserve an existing output file and emit no partial
 assembly on stdout. Final destination I/O is checked and can still leave a
 partial file on an actual write failure; the k3native wrapper adds atomic file
 publication. These semantics do not promise transactional host filesystem I/O.
+
+Native `(int)`/word-alias casts and word-pointer casts preserve the existing
+single T27-cell representation and unary-expression precedence. They perform no
+binary narrowing, unsigned conversion or GNU wide-type legalization. Boundary
+and pointer round-trip regressions execute alongside the existing ABI suite.

@@ -1033,5 +1033,21 @@ fi
 out=$(timeout 20 "$K3VM" -d "$TMP/compiler-stdout.k3b")
 expect_reg compiler_stdout r0 42
 
+cat > "$TMP/native-casts.c" <<'EOF'
+typedef int word;
+int main(){
+ int value=40;
+ int *p=(int*)&value;
+ if((word)-3812798742493!=-3812798742493) return -1;
+ if((int)3812798742493!=3812798742493) return -2;
+ return *(int*)p+(int)(1+1);
+}
+EOF
+"$K3CC" "$TMP/native-casts.c" -o "$TMP/native-casts.s"
+"$K3ASM" "$TMP/native-casts.s" -o "$TMP/native-casts.k3b"
+out=$(timeout 20 "$K3VM" -d "$TMP/native-casts.k3b")
+expect_reg native_word_casts r0 42
+expect_reg native_cast_stack r7 6560
+
 printf 'test_c: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

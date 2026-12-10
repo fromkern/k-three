@@ -1,0 +1,189 @@
+{
+  "kind": "K3 compiler capability inventory",
+  "abi": "t27-word-v1",
+  "is_upstream_kernel_build": false,
+  "is_linux_boot": false,
+  "ready_for_upstream": false,
+  "probes": [
+    {
+      "feature": "native_word_size",
+      "upstream_reference": "include/linux/types.h",
+      "source": "int main(){return sizeof(int);}",
+      "expected_native_result": 1,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 1\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+    },
+    {
+      "feature": "native_word_range",
+      "upstream_reference": "include/linux/types.h",
+      "source": "int main(){return 3812798742493;}",
+      "expected_native_result": 3812798742493,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 3812798742493\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+    },
+    {
+      "feature": "native_trit_shift",
+      "upstream_reference": "include/linux/pfn.h",
+      "source": "int main(){return 1<<6;}",
+      "expected_native_result": 729,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 729\nr1 = 6\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=16 pc=7\n"
+    },
+    {
+      "feature": "unsigned_int",
+      "upstream_reference": "include/linux/types.h",
+      "source": "unsigned int main(){return 42;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected type 'int'\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "unsigned_long",
+      "upstream_reference": "lib/math/int_sqrt.c",
+      "source": "unsigned long main(){return 42;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected type 'int'\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "char_objects",
+      "upstream_reference": "lib/argv_split.c",
+      "source": "int main(){char value=42;return value;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: undeclared variable 'char'\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "const_objects",
+      "upstream_reference": "lib/argv_split.c",
+      "source": "int main(){const int value=42;return value;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected identifier in variable declaration\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "static_function",
+      "upstream_reference": "lib/argv_split.c",
+      "source": "static int value(){return 42;} int main(){return value();}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected type 'int'\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "volatile_object",
+      "upstream_reference": "include/linux/compiler_types.h",
+      "source": "int main(){volatile int value=42;return value;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: undeclared variable 'volatile'\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "void_function",
+      "upstream_reference": "lib/argv_split.c",
+      "source": "void value(){} int main(){value();return 42;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected type 'int'\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "pointer_to_pointer",
+      "upstream_reference": "lib/argv_split.c",
+      "source": "int main(){int value=42;int *p=&value;int **q=&p;return **q;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected identifier in variable declaration\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "pointer_member",
+      "upstream_reference": "init/main.c",
+      "source": "struct S{int value;};int main(){struct S s;struct S *p=&s;p->value=42;return p->value;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected variable name after struct tag\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "cast_expression",
+      "upstream_reference": "include/linux/pfn.h",
+      "source": "int main(){return (int)42;}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+    },
+    {
+      "feature": "typeof_expression",
+      "upstream_reference": "include/linux/container_of.h",
+      "source": "int main(){int a=42;typeof(a) b=a;return b;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected ';' after expression\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "statement_expression",
+      "upstream_reference": "include/linux/container_of.h",
+      "source": "int main(){return ({int a=42;a;});}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: expected primary expression\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "designated_initializer",
+      "upstream_reference": "lib/errname.c",
+      "source": "int values[2]={[1]=42};int main(){return values[1];}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: array initializer element must be a constant integer\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "aggregate_layout",
+      "upstream_reference": "include/linux/types.h",
+      "source": "struct S{int a;int b[2];};int main(){return sizeof(struct S);}",
+      "expected_native_result": 3,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 3\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+    }
+  ]
+}

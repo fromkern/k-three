@@ -1199,8 +1199,16 @@ static void parse_primary(FILE *out)
             }
         }
     } else if (match_tok(TOK_LPAREN)) {
-        parse_expression(out);
-        expect_tok(TOK_RPAREN, "')'");
+        if (match_tok(TOK_INT)) {
+            /* Native int and word-pointer representations are one identical
+             * T27 cell. This is a word cast, not binary narrowing/legalization. */
+            while (match_tok(TOK_STAR)) { /* word pointer representation */ }
+            expect_tok(TOK_RPAREN, "')' after native word cast");
+            parse_primary(out);
+        } else {
+            parse_expression(out);
+            expect_tok(TOK_RPAREN, "')'");
+        }
     } else {
         fprintf(stderr, "k3cc:%d: error: expected primary expression\n", tok->line);
         exit(1);
