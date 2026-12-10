@@ -22,6 +22,7 @@ Relocations contain word `offset`, `type`, `symbol`, and integer `addend`:
 | ABS27 | Full native address of a local or exported symbol, plus addend |
 | BASE27 | This object's assigned logical base plus addend; empty symbol |
 | REL17 | Symbol plus addend minus the address after this branch instruction |
+| WRAP27 | Symbol plus addend modulo 3^27, encoded as a native pointer |
 
 ABS27/BASE27 rewrite a whole literal/data word using the architecture's signed
 pointer representation. REL17 rewrites trits 10..26 only and must fit the signed
@@ -33,7 +34,9 @@ decimal signed-word magnitude. The symbol retains its 63-character limit.
 The assembler records addends even when a local symbol at relative base zero
 would underflow; the linker checks the assigned final logical address. Absolute
 assembly checks the final address immediately. Addends do not wrap at either
-namespace edge. The balanced encoding cut is not an address-space edge.
+namespace edge. Explicit `.word wrap(symbol+N)` or `.word wrap(symbol-N)`
+uses WRAP27 instead; absolute assembly applies the same native modulo rule.
+The balanced encoding cut is not an address-space edge.
 Relative branch source syntax still accepts a bare label or numeric displacement;
 hand-authored K3O REL17 records may carry checked addends.
 
@@ -78,9 +81,10 @@ The native demand-page and timer-preemption builders separately compile/link
 the kernel plus page, bitmap, buddy, memory and control components by default.
 `--monolithic` retains a single-translation-unit reference build for comparison.
 
-There are no independent sections, ELF relocation records, archives, weak
-symbols, dynamic linking, COMDAT, linker scripts, debug information, partial
-linking or GNU inline-assembly support. These remain blockers for upstream
+K3O also has an experimental [ELF transport](18-wide-characters-elf.md) with
+explicit native relocation records. There are no independent sections, archives,
+weak symbols, dynamic linking, COMDAT, linker scripts, debug information or partial
+linking. GNU inline assembly is limited to basic templates and constant inputs. These remain blockers for upstream
 Linux tooling. This first object format supports native prerequisite components
 and executable regression checks without pretending to be a complete linker.
 

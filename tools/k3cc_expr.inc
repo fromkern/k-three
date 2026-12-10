@@ -109,20 +109,33 @@ static int parse_postfix_node(void)
         if(cur_tok()->type==TOK_LPAREN && find_local(name)<0 && find_global(name)<0 && find_enum_value(name)<0) {
             advance_tok();
             if(strcmp(name,"__builtin_offsetof")==0) {
-                int si;
-                if(cur_tok()->type==TOK_STRUCT || cur_tok()->type==TOK_UNION) {
-                    int type=parse_type_specifier();
-                    si=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1;
-                } else {
-                    token *tag=cur_tok();expect_tok(TOK_IDENT,"offsetof struct tag");
-                    si=find_struct(tag->text);
+                int type;
+                if(is_type_start()) type=parse_type_specifier();
+                else {
+                    token *tag=cur_tok();expect_tok(TOK_IDENT,"offsetof aggregate tag");
+                    int si=find_struct(tag->text);
+                    if(si<0) type_error("unknown offsetof type/field: unknown type");
+                    type=intern_type(TY_STRUCT,si,0,0);
                 }
+                if(g_types[type].kind!=TY_STRUCT) type_error("offsetof requires an aggregate type");
                 expect_tok(TOK_COMMA,"',' after offsetof type");
-                token *field=cur_tok();expect_tok(TOK_IDENT,"offsetof field");
-                int fi=si<0 ? -1 : find_field(si,field->text);
-                if(fi<0) type_error("unknown offsetof type/field");
-                expect_tok(TOK_RPAREN,"')' after offsetof");
-                return number_node(g_structs[si].fields[fi].offset);
+                int64_t offset=0;
+                for(;;) {
+                    token *field=cur_tok();expect_tok(TOK_IDENT,"offsetof field");
+                    if(g_types[type].kind!=TY_STRUCT) type_error("offsetof field requires an aggregate");
+                    int si=g_types[type].base,fi=find_field(si,field->text);
+                    if(fi<0) type_error("unknown offsetof type/field: unknown field");
+                    offset+=g_structs[si].fields[fi].offset;type=g_structs[si].fields[fi].type;
+                    while(match_tok(TOK_LBRACKET)) {
+                        if(g_types[type].kind!=TY_ARRAY) type_error("offsetof subscript requires an array");
+                        int index_type;int64_t index=parse_integer_constant_expression("offsetof subscript",&index_type);
+                        if(index<0 || index>=g_types[type].count) type_error("offsetof subscript outside object");
+                        expect_tok(TOK_RBRACKET,"']' after offsetof subscript");
+                        type=g_types[type].base;offset+=index*type_words(type);
+                    }
+                    if(!match_tok(TOK_DOT)) break;
+                }
+                expect_tok(TOK_RPAREN,"')' after offsetof");return number_node(offset);
             }
             n=new_expression(EX_CALL,1,-1,-1);
             snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
@@ -407,14 +420,19 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
     bool ap=type_is_pointer(left_type),bp=type_is_pointer(right_type);
     bool natural=!ap && !bp && ((op==TOK_SHL || op==TOK_SHR) ? type_is_unsigned_word(left_type) :
                  (type_is_unsigned_word(left_type) || type_is_unsigned_word(right_type)));
-    if(natural && (op==TOK_PLUS || op==TOK_MINUS || op==TOK_STAR || op==TOK_SLASH || op==TOK_PERCENT || op==TOK_SHL || op==TOK_SHR)) {
+    if(g_wrap_signed && !ap && !bp && (op==TOK_PLUS || op==TOK_MINUS || op==TOK_STAR)) {
+        emit_unsigned_operation(out,op);
+    } else if(natural && (op==TOK_PLUS || op==TOK_MINUS || op==TOK_STAR || op==TOK_SLASH || op==TOK_PERCENT || op==TOK_SHL || op==TOK_SHR)) {
         emit_unsigned_operation(out,op);
     } else if((op==TOK_PLUS || op==TOK_MINUS) && (ap || bp)) {
         int pointer=ap ? left_type : right_type;
         int size=type_words(g_types[pointer].base);
         if(ap) fprintf(out,"    mov r2, r0\n    mov r0, r1\n    mov r1, r2\n");
         if(op==TOK_MINUS) fprintf(out,"    neg r0, r0\n");
-        if(!(ap && bp) && size!=1) fprintf(out,"    li r2, #%d\n    mul r0, r0, r2\n",size);
+        if(!(ap && bp) && size!=1) {
+            if(g_wrap_pointers) { fprintf(out,"    push r1\n    li r1, #%d\n",size);emit_unsigned_operation(out,TOK_STAR);fprintf(out,"    pop r1\n"); }
+            else fprintf(out,"    li r2, #%d\n    mul r0, r0, r2\n",size);
+        }
         gen_index_addr(out);fprintf(out,"    mov r0, r1\n");
         if(ap && bp && size!=1) { fprintf(out,"    li r1, #%d\n",size);emit_division(out,false); }
     } else if(op==TOK_PLUS) fprintf(out,"    add r0, r0, r1\n");
@@ -551,7 +569,7 @@ static void emit_value(FILE *out,int n)
     case EX_INCREMENT:
         emit_address(out,e->left);fprintf(out,"    push r1\n    load r0, [r1]\n");
         if(e->postfix) fprintf(out,"    push r0\n");
-        if(type_is_pointer(e->type) || type_is_unsigned_word(e->type)) {
+        if(type_is_pointer(e->type) || type_is_unsigned_word(e->type) || g_wrap_signed) {
             int step=(type_is_pointer(e->type) ? type_words(g_types[e->type].base) : 1)*(e->op==TOK_INC ? 1 : -1);
             fprintf(out,"    mov r1, r0\n    li r0, #%d\n",step);gen_index_addr(out);fprintf(out,"    mov r0, r1\n");
         } else fprintf(out,"    addi r0, #%d\n",e->op==TOK_INC ? 1 : -1);

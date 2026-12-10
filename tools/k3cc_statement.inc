@@ -50,7 +50,7 @@ static bool expression_statement_start(void)
 {
     if(is_type_start()) return false;
     switch(cur_tok()->type) {
-    case TOK_IF:case TOK_WHILE:case TOK_DO:case TOK_FOR:case TOK_SWITCH:
+    case TOK_ASM:case TOK_IF:case TOK_WHILE:case TOK_DO:case TOK_FOR:case TOK_SWITCH:
     case TOK_BREAK:case TOK_CONTINUE:case TOK_RETURN:case TOK_STATIC:
     case TOK_TYPEDEF:case TOK_LBRACE:case TOK_SEMI:return false;
     default:return true;

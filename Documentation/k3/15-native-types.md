@@ -51,7 +51,8 @@ the previous independent token-pattern assignment handlers.
   including checked signed word addends. Field/subscript addresses, constant
   pointer stepping and selected constant conditionals retain actual type strides.
   Private callback targets remain local to their object. Relocation arithmetic
-  applies to logical addresses before encoding; namespace overflow rejects.
+  applies to logical addresses before encoding; namespace overflow rejects
+  unless explicit pointer wrapping selects WRAP27.
 - Typed struct/nested array initializers, `.field` and `[constant]` designators,
   chained designators, brace elision, scalar braces, trailing commas and empty
   brace initialization. Continuation follows the designated subobject. Missing
@@ -73,7 +74,9 @@ the previous independent token-pattern assignment handlers.
   arrays and callback types. GNU omitted-middle `a ?: b` evaluates `a` once.
 - Numeric constant expressions fold with native range, modulo and radix rules,
   including short circuiting, casts, sizeof, enum names and word array bounds.
-  Signed constant overflow and evaluated constant division by zero reject.
+  Signed constant overflow rejects by default; explicit wrapping flags select
+  modulo 3^27 for addition/subtraction/multiplication. Evaluated constant
+  division by zero still rejects.
 - Unevaluated expression `sizeof`, word alignment and field offsets. Native
   character literals/strings support simple, octal and hexadecimal escapes bounded
   by the nine-trit code-unit domain. Adjacent literals concatenate. String data is
@@ -84,10 +87,14 @@ word views of contiguous objects. This extension is preserved for MMIO and nativ
 port components; it is not ISO C type safety. Qualifier checks apply to ordinary
 pointer conversions. Explicit casts can remove qualifiers, as in C.
 
+Basic native assembly and constant `i`/`n` input operands are supported. Typed
+`__builtin_offsetof` handles aggregate aliases and nested field/array designators
+with native word offsets. See [overflow and offset code generation](19-overflow-offset-codegen.md).
+
 ## Limits
 
 This is not a complete ISO C or GNU C compiler. Multiword integers,
-attributes and operand-constrained inline asm,
+attributes and general register/memory/output/clobber inline asm,
 variadic calls, VLA, inferred array bounds, GNU range designators and complete
 recursive C declarators are not implemented. Non-int return types require an earlier
 function declaration. Calls support at most sixteen scalar arguments; aggregate

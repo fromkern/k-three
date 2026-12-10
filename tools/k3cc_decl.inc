@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 static void emit_function_return(FILE *out);
+static void parse_native_asm(FILE *out);
 static FILE *compiler_stage(void);
 static void compiler_copy_stage(FILE *out,FILE *stage);
 static int64_t parse_const_int(const char *what)
@@ -24,10 +25,12 @@ static void add_static_displacement(int64_t *value,const char *reference,int64_t
 {
     const int64_t limit=INT64_C(3812798742493),range=INT64_C(7625597484987);
     if(reference[0]) {
+        if(g_wrap_pointers) { *value=constant_wrap(*value+delta);return; }
         if(delta>limit || delta< -limit || *value+delta>limit || *value+delta< -limit)
             type_error("static address addend exceeds native signed word range");
         *value+=delta;
     } else {
+        if(g_wrap_pointers) { *value=constant_wrap(*value+delta);return; }
         int64_t address=*value<0 ? range+*value : *value;
         if(delta< -address || delta>=range-address)
             type_error("static address exceeds native logical namespace");
@@ -75,13 +78,16 @@ static void constant_pointer_node(int n,int64_t *value,char *reference)
             type_error("static address arithmetic requires one pointer and one constant index");
         int64_t delta;
         if(!evaluate_constant(index,&delta)) type_error("static address index is not constant");
-        if(type_is_unsigned_word(value_type(index)) && delta<0)
+        if(!g_wrap_pointers && type_is_unsigned_word(value_type(index)) && delta<0)
             type_error("static address index exceeds native signed word range");
         int stride=type_words(g_types[value_type(pointer)].base);
         const int64_t limit=INT64_C(3812798742493);
-        if(delta>limit/stride || delta< -limit/stride)
-            type_error("static address stride exceeds native signed word range");
-        delta*=stride;
+        if(g_wrap_pointers) delta=constant_product(delta,stride);
+        else {
+            if(delta>limit/stride || delta< -limit/stride)
+                type_error("static address stride exceeds native signed word range");
+            delta*=stride;
+        }
         if(e->op==TOK_MINUS) delta=-delta;
         constant_pointer_node(pointer,value,reference);
         add_static_displacement(value,reference,delta);return;
@@ -194,6 +200,7 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
 }
 static void parse_external_declaration(FILE *out)
 {
+    if(match_tok(TOK_ASM)) { parse_native_asm(out);return; }
     if(match_tok(TOK_SEMI)) return;
     if(cur_tok()->type==TOK_TYPEDEF) { parse_typedef_declaration();return; }
     bool internal=match_tok(TOK_STATIC),external=match_tok(TOK_EXTERN);
@@ -276,6 +283,10 @@ static void parse_external_declaration(FILE *out)
     parse_block(body);emit_function_return(body);g_in_function=false;
     fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)count);
     fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
+    if(g_verbose_asm) {
+        fprintf(out,"; native T27 %s: arguments=%d, frame=%zu words, signed_wrap=%d, pointer_wrap=%d\n",function_name,count,g_frame_max,g_wrap_signed,g_wrap_pointers);
+        for(int i=0;i<count;i++) fprintf(out,"; parameter %s: frame word %d, type %d\n",g_locals[i].name,g_locals[i].index,g_locals[i].type);
+    }
     compiler_copy_stage(out,body);fprintf(out,"\n");
     g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;
 }

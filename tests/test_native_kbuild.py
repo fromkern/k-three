@@ -22,10 +22,15 @@ EXPECTED.update({'scripts/min-tool-version.sh': '6c71a37dccde47bc2e7ea27776f0a37
 EXPECTED.update({'scripts/as-version.sh': '431def986dc25a7228c54f0be86bb6e787bf0b0b85f361baa8fcba38320b779d', 'scripts/ld-version.sh': '2760ed371a6465b365a0a251a879c14d5de21451d6fe99c6090be69845c23c8a'})
 EXPECTED.update({'scripts/mod/empty.c': '9a2fad63f50d07687241e8cecbfcce91deea91d9ae908410c363347731f5c6e1', 'scripts/mod/Makefile': 'fcc2e332ab0779d2cde0ea4a2236818c090d87e26a81c1d5ef79e42f914d1287', 'scripts/mod/mk_elfconfig.c': '60e4fc325ff1b035e614e42246a507383679154eea4cd8ec7902e9ff6a459359', 'scripts/mod/modpost.c': '669dc2916360744bf1c7bb8c478b6774e3e3e6084b993afe872876daf339927b', 'scripts/mod/modpost.h': '380a674864c5729ae81f802e486bc0c257137a78458fccd49443f7eddab3d2ce', 'scripts/mod/file2alias.c': 'a498965061e8c93156225412b047165561a81e776d7c7a06068c409761f3c3fe', 'scripts/mod/symsearch.c': 'f3a9410d9892b8fa7d96dd3c6a135168eb8dc65e5f83dcadd73a871e5347a190', 'scripts/mod/sumversion.c': '5d87b4a90d49573edd17f9d7dba4b0730f5cdbf7842a4fdbe13508c10cf9213d', 'scripts/mod/devicetable-offsets.c': '1280e082e21fa00490d9470398d8bdf17b675804fbf901113b35f13a5b5dfb46'})
 EXPECTED['Makefile']='4a0497e1e4cc3facbfdbe6ab4696cad579a8678321e899668abe15c42c12af6f'
+EXPECTED['include/linux/kbuild.h']='a54a367e1316f26d7db2ea6d80eaea9e380e2fe0398c50e36a84ffd4c2c49ac7'
 HARNESS='''#include <k3/math.h>
 #include <k3/page.h>
 #include <k3/bitmap.h>
 int main(void){
+ struct ftrace_branch_data trace;
+ trace.correct=20;trace.incorrect=22;
+ if(sizeof(trace)!=5 || trace.miss+trace.hit!=42)return -10;
+ if(__builtin_offsetof(struct ftrace_likely_data,constant)!=5)return -11;
  if(k3t_gcd(7625597484986UL,7625597484985UL)!=1UL)return -1;
  k3_addr result=0;
  if(!k3t_addr_add(3812798742493,1,&result) || result!=-3812798742493)return -2;
@@ -80,14 +85,18 @@ def main():
             for name in names[:-1]:
                 shutil.copyfile(ROOT/('linux/native/lib/'+name+'.c'),component/(name+'.c'))
             (component/'harness.c').write_text(HARNESS)
-            (component/'Makefile').write_text('obj-y := '+' '.join(name+'.o' for name in names)+'\n')
+            (component/'Makefile').write_text('obj-y := '+' '.join(name+'.o' for name in names)+'\n'+
+                'targets += native-offsets.s native-offsets.h\n'+
+                '$(obj)/native-offsets.h: $(obj)/native-offsets.s FORCE\n'+
+                '\t$(call filechk,offsets,__K3_NATIVE_OFFSETS_H__)\n')
+            shutil.copyfile(ROOT/'tests/fixtures/native_offsets.c',component/'native-offsets.c')
             (scratch/'scripts/basic').mkdir(parents=True)
             # fixdep is an actual upstream host tool, never target guest code.
             run([os.environ.get('HOSTCC','cc'),'-std=gnu11','-O2','-I'+str(upstream/'scripts/include'),
                  upstream/'scripts/basic/fixdep.c','-o',scratch/'scripts/basic/fixdep'],name='host-fixdep')
             command=['make','-f',source/'scripts/Makefile.build','srctree='+str(source),
                 'srcroot=.','objtree=.','obj=component','CC='+str(driver),'CONFIG_SHELL=/bin/sh',
-                'KBUILD_CFLAGS=-O0 -ffreestanding -fno-builtin',
+                'KBUILD_CFLAGS=-O0 -ffreestanding -fno-builtin','KBUILD_CPPFLAGS=-D__KERNEL__',
                 'LINUXINCLUDE=-I'+str(source/'include')+' -I'+str(source/'arch/k3/include')+
                 ' -I'+str(scratch/'native/include'),*('component/'+name+'.o' for name in names),'V=1']
             run(command,cwd=scratch,name='build')
@@ -96,6 +105,19 @@ def main():
                 if json.loads(obj.read_text())['format']!='K3O':raise ValueError('not a native K3O object')
                 saved=(component/('.'+obj.name+'.cmd')).read_text()
                 if 'compiler_types.h' not in saved or 'k3/types.h' not in saved:raise ValueError('missing real tracked header dependency')
+            offsets_command=[x for x in command if not str(x).startswith('component/')]
+            offsets_command+=['component/native-offsets.h']
+            run(offsets_command,cwd=scratch,name='native-offsets')
+            generated=(component/'native-offsets.h').read_text()
+            expected_offsets={'K3_FTRACE_WORDS':5,'K3_LIKELY_WORDS':6,'K3_FTRACE_FUNC':0,
+                'K3_FTRACE_FILE':1,'K3_FTRACE_LINE':2,'K3_FTRACE_CORRECT':3,'K3_FTRACE_HIT':4,
+                'K3_LIKELY_CONSTANT':5,'K3_POINTER_WORDS':1,'K3_WORD_MAX':3812798742493}
+            import re
+            for name,value in expected_offsets.items():
+                match=re.search(r'^#define '+name+r' (-?\d+)(?: |$)',generated,re.M)
+                if not match or int(match.group(1))!=value:raise ValueError('wrong native generated offset: '+name)
+            shutil.copyfile(component/'native-offsets.s',args.output/'native-offsets.s')
+            shutil.copyfile(component/'native-offsets.h',args.output/'native-offsets.h')
             stamps=[p.stat().st_mtime_ns for p in objects]
             run(command,cwd=scratch,name='unchanged')
             if stamps!=[p.stat().st_mtime_ns for p in objects]:raise ValueError('unchanged Kbuild inputs recompiled')
@@ -122,8 +144,9 @@ def main():
                 'CC='+str(driver),'HOSTCC='+os.environ.get('HOSTCC','cc'),'CONFIG_SHELL=/bin/sh',
                 'KBUILD_HOSTCFLAGS=-O2 -std=gnu11 -I'+str(source/'scripts/include'),
                 'KBUILD_CFLAGS=--k3-object-format=elf -O0 -ffreestanding -fno-builtin',
+                'KBUILD_CPPFLAGS=-D__KERNEL__',
                 'LINUXINCLUDE=-I'+str(source/'include')+' -I'+str(source/'arch/k3/include')+
-                ' -I'+str(scratch/'native/include'),'scripts/mod/elfconfig.h','V=1']
+                ' -I'+str(scratch/'native/include')+' -I'+str(source/'include/uapi')+' -I'+str(source/'arch/k3/include/uapi'),'scripts/mod/elfconfig.h','V=1']
             run(elf_command,cwd=scratch,name='elfconfig-build')
             empty=scratch/'scripts/mod/empty.o';elfconfig=scratch/'scripts/mod/elfconfig.h'
             if not empty.read_bytes().startswith(b'\x7fELF') or elfconfig.read_text().strip()!='#define KERNEL_ELFCLASS ELFCLASS64':
@@ -166,7 +189,7 @@ def main():
                 capture_output=True,text=True,timeout=30,check=False)
             (args.output/'top-level-compiler-identity.log').write_text(unpatched_identity.stdout+unpatched_identity.stderr)
             report={'upstream_version':'6.18.67','source_hashes':EXPECTED,'commands':commands,
-                'native_objects':names,'real_upstream_kbuild_object_rule':True,
+                'native_objects':names,'native_upstream_offset_markers_verified':expected_offsets,'real_upstream_kbuild_object_rule':True,
                 'dependency_rebuild_verified':True,'unchanged_build_skipped':True,
                 'upstream_headers_compiled':['compiler_types.h (native selector only)',
                     'compiler_attributes.h','compiler-context-analysis.h'],

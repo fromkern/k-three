@@ -73,7 +73,7 @@ def read_object(path):
         require(integer(offset,0,len(words)-1) and offset not in offsets,'invalid/duplicate relocation offset')
         offsets.add(offset)
         kind=relocation['type']
-        require(type(kind) is str and kind in ('ABS27','BASE27','REL17'),'unknown relocation type')
+        require(type(kind) is str and kind in ('ABS27','BASE27','REL17','WRAP27'),'unknown relocation type')
         require(integer(relocation['addend'],-MAX,MAX),'invalid relocation addend')
         require(relocation['symbol']=='' if kind=='BASE27' else symbol_name(relocation['symbol']),
                 'invalid relocation symbol')
@@ -119,6 +119,7 @@ def link(objects,base,entry):
                 require(name in local or name in exports,'undefined symbol: '+name)
                 target=local[name] if name in local else exports[name]
             target+=relocation['addend']
+            if kind=='WRAP27':target%=R
             require(0<=target<R,'relocated target exceeds architectural namespace')
             site=module_base+relocation['offset']
             index=site-base

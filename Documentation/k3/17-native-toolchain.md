@@ -45,8 +45,12 @@ The probe verifies pinned upstream file hashes, then uses the real
 and host `fixdep`. It compiles native GCD, page and bitmap components plus an
 executable harness. Upstream `compiler_types.h` is forcibly included by the
 unchanged Kbuild object rule; a narrow selector adds the native compiler header.
-Its declarations, `compiler_attributes.h` and `compiler-context-analysis.h` are
-actually parsed by the native frontend. Union and anonymous-member layouts use
+The probe explicitly defines `__KERNEL__`, so its kernel declarations,
+`compiler_attributes.h` and `compiler-context-analysis.h` are actually parsed
+by the native frontend. Runtime checks exercise upstream ftrace union aliases,
+and unchanged `linux/kbuild.h` macros produce ten verified native layout
+constants through the actual assembly and sed-offsets rules. Earlier probes
+without `__KERNEL__` did not validate the kernel-only declarations. Union and anonymous-member layouts use
 native word extents. These are real upstream header dependencies.
 
 The probe checks that unchanged inputs preserve object timestamps, changing the
@@ -56,8 +60,9 @@ and reverses the compiler selector/tool-registration patches byte for byte.
 The native character/frame policy is separately exercised by the full prepare probe. Evidence is recorded in
 `build/native-kbuild/result.json` and the corresponding debug directory.
 
-This is an isolated Kbuild object-rule integration. It does not run a configured
-kernel build, module tooling, vmlinux linking or `start_kernel()`.
+This is an isolated Kbuild object-rule integration. It also runs the real upstream ELF/mk_elfconfig stage and records the
+subsequent module-tool failure separately. It does not establish a configured
+kernel build, a complete modpost executable, vmlinux linking or `start_kernel()`.
 
 ## Top-level configuration and remaining blockers
 
@@ -73,10 +78,14 @@ report retain the actual stage exits. No failure is converted into boot evidence
 
 Native tool version/Kconfig registration allows actual `ARCH=k3 defconfig` to
 complete. The verified prepare attempt reaches `scripts/mod/empty.o` and fails
-on the unsupported `-fno-strict-overflow` flag. Native wchar/char and frame-pointer
+on the unsupported `-fno-builtin-wcslen` flag. Native signed/pointer overflow
+flags now use modulo 3^27 arithmetic, and `-fverbose-asm` emits actual frame
+metadata; see [overflow and offset code generation](19-overflow-offset-codegen.md). Native wchar/char and frame-pointer
 policies replace incompatible generic flags explicitly. The real Kbuild module
 rule now produces ELF empty.o and runs upstream mk_elfconfig. Full modpost and
-native device-table offset generation remain incomplete.
+native device-table offset generation remain incomplete. The isolated
+module-tool probe currently stops at missing native `asm/types.h` in upstream
+device-table includes.
 Independent kernel sections, full kernel ELF relocation semantics, archives,
 linker scripts and the native
 architecture's entry/header contracts remain unfinished.

@@ -50,10 +50,10 @@ static bool evaluate_constant(int n,int64_t *value)
     int64_t a=natural ? constant_natural(first) : first;
     int64_t b=natural ? constant_natural(second) : second;
     switch(e->op) {
-    case TOK_PLUS:*value=natural ? constant_wrap(first+second) : first+second;break;
-    case TOK_MINUS:*value=natural ? constant_wrap(first-second) : first-second;break;
+    case TOK_PLUS:*value=(natural || g_wrap_signed) ? constant_wrap(first+second) : first+second;break;
+    case TOK_MINUS:*value=(natural || g_wrap_signed) ? constant_wrap(first-second) : first-second;break;
     case TOK_STAR:
-        if(natural) *value=constant_product(first,second);
+        if(natural || g_wrap_signed) *value=constant_product(first,second);
         else {
             int64_t magnitude_first=first<0 ? -first : first;
             int64_t magnitude_second=second<0 ? -second : second;

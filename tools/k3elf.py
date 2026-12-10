@@ -23,7 +23,7 @@ MAX=(R-1)//2
 LIMIT=32*1024*1024
 FLAGS=0x4b330001
 ABI=b't27-word-v1\0'
-KINDS={'ABS27':1,'BASE27':2,'REL17':3}
+KINDS={'ABS27':1,'BASE27':2,'REL17':3,'WRAP27':4}
 NAME=re.compile(r'[A-Za-z_.$][A-Za-z0-9_.$]{0,62}\Z',re.ASCII)
 NAMES=['','.k3.words','.strtab','.symtab','.rela.k3.words','.note.k3.abi','.shstrtab']
 

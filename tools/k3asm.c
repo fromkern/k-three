@@ -605,7 +605,15 @@ static bool resolve_address(assembler_t *as, int line, const char *name,
     /* Keep numeric literals distinct from symbol addresses. An ABS27 addend
      * is a signed word displacement, applied to the logical address before
      * encoding, never to its balanced register representation. */
-    if (parse_integer(as, name, value)) return true;
+    bool wrapping = strncmp(name, "wrap(", 5) == 0;
+    char unwrapped[128];
+    if (wrapping) {
+        size_t length = strlen(name);
+        if (length < 7 || name[length - 1] != ')' || length - 6 >= sizeof(unwrapped)) return false;
+        memcpy(unwrapped, name + 5, length - 6);
+        unwrapped[length - 6] = '\0'; name = unwrapped;
+    } else if (parse_integer(as, name, value)) return true;
+    const char *relocation_type = wrapping ? "WRAP27" : "ABS27";
     char symbol[64];
     int64_t addend = 0;
     const char *sign = strpbrk(name, "+-");
@@ -624,8 +632,13 @@ static bool resolve_address(assembler_t *as, int line, const char *name,
     }
     int label = find_label(as, symbol);
     if (label >= 0) {
-        if (!add_relocation(as, line, literal_pc, "ABS27", symbol, addend)) return false;
+        if (!add_relocation(as, line, literal_pc, relocation_type, symbol, addend)) return false;
         if (g_object_mode) { *value = 0; return true; }
+        if (wrapping) {
+            int64_t address = (as->labels[label].addr + addend) % (int64_t)K3_ADDRESS_SPACE_WORDS;
+            if (address < 0) address += (int64_t)K3_ADDRESS_SPACE_WORDS;
+            return k3_address_to_value((k3_addr)address, value);
+        }
         k3_addr address;
         return k3_address_add((k3_addr)as->labels[label].addr, addend, &address) &&
                k3_address_to_value(address, value);
@@ -633,7 +646,7 @@ static bool resolve_address(assembler_t *as, int line, const char *name,
     int declaration = find_declaration(as, symbol);
     if (g_object_mode && declaration >= 0 && as->declarations[declaration].external) {
         *value = 0;
-        return add_relocation(as, line, literal_pc, "ABS27", symbol, addend);
+        return add_relocation(as, line, literal_pc, relocation_type, symbol, addend);
     }
     return false;
 }

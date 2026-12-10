@@ -48,7 +48,7 @@ There is no assigned EM_K3 value or finalized Linux module ABI here.
 |---|---|
 | `.k3.words` | Native balanced word values, serialized as signed little-endian int64 values |
 | `.symtab`, `.strtab` | Defined local/global symbols, undefined references and a native section symbol |
-| `.rela.k3.words` | Explicit native ABS27/BASE27/REL17 relocations, private type IDs 1/2/3 |
+| `.rela.k3.words` | Explicit native ABS27/BASE27/REL17/WRAP27 relocations, private type IDs 1/2/3/4 |
 | `.note.k3.abi` | Version 1, 27 trits, eight serialization octets per word, native ternary alignment and t27-word-v1 tag |
 | `.shstrtab` | ELF section names |
 
@@ -85,9 +85,15 @@ The same tool rejects K3O JSON input. No synthetic elfconfig header is supplied.
 The existing `native-kbuild-test` / `native-kbuild-debug` targets exercise this
 step and record the real subsequent modpost build status separately.
 
-Full modpost is not yet built: native devicetable-offsets assembly generation
-fails at unsupported `-fverbose-asm`, with constrained inline assembly and kernel
-type support still required. Top-level ARCH=k3 defconfig passes; prepare now
-reaches the unsupported `-fno-strict-overflow` flag. Signed/pointer wrapping must
-be implemented deliberately in the native ternary domain. No required flags
-are silently ignored and no failed stage is reported as a kernel build or boot.
+Full modpost is not yet built. The isolated module-tool probe reaches the
+upstream device-table includes, where the native architecture still lacks
+`asm/types.h`. Its host modpost.o compilation and actual mk_elfconfig run pass;
+these do not establish a complete modpost executable or kernel module ABI.
+Native constant-input assembly and real Kbuild offset-marker extraction now
+pass separately, using unchanged upstream linux/kbuild.h and actual native
+layouts. Top-level ARCH=k3 defconfig passes; the recorded prepare attempt now
+fails at unsupported `-fno-builtin-wcslen`.
+
+Signed and pointer wrapping are implemented in the native ternary domain;
+see [overflow and offset code generation](19-overflow-offset-codegen.md).
+No failed stage is reported as a kernel build or boot.

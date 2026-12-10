@@ -76,9 +76,9 @@ __SIZE_TYPE__ native;
         self.cc('-c','-x','c','-','-o',os.devnull,input='int valid(void){return 42;}')
     def test_failures_preserve_objects_and_dependency_outputs(self):
         source=self.path/'unit.c';obj=self.path/'unit.o';dep=self.path/'unit.d'
-        for options,text in [(['-fwrapv'],'int f(void){return 42;}'),
+        for options,text in [(['-fsanitize=address'],'int f(void){return 42;}'),
                              (['-fshort-wchar'],'int f(void){return 42;}'),
-                             (['-fno-strict-overflow'],'int f(void){return 42;}'),
+                             (['-fstack-protector'],'int f(void){return 42;}'),
                              (['-D__GNUC__=12'],'int f(void){return 42;}'),
                              ([], 'int f(void){return unknown;}'),
                              ([], '#include <missing.h>\nint f(void){return 42;}'),

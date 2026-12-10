@@ -41,7 +41,7 @@ typedef enum {
     TOK_INT,
     TOK_VOID, TOK_CONST, TOK_VOLATILE, TOK_EXTERN, TOK_ARROW,
     TOK_CHAR, TOK_UNSIGNED, TOK_SIGNED, TOK_LONG, TOK_BOOL, TOK_TYPEOF,
-    TOK_STATIC,
+    TOK_STATIC, TOK_ASM,
     TOK_IDENT,
     TOK_NUM,
     TOK_STR,        /* "..." string literal (raw escapes kept) */
@@ -118,6 +118,7 @@ static bool g_uses_index_addr;
 static bool g_uses_char_conversion;
 static bool g_uses_unsigned_runtime,g_parsing_unsigned_runtime;
 static bool g_no_startup;
+static bool g_wrap_signed,g_wrap_pointers,g_verbose_asm;
 static bool g_link_symbols;
 static const char *g_u32_runtime_path;
 static FILE *g_u32_runtime_file;
@@ -712,7 +713,8 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             else if (strcmp(tok->text, "_Bool") == 0) tok->type = TOK_BOOL;
             else if (strcmp(tok->text, "void") == 0) tok->type = TOK_VOID;
             else if (strcmp(tok->text, "const") == 0) tok->type = TOK_CONST;
-            else if (strcmp(tok->text, "volatile") == 0) tok->type = TOK_VOLATILE;
+            else if (strcmp(tok->text, "asm") == 0 || strcmp(tok->text, "__asm__") == 0 || strcmp(tok->text, "__asm") == 0) tok->type = TOK_ASM;
+            else if (strcmp(tok->text, "volatile") == 0 || strcmp(tok->text, "__volatile__") == 0) tok->type = TOK_VOLATILE;
             else if (strcmp(tok->text, "extern") == 0) tok->type = TOK_EXTERN;
             else if (strcmp(tok->text, "enum") == 0) tok->type = TOK_ENUM;
             else if (strcmp(tok->text, "typeof") == 0 || strcmp(tok->text, "__typeof__") == 0 || strcmp(tok->text, "__typeof") == 0) tok->type = TOK_TYPEOF;
@@ -861,6 +863,7 @@ static int find_global(const char *name)
 #include "k3cc_decl.inc"
 #include "k3cc_unsigned.inc"
 #include "k3cc_statement.inc"
+#include "k3cc_asm.inc"
 
 static void parse_condition(FILE *out)
 {
@@ -1011,7 +1014,9 @@ static void parse_statement(FILE *out)
         fprintf(stderr,"k3cc:%d: error: static local storage is not implemented\n",cur_tok()->line);
         exit(1);
     }
-    if (match_tok(TOK_SWITCH)) {
+    if (match_tok(TOK_ASM)) {
+        parse_native_asm(out);
+    } else if (match_tok(TOK_SWITCH)) {
         parse_switch(out);
     } else if (match_tok(TOK_IF)) {
         int lbl_else = ++g_label_counter;
@@ -1370,7 +1375,7 @@ static void parse_program(FILE *out)
             if (g_global_external[g]) continue;
             if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
             if (g_global_references[g][0]) {
-                fprintf(out,"g_%s: .word %s%+lld\n",g_globals[g],g_global_references[g],(long long)g_global_values[g]);
+                fprintf(out,"g_%s: .word %s%s%+lld%s\n",g_globals[g],g_wrap_pointers ? "wrap(" : "",g_global_references[g],(long long)g_global_values[g],g_wrap_pointers ? ")" : "");
             } else if (g_global_is_array[g] || g_global_sizes[g] > 1 || g_global_init_counts[g] > 0) {
                 int n = g_global_init_counts[g];
                 if (n == 0) {
@@ -1380,7 +1385,7 @@ static void parse_program(FILE *out)
                     fprintf(out, "g_%s:\n", g_globals[g]);
                     for (int i = 0; i < n; ++i) {
                         size_t offset=g_global_init_start[g]+(size_t)i;
-                        if(g_init_references[offset][0]) fprintf(out,"    .word %s%+lld\n",g_init_references[offset],(long long)g_init_pool[offset]);
+                        if(g_init_references[offset][0]) fprintf(out,"    .word %s%s%+lld%s\n",g_wrap_pointers ? "wrap(" : "",g_init_references[offset],(long long)g_init_pool[offset],g_wrap_pointers ? ")" : "");
                         else fprintf(out,"    .word %lld\n",(long long)g_init_pool[offset]);
                     }
                     if (n < g_global_sizes[g]) {
@@ -1417,6 +1422,20 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             out_path = argv[++i];
+        } else if (strcmp(argv[i], "-fverbose-asm") == 0) {
+            g_verbose_asm=true;
+        } else if (strcmp(argv[i], "-fno-strict-overflow") == 0) {
+            g_wrap_signed=true;g_wrap_pointers=true;
+        } else if (strcmp(argv[i], "-fstrict-overflow") == 0) {
+            g_wrap_signed=false;g_wrap_pointers=false;
+        } else if (strcmp(argv[i], "-fwrapv") == 0) {
+            g_wrap_signed=true;
+        } else if (strcmp(argv[i], "-fno-wrapv") == 0) {
+            g_wrap_signed=false;
+        } else if (strcmp(argv[i], "-fwrapv-pointer") == 0) {
+            g_wrap_pointers=true;
+        } else if (strcmp(argv[i], "-fno-wrapv-pointer") == 0) {
+            g_wrap_pointers=false;
         } else if (strcmp(argv[i], "--no-startup") == 0) {
             g_no_startup = true;
         } else if (strcmp(argv[i], "--link-symbols") == 0) {
