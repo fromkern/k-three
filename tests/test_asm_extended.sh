@@ -249,5 +249,24 @@ else
     if grep -Fq 'alignment exceeds address range' "$TMP/overflow-align.err"; then ok; else bad overflow_alignment "wrong diagnostic"; fi
 fi
 
+# Native C integration emits more than 1024 branch labels. Exercise growth,
+# forward resolution and duplicate detection after several reallocations.
+python3 - "$TMP/many-labels.s" <<'PYTHON'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_text('    jmp label_2048\n' + ''.join(
+    f'label_{i}:\n    nop\n' for i in range(2048)) +
+    'label_2048:\n    ldi r0,#42\n    halt\n')
+PYTHON
+"$K3ASM" "$TMP/many-labels.s" -o "$TMP/many-labels.k3b"
+out=$("$K3VM" -d "$TMP/many-labels.k3b")
+if printf '%s\n' "$out" | grep -Fxq 'r0 = 42'; then ok; else bad many_labels "forward label resolution failed"; fi
+printf 'label_0:\n' >> "$TMP/many-labels.s"
+if "$K3ASM" "$TMP/many-labels.s" -o "$TMP/many-labels.k3b" 2>"$TMP/many-labels.err"; then
+    bad duplicate_after_growth "expected duplicate rejection"
+else
+    if grep -Fq "duplicate label 'label_0'" "$TMP/many-labels.err"; then ok; else bad duplicate_after_growth "wrong diagnostic"; fi
+fi
+
 printf 'test_asm_extended: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

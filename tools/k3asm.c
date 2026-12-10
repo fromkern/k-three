@@ -37,7 +37,7 @@
 #include "isa.h"
 #include "ternary.h"
 
-#define K3_MAX_LABELS 1024
+#define K3_MAX_LABELS K3_IMAGE_MAX_WORDS /* tool resource bound, not ISA bound */
 #define K3_MAX_EQUS 512
 #define K3_MAX_WORDS K3_IMAGE_MAX_WORDS
 #define K3_MAX_OPERANDS 4
@@ -69,7 +69,8 @@ typedef struct instr {
 
 typedef struct assembler {
     const char *path;
-    label_t labels[K3_MAX_LABELS];
+    label_t *labels;
+    size_t label_capacity;
     int nlabels;
     equ_t equs[K3_MAX_EQUS];
     int nequs;
@@ -1064,6 +1065,21 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                     report(as, lineno, "too many labels");
                     continue;
                 }
+                if ((size_t)as->nlabels == as->label_capacity) {
+                    size_t capacity = as->label_capacity ? as->label_capacity * 2 : 128;
+                    if (capacity > K3_MAX_LABELS) capacity = K3_MAX_LABELS;
+                    if (capacity > SIZE_MAX / sizeof(*as->labels)) {
+                        report(as, lineno, "label allocation size overflow");
+                        continue;
+                    }
+                    label_t *labels = realloc(as->labels, capacity * sizeof(*labels));
+                    if (!labels) {
+                        report(as, lineno, "cannot allocate labels");
+                        continue;
+                    }
+                    as->labels = labels;
+                    as->label_capacity = capacity;
+                }
                 snprintf(as->labels[as->nlabels].name,
                          sizeof(as->labels[0].name), "%s", name);
                 as->labels[as->nlabels].addr = pc;
@@ -1401,6 +1417,7 @@ int main(int argc, char **argv)
     /* Pass 1: collect labels and calculate layout */
     pc = (int64_t)g_load_base;
     if (!run_pass(&as, input, 1, &pc, 0) || as.errors > 0) {
+        free(as.labels);
         return 1;
     }
 
@@ -1409,6 +1426,7 @@ int main(int argc, char **argv)
         g_list_file = fopen(listing, "w");
         if (g_list_file == NULL) {
             fprintf(stderr, "%s: cannot open listing file\n", listing);
+            free(as.labels);
             return 1;
         }
     }
@@ -1420,6 +1438,7 @@ int main(int argc, char **argv)
         if (g_list_file != NULL) {
             fclose(g_list_file);
         }
+        free(as.labels);
         return 1;
     }
 
@@ -1427,8 +1446,8 @@ int main(int argc, char **argv)
         fclose(g_list_file);
     }
 
-    if (!k3_image_write_at(output, as.words, (size_t)as.nwords, g_load_base,
-                           g_entry_set ? g_entry : g_load_base, binary_mode)) return 1;
-
-    return 0;
+    bool written = k3_image_write_at(output, as.words, (size_t)as.nwords, g_load_base,
+                                    g_entry_set ? g_entry : g_load_base, binary_mode);
+    free(as.labels);
+    return written ? 0 : 1;
 }
