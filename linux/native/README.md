@@ -1,0 +1,54 @@
+# Native T27 common-code port components
+
+This directory follows the user's selected ternary ABI. It contains executable
+port components, not a booted upstream Linux kernel. These files are not yet
+wired into upstream Kbuild. The historical host simulator in `linux/arch/k3`
+remains separate.
+
+`tools/k3native.py` runs a host **preprocessor only**, then k3cc's native word
+backend. No host C type layout or generated host machine code is used. The
+wrapper expands include guards/function macros and publishes assembly only
+after both stages succeed. The backend is still an experimental C subset,
+not a GNU C compiler. Headers here deliberately use native word aliases and
+explicit constants. Host preprocessor arithmetic in #if remains binary: trit
+shift/bit formulas in conditional directives must be replaced by explicit
+native constants during generic-code adaptation.
+
+## Page and address arithmetic
+
+`lib/page.c` provides native counterparts for Linux's binary formulas from
+`include/linux/pfn.h`, page alignment and allocation-order calculation:
+
+| Generic purpose | Native counterpart |
+|---|---|
+| PFN_DOWN / physical address to page | `k3t_addr_to_pfn` |
+| PFN_PHYS / page to physical address | `k3t_pfn_to_addr` |
+| offset_in_page | `k3t_page_offset` |
+| PAGE_ALIGN | `k3t_page_align` with checked output |
+| address + signed displacement | `k3t_addr_add` with checked output |
+| size to pages | `k3t_words_to_pages` |
+| get_order | `k3t_get_order`, blocks of **3^order** pages |
+
+Addresses are native register representations: v>=0 names v; v<0 names 3^27+v.
+All 3^21 PFNs fit positive native words. Conversion avoids multiplying a large
+positive PFN into signed overflow. Page offset/PFN functions account for negative
+register values without mistaking them for negative logical addresses. Checked
+addition handles the signed encoding cut and rejects actual namespace underflow
+or overflow. A raw C signed addition is not a substitute.
+
+Output APIs return 1 on success, 0 on rejected arguments/range, and preserve
+`*out` on rejection. An output pointer must be nonzero and refer to writable
+mapped native storage. Sizes are nonnegative word counts; words-to-pages returns
+-1 for negative size and get-order returns -1 for nonpositive size. These routines
+do not probe installed RAM, allocate the namespace or bypass MMU permissions.
+
+`tests/test_native_port.py` compiles and executes the actual T27 code and checks
+2,192 boundary/random vectors / 21,920 returned values against Python's independent
+unsigned-address mathematics, plus ABI/storage markers, stack balance and two
+failed-build output-preservation cases. It runs in `make test` and `make debug`.
+The VM consumes only actual mapped/backed storage. Linux's generic binary headers
+must call the native interfaces explicitly; changing PAGE_SHIFT or BITS_PER_LONG
+constants alone is insufficient.
+
+The new native port sources carry GPL-2.0-only notices. Existing licenses and
+the root repository's separate provenance review are unchanged.

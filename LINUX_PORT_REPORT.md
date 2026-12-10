@@ -236,3 +236,11 @@ and address-of pointer elements/fields computes the pointed address. Nine new
 compiler groups cover layout metadata, native word aliases/prototypes, string
 sizes, full-range values, invalid metadata queries and assembly library entry.
 No selected native GNU C compiler, upstream kernel link or boot is claimed.
+
+Native common-code work now includes actual T27 page/PFN/address/order helpers
+in `linux/native/lib/page.c`, compiled through a host-preprocessing-only wrapper
+and the native word backend. The independent guest oracle passed 2,192 vectors /
+21,920 value comparisons, ABI/storage markers, stack balance and two failed-build
+output-preservation cases in both configurations. These replace the purposes of
+PFN_DOWN/PFN_PHYS/PAGE_ALIGN/get_order with 729-word/3-way formulas; they are not
+wired into upstream Kbuild yet. See [native components](linux/native/README.md).

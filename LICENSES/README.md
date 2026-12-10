@@ -8,6 +8,7 @@ This does not establish authority to relicense every historical file.
 
 | Component | Evidence and treatment |
 |---|---|
+| Native T27 Linux port sources in linux/native | New kernel-oriented components explicitly marked GPL-2.0-only; no existing file was relicensed |
 | New original work | Intended default EUPL-1.2, subject to the contributor's rights |
 | Historical unmarked core, tools, examples, docs, assembly and scripts | Previously covered by the committed Apache-2.0 root license; retain that provenance pending rights-holder review |
 | Explicit `GPL-2.0` files in linux/arch/k3, userspace C, tests/test_linux.c | Preserve original notices; historical Linux SPDX spelling denotes GPL v2 only, not permission to relicense |
