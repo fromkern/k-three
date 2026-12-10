@@ -101,6 +101,8 @@ static const char *reason_name(k3_trap_reason reason)
         return "memory";
     case K3_TRAP_EXPLICIT:
         return "explicit";
+    case K3_TRAP_INTERRUPT:
+        return "interrupt";
     default:
         return "unknown";
     }

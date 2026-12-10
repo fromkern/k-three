@@ -14,7 +14,7 @@ typedef enum k3_vm_status { K3_VM_RUNNING, K3_VM_HALTED, K3_VM_TRAPPED } k3_vm_s
 typedef enum k3_vm_mode { K3_MODE_KERNEL, K3_MODE_USER } k3_vm_mode;
 typedef enum k3_trap_reason {
     K3_TRAP_NONE, K3_TRAP_OVERFLOW, K3_TRAP_MEMORY,
-    K3_TRAP_ILLEGAL, K3_TRAP_SHIFT, K3_TRAP_EXPLICIT
+    K3_TRAP_ILLEGAL, K3_TRAP_SHIFT, K3_TRAP_EXPLICIT, K3_TRAP_INTERRUPT
 } k3_trap_reason;
 
 typedef struct k3_vm k3_vm;
@@ -32,9 +32,21 @@ typedef struct k3_device_range {
     unsigned flags;
 } k3_device_range;
 
+typedef struct k3_control_state {
+    bool enabled;
+    k3_addr base, va, pa, user_entry, user_stack;
+    uint32_t asid;
+    unsigned flags;
+    size_t limit;
+    int status;
+    k3_addr kernel_stack;
+    bool stack_switch;
+} k3_control_state;
+
 struct k3_vm {
     bt_word regs[K3_VM_REGISTER_COUNT];
     k3_memory memory;
+    k3_control_state control;
     k3_addr pc, last_pc, stop_pc;
     uint64_t instruction_count;
     k3_vm_status status;
@@ -44,6 +56,8 @@ struct k3_vm {
     uint32_t asid, saved_asid, trap_asid;
     k3_vm_mode mode, saved_mode;
     bool trap_context_valid;
+    bool saved_stack_switched;
+    bt_word saved_user_stack;
     uint8_t saved_irq_enabled;
     k3_addr saved_pc;
     int64_t trap_vector; /* unsigned logical address in int64_t; -1 disables */

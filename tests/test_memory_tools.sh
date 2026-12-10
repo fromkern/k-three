@@ -109,4 +109,17 @@ fi
 grep -Fq 'failed to load program' "$TMP/limit.err"
 pass=$((pass + 1))
 
+# Actual guest firmware maps user RAM, establishes a protected trap stack and returns via ERET.
+"$K3ASM" "$ROOT/examples/supervisor_boot.s" -o "$TMP/supervisor.k3b"
+timeout 20 "$K3VM" --control -d "$TMP/supervisor.k3b" >"$TMP/supervisor.out"
+grep -Fxq 'K3' "$TMP/supervisor.out"
+grep -Fxq 'r0 = 42' "$TMP/supervisor.out"
+grep -Fq 'status=halted' "$TMP/supervisor.out"
+set +e
+timeout 20 "$K3VM" "$TMP/supervisor.k3b" >"$TMP/no-control.out" 2>&1
+no_control_rc=$?
+set -e
+[ "$no_control_rc" -eq 2 ]
+pass=$((pass + 1))
+
 printf 'test_memory_tools: %d passed, 0 failed\n' "$pass"

@@ -67,6 +67,7 @@ bool k3_memory_write(k3_memory *mem, uint32_t asid, k3_addr va,
 /* Supervisor loader: provision missing identity mappings, preserving existing permissions. */
 bool k3_memory_load(k3_memory *mem, uint32_t asid, k3_addr base,
                      const bt_word *words, size_t count);
+bool k3_memory_page_flags(const k3_memory *mem, uint32_t asid, k3_addr va, unsigned *flags);
 bool k3_memory_next_mapping(const k3_memory *mem, uint32_t asid, uint64_t *cursor, k3_addr *va);
 size_t k3_memory_mapped_words(const k3_memory *mem, uint32_t asid);
 

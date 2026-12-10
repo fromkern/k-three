@@ -325,3 +325,12 @@ bool k3_memory_next_mapping(const k3_memory *mem, uint32_t asid, uint64_t *curso
     *cursor = best + 1; *va = best * K3_PAGE_WORDS;
     return true;
 }
+
+bool k3_memory_page_flags(const k3_memory *mem, uint32_t asid, k3_addr va, unsigned *flags)
+{
+    if (!flags || va > K3_ADDRESS_MAX) return false;
+    k3_mapping *m = mapping(mem, asid, va / K3_PAGE_WORDS);
+    if (!m) return false;
+    *flags = m->flags;
+    return true;
+}

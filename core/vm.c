@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 
 #include "vm.h"
+#include "control.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,17 @@ static bt_word word_from_immediate(int32_t value)
     return w;
 }
 
+static void enter_kernel_stack(k3_vm *vm)
+{
+    vm->saved_stack_switched = vm->mode == K3_MODE_USER && vm->control.stack_switch;
+    if (vm->saved_stack_switched) {
+        vm->saved_user_stack = vm->regs[7];
+        int64_t value = 0;
+        (void)k3_address_to_value(vm->control.kernel_stack, &value);
+        bt_word_set_value(&vm->regs[7], value);
+    }
+}
+
 static k3_vm_status set_trap(k3_vm *vm, k3_trap_reason reason,
                              int32_t code, k3_addr stop_pc)
 {
@@ -45,6 +57,7 @@ static k3_vm_status set_trap(k3_vm *vm, k3_trap_reason reason,
         (size_t)vm->trap_vector <= (int64_t)K3_VM_MAX_ADDRESS) {
         vm->saved_pc = (reason == K3_TRAP_EXPLICIT) ? vm->pc : stop_pc;
         vm->saved_mode = vm->mode;
+        enter_kernel_stack(vm);
         vm->saved_asid = vm->asid;
         vm->asid = vm->trap_asid;
         vm->saved_irq_enabled = vm->irq_enabled;
@@ -413,6 +426,12 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
             return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
         }
         vm->trap_context_valid = false;
+        if (vm->saved_stack_switched) {
+            k3_addr stack;
+            if (k3_address_from_value(bt_word_value(&vm->regs[7]), &stack)) vm->control.kernel_stack = stack;
+            vm->regs[7] = vm->saved_user_stack;
+            vm->saved_stack_switched = false;
+        }
         vm->pc = vm->saved_pc;
         vm->mode = vm->saved_mode;
         vm->asid = vm->saved_asid;
@@ -481,7 +500,9 @@ void k3_vm_reset(k3_vm *vm)
     memset(&vm->fault, 0, sizeof(vm->fault));
     vm->mode = vm->saved_mode = K3_MODE_KERNEL;
     vm->asid = vm->saved_asid = vm->trap_asid = 0;
-    vm->trap_context_valid = false; vm->saved_irq_enabled = 1; vm->trap_vector = -1;
+    vm->trap_context_valid = false; vm->saved_stack_switched = false;
+    bt_word_zero(&vm->saved_user_stack);
+    vm->saved_irq_enabled = 1; vm->trap_vector = -1;
     vm->irq_enabled = 1; vm->irq_pending = 0; vm->active_irq = -1;
     vm->user_base = 0; vm->user_limit = K3_ADDRESS_MAX;
 }
@@ -549,6 +570,12 @@ bool k3_vm_read(k3_vm *vm, k3_addr address, unsigned access, bt_word *out)
     k3_addr pa;
     if (!out || !translate(vm, address, access, false, &pa, &vm->fault)) return false;
     if (device_at(vm, pa)) {
+        if (vm->control.enabled && pa >= vm->control.base && pa - vm->control.base < K3_CONTROL_WORDS) {
+            if (k3_control_read(vm, pa, out)) return true;
+            vm->fault = (k3_page_fault){.address = address, .physical = pa, .asid = vm->asid,
+                .access = access, .user = vm->mode == K3_MODE_USER, .cause = K3_FAULT_DEVICE};
+            return false;
+        }
         if (access != K3_MEM_X && vm->callbacks.on_mmio_read &&
             vm->callbacks.on_mmio_read(vm->callbacks.user, vm, pa, out)) return true;
         vm->fault = (k3_page_fault){.address = address, .physical = pa,
@@ -599,6 +626,8 @@ bool k3_vm_write(k3_vm *vm, k3_addr address, const bt_word *value)
     if (!value || !bt_valid(value->t, K3_TRITS) ||
         !translate(vm, address, K3_MEM_W, false, &pa, &vm->fault)) return false;
     if (device_at(vm, pa)) {
+        if (vm->control.enabled && pa >= vm->control.base && pa - vm->control.base < K3_CONTROL_WORDS)
+            return k3_control_write(vm, pa, value);
         if (vm->callbacks.on_mmio_write &&
             vm->callbacks.on_mmio_write(vm->callbacks.user, vm, pa, value)) return true;
         vm->fault = (k3_page_fault){.address = address, .physical = pa,
@@ -749,12 +778,16 @@ k3_vm_status k3_vm_step(k3_vm *vm)
                 vm->irq_pending &= (uint8_t)~(1u << line);
                 vm->saved_pc = vm->pc;
                 vm->saved_mode = vm->mode;
+                enter_kernel_stack(vm);
                 vm->saved_asid = vm->asid;
                 vm->asid = vm->trap_asid;
                 vm->trap_context_valid = true;
                 vm->saved_irq_enabled = vm->irq_enabled;
                 vm->mode = K3_MODE_KERNEL;
                 vm->active_irq = (int8_t)line;
+                vm->trap_reason = K3_TRAP_INTERRUPT;
+                vm->trap_code = line;
+                vm->stop_pc = vm->saved_pc;
                 vm->irq_enabled = 0;
                 vm->pc = (k3_addr)vm->trap_vector;
                 break;

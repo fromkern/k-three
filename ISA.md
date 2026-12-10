@@ -146,7 +146,8 @@ is propagated. With a valid vector, vectoring takes precedence over host syscall
 The CPU has **one trap context**, not a nested trap stack. Entry saves PC, mode
 and IRQ mask, sets kernel mode and masks IRQs. Explicit traps save the following
 PC; synchronous faults save the faulting PC. IRQs save the next fetch PC and
-record the active IRQ line. The lowest numbered pending enabled IRQ wins.
+record the active IRQ line, trap reason 6 (interrupt) and trap code equal to
+that line. The lowest numbered pending enabled IRQ wins.
 
 A synchronous fault while this context is occupied stops the VM with the new
 fault reason while preserving the original saved PC/mode. Pending IRQs remain

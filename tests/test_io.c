@@ -331,6 +331,9 @@ static void test_hardware_interrupts(void)
     CHECK_EQ_I64(vm.pc, 32);
     CHECK_EQ_I64(helper_get_reg(&vm, 2), 888);
     CHECK_EQ_I64(vm.saved_pc, 3); /* saved return address is NOP at 3 */
+    CHECK_EQ_I64(vm.trap_reason, K3_TRAP_INTERRUPT);
+    CHECK_EQ_I64(vm.trap_code, 1);
+    CHECK_EQ_I64(vm.active_irq, 1);
 
     /* Next step executes ERET at 32: restores pc = 3, active_irq = -1 */
     k3_vm_step(&vm);

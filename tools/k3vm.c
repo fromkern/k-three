@@ -21,6 +21,7 @@
 #include "syscall.h"
 #include "ternary.h"
 #include "vm.h"
+#include "control.h"
 
 static const char *status_name(k3_vm_status status)
 {
@@ -51,6 +52,8 @@ static const char *reason_name(k3_trap_reason reason)
         return "memory";
     case K3_TRAP_EXPLICIT:
         return "explicit";
+    case K3_TRAP_INTERRUPT:
+        return "interrupt";
     default:
         return "unknown";
     }
@@ -134,12 +137,13 @@ static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace,
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t] [-d] [-m] [-q] [--no-io] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
+            "usage: %s [-t] [-d] [-m] [-q] [--no-io] [--control] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
             "  -d, --dump       print registers after the program stops\n"
             "  -m, --memory     print non-zero memory after the program stops\n"
             "  -q, --quiet      do not print the status line\n"
             "      --no-io      disable host I/O syscalls (treat TRAP as fault)\n"
+            "      --control    enable supervisor MMU/trap control device\n"
             "  -s, --steps N    step limit (default 1000000)\n",
             prog);
 }
@@ -151,6 +155,7 @@ int main(int argc, char **argv)
     bool dump_mem = false;
     bool quiet = false;
     bool enable_io = true;
+    bool enable_control = false;
     unsigned long long max_steps = 1000000;
     const char *path = NULL;
     bt_word words[K3_IMAGE_MAX_WORDS];
@@ -182,6 +187,8 @@ int main(int argc, char **argv)
             char *end; const char *arg = argv[++i];
             stack_address = strtoull(arg, &end, 10);
             if (*arg == '-' || end == arg || *end || stack_address > K3_ADDRESS_MAX || !stack_address) return 1;
+        } else if (strcmp(argv[i], "--control") == 0) {
+            enable_control = true;
         } else if (strcmp(argv[i], "--no-io") == 0) {
             enable_io = false;
         } else if (strcmp(argv[i], "-s") == 0 ||
@@ -241,6 +248,7 @@ int main(int argc, char **argv)
     };
     k3_vm_init(&vm, &callbacks);
     if (!k3_vm_set_memory_limit(&vm, memory_limit) ||
+        (enable_control && !k3_vm_enable_control(&vm, K3_CONTROL_BASE)) ||
         !k3_vm_load(&vm, words, count, load_base) || entry_point > K3_VM_MAX_ADDRESS ||
         !k3_vm_set_pc(&vm, (k3_addr)entry_point)) {
         fprintf(stderr, "%s: failed to load program\n", path);

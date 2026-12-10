@@ -106,6 +106,18 @@ build/k3asm --base 7625597482000 build/high-c.s -o build/high-c.k3b
 build/k3vm --stack 7625597484900 -d build/high-c.k3b
 ```
 
+An optional supervisor control device is available for kernel/firmware bring-up:
+
+```sh
+build/k3asm examples/supervisor_boot.s -o build/supervisor.k3b
+build/k3vm --control -d build/supervisor.k3b
+```
+
+This **firmware demonstration is not Linux**. The guest maps user memory,
+protects kernel text and stack, enters user mode and handles console/exit traps
+on the trusted supervisor stack. It prints `K3` and halts with r0=42. See the
+[control protocol](Documentation/k3/12-supervisor-control.md).
+
 The assembler resolves high labels and return addresses to full-word pointers;
 `LI r0, #@4294967296` explicitly encodes an unsigned logical address. Ordinary
 numeric literals keep signed arithmetic semantics. The optional third operand

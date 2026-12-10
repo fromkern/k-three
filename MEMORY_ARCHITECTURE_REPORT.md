@@ -143,6 +143,9 @@ hide failures.
 
 ## Actual measurements
 
+These measurements describe checkpoint `768f7f8`, before the subsequent optional
+supervisor control device and trap-stack extension. Later VM state grows slightly.
+
 The upper-address C regression executed through PC **7625597484985** with:
 
 | Metric | Measured value |
