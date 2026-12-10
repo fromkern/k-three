@@ -51,8 +51,15 @@ modulo 3^27 by the assembler. Use `k3asm --base ADDRESS` to place an image, and
 `k3cc --stack ADDRESS` with `k3vm/k3dbg --stack ADDRESS` to configure a high stack.
 The default stack stays at 6560. With MMIO, large low images crossing 6000..6129
 must be relocated (the c_os regression uses base 10000). Signed arithmetic keeps
-its overflow behavior; pointer arithmetic across the signed boundary is not
-silently modular. Full standard-C function-pointer types remain unsupported.
+its overflow behavior. Array/pointer indexing, indexed address-of and global
+field offsets form encoded addresses modulo 3^27 with a private generated
+helper. Valid objects can straddle the signed encoding boundary in either
+direction. The helper preserves all registers except the address result r1,
+including r5/r6 across CALL, and balances its stack use. It is not exported from
+K3O objects. This does not add bounds checks or authorize out-of-object access.
+General `p + n`, pointer increment and frame-offset expressions still lack
+complete pointer typing and must not be assumed to use this address operation.
+Full standard-C function-pointer types remain unsupported.
 
 ## Explicit unsigned-32 runtime builtins
 

@@ -42,6 +42,30 @@
       "execution_output": "r0 = 729\nr1 = 6\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=16 pc=7\n"
     },
     {
+      "feature": "index_positive_cut",
+      "upstream_reference": "mm/memory.c",
+      "source": "int main(){int *p=(int *)3812798742493;return (int)&p[1];}",
+      "expected_native_result": -3812798742493,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = -3812798742493\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=57 pc=7\n"
+    },
+    {
+      "feature": "index_negative_cut",
+      "upstream_reference": "mm/page_alloc.c",
+      "source": "int main(){int *p=(int *)-3812798742493;return (int)&p[-1];}",
+      "expected_native_result": 3812798742493,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 3812798742493\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=57 pc=7\n"
+    },
+    {
       "feature": "unsigned_int",
       "upstream_reference": "include/linux/types.h",
       "source": "unsigned int main(){return 42;}",
@@ -102,6 +126,18 @@
       "status": "native_result_verified",
       "execution_exit": 0,
       "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=23 pc=7\n"
+    },
+    {
+      "feature": "static_global",
+      "upstream_reference": "init/main.c",
+      "source": "static int value=42;int main(){return value;}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 16\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=10 pc=7\n"
     },
     {
       "feature": "volatile_object",

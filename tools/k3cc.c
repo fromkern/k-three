@@ -111,6 +111,7 @@ static size_t g_token_pos = 0;
 static int g_label_counter = 0;
 static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
+static bool g_uses_index_addr;
 static bool g_no_startup;
 static bool g_link_symbols;
 static const char *g_u32_runtime_path;
@@ -338,6 +339,17 @@ static void gen_local_addr(FILE *out, int loc)
     fprintf(out, "    add r1, r3, r1\n");
 }
 
+/* Add the word index in r0 to the encoded address in r1. Preserve every
+ * register except r1, including CALL's r5 scratch and the caller's link.
+ * A signed ADD alone incorrectly traps at the valid T27 representation cut. */
+static void gen_index_addr(FILE *out)
+{
+    g_uses_index_addr = true;
+    fprintf(out, "    push r5\n    push r6\n");
+    fprintf(out, "    call __k3_index_addr\n");
+    fprintf(out, "    pop r6\n    pop r5\n");
+}
+
 /* Emit the address of `name[index]` into r1.  The index expression is
  * parsed by the caller into r0.  No bounds checking is performed. */
 static void gen_array_addr(FILE *out, const char *name, int loc)
@@ -349,7 +361,7 @@ static void gen_array_addr(FILE *out, const char *name, int loc)
     } else {
         fprintf(out, "    li r1, g_%s\n", name);
     }
-    fprintf(out, "    add r1, r1, r0\n");
+    gen_index_addr(out);
 }
 
 /* Emit the base address of a struct field into r1.
@@ -367,7 +379,7 @@ static void gen_field_addr(FILE *out, const char *gname, int loc, int foff)
         fprintf(out, "    li r1, g_%s\n", gname);
         if (foff > 0) {
             fprintf(out, "    li r0, #%d\n", foff);
-            fprintf(out, "    add r1, r1, r0\n");
+            gen_index_addr(out);
         }
     }
 }
@@ -808,7 +820,7 @@ static void parse_lvalue_load(FILE *out)
             }
             fprintf(out, "    load r1, [r1]\n"); /* r1 = pointer base */
             fprintf(out, "    pop r0\n"); /* r0 = index */
-            fprintf(out, "    add r1, r1, r0\n"); /* r1 = pointer + index */
+            gen_index_addr(out);
             fprintf(out, "    load r0, [r1]\n");
         } else {
             parse_expression(out);
@@ -929,7 +941,8 @@ static void parse_primary(FILE *out)
             if (match_tok(TOK_LBRACKET)) {
                 fprintf(out, "    push r1\n"); parse_expression(out);
                 expect_tok(TOK_RBRACKET, "']' in address-of field");
-                fprintf(out, "    pop r1\n    add r1, r1, r0\n");
+                fprintf(out, "    pop r1\n");
+                gen_index_addr(out);
             }
             fprintf(out, "    mov r0, r1\n");
         } else if (match_tok(TOK_LBRACKET)) {
@@ -942,7 +955,8 @@ static void parse_primary(FILE *out)
                 if (loc < 0 && global < 0) { fprintf(stderr, "k3cc:%d: error: unknown address-of object\n", id->line); exit(1); }
                 fprintf(out, "    push r0\n");
                 if (loc >= 0) gen_local_addr(out, loc); else fprintf(out, "    li r1, g_%s\n", name);
-                fprintf(out, "    load r1, [r1]\n    pop r0\n    add r1, r1, r0\n");
+                fprintf(out, "    load r1, [r1]\n    pop r0\n");
+                gen_index_addr(out);
             }
             fprintf(out, "    mov r0, r1\n");
         } else if (loc >= 0) {
@@ -1114,7 +1128,7 @@ static void parse_primary(FILE *out)
                     }
                     fprintf(out, "    load r1, [r1]\n"); /* r1 = pointer base */
                     fprintf(out, "    pop r0\n"); /* r0 = index */
-                    fprintf(out, "    add r1, r1, r0\n"); /* r1 = pointer + index */
+                    gen_index_addr(out);
                     fprintf(out, "    load r0, [r1]\n");
                 } else {
                     parse_expression(out);
@@ -1201,7 +1215,7 @@ static void parse_primary(FILE *out)
                     parse_expression(out); /* index into r0 */
                     expect_tok(TOK_RBRACKET, "']' after field index");
                     fprintf(out, "    pop r1\n");
-                    fprintf(out, "    add r1, r1, r0\n");
+                    gen_index_addr(out);
                     fprintf(out, "    load r0, [r1]\n");
                 } else {
                     gen_field_addr(out, name, v_loc, foff);
@@ -1595,7 +1609,7 @@ static void parse_expression(FILE *out)
         expect_tok(TOK_RBRACKET, "']' after field index");
         /* element address in r1 = base + index */
         fprintf(out, "    pop r1\n");
-        fprintf(out, "    add r1, r1, r0\n");
+        gen_index_addr(out);
         fprintf(out, "    push r1\n");   /* save element address */
 
         token_type op = cur_tok()->type;
@@ -1749,7 +1763,7 @@ static void parse_expression(FILE *out)
             }
             fprintf(out, "    load r1, [r1]\n"); /* r1 = pointer base */
             fprintf(out, "    pop r0\n"); /* r0 = index */
-            fprintf(out, "    add r1, r1, r0\n"); /* r1 = pointer + index */
+            gen_index_addr(out);
             fprintf(out, "    push r1\n"); /* save element address */
         } else {
             parse_expression(out); /* index in r0 */
@@ -2723,6 +2737,43 @@ static void parse_program(FILE *out)
         fprintf(out, ".Ldiv_remdone:\n");
         fprintf(out, "    mov r1, r4\n");
         fprintf(out, "    ret\n\n");
+    }
+
+    /* Address formation is modulo 3^27; this does not change signed integer
+     * arithmetic or validate out-of-object indices. Split same-sign overflow
+     * into bounded operations so every intermediate fits a native T27 word.
+     * r0/r1 are delta/base. r2/r4 are saved scratch; r3 is untouched. */
+    if (g_uses_index_addr) {
+        fprintf(out,
+            "\n__k3_index_addr:\n"
+            "    push r2\n    push r4\n"
+            "    brn r0, .Lidx_negative\n"
+            "    li r2, #3812798742493\n"
+            "    sub r2, r2, r0\n"
+            "    cmp r4, r1, r2\n"
+            "    brp r4, .Lidx_positive_wrap\n"
+            "    add r1, r1, r0\n"
+            "    jmp .Lidx_done\n"
+            ".Lidx_positive_wrap:\n"
+            "    li r4, #3812798742493\n"
+            "    sub r1, r1, r4\n"
+            "    addi r1, #-1\n"
+            "    sub r1, r1, r2\n"
+            "    jmp .Lidx_done\n"
+            ".Lidx_negative:\n"
+            "    li r2, #-3812798742493\n"
+            "    sub r2, r2, r0\n"
+            "    cmp r4, r1, r2\n"
+            "    brn r4, .Lidx_negative_wrap\n"
+            "    add r1, r1, r0\n"
+            "    jmp .Lidx_done\n"
+            ".Lidx_negative_wrap:\n"
+            "    li r4, #3812798742493\n"
+            "    add r1, r1, r4\n"
+            "    addi r1, #1\n"
+            "    sub r1, r1, r2\n"
+            ".Lidx_done:\n"
+            "    pop r4\n    pop r2\n    ret\n\n");
     }
 
     /* Data section for global variables (emitted after all code so that the

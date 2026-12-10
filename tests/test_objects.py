@@ -5,6 +5,7 @@ import copy
 import importlib.util
 import json
 import os
+import random
 import struct
 import subprocess
 import sys
@@ -75,6 +76,16 @@ class NativeObjects(unittest.TestCase):
             symbols={s['name']:s['global'] for s in json.loads(obj.read_text())['symbols']}
             self.assertFalse(symbols['__k3_divmod'])
             self.assertFalse(symbols['__str_0'])
+    def test_index_helper_preserves_signed_integer_overflow(self):
+        source=self.path/'signed-overflow.c'
+        source.write_text('int values[1];int main(){int n=3812798742493;'
+                          'if(values[0]!=0)return 0;return n+1;}')
+        assembly=source.with_suffix('.s'); image=source.with_suffix('.k3b')
+        self.run_tool([CC,str(source),'-o',str(assembly)])
+        self.run_tool([ASM,str(assembly),'-o',str(image)])
+        result=self.run_tool([VM,'-d',str(image)],success=False)
+        self.assertEqual(result.returncode,2)
+        self.assertIn('reason=overflow',result.stdout)
     def test_indirect_calls_local_names_and_data_relocations(self):
         entry=self.assemble('entry','''.global _start
 .extern target_pointer
@@ -167,6 +178,75 @@ answer: ldi r0,#42
             for name in ('g_value','g_text'):
                 symbol=next(s for s in json.loads(obj.read_text())['symbols'] if s['name']==name)
                 self.assertFalse(symbol['global'])
+    def test_native_indexing_across_signed_pointer_cut(self):
+        sources={
+          'values':('values', '''int values[4]={10,20,30,40};
+int *global_pointer;
+int main(){
+ int *p=&values[3];
+ if(values[2]!=30 || p[-2]!=20) return -1;
+ p[-2]=21;
+ if(++values[1]!=22 || values[2]++!=30) return -2;
+ if(--p[-1]!=30 || p[-2]--!=22) return -3;
+ global_pointer=&values[0];
+ global_pointer[3]+=2;
+ if(global_pointer[3]!=42 || values[1]!=21) return -4;
+ if(&values[2]!=&p[-1]) return -5;
+ return global_pointer[3];
+}'''),
+          'fields':('record', '''struct Record{int head;int words[4];int tail;};
+struct Record record;
+int main(){
+ record.head=1; record.tail=42;
+ record.words[0]=10;record.words[1]=20;record.words[2]=30;record.words[3]=40;
+ int *p=&record.words[3];
+ if(p[-2]!=20 || record.words[2]!=30) return -1;
+ record.words[2]+=1;
+ if(p[-1]!=31 || &record.words[0]!=&p[-3]) return -2;
+ return record.tail;
+}''')}
+        for name,(symbol,text) in sources.items():
+            with self.subTest(source=name):
+                source=self.path/(name+'.c'); source.write_text(text)
+                assembly=source.with_suffix('.s'); obj=source.with_suffix('.k3o')
+                self.run_tool([CC,'--link-symbols','--stack','2000000',str(source),'-o',str(assembly)])
+                self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
+                metadata=json.loads(obj.read_text())
+                offset=next(s['offset'] for s in metadata['symbols'] if s['name']=='g_'+symbol)
+                # The real object straddles MAX, with code and data relocated
+                # normally. No host writes or mocked guest loads are used.
+                self.execute([obj],MAX-1-offset)
+                helper=next(s for s in metadata['symbols'] if s['name']=='__k3_index_addr')
+                self.assertFalse(helper['global'])
+    def test_index_address_full_range_against_integer_oracle(self):
+        encode=lambda address: address if address<=MAX else address-R
+        pairs=[(MAX,1),(MAX+1,-1),(0,MAX),(R-1,-MAX),
+               (1,MAX),(R-2,-MAX),(MAX+1,MAX),(MAX,-MAX)]
+        generator=random.Random(27)
+        for _ in range(128):
+            address=generator.randrange(R)
+            delta=generator.randint(max(-MAX,-address),min(MAX,R-1-address))
+            pairs.append((address,delta))
+        columns=[','.join(str(encode(a)) for a,d in pairs),
+                 ','.join(str(d) for a,d in pairs),
+                 ','.join(str(encode(a+d)) for a,d in pairs)]
+        source=self.path/'address-oracle.c'
+        source.write_text('\n'.join(f'int {name}[{len(pairs)}]={{{values}}};'
+                                  for name,values in zip(('bases','deltas','expected'),columns))+'''
+int main(){
+ int i=0;int *p;
+ while(i<'''+str(len(pairs))+'''){
+  p=(int *)bases[i];
+  if((int)&p[deltas[i]]!=expected[i])return i+100;
+  i++;
+ }
+ return 42;
+}
+''')
+        assembly=source.with_suffix('.s'); obj=source.with_suffix('.k3o')
+        self.run_tool([CC,'--link-symbols','--stack','2000000',str(source),'-o',str(assembly)])
+        self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
+        self.execute([obj])
     def test_assembler_rejections_preserve_existing_object(self):
         bad_sources=['.global missing\n halt\n','.extern bad-name\n halt\n',
                      '.align 2\n halt\n','li r0,missing\n','call missing\n',
