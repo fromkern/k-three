@@ -5,7 +5,8 @@
 `k3cc` / `k3asm` backends. `tools/k3-linux-ld` invokes the existing K3O linker.
 The target is `k3-unknown-linux-t27`, with native 27-trit words, full ternary
 logical addresses and the `t27-word-v1` ABI. These tools do not emit host machine
-code, ELF objects or binary-width C types.
+code or binary-width C types. An explicit native ELF64 transport is available;
+see [wide characters and ELF](18-wide-characters-elf.md).
 
 ## Implemented interfaces
 
@@ -29,7 +30,8 @@ expressions require adaptation or a native preprocessor; this is not a complete
 native C preprocessing implementation. Host include search paths are disabled.
 Accepted optimization levels are requests only: the backend has no optimizer.
 Unsupported semantic, instrumentation, ABI and code-generation flags fail.
-`--k3-capabilities` explicitly reports incomplete GNU/kernel/ELF support.
+`--k3-capabilities` explicitly distinguishes ELF transport support from the
+unfinished kernel ELF ABI and GNU/kernel compatibility.
 
 ## Actual upstream object build
 
@@ -50,7 +52,8 @@ native word extents. These are real upstream header dependencies.
 The probe checks that unchanged inputs preserve object timestamps, changing the
 native type header rebuilds all dependents, and linked results execute at two
 placements. It verifies native compiler/assembler/linker version recognition
-and reverses all generic patches byte for byte. Evidence is recorded in
+and reverses the compiler selector/tool-registration patches byte for byte.
+The native character/frame policy is separately exercised by the full prepare probe. Evidence is recorded in
 `build/native-kbuild/result.json` and the corresponding debug directory.
 
 This is an isolated Kbuild object-rule integration. It does not run a configured
@@ -70,10 +73,12 @@ report retain the actual stage exits. No failure is converted into boot evidence
 
 Native tool version/Kconfig registration allows actual `ARCH=k3 defconfig` to
 complete. The verified prepare attempt reaches `scripts/mod/empty.o` and fails
-on the unsupported `-fshort-wchar` flag. The driver deliberately does not silently
-choose a binary wchar ABI. Additional kernel language features and flags remain
-unsupported. Module tooling expects ELF, while the native linker still uses K3O.
-Independent sections, ELF relocations, archives, linker scripts and the native
+on the unsupported `-fno-strict-overflow` flag. Native wchar/char and frame-pointer
+policies replace incompatible generic flags explicitly. The real Kbuild module
+rule now produces ELF empty.o and runs upstream mk_elfconfig. Full modpost and
+native device-table offset generation remain incomplete.
+Independent kernel sections, full kernel ELF relocation semantics, archives,
+linker scripts and the native
 architecture's entry/header contracts remain unfinished.
 
 The generic patches add native compiler selection and separate native tool

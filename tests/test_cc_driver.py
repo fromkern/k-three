@@ -23,7 +23,7 @@ class NativeCompilerDriver(unittest.TestCase):
     def test_honest_identity_and_native_preprocessor_capabilities(self):
         self.assertEqual(self.cc('-dumpmachine').stdout.strip(),'k3-unknown-linux-t27')
         capabilities=json.loads(self.cc('--k3-capabilities').stdout)
-        self.assertFalse(capabilities['elf']);self.assertFalse(capabilities['kernel_ready'])
+        self.assertTrue(capabilities['elf']);self.assertFalse(capabilities['elf_kernel_abi']);self.assertFalse(capabilities['kernel_ready'])
         self.assertEqual(self.cc('-print-file-name=plugin').stdout.strip(),'plugin')
         self.assertTrue(Path(self.cc('-print-file-name=include').stdout.strip()).is_dir())
         assembler=self.cc('-Wa,--version','-c','-x','assembler-with-cpp',os.devnull,'-o',os.devnull)

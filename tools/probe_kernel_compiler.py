@@ -40,6 +40,8 @@ PROBES=[
  ('nested_designated_initializer','struct S{int row[3];};struct S values[2]={[1].row[2]=42};int main(){return values[1].row[2];}',42,'lib/errname.c'),
  ('native_union_layout','union U{int a;int b[3];};int main(){union U value;value.a=42;if(sizeof(value)!=3)return -1;return value.b[0];}',42,'include/linux/compiler_types.h'),
  ('statement_expression_return','int f(){return 100+({return 42;0;});}int main(){return f();}',42,'include/linux/container_of.h'),
+ ('native_wide_literal',r"int main(){return L'\U0001f600';}",128512,'include/linux/efi.h'),
+ ('native_wide_extent','int main(){int *text=L"wide";return text[0]-77;}',42,'include/linux/efi.h'),
  ('aggregate_layout','struct S{int a;int b[2];};int main(){return sizeof(struct S);}',3,'include/linux/types.h'),
 ]
 

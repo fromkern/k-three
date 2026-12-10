@@ -38,8 +38,13 @@ def read_object(path):
     path=Path(path)
     require(path.is_file(),'object input must be a regular file')
     require(path.stat().st_size<=32*1024*1024,'object JSON exceeds 32 MiB')
-    with path.open(encoding='utf-8') as stream:
-        obj=json.load(stream,object_pairs_hook=unique_object)
+    with path.open('rb') as stream:magic=stream.read(4)
+    if magic==b'\x7fELF':
+        from k3elf import decode
+        with path.open('rb') as stream:obj=decode(stream.read(32*1024*1024+1))
+    else:
+        with path.open(encoding='utf-8') as stream:
+            obj=json.load(stream,object_pairs_hook=unique_object)
     fields(obj,('format','version','word_trits','alignment','words','symbols','relocations'))
     require(obj['format']=='K3O' and type(obj['version']) is int and obj['version']==1 and
             type(obj['word_trits']) is int and obj['word_trits']==27,'unsupported object format/architecture')

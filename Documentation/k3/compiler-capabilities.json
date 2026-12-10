@@ -390,6 +390,30 @@
       "execution_output": "r0 = 42\nr1 = 6557\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=35 pc=7\n"
     },
     {
+      "feature": "native_wide_literal",
+      "upstream_reference": "include/linux/efi.h",
+      "source": "int main(){return L'\\U0001f600';}",
+      "expected_native_result": 128512,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 128512\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
+    },
+    {
+      "feature": "native_wide_extent",
+      "upstream_reference": "include/linux/efi.h",
+      "source": "int main(){int *text=L\"wide\";return text[0]-77;}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 77\nr2 = 109\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=70 pc=7\n"
+    },
+    {
       "feature": "aggregate_layout",
       "upstream_reference": "include/linux/types.h",
       "source": "struct S{int a;int b[2];};int main(){return sizeof(struct S);}",

@@ -21,6 +21,10 @@ the previous independent token-pattern assignment handlers.
   natural ternary values `[0,19682]`. Both occupy one logical word. Conversion
   reduces modulo `3^9`; signed results use the balanced representation. Character
   loads, stores, casts, parameters and returns obey these conversions.
+- Native `wchar_t` is an int alias from native stddef: 27 balanced trits in one
+  word. L-prefixed characters/strings, Unicode scalar escapes and UTF-8 wide
+  source decode preserve this domain. Explicit UTF-16 format conversions are
+  separate; see [wide characters and ELF](18-wide-characters-elf.md).
 - `_Bool`: zero or one, stored in one word. All nonzero scalar inputs convert to
   one. Integer promotions use the native int range.
 - `void` functions, `(void)` parameter lists and discards; pointers to void and

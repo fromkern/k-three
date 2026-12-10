@@ -352,6 +352,7 @@ static int find_field(int si, const char *name)
  * decodes them for `.string` directives. */
 static int64_t g_string_values[MAX_STRINGS][MAX_STR];
 static int g_string_lengths[MAX_STRINGS];
+static bool g_string_wide[MAX_STRINGS];
 static int g_string_count = 0;
 
 static void loop_push(int break_label, int continue_label)
@@ -398,10 +399,11 @@ static void gen_index_addr(FILE *out)
 }
 
 /* Decode one backslash escape from a character or string literal. */
-static int decode_code_unit(const char **cursor,int line)
+static int64_t decode_code_unit(const char **cursor,int line,bool wide)
 {
     const char *p=*cursor;
-    int value=(unsigned char)*p++;
+    int64_t value=(unsigned char)*p++;
+    const int64_t limit=wide ? INT64_C(3812798742493) : 19682;
     if(value=='\\') {
         char escape=*p++;
         switch(escape) {
@@ -411,29 +413,46 @@ static int decode_code_unit(const char **cursor,int line)
         case 'e':value=27;break;
         case '\\':value='\\';break;case '\'':value='\'';break;
         case '"':value='"';break;case '?':value='?';break;
-        case 'x': {
+        case 'x':case 'u':case 'U': {
+            bool universal=escape!='x';int required=escape=='u' ? 4 : 8;
+            if(universal && !wide) { fprintf(stderr,"k3cc:%d: error: universal escape requires a native wide literal\n",line);exit(1); }
             value=0;int digits=0;
-            while(isxdigit((unsigned char)*p)) {
+            while(isxdigit((unsigned char)*p) && (!universal || digits<required)) {
                 int digit=isdigit((unsigned char)*p) ? *p-'0' : tolower((unsigned char)*p)-'a'+10;
-                if(value>(19682-digit)/16) {
-                    fprintf(stderr,"k3cc:%d: error: escape outside native nine-trit character range\n",line);exit(1);
+                if(value>(limit-digit)/16) {
+                    fprintf(stderr,"k3cc:%d: error: escape outside native %s character range\n",line,wide ? "27-trit wide" : "nine-trit");exit(1);
                 }
                 value=value*16+digit;p++;digits++;
             }
-            if(!digits) { fprintf(stderr,"k3cc:%d: error: hex escape requires digits\n",line);exit(1); }
+            if(!digits || (universal && digits!=required)) { fprintf(stderr,"k3cc:%d: error: incomplete character escape\n",line);exit(1); }
+            if(universal && (value>0x10ffff || (value>=0xd800 && value<=0xdfff))) {
+                fprintf(stderr,"k3cc:%d: error: universal escape is not a Unicode scalar\n",line);exit(1);
+            }
             break;
         }
         default:
             if(escape>='0' && escape<='7') {
                 value=escape-'0';
                 for(int i=1;i<3 && *p>='0' && *p<='7';i++) value=value*8+*p++-'0';
-            } else {
-                fprintf(stderr,"k3cc:%d: error: unsupported character escape\n",line);exit(1);
-            }
+            } else { fprintf(stderr,"k3cc:%d: error: unsupported character escape\n",line);exit(1); }
+        }
+    } else if(wide && value>=128) {
+        int continuation;int64_t minimum;
+        if(value>=0xc2 && value<=0xdf) { continuation=1;minimum=0x80;value-=0xc0; }
+        else if(value>=0xe0 && value<=0xef) { continuation=2;minimum=0x800;value-=0xe0; }
+        else if(value>=0xf0 && value<=0xf4) { continuation=3;minimum=0x10000;value-=0xf0; }
+        else { fprintf(stderr,"k3cc:%d: error: invalid UTF-8 wide source character\n",line);exit(1); }
+        for(int i=0;i<continuation;i++) {
+            unsigned char next=(unsigned char)*p;
+            if(next<0x80 || next>0xbf) { fprintf(stderr,"k3cc:%d: error: incomplete UTF-8 wide source character\n",line);exit(1); }
+            p++;value=value*64+next-0x80;
+        }
+        if(value<minimum || value>0x10ffff || (value>=0xd800 && value<=0xdfff)) {
+            fprintf(stderr,"k3cc:%d: error: invalid Unicode scalar in wide source\n",line);exit(1);
         }
     }
     *cursor=p;
-    return value>9841 ? value-19683 : value;
+    return !wide && value>9841 ? value-19683 : value;
 }
 
 #define MAX_MACROS 256
@@ -558,7 +577,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
                             if (!*p || *p=='\n' || *p=='\'') {
                                 fprintf(stderr,"k3cc:%d: error: invalid character macro\n",line);exit(1);
                             }
-                            mval = decode_code_unit(&p,line);
+                            mval = decode_code_unit(&p,line,false);
                             if (*p != '\'') {
                                 fprintf(stderr,"k3cc:%d: error: invalid character macro\n",line);exit(1);
                             }
@@ -597,13 +616,15 @@ static void lex_internal(const char *src, const char *basedir, int depth)
         tok->text[0] = '\0';
         tok->val = 0;tok->unsigned_literal=false;tok->long_literal=false;
 
+        bool wide=*p=='L' && (p[1]=='"' || p[1]=='\'');
+        if(wide) p++;
         if (*p == '"') {
             if (g_string_count >= MAX_STRINGS) {
                 fprintf(stderr, "k3cc: error: too many string literals "
                                 "(maximum %d)\n", MAX_STRINGS);
                 exit(1);
             }
-            int idx = g_string_count;
+            int idx = g_string_count;g_string_wide[idx]=wide;
             int n = 0;
             p++;
             while (*p && *p != '"') {
@@ -614,7 +635,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
                 if(n==MAX_STR-1) {
                     fprintf(stderr,"k3cc:%d: error: string literal too long (maximum %d characters)\n",line,MAX_STR-1);exit(1);
                 }
-                g_string_values[idx][n++]=decode_code_unit(&p,line);
+                g_string_values[idx][n++]=decode_code_unit(&p,line,wide);
             }
             if(*p!='"') { fprintf(stderr,"k3cc:%d: error: unterminated string literal\n",line);exit(1); }
             p++;g_string_lengths[idx]=n;
@@ -629,7 +650,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             if(*p=='\'' || *p=='\0' || *p=='\n') {
                 fprintf(stderr,"k3cc:%d: error: empty or unterminated character literal\n",line);exit(1);
             }
-            int c=decode_code_unit(&p,line);
+            int64_t c=decode_code_unit(&p,line,wide);
             if (*p != '\'') {
                 fprintf(stderr,
                         "k3cc:%d: error: unterminated character literal\n",

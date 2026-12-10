@@ -20,6 +20,8 @@ ROOT=Path(__file__).resolve().parents[1]
 EXPECTED={'include/linux/compiler_types.h': '28bbd658a20cf4b72eb0759f2ff095a8cd317f719d8aa94c9298d6d0e2e77268', 'include/linux/compiler_attributes.h': '860f32920502426b1d840969071dfdabf09e3b9e083cfa8393422bc373fba6ad', 'include/linux/compiler-context-analysis.h': '148e1930ffcfe5c7b390dce3099cd064c757ea3e6e3a6041fbe43ec39e39dcdd', 'scripts/Makefile.build': 'ea0b43d9b8558a990d7f45ae7443fa437208a335e5ece957b6b241eb9e1e73e5', 'scripts/Makefile.lib': 'e5c03aa54c5d4fb594072da0bef8682ea962935f31cfe5edf17d2f92efac8f52', 'scripts/Makefile.compiler': '3de828ba8ace97964d3b6ceec8a98d570c6a1c5738d52344199a78add66e01be', 'scripts/Kbuild.include': '1953e3cb531ea8d93dfd0de7779e89dd4243f550e070d99356887e0121a70de9', 'scripts/basic/fixdep.c': '512a85c24ca2cdd44d1d652e071abc6650cf4776e21979e0a08b421178f59590', 'scripts/include/xalloc.h': 'c69a8c5116bd0aac41088990401ddcfaffc1b28fe7d649117b7452b8fb5af7fa', 'scripts/cc-version.sh': '2e7a69d846a36a3aa79db0e3d4910a38d1d1d4627bd69f7498b446b52069ca73'}
 EXPECTED.update({'scripts/min-tool-version.sh': '6c71a37dccde47bc2e7ea27776f0a37128d0d3a9742235dd59ec55b918332f02', 'init/Kconfig': '00174d6e1b53b78c172eade5de31166a450bb730189927ae79c18f0d363af65e'})
 EXPECTED.update({'scripts/as-version.sh': '431def986dc25a7228c54f0be86bb6e787bf0b0b85f361baa8fcba38320b779d', 'scripts/ld-version.sh': '2760ed371a6465b365a0a251a879c14d5de21451d6fe99c6090be69845c23c8a'})
+EXPECTED.update({'scripts/mod/empty.c': '9a2fad63f50d07687241e8cecbfcce91deea91d9ae908410c363347731f5c6e1', 'scripts/mod/Makefile': 'fcc2e332ab0779d2cde0ea4a2236818c090d87e26a81c1d5ef79e42f914d1287', 'scripts/mod/mk_elfconfig.c': '60e4fc325ff1b035e614e42246a507383679154eea4cd8ec7902e9ff6a459359', 'scripts/mod/modpost.c': '669dc2916360744bf1c7bb8c478b6774e3e3e6084b993afe872876daf339927b', 'scripts/mod/modpost.h': '380a674864c5729ae81f802e486bc0c257137a78458fccd49443f7eddab3d2ce', 'scripts/mod/file2alias.c': 'a498965061e8c93156225412b047165561a81e776d7c7a06068c409761f3c3fe', 'scripts/mod/symsearch.c': 'f3a9410d9892b8fa7d96dd3c6a135168eb8dc65e5f83dcadd73a871e5347a190', 'scripts/mod/sumversion.c': '5d87b4a90d49573edd17f9d7dba4b0730f5cdbf7842a4fdbe13508c10cf9213d', 'scripts/mod/devicetable-offsets.c': '1280e082e21fa00490d9470398d8bdf17b675804fbf901113b35f13a5b5dfb46'})
+EXPECTED['Makefile']='4a0497e1e4cc3facbfdbe6ab4696cad579a8678321e899668abe15c42c12af6f'
 HARNESS='''#include <k3/math.h>
 #include <k3/page.h>
 #include <k3/bitmap.h>
@@ -57,10 +59,12 @@ def main():
         vm=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
         patch=ROOT/'linux/native/patches/0002-native-compiler-selector.patch'
         version_patch=ROOT/'linux/native/patches/0003-native-compiler-version.patch'
+        abi_patch=ROOT/'linux/native/patches/0004-native-character-abi.patch'
         with tempfile.TemporaryDirectory(prefix='k3-kbuild-') as directory:
             scratch=Path(directory);source=scratch/'source';source.mkdir()
             shutil.copytree(upstream/'include',source/'include')
             shutil.copytree(upstream/'scripts',source/'scripts')
+            shutil.copy2(upstream/'Makefile',source/'Makefile')
             (source/'init').mkdir();shutil.copyfile(upstream/'init/Kconfig',source/'init/Kconfig')
             shutil.copytree(ROOT/'linux/arch/k3/include',source/'arch/k3/include')
             shutil.copytree(ROOT/'linux/native/include',scratch/'native/include')
@@ -69,6 +73,8 @@ def main():
             run(['git','apply','--whitespace=error',patch],cwd=source)
             run(['git','apply','--check',version_patch],cwd=source)
             run(['git','apply','--whitespace=error',version_patch],cwd=source)
+            run(['git','apply','--check',abi_patch],cwd=source)
+            run(['git','apply','--whitespace=error',abi_patch],cwd=source)
             component=scratch/'component';component.mkdir()
             names=['gcd','page','bitmap','harness']
             for name in names[:-1]:
@@ -108,6 +114,28 @@ def main():
                 if not all(x in result.stdout for x in ['r0 = 42\n','r7 = 2000000\n','status=halted']):
                     raise ValueError('Kbuild object execution result mismatch: '+result.stdout)
                 executions.append({'base':base,'exit':result.returncode})
+            # Actual upstream module-tool rule: native ELF empty.o feeds the
+            # unchanged host mk_elfconfig. No synthetic elfconfig header.
+            (scratch/'scripts/mod').mkdir()
+            elf_command=['make','-f',source/'scripts/Makefile.build','srctree='+str(source),
+                'srcroot='+str(source),'VPATH='+str(source),'building_out_of_srctree=1','objtree=.','obj=scripts/mod',
+                'CC='+str(driver),'HOSTCC='+os.environ.get('HOSTCC','cc'),'CONFIG_SHELL=/bin/sh',
+                'KBUILD_HOSTCFLAGS=-O2 -std=gnu11 -I'+str(source/'scripts/include'),
+                'KBUILD_CFLAGS=--k3-object-format=elf -O0 -ffreestanding -fno-builtin',
+                'LINUXINCLUDE=-I'+str(source/'include')+' -I'+str(source/'arch/k3/include')+
+                ' -I'+str(scratch/'native/include'),'scripts/mod/elfconfig.h','V=1']
+            run(elf_command,cwd=scratch,name='elfconfig-build')
+            empty=scratch/'scripts/mod/empty.o';elfconfig=scratch/'scripts/mod/elfconfig.h'
+            if not empty.read_bytes().startswith(b'\x7fELF') or elfconfig.read_text().strip()!='#define KERNEL_ELFCLASS ELFCLASS64':
+                raise ValueError('actual upstream ELF class generation mismatch')
+            shutil.copyfile(empty,args.output/'empty.elf.o');shutil.copyfile(elfconfig,args.output/'elfconfig.h')
+            rejected=subprocess.run([str(scratch/'scripts/mod/mk_elfconfig')],input=b'{"format":"K3O"}'+b' '*32,
+                capture_output=True,timeout=30,check=False)
+            if rejected.returncode==0:raise ValueError('upstream mk_elfconfig accepted a non-ELF object')
+            modpost_command=[str(x) for x in elf_command]
+            modpost_command[modpost_command.index('scripts/mod/elfconfig.h')]='scripts/mod/modpost'
+            modpost=subprocess.run(modpost_command,cwd=scratch,capture_output=True,text=True,timeout=180,check=False)
+            (args.output/'modpost-build.log').write_text(modpost.stdout+modpost.stderr)
             for name in names:
                 shutil.copyfile(component/(name+'.o'),args.output/(name+'.o'))
                 shutil.copyfile(component/('.'+name+'.o.cmd'),args.output/('.'+name+'.o.cmd'))
@@ -123,6 +151,9 @@ def main():
                 after=subprocess.run(['sh',str(source/'scripts'/script),tool],capture_output=True,text=True,timeout=30,check=False)
                 if (before.returncode,before.stdout)!=(after.returncode,after.stdout):
                     raise ValueError('existing host tool identity changed: '+script)
+            run(['git','apply','--reverse','--check',abi_patch],cwd=source)
+            run(['git','apply','--reverse',abi_patch],cwd=source)
+            if (source/'Makefile').read_bytes()!=(upstream/'Makefile').read_bytes():raise ValueError('native ABI flag patch reverse mismatch')
             run(['git','apply','--reverse','--check',version_patch],cwd=source)
             run(['git','apply','--reverse',version_patch],cwd=source)
             for name in ['scripts/cc-version.sh','scripts/min-tool-version.sh','scripts/as-version.sh','scripts/ld-version.sh','init/Kconfig']:
@@ -141,14 +172,18 @@ def main():
                     'compiler_attributes.h','compiler-context-analysis.h'],
                 'compiler_selector_patch_sha256':hashlib.sha256(patch.read_bytes()).hexdigest(),
                 'tool_version_patch_sha256':hashlib.sha256(version_patch.read_bytes()).hexdigest(),
+                'native_abi_patch_sha256':hashlib.sha256(abi_patch.read_bytes()).hexdigest(),
                 'patch_reverse_byte_exact':True,'existing_host_tool_identity_preserved':True,'object_format':'K3O-v1','abi':'t27-word-v1',
                 'patched_cc_version_exit':identity.returncode,'patched_cc_version_output':identity.stdout.strip(),
                 'patched_as_version_output':as_identity.stdout.strip(),'patched_ld_version_output':ld_identity.stdout.strip(),
                 'unpatched_cc_version_exit':unpatched_identity.returncode,
-                'configured_kernel':False,'is_upstream_kernel_build':False,'is_linux_boot':False,
+                'upstream_mk_elfconfig_exit':0,'upstream_modpost_build_exit':modpost.returncode,
+                'modpost_executable_built':modpost.returncode==0,
+                'host_modpost_core_object_built':(scratch/'scripts/mod/modpost.o').is_file(),'configured_kernel':False,'is_upstream_kernel_build':False,'is_linux_boot':False,
                 'executions':executions}
             (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
         print('Actual upstream Kbuild object rule: 4 native objects, tracked header rebuild, 2 executions passed')
+        print('Actual upstream mk_elfconfig passed; full modpost build exit:',modpost.returncode)
         print('Three upstream compiler headers compiled with a native selector; no configured kernel, ELF or boot claimed.')
         print('Patched native compiler identity:',identity.stdout.strip(),'; unpatched identity exit:',unpatched_identity.returncode)
         return 0

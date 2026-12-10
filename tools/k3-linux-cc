@@ -19,7 +19,8 @@ DEFINES={
     '__INTPTR_TYPE__':'long','__UINTPTR_TYPE__':'unsigned long',
     '__INT_MAX__':'3812798742493','__LONG_MAX__':'3812798742493L',
     '__SCHAR_MAX__':'9841','__SIZEOF_INT__':'1','__SIZEOF_LONG__':'1',
-    '__SIZEOF_POINTER__':'1',
+    '__SIZEOF_POINTER__':'1','__WCHAR_TYPE__':'int','__WCHAR_MAX__':'3812798742493',
+    '__WCHAR_MIN__':'(-3812798742493)','__SIZEOF_WCHAR_T__':'1','__K3_WCHAR_TRITS__':'27',
     '__STDC_NO_ATOMICS__':'1','__STDC_NO_COMPLEX__':'1','__STDC_NO_THREADS__':'1','__STDC_NO_VLA__':'1',
     '__has_builtin(x)':'0','__has_attribute(x)':'0','__has_c_attribute(x)':'0','__has_feature(x)':'0',
 }
@@ -66,15 +67,16 @@ def main(arguments):
         name=arguments[0].split('=',1)[1]
         print(str(ROOT/'linux/native/include') if name=='include' else name);return 0
     if arguments==['--version']:
-        print('K-THREE native T27 compiler driver '+VERSION+' (K3O v1, no ELF/GNU compatibility claim)');return 0
+        print('K-THREE native T27 compiler driver '+VERSION+' (K3O/native ELF transport; no GNU/kernel ABI compatibility claim)');return 0
     if arguments==['--k3-capabilities']:
         print(json.dumps({'target':TARGET,'abi':'t27-word-v1','word_trits':27,
-            'address_words':3**27,'object_format':'K3O-v1','elf':False,
+            'address_words':3**27,'object_format':'K3O-v1','elf':True,'elf_kernel_abi':False,
+            'object_formats':['K3O-v1','ELF64-K3-transport-v1'],
             'gnu_compatible':False,'kernel_ready':False,'optimizer':False,
             'modes':['preprocess','native-assembly','native-object'],
             'host_preprocessor_only':True,'preprocessor_arithmetic':'host C; radix-sensitive directives need adaptation'},sort_keys=True));return 0
     try:
-        mode=None;output=None;source=None;language='c';standard='gnu11';cpp=[]
+        mode=None;output=None;source=None;language='c';standard='gnu11';object_format='k3o';cpp=[]
         dependency=False;depfile=None;deptarget=None;depphony=False;assembler_version=False
         index=0
         while index<len(arguments):
@@ -112,6 +114,9 @@ def main(arguments):
                 elif len(parts)==2 and parts[0] in ('-MT','-MQ'):
                     deptarget=(parts[0],parts[1]);dependency=True
                 else:raise ValueError('unsupported preprocessor forwarding: '+arg)
+            elif arg.startswith('--k3-object-format='):
+                object_format=arg.split('=',1)[1]
+                if object_format not in ('k3o','elf'):raise ValueError('unsupported native object transport')
             elif arg=='-Wa,--version':assembler_version=True
             elif arg=='-Wa,--fatal-warnings':pass
             elif arg in BEHAVIOR_FLAGS:pass
@@ -168,6 +173,9 @@ def main(arguments):
                 if mode=='object':
                     run([os.environ.get('K3ASM',str(ROOT/'build/k3asm')),'-r',str(assembly),'-o',str(obj)])
                     result=obj
+                    if object_format=='elf':
+                        result=scratch/'unit.elf'
+                        run([sys.executable,str(ROOT/'tools/k3elf.py'),str(obj),'-o',str(result)])
             # Stage and validate all compiler products before publication.
             if dependency and not dependencies.is_file():raise ValueError('preprocessor did not emit dependencies')
             products=[(result,output)]

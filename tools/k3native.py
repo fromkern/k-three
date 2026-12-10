@@ -28,7 +28,7 @@ def main():
             scratch = Path(directory)
             preprocessed, assembly = scratch / 'unit.c', scratch / 'unit.s'
             command = [args.cpp, '-E', '-P', '-undef', '-nostdinc', '-x', 'c',
-                       '-D__K3_NATIVE_T27__=1', '-I' + str(ROOT / 'linux/native/include')]
+                       '-D__K3_NATIVE_T27__=1', '-D__K3_WORD_TRITS__=27', '-D__K3_WCHAR_TRITS__=27', '-I' + str(ROOT / 'linux/native/include')]
             command += ['-I' + path for path in args.includes]
             command += ['-D' + definition for definition in args.defines]
             command.append(str(args.source))

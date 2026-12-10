@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/Makefile
++++ b/Makefile
+@@ -594,8 +594,13 @@
+
+ KBUILD_CFLAGS :=
+ KBUILD_CFLAGS += -std=gnu11
++# Preserve T27 native wchar/char; binary encodings are explicit boundaries.
++ifeq ($(SRCARCH),k3)
++KBUILD_CFLAGS += --k3-object-format=elf
++else
+ KBUILD_CFLAGS += -fshort-wchar
+ KBUILD_CFLAGS += -funsigned-char
++endif
+ KBUILD_CFLAGS += -fno-common
+ KBUILD_CFLAGS += -fno-PIE
+ KBUILD_CFLAGS += -fno-strict-aliasing
+@@ -908,6 +913,10 @@
+
+ KBUILD_CFLAGS += $(stackp-flags-y)
+
++ifeq ($(SRCARCH),k3)
++# r3 is required by the current T27 calling convention.
++KBUILD_CFLAGS += -fno-omit-frame-pointer
++else
+ ifdef CONFIG_FRAME_POINTER
+ KBUILD_CFLAGS	+= -fno-omit-frame-pointer -fno-optimize-sibling-calls
+ KBUILD_RUSTFLAGS += -Cforce-frame-pointers=y
+@@ -926,6 +935,8 @@
+ KBUILD_CFLAGS	+= -fomit-frame-pointer
+ endif
+ endif
++
++endif # native frame-pointer policy
+
+ # Initialize all stack variables with a 0xAA pattern.
+ ifdef CONFIG_INIT_STACK_ALL_PATTERN

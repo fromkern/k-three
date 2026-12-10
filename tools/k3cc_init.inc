@@ -57,8 +57,10 @@ static void clear_initializer_object(initializer_target *target,int type,int off
 }
 static bool character_array(int type)
 {
-    if(g_types[type].kind!=TY_ARRAY) return false;
-    enum type_kind element=g_types[g_types[type].base].kind;
+    if(g_types[type].kind!=TY_ARRAY || cur_tok()->type!=TOK_STR) return false;
+    int base=g_types[type].base;
+    if(g_string_wide[(int)cur_tok()->val]) return unqualified_type(base)==1;
+    enum type_kind element=g_types[base].kind;
     return element==TY_CHAR || element==TY_UCHAR;
 }
 static void parse_string_initializer(initializer_target *target,int type,int offset)

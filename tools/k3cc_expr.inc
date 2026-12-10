@@ -97,11 +97,12 @@ static int parse_postfix_node(void)
         int index=(int)tok->val;
         while(cur_tok()->type==TOK_STR) {
             int next=(int)cur_tok()->val;advance_tok();
+            if(g_string_wide[index]!=g_string_wide[next]) type_error("mixed narrow/wide string concatenation is unsupported");
             if(g_string_lengths[index]>MAX_STR-1-g_string_lengths[next]) type_error("concatenated string literal too long");
             for(int c=0;c<g_string_lengths[next];c++)
                 g_string_values[index][g_string_lengths[index]++]=g_string_values[next][c];
         }
-        n=new_expression(EX_STRING,intern_type(TY_ARRAY,3,g_string_lengths[index]+1,0),-1,-1);
+        n=new_expression(EX_STRING,intern_type(TY_ARRAY,g_string_wide[index] ? 1 : 3,g_string_lengths[index]+1,0),-1,-1);
         g_nodes[n].value=index;
     } else if(match_tok(TOK_IDENT)) {
         char name[MAX_IDENT];snprintf(name,MAX_IDENT,"%s",tok->text);

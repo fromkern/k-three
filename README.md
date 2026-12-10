@@ -46,7 +46,7 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 | Assembler, disassembler and debugger | Implemented tools, including full-width image bases and entry addresses |
 | Image format | Version 3 executable images with 64-bit base/entry metadata; canonical v2 and legacy text input remain readable |
 | `k3cc` | Experimental C subset with word pointers, arrays, simple structs and native word-sized storage |
-| Native compiler driver and K3O linker | Preprocessing, assembly/object compilation and isolated upstream Kbuild object-rule integration; no ELF or complete GNU toolchain |
+| Native compiler driver and K3O linker | Preprocessing, assembly/object compilation and isolated upstream Kbuild object-rule integration and experimental native ELF transport; no complete GNU/kernel toolchain |
 | Forth and K3-OS | Experimental Forth tooling and an assembly monitor with host services |
 | Devices | Simulated UART, instruction timer, IRQs, PRNG, LEDs, RAM disk and text display |
 | Native kernel prerequisites | Tested guest faults/retry, privilege separation, user copies, local atomics and two-task timer preemption |
@@ -56,7 +56,7 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 The C subset is not ISO C or GNU C. Its `sizeof` and alignment units are logical
 words, matching its storage model. Qualified pointers, struct members, callbacks
 and typed pointer arithmetic are implemented. Characters use nine-trit values in
-one-word storage. Native unsigned words use the full `0..3^27-1` range with
+one-word storage; native wchar values use a full 27-trit word. Native unsigned words use the full `0..3^27-1` range with
 ternary arithmetic. Enums, native constant expressions, GNU `typeof`, nested
 aggregate initializers, GNU statement expressions and static subobject pointers
 are supported. Unions and anonymous members use native word layouts. Wider types
@@ -71,7 +71,7 @@ implementation limits documented in [linux/native](linux/native/README.md).
 
 ## Build and run
 
-Use a 64-bit Linux host, GCC or Clang, GNU Make, Python 3.12+, Git, a POSIX shell
+Use a 64-bit Linux host, GCC or Clang, GNU Make/binutils, Python 3.12+, Git, a POSIX shell
 and coreutils `timeout`. The C tools require no external C libraries. Python and
 Git are used by the integration tests.
 
@@ -131,7 +131,8 @@ selected architecture and current compiler limitations.
 The [native toolchain probe](Documentation/k3/17-native-toolchain.md) also
 compiles actual upstream compiler headers through real Kbuild object rules.
 Native tool registration enables `ARCH=k3 defconfig`; top-level `prepare` remains
-blocked by compiler/ABI gaps. These stages are not a kernel build or boot.
+blocked by compiler/ABI gaps. Real upstream mk_elfconfig now consumes native ELF
+transport objects. These stages are not a kernel build or boot.
 
 An FPGA implementation would emulate ternary operations with binary FPGA
 resources. Native three-state electronics are a separate research goal.
