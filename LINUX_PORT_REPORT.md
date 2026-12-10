@@ -125,6 +125,15 @@ markers after yielding, then exit once each. Saved-ASID writes require an active
 context and an existing non-reserved space, which cannot be dropped before ERET.
 This is a firmware scheduler prerequisite, not the Linux scheduler or Linux fork.
 
+`runtime/u32.s` now supplies twelve native software binary-integer operations
+on the existing ternary ISA: bitwise AND/OR/XOR/NOT, wrapping add/subtract/
+multiply, logical shifts, CLZ, unsigned divide and remainder. The routines use
+word registers and do not change the existing C data model. Python checks
+2,912 native boundary/random vectors plus stack balance against independent
+binary arithmetic in release and sanitizer runs. This gives a future compiler
+lowering pass actual arithmetic primitives; k3cc does not yet lower C unsigned
+types or bit operators into them. See [runtime ABI](runtime/README.md).
+
 ## Required decisions and engineering work
 
 1. **C data model.** Existing k3cc uses one word per scalar/character and a
@@ -142,7 +151,9 @@ This is a firmware scheduler prerequisite, not the Linux scheduler or Linux fork
    choice, not evidence that the VM lacks an MMU.
 3. **Native compiler and object tools.** GNU C frontend, integer legalization,
    register allocation, calling convention, intrinsics, inline assembly,
-   relocation/linking, debug/object formats and compiler runtime are missing.
+   relocation/linking, debug/object formats and full compiler-runtime integration
+   are missing. Native unsigned-32 helpers now exist; signed/wider legalization
+   and a frontend/backend ABI integration remain necessary.
    Ternary SHL/SHR multiply/divide by three; they do not implement binary shifts.
    The current image format v3 is a VM executable container, not ELF.
 4. **Kernel architecture layer.** Replace host `stdio`/VM dependencies, custom
@@ -183,6 +194,8 @@ Shell groups: assembler 23, extended assembler 9, examples 14, debugger 38,
 Forth 4, compiler 52, full-width memory/firmware tools 18: **158 total**.
 The four Linux-tooling Python cases and independent arithmetic oracle
 (2,453 vectors / 29,436 comparisons) also passed in both configurations.
+The native unsigned-32 runtime separately passed 2,912 vectors across twelve
+operations and checked stack balance after every batch in both configurations.
 The unasserted programs under `tests/kernel` remain excluded from these counts.
 
 The upper-address memory demo executed at PC 7625597484985 with one backed

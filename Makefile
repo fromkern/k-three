@@ -71,7 +71,7 @@ DEBUG_FLAGS := -O0 -g3 -fsanitize=address,undefined \
 ASAN_ENV := ASAN_OPTIONS=detect_leaks=1 \
             UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 
-.PHONY: linux-tools-test all tools examples test debug clean
+.PHONY: linux-tools-test u32-runtime-test u32-runtime-debug all tools examples test debug clean
 
 all: $(LIB) $(TOOLS)
 
@@ -409,7 +409,13 @@ $(BUILD)/math_probe_debug: tests/math_probe.c $(BUILD)/ternary_debug.o core/tern
 linux-tools-test:
 	python3 tests/test_linux_tools.py
 
-test: linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
+u32-runtime-test: $(BUILD)/k3asm $(BUILD)/k3vm
+	K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_u32_runtime.py
+
+u32-runtime-debug: $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
+	$(ASAN_ENV) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_u32_runtime.py
+
+test: u32-runtime-test linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
 	K3MATH=$(abspath $(BUILD)/math_probe) python3 tests/test_math_reference.py
 	./$(TEST_TERNARY)
 	./$(TEST_VM)
@@ -435,7 +441,7 @@ test: linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_mem
 	K3VM=$(abspath $(BUILD)/k3vm) \
 	TMP=$(abspath $(BUILD)/c-tests) sh tests/test_c.sh
 
-debug: linux-tools-test $(BUILD)/test_control_debug memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
+debug: u32-runtime-debug linux-tools-test $(BUILD)/test_control_debug memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
 	$(ASAN_ENV) K3MATH=$(abspath $(BUILD)/math_probe_debug) python3 tests/test_math_reference.py
 	$(ASAN_ENV) ./$(TEST_TERNARY_DEBUG)
 	$(ASAN_ENV) ./$(TEST_VM_DEBUG)

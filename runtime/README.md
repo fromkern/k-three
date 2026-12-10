@@ -1,0 +1,58 @@
+# Native unsigned-32 software helpers
+
+`u32.s` implements twelve binary integer operations using the existing balanced
+ternary ISA: AND, OR, XOR, NOT, add, subtract, multiply-low, shift left,
+logical shift right, count-leading-zeros, unsigned divide and remainder. These helpers are prerequisites
+for a future binary C integer lowering pass. They are not a GNU C compiler,
+ELF toolchain, Linux C ABI or a change to ternary SHL/SHR semantics.
+
+Inputs are mathematical integers in 0..4294967295, carried exactly in 27-trit
+registers. r0 is the first argument/result; r1 is the second argument or shift
+count. r1..r5 are scratch. r6 is the CALL return link; r7 is unchanged on return.
+Multiply needs six writable stack words. Unary NOT/CLZ ignore input r1.
+`__k3_u32_div` and `__k3_u32_divmod` share an entry: quotient returns in r0,
+remainder in r1. `__k3_u32_mod` returns the remainder in r0 and needs one writable
+stack word. There are thirteen entry names for twelve operations.
+The routines assume valid unsigned-32 arithmetic inputs; they do not validate
+arbitrary ternary values or define results outside that domain.
+
+Add, subtract and multiply return modulo 2^32. Shift counts outside 0..31
+(including negative values) return zero. CLZ(0) returns 32. NOT complements
+exactly 32 bits. There are no new opcodes or host arithmetic callbacks.
+For a zero divisor the helpers define quotient zero and remainder equal to the
+dividend; a conforming C frontend may instead insert its own trap/diagnostic.
+
+AND/OR/XOR extract bits from high to low using comparisons and subtraction.
+Right shift rebuilds selected bits using a read-only power-of-two table.
+Left shift doubles and reduces modulo 2^32. Multiply splits both arguments into
+16-bit limbs: each product and the 33-bit cross-term sum fit the ternary word;
+the cross term is reduced before composing the low 32 bits. No full 32x32
+product is attempted with a ternary MUL, which could overflow its 27-trit word.
+These are straightforward reference routines, with no constant-time or speed
+claim. A backend can replace them with better sequences after verification.
+Division walks quotient bits from high to low, checking the divisor against a
+safe threshold before multiplying by a power of two. Every attempted product
+fits unsigned 32 bits, avoiding full-word ternary multiplication overflow.
+
+```asm
+    li r7, #2000000
+    li r0, #4294967295
+    li r1, #2
+    call __k3_u32_mul     ; r0 = 4294967294
+    halt
+    .include "u32.s"
+```
+
+Place/copy `u32.s` beside the source above (includes are source-relative),
+assemble with a high `--base`, and configure the same VM `--stack`. Image code
+and the power table need readable/executable mappings; the stack needs writable
+RAM. The library contains no program entry point or device access.
+
+The checked-in assembly is generated deterministically by
+`python3 tools/scripts/k3_gen_u32.py`; `--check` verifies it is current.
+`tests/test_u32_runtime.py` assembles and executes 2,912 boundary/random vectors
+and checks results against independent Python binary arithmetic, plus stack
+balance after each batch. It uses high image/stack addresses and runs with both
+release and sanitized VM/assembler builds through `make test` / `make debug`.
+The test does not execute equivalent arithmetic on the host in place of guest
+instructions. Integrating these helpers into a conforming compiler remains work.

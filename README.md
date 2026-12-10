@@ -141,6 +141,7 @@ images overlapping them must be relocated, such as `c_os.c` at base 10000.
 |---|---|
 | Arithmetic, VM and ISA tools | Implemented reference software, with regression tests |
 | `k3cc` | Experimental C subset; word pointers, arrays, strings and simple structs |
+| `runtime/u32.s` | Native software binary-32 arithmetic/bit helpers for a future compiler backend; not yet integrated into C typing |
 | `k3forth` | Experimental compiler/REPL emitting assembly and running the VM |
 | MMIO | Simulated UART, per-VM periodic instruction timer, PRNG, LEDs, IRQs, RAM disk and text VRAM |
 | K3-OS | Assembly monitor plus host terminal UI/syscall services |
