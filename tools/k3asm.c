@@ -1138,6 +1138,32 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             continue;
         }
 
+        /* Explicit word alignment for code/data layout. Padding is zero data,
+         * not executable NOPs, and is bounded by the actual image capacity. */
+        if (strcmp(in.mnem, ".ALIGN") == 0) {
+            int64_t alignment;
+            if (!need_operands(as, lineno, &in, 1) ||
+                !parse_integer(as, in.ops[0], &alignment) || alignment <= 0 ||
+                (uint64_t)alignment > K3_ADDRESS_SPACE_WORDS) {
+                report(as, lineno, "invalid word alignment");
+                continue;
+            }
+            uint64_t padding = ((uint64_t)alignment - (uint64_t)pc % (uint64_t)alignment) % (uint64_t)alignment;
+            k3_addr next;
+            if (!k3_address_add((k3_addr)pc, (int64_t)padding, &next) ||
+                (uint64_t)(pc - (int64_t)g_load_base) + padding > K3_MAX_WORDS) {
+                report(as, lineno, "alignment exceeds address range or image capacity");
+                continue;
+            }
+            if (pass == 2) {
+                bt_word zero;
+                bt_word_zero(&zero);
+                for (uint64_t i = 0; i < padding; ++i) emit(as, lineno, pc + (int64_t)i, &zero);
+            }
+            pc = (int64_t)next;
+            continue;
+        }
+
         int size = instruction_size(as, &in);
         if (size < 0) {
             if (pass == 1) {

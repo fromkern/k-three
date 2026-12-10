@@ -220,5 +220,34 @@ assert struct.unpack('<4sHHQQQQ',header)[5] == 1014
 PYTHON
 ok
 
+# Word alignment works at high bases and pads only the emitted image.
+cat > "$TMP/alignment.s" <<'EOF'
+    jmp aligned
+    .align 729
+aligned:
+    ldi r0, #42
+    halt
+EOF
+"$K3ASM" --base 4294967296 "$TMP/alignment.s" -o "$TMP/alignment.k3b"
+out=$("$K3VM" -d "$TMP/alignment.k3b")
+if printf '%s\n' "$out" | grep -Fxq 'r0 = 42' && \
+   "$K3DIS" "$TMP/alignment.k3b" | grep -Fq '4294967652: LDI r0, #42'; then
+    ok
+else
+    bad alignment "high word alignment or target relocation failed"
+fi
+printf '.align 0\n halt\n' > "$TMP/bad-align.s"
+if "$K3ASM" "$TMP/bad-align.s" -o "$TMP/bad-align.k3b" 2>"$TMP/bad-align.err"; then
+    bad bad_alignment "expected zero alignment rejection"
+else
+    if grep -Fq 'invalid word alignment' "$TMP/bad-align.err"; then ok; else bad bad_alignment "wrong diagnostic"; fi
+fi
+printf '.align 729\n halt\n' > "$TMP/overflow-align.s"
+if "$K3ASM" --base 7625597484986 "$TMP/overflow-align.s" -o "$TMP/overflow-align.k3b" 2>"$TMP/overflow-align.err"; then
+    bad overflow_alignment "expected namespace overflow rejection"
+else
+    if grep -Fq 'alignment exceeds address range' "$TMP/overflow-align.err"; then ok; else bad overflow_alignment "wrong diagnostic"; fi
+fi
+
 printf 'test_asm_extended: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
