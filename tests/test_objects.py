@@ -144,6 +144,24 @@ answer: ldi r0,#42
         obj=self.assemble('constant','.global _start\n_start: li r7,#2000000\n li r0,#42\n halt\n.word 12345\n')
         self.assertEqual(json.loads(obj.read_text())['relocations'],[])
         self.execute([obj])
+    def test_static_helpers_remain_private_between_c_units(self):
+        sources={
+          'main':'int left();int right();int main(){return left()+right();}',
+          'left':'static int helper(){return 20;}int left(){return helper();}',
+          'right':'static int helper();int helper(){return 22;}int right(){return helper();}'}
+        objects=[]
+        for name,text in sources.items():
+            source=self.path/(name+'.c'); source.write_text(text)
+            assembly=source.with_suffix('.s'); obj=source.with_suffix('.k3o')
+            command=[CC,'--link-symbols','--stack','2000000',str(source),'-o',str(assembly)]
+            if name!='main': command.append('--no-startup')
+            self.run_tool(command); self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
+            objects.append(obj)
+        metadata=self.execute(objects)
+        self.assertNotIn('fn_helper',metadata['exports'])
+        for obj in objects[1:]:
+            helper=next(s for s in json.loads(obj.read_text())['symbols'] if s['name']=='fn_helper')
+            self.assertFalse(helper['global'])
     def test_assembler_rejections_preserve_existing_object(self):
         bad_sources=['.global missing\n halt\n','.extern bad-name\n halt\n',
                      '.align 2\n halt\n','li r0,missing\n','call missing\n',

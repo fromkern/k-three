@@ -97,7 +97,7 @@ kept outside the repository and is not the target compiler.
 link through `tools/k3ld.py`. Generated branch/string labels and embedded helpers
 remain local to each object. See [K3O v1](14-relocatable-objects.md) for the
 format, checked relocations and limits. This does not supply external global C
-declarations, static/weak visibility, ELF or a GNU C compiler.
+declarations, static-data/weak visibility, ELF or a GNU C compiler.
 
 Named prototypes and definitions must agree on argument count. Calls are checked
 after parsing the whole unit, so definitions may follow their callers and mutual
@@ -119,3 +119,9 @@ Native `(int)`/word-alias casts and word-pointer casts preserve the existing
 single T27-cell representation and unary-expression precedence. They perform no
 binary narrowing, unsigned conversion or GNU wide-type legalization. Boundary
 and pointer round-trip regressions execute alongside the existing ABI suite.
+
+Static functions retain translation-unit linkage in K3O, including a definition
+following an earlier static prototype. Repeated private helper names resolve
+independently across objects. Conflicting linkage and called-but-undefined static
+functions reject. Static data/local storage remains unsupported. Unsupported
+const/enum keywords now reject explicitly instead of being tokenized as int.

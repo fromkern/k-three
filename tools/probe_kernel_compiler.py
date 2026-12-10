@@ -15,6 +15,7 @@ PROBES=[
  ('unsigned_long','unsigned long main(){return 42;}',42,'lib/math/int_sqrt.c'),
  ('char_objects','int main(){char value=42;return value;}',42,'lib/argv_split.c'),
  ('const_objects','int main(){const int value=42;return value;}',42,'lib/argv_split.c'),
+ ('enum_objects','enum E{VALUE=42};int main(){return VALUE;}',42,'include/linux/irq.h'),
  ('static_function','static int value(){return 42;} int main(){return value();}',42,'lib/argv_split.c'),
  ('volatile_object','int main(){volatile int value=42;return value;}',42,'include/linux/compiler_types.h'),
  ('void_function','void value(){} int main(){value();return 42;}',42,'lib/argv_split.c'),

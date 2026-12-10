@@ -26,15 +26,14 @@ and commit-count priorities in favor of correctness and measured progress.
   this is not ELF or a GNU-compatible toolchain.
 - Explicit binary32/binary64 protocol helpers and octet codecs; native C types
   remain T27. Compiler call arity checks and staged failure-safe code generation.
-- Latest completed full regression checkpoint: 1,094,092 C checks, with 200 shell
-  groups verified after the final runtime-read preservation addition. Independent
+- Latest completed full regression checkpoint: 1,094,092 C checks and 207 shell groups (89 compiler groups), from clean
+  release and ASan/UBSan/leak builds. Independent
   arithmetic/native oracles are counted separately in LINUX_PORT_REPORT.md.
 - Local atomic operations: 177 vectors / 2,136 values pass in release and
   ASan/UBSan/leak builds. Real timer stress retains protected updates under 601
   IRQs; the unprotected control loses 384,000 increments. Single-executor IRQ
   serialization only, not SMP/C11 atomics. Bad pointers, device/readonly RAM
-  and physical target/output aliases reject without mutation; combined final
-  validation is being rerun.
+  and physical target/output aliases reject without mutation; combined clean release/sanitizer validation passes.
 
 ## Actual upstream evidence and blockers
 
@@ -72,19 +71,39 @@ documentation were pending when this record was introduced. No pushes occurred.
 
 ## Compiler inventory checkpoint
 
-`tools/probe_kernel_compiler.py` records 17 feature probes tied to existing
+`tools/probe_kernel_compiler.py` records 18 feature probes tied to existing
 upstream reference files. The snapshot is Documentation/k3/compiler-capabilities.json.
-Five native semantics execute correctly; twelve frontend features reject. These
+Six native semantics execute correctly; twelve frontend features reject. These
 are capability probes, not an upstream TU/kernel build. Native int/word-pointer
 casts were implemented with full-range/pointer regressions; compiler shell groups
-are now 84 (202 shell groups overall). Next frontend work must handle real type
+are now 89 (207 shell groups overall). Next frontend work must handle real type
 metadata, qualifiers, character objects and pointer declarations without silently
 turning unsigned/wide GNU types into native signed int aliases.
 
-Local atomic implementation committed as b07db54. Targeted release and
-ASan/UBSan/leak tests, including physical alias/device/readonly/null rejection,
-passed. The combined release run at /tmp/k3-casts-atomic-full-release.log passed
-with 84 compiler groups. Combined sanitizer rerun is still running at
-/tmp/k3-casts-atomic-full-debug.log; inspect completion before recording it as
-passed. Pending frontend work is native word casts plus the capability inventory,
-which have targeted release/sanitizer validation and are ready for local commit.
+Local atomic implementation was committed as b07db54 and native word casts as
+ab358f9. Local atomic boundary/rejection tests pass in release and sanitizer
+builds. A clean release build now passes 1,094,092 C checks, 207 shell groups
+(89 compiler groups), eleven object cases and all independent guest oracles.
+The fresh sanitizer build is running at /tmp/k3-current-clean-debug.log; inspect
+its final exit before recording success. Current pending compiler work adds
+proper private static-function linkage and rejects const/enum instead of silently
+pretending those keywords are int. Targeted sanitizer tests for those changes pass.
+
+Architecture overlay audit: linux/arch/k3/PORTING.md identifies concrete stale
+contracts (BITS_PER_LONG=64, non-atomic host int64_t operations, ignored cmpxchg
+size, __u16 EPC, simulator page macros and custom firmware entry). Replacing
+these must preserve full T27 state and real upstream interfaces. Do not treat
+existing header names or host builds as native implementation.
+
+## Current verified checkpoint
+
+Clean release and clean sanitizer builds completed with exit 0. No compiler
+warnings, ASan/UBSan errors or leak reports were found. Logs and code fingerprint
+are in build/validation/clean-release.log, clean-debug.log and summary.json
+(generated/ignored). Counts: 1,094,092 C checks, 207 shell groups, eleven object
+cases and four Linux tooling cases; independent guest vectors remain separate.
+The previous in-progress notes above are historical and superseded by this result.
+Static function linkage and keyword rejection are ready for the next local commit.
+Next implementation target: correct native type/storage metadata for remaining
+frontend gaps, starting with static global data and qualifiers; retain actual
+upstream build/entry as the objective rather than additional firmware banners.

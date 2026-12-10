@@ -77,7 +77,17 @@
       "source": "int main(){const int value=42;return value;}",
       "expected_native_result": 42,
       "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected identifier in variable declaration\n",
+      "diagnostic": "k3cc:1: error: unsupported keyword 'const'; native type semantics are not implemented\n",
+      "reference_verified_present": true,
+      "status": "frontend_rejected"
+    },
+    {
+      "feature": "enum_objects",
+      "upstream_reference": "include/linux/irq.h",
+      "source": "enum E{VALUE=42};int main(){return VALUE;}",
+      "expected_native_result": 42,
+      "compile_exit": 1,
+      "diagnostic": "k3cc:1: error: unsupported keyword 'enum'; native type semantics are not implemented\n",
       "reference_verified_present": true,
       "status": "frontend_rejected"
     },
@@ -86,10 +96,12 @@
       "upstream_reference": "lib/argv_split.c",
       "source": "static int value(){return 42;} int main(){return value();}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected type 'int'\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=23 pc=7\n"
     },
     {
       "feature": "volatile_object",

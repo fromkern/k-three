@@ -47,7 +47,7 @@ and prototypes, and gives normal startup the exported `_start` label. Combine it
 with `--no-startup` for library units. Generated branch/string labels and embedded
 division/runtime helpers stay local, so their repeated names do not collide.
 `tools/k3native.py --link-symbols --library` exposes the same path with header
-preprocessing. C static/weak visibility and external global-variable declarations
+preprocessing. Static-data/weak visibility and external global-variable declarations
 are not implemented by this subset.
 
 ```
@@ -61,7 +61,7 @@ build/k3vm --stack 2000000 -d program.k3b
 
 The linker validates JSON fields, native word ranges, local/exported symbols,
 relocation types/sites and resource bounds. It delegates final packed image
-serialization to k3asm. Ten regression cases include a separately linked binary64 protocol component, separately compiled C at
+serialization to k3asm. Eleven regression cases include a separately linked binary64 protocol component, separately compiled C at
 four address bases, private repeated helpers, fifth arguments, indirect CALL
 return relocation, pointer data, external branches, ternary alignment, malformed
 metadata, output preservation and namespace/branch-range overflow.
@@ -75,3 +75,7 @@ symbols, dynamic linking, COMDAT, linker scripts, debug information, partial
 linking or GNU inline-assembly support. These remain blockers for upstream
 Linux tooling. This first object format supports native prerequisite components
 and executable regression checks without pretending to be a complete linker.
+
+Static C functions are local object symbols. The object regression suite links
+two units containing identically named private helpers and verifies both their
+execution and absence from the export table.

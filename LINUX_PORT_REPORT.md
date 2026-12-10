@@ -368,3 +368,23 @@ execute correctly and twelve frontend features reject; no kernel compilation is
 asserted by these probes. Native word/pointer casts were implemented as the first
 closed gap. Compiler coverage is 84 shell groups / 202 total shell groups.
 The persistent resume record is LINUX_PROGRESS.md.
+
+The next compiler checkpoint adds native static-function linkage without exporting
+private helper symbols. Two separately compiled units reuse the same helper name
+and execute correctly; conflicting linkage and called undefined static functions
+reject. A lexer audit also found const/enum silently aliased to int; unsupported
+semantics now reject explicitly. Compiler groups are 89 (207 shell groups), and
+the object suite has eleven cases. The refreshed inventory has eighteen probes:
+six native results verified and twelve frontend rejections. No Linux build or
+boot is asserted by that inventory. Clean release validation passes; the matching
+fresh sanitizer build is in progress.
+
+## Latest clean checkpoint
+
+The current source passed make clean, make -j4 test and make -j4 debug, both
+with exit 0 and no compiler warnings or ASan/UBSan/leak errors. C checks total
+1,094,092. Shell groups: assembler 23, extended assembler 21, examples 14,
+debugger 38, Forth 4, compiler 89, memory tools 18: 207 total. Object/linker
+cases: 11; Linux tooling cases: 4. Independent native/math oracles remain
+separately counted above. Logs and code fingerprint are saved under
+build/validation/. No upstream kernel build or boot is claimed.

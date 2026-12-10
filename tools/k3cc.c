@@ -31,7 +31,7 @@
 #define MAX_IDENT 64
 #define MAX_FUNCTIONS 1024
 #define MAX_ARGS 5 /* r0, r1, r2, r4, r5 (r3 is reserved as frame pointer) */
-#define K3_MAX_WORDS 6561 /* base VM memory words (3^8); the window is extensible */
+#define K3_MAX_WORDS 6561 /* aggregate/initializer resource cap, not an address limit */
 #define MAX_STRINGS 256
 #define MAX_STR 1024 /* matches k3asm's quoted-string buffer */
 #define MAX_SWITCH_CASES 128
@@ -39,6 +39,7 @@
 typedef enum {
     TOK_EOF = 0,
     TOK_INT,
+    TOK_STATIC,
     TOK_IDENT,
     TOK_NUM,
     TOK_STR,        /* "..." string literal (raw escapes kept) */
@@ -121,6 +122,7 @@ typedef struct {
     char name[MAX_IDENT];
     int arity;
     bool defined;
+    bool internal;
 } function_symbol;
 typedef struct {
     char name[MAX_IDENT];
@@ -146,11 +148,12 @@ static int find_function(const char *name)
     return -1;
 }
 
-static void record_function(const char *name, int arity, bool defined, int line)
+static void record_function(const char *name, int arity, bool defined, bool internal, int line)
 {
     int found=find_function(name);
     if (found>=0) {
-        if (g_functions[found].arity!=arity || (defined && g_functions[found].defined)) {
+        if (g_functions[found].arity!=arity || (defined && g_functions[found].defined) ||
+            (internal && !g_functions[found].internal)) {
             fprintf(stderr,"k3cc:%d: error: conflicting declaration or duplicate definition of '%s'\n",line,name);
             exit(1);
         }
@@ -160,7 +163,7 @@ static void record_function(const char *name, int arity, bool defined, int line)
     if (g_function_count==MAX_FUNCTIONS) { fprintf(stderr,"k3cc:%d: error: too many functions\n",line); exit(1); }
     function_symbol *function=&g_functions[g_function_count++];
     snprintf(function->name,sizeof(function->name),"%s",name);
-    function->arity=arity; function->defined=defined;
+    function->arity=arity; function->defined=defined; function->internal=internal;
 }
 
 static void record_call(const char *name, int arity, int line)
@@ -178,6 +181,10 @@ static void validate_calls(void)
         int function=find_function(call->name);
         if (function<0) {
             fprintf(stderr,"k3cc:%d: error: undeclared function '%s'\n",call->line,call->name);
+            exit(1);
+        }
+        if (g_functions[function].internal && !g_functions[function].defined) {
+            fprintf(stderr,"k3cc:%d: error: static function '%s' has no definition\n",call->line,call->name);
             exit(1);
         }
         if (g_functions[function].arity!=call->arity) {
@@ -625,8 +632,11 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             }
 
             if (strcmp(tok->text, "int") == 0) tok->type = TOK_INT;
-            else if (strcmp(tok->text, "const") == 0) tok->type = TOK_INT;
-            else if (strcmp(tok->text, "enum") == 0) tok->type = TOK_INT;
+            else if (strcmp(tok->text, "static") == 0) tok->type = TOK_STATIC;
+            else if (strcmp(tok->text, "const") == 0 || strcmp(tok->text, "enum") == 0) {
+                fprintf(stderr, "k3cc:%d: error: unsupported keyword '%s'; native type semantics are not implemented\n", line, tok->text);
+                exit(1);
+            }
             else if (strcmp(tok->text, "if") == 0) tok->type = TOK_IF;
             else if (strcmp(tok->text, "else") == 0) tok->type = TOK_ELSE;
             else if (strcmp(tok->text, "while") == 0) tok->type = TOK_WHILE;
@@ -2442,6 +2452,7 @@ static void parse_program(FILE *out)
             continue; /* next top-level item */
         }
 
+        bool internal_function=match_tok(TOK_STATIC);
         expect_tok(TOK_INT, "type 'int'");
         match_tok(TOK_STAR); /* allow int *func or int *global */
         token *id = cur_tok();
@@ -2485,7 +2496,7 @@ static void parse_program(FILE *out)
             }
             expect_tok(TOK_RPAREN, "')' after parameters");
             if (match_tok(TOK_SEMI)) {
-                record_function(func_name,param_count,false,id->line);
+                record_function(func_name,param_count,false,internal_function,id->line);
                 if (g_link_symbols) fprintf(out, ".extern fn_%s\n", func_name);
                 g_local_count = 0; g_frame_words = 0;
                 continue;
@@ -2498,9 +2509,10 @@ static void parse_program(FILE *out)
                         id->line, func_name, param_count, MAX_ARGS);
                 exit(1);
             }
-            record_function(func_name,param_count,true,id->line);
+            record_function(func_name,param_count,true,internal_function,id->line);
 
-            if (g_link_symbols) fprintf(out, ".global fn_%s\n", func_name);
+            if (g_link_symbols && !g_functions[find_function(func_name)].internal)
+                fprintf(out, ".global fn_%s\n", func_name);
             fprintf(out, "fn_%s:\n", func_name);
 
             if (param_count == 5) {
@@ -2525,6 +2537,10 @@ static void parse_program(FILE *out)
             fprintf(out, "\n");
         } else {
             /* Global variable: collect, emit data after all code */
+            if (internal_function) {
+                fprintf(stderr,"k3cc:%d: error: static data storage is not implemented\n",id->line);
+                exit(1);
+            }
             if (g_global_count >= MAX_VARS) {
                 fprintf(stderr, "k3cc: error: too many global variables\n");
                 exit(1);

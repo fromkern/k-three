@@ -1049,5 +1049,16 @@ out=$(timeout 20 "$K3VM" -d "$TMP/native-casts.k3b")
 expect_reg native_word_casts r0 42
 expect_reg native_cast_stack r7 6560
 
+check_rejected_compile const_is_not_int "unsupported keyword 'const'" \
+    'int main(){const value=42;return value;}'
+check_rejected_compile enum_is_not_int "unsupported keyword 'enum'" \
+    'int main(){enum value=42;return value;}'
+check_rejected_compile static_after_external 'conflicting declaration' \
+    'int f();static int f(){return 42;}int main(){return f();}'
+check_rejected_compile missing_static_definition "static function 'f' has no definition" \
+    'static int f();int main(){return f();}'
+check_rejected_compile unsupported_static_data 'static data storage is not implemented' \
+    'static int value=42;int main(){return value;}'
+
 printf 'test_c: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
