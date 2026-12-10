@@ -45,7 +45,7 @@ start:
     li r0, str_trits
     trap #SYS_PUTS
 
-    ; Print raw 9-trit representation
+    ; Print raw 27-trit representation
     mov r0, r1
     trap #SYS_PUTTRITS
     ldi r0, #'\n'

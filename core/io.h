@@ -13,24 +13,24 @@
 #include "vm.h"
 
 /*
- * Standard K-Three MMIO Peripheral Address Map (Page 6).
+ * Standard K-Three MMIO Peripheral Address Map (Page 8).
  *
  * Registers are addressed as normal memory words via LOAD and STORE:
- *   5000: IO_UART_DATA   - R: read char (-1 on EOF), W: write char to console
- *   5001: IO_UART_STAT   - R: status trits (trit 0 = RX ready, trit 1 = TX ready)
- *   5002: IO_UART_CTRL   - R/W: serial control register
- *   5004: IO_TIMER_L     - R: monotonic ms timestamp (low 9 trits)
- *   5005: IO_TIMER_H     - R: monotonic ms timestamp (high 9 trits)
- *   5006: IO_TIMER_INT   - R/W: periodic timer interval trigger
- *   5007: IO_TIMER_CTRL  - R/W: timer control register
- *   5008: IO_RNG_WORD    - R: hardware pseudo-random 9-trit word [-9841..9841]
- *   5009: IO_RNG_TRIT    - R: hardware random balanced trit (-1, 0, +1)
- *   5010: IO_SYS_RESET   - W: write 1 to trigger CPU reset
- *   5011: IO_SYS_HALT    - W: write 1 to halt CPU
- *   5012: IO_SYS_LEDS    - R/W: 9-trit front-panel status LED word
- *   5013: IO_SYS_TICKS_L - R: CPU instruction count (low 9 trits)
- *   5014: IO_SYS_TICKS_H - R: CPU instruction count (high 9 trits)
- *   5015: IO_SYS_MEMSIZE - R: total memory words (6561)
+ *   6000: IO_UART_DATA   - R: read char (-1 on EOF), W: write char to console
+ *   6001: IO_UART_STAT   - R: binary status flags (bit 0 = RX ready, bit 1 = TX ready)
+ *   6002: IO_UART_CTRL   - R/W: serial control register
+ *   6004: IO_TIMER_L     - R: monotonic ms timestamp (low 9-trit tryte)
+ *   6005: IO_TIMER_H     - R: monotonic ms timestamp (high 9-trit tryte)
+ *   6006: IO_TIMER_INT   - R/W: stored interval (no autonomous scheduling)
+ *   6007: IO_TIMER_CTRL  - R/W: timer control register
+ *   6008: IO_RNG_WORD    - R: hardware pseudo-random 27-trit word
+ *   6009: IO_RNG_TRIT    - R: hardware random balanced trit (-1, 0, +1)
+ *   6010: IO_SYS_RESET   - W: write 1 to trigger CPU reset
+ *   6011: IO_SYS_HALT    - W: write 1 to halt CPU
+ *   6012: IO_SYS_LEDS    - R/W: front-panel status word
+ *   6013: IO_SYS_TICKS_L - R: CPU instruction count (low 9-trit tryte)
+ *   6014: IO_SYS_TICKS_H - R: CPU instruction count (high 9-trit tryte)
+ *   6015: IO_SYS_MEMSIZE - R: total memory words (6561 base window)
  */
 
 #define K3_MMIO_BASE            6000
@@ -84,25 +84,25 @@
 
 #define K3_MMIO_MAX_DEVICES     16
 
-typedef bool (*k3_mmio_read_fn)(void *user, k3_vm *vm, uint16_t address, bt_word *out);
-typedef bool (*k3_mmio_write_fn)(void *user, k3_vm *vm, uint16_t address, const bt_word *value);
+typedef bool (*k3_mmio_read_fn)(void *user, k3_vm *vm, k3_addr address, bt_word *out);
+typedef bool (*k3_mmio_write_fn)(void *user, k3_vm *vm, k3_addr address, const bt_word *value);
 
 /* Initialize or reset the I/O subsystem state */
 void k3_io_init(void);
 void k3_io_reset(void);
 
 /* Default VM MMIO callbacks to install in k3_vm_callbacks */
-bool k3_io_mmio_read(void *user, k3_vm *vm, uint16_t address, bt_word *out);
-bool k3_io_mmio_write(void *user, k3_vm *vm, uint16_t address, const bt_word *value);
+bool k3_io_mmio_read(void *user, k3_vm *vm, k3_addr address, bt_word *out);
+bool k3_io_mmio_write(void *user, k3_vm *vm, k3_addr address, const bt_word *value);
 
 /* Attach standard MMIO handlers to a VM callback structure */
 void k3_io_attach(k3_vm *vm);
 
-/* Attach virtual disk image path (NULL for internal RAM-backed disk) */
+/* Remember a disk path (persistence is unimplemented; disk remains RAM-backed) */
 bool k3_io_disk_attach(const char *image_path);
 
 /* Register custom MMIO peripheral device */
-bool k3_io_register_device(uint16_t base, uint16_t size,
+bool k3_io_register_device(k3_addr base, k3_addr size,
                            k3_mmio_read_fn read_fn,
                            k3_mmio_write_fn write_fn,
                            void *user);

@@ -236,12 +236,12 @@ int k3_print_num(int n) {
     return 0;
 }
 
-/* Print 9-trit balanced ternary representation (+0-0+0--) */
+/* Print 27-trit balanced ternary representation (+0-0+0--...) */
 int k3_print_trits(int n) {
-    int trits[9];
+    int trits[27];
     int rem = n;
     int i;
-    for (i = 0; i < 9; i++) {
+    for (i = 0; i < 27; i++) {
         int m = rem % 3;
         if (m == 2 || m == -1) {
             trits[i] = -1;
@@ -254,7 +254,7 @@ int k3_print_trits(int n) {
             rem = rem / 3;
         }
     }
-    for (i = 8; i >= 0; i--) {
+    for (i = 26; i >= 0; i--) {
         if (trits[i] == 1) k3_uart_putc('+');
         else if (trits[i] == -1) k3_uart_putc('-');
         else k3_uart_putc('0');

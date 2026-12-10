@@ -30,7 +30,7 @@ TEST_IMAGE_DEBUG := $(BUILD)/test_image_debug
 TEST_IO_DEBUG := $(BUILD)/test_io_debug
 TEST_LINUX_DEBUG := $(BUILD)/test_linux_debug
 
-LIB_OBJS := $(BUILD)/ternary.o $(BUILD)/vm.o $(BUILD)/isa.o $(BUILD)/packed.o $(BUILD)/syscall.o $(BUILD)/image.o $(BUILD)/io.o
+LIB_OBJS := $(BUILD)/memory.o $(BUILD)/ternary.o $(BUILD)/vm.o $(BUILD)/isa.o $(BUILD)/packed.o $(BUILD)/syscall.o $(BUILD)/image.o $(BUILD)/io.o
 
 TOOL_OBJS := $(BUILD)/k3asm.o $(BUILD)/k3vm.o $(BUILD)/k3dis.o \
              $(BUILD)/k3dbg.o $(BUILD)/image.o $(BUILD)/disasm.o
@@ -45,22 +45,22 @@ TEST_IO_OBJS := $(BUILD)/test_io.o
 TEST_LINUX_OBJS := $(BUILD)/test_linux.o $(BUILD)/sched.o $(BUILD)/sys_k3.o $(BUILD)/procfs.o $(BUILD)/traps.o $(BUILD)/init_task.o $(BUILD)/irq.o $(BUILD)/signal.o
 
 DEBUG_TERNARY_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/test_ternary_debug.o
-DEBUG_VM_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/vm_debug.o \
+DEBUG_VM_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/memory_debug.o $(BUILD)/vm_debug.o \
                  $(BUILD)/isa_debug.o $(BUILD)/packed_debug.o \
                  $(BUILD)/syscall_debug.o $(BUILD)/image_debug.o $(BUILD)/io_debug.o $(BUILD)/test_vm_debug.o
 DEBUG_ISA_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/isa_debug.o \
                   $(BUILD)/test_isa_debug.o
 DEBUG_PACKED_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/packed_debug.o \
                     $(BUILD)/test_packed_debug.o
-DEBUG_SYSCALL_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/vm_debug.o \
+DEBUG_SYSCALL_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/memory_debug.o $(BUILD)/vm_debug.o \
                       $(BUILD)/isa_debug.o $(BUILD)/packed_debug.o \
                       $(BUILD)/syscall_debug.o $(BUILD)/image_debug.o $(BUILD)/io_debug.o $(BUILD)/test_syscall_debug.o
-DEBUG_IMAGE_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/packed_debug.o \
+DEBUG_IMAGE_OBJS := $(BUILD)/memory_debug.o $(BUILD)/ternary_debug.o $(BUILD)/packed_debug.o \
                     $(BUILD)/image_debug.o $(BUILD)/test_image_debug.o
-DEBUG_IO_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/vm_debug.o \
+DEBUG_IO_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/memory_debug.o $(BUILD)/vm_debug.o \
                  $(BUILD)/isa_debug.o $(BUILD)/packed_debug.o \
                  $(BUILD)/syscall_debug.o $(BUILD)/image_debug.o $(BUILD)/io_debug.o $(BUILD)/test_io_debug.o
-DEBUG_LINUX_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/vm_debug.o $(BUILD)/isa_debug.o $(BUILD)/packed_debug.o \
+DEBUG_LINUX_OBJS := $(BUILD)/ternary_debug.o $(BUILD)/memory_debug.o $(BUILD)/vm_debug.o $(BUILD)/isa_debug.o $(BUILD)/packed_debug.o \
                     $(BUILD)/syscall_debug.o $(BUILD)/image_debug.o $(BUILD)/io_debug.o \
                     $(BUILD)/sched_debug.o $(BUILD)/sys_k3_debug.o $(BUILD)/procfs_debug.o \
                     $(BUILD)/traps_debug.o $(BUILD)/init_task_debug.o $(BUILD)/irq_debug.o $(BUILD)/signal_debug.o $(BUILD)/test_linux_debug.o
@@ -79,6 +79,12 @@ tools: $(TOOLS)
 
 $(BUILD):
 	mkdir -p $(BUILD)
+
+$(BUILD)/memory.o: core/memory.c | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(CFLAGS) $(CPPFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+
+$(BUILD)/memory_debug.o: core/memory.c | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 
 $(BUILD)/ternary.o: core/ternary.c | $(BUILD)
 	$(CC) $(STD) $(WARNFLAGS) $(CFLAGS) $(CPPFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
@@ -317,27 +323,29 @@ $(TEST_IO_DEBUG): $(DEBUG_IO_OBJS)
 $(TEST_LINUX_DEBUG): $(DEBUG_LINUX_OBJS)
 	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $^ -o $@
 
-$(BUILD)/k3asm_debug: tools/k3asm.c core/image.c core/ternary.c core/packed.c | $(BUILD)
-	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $^ -o $@
+$(DEBUG_TOOLS): $(wildcard core/*.h)
 
-$(BUILD)/k3vm_debug: tools/k3vm.c core/vm.c core/isa.c core/ternary.c core/packed.c core/syscall.c core/image.c core/io.c core/disasm.c | $(BUILD)
-	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $^ -o $@
+$(BUILD)/k3asm_debug: tools/k3asm.c core/image.c core/ternary.c core/packed.c core/memory.c | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
 
-$(BUILD)/k3dis_debug: tools/k3dis.c core/isa.c core/ternary.c core/packed.c core/image.c core/disasm.c | $(BUILD)
-	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $^ -o $@
+$(BUILD)/k3vm_debug: tools/k3vm.c core/vm.c core/memory.c core/isa.c core/ternary.c core/packed.c core/syscall.c core/image.c core/io.c core/disasm.c | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
 
-$(BUILD)/k3dbg_debug: tools/k3dbg.c core/vm.c core/isa.c core/ternary.c core/packed.c core/syscall.c core/image.c core/io.c core/disasm.c | $(BUILD)
-	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $^ -o $@
+$(BUILD)/k3dis_debug: tools/k3dis.c core/isa.c core/ternary.c core/packed.c core/image.c core/disasm.c core/memory.c | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
 
-$(BUILD)/k3forth_debug: tools/k3forth.c core/vm.c core/isa.c core/ternary.c core/packed.c core/syscall.c core/image.c core/io.c | $(BUILD)
-	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $^ -o $@
+$(BUILD)/k3dbg_debug: tools/k3dbg.c core/vm.c core/memory.c core/isa.c core/ternary.c core/packed.c core/syscall.c core/image.c core/io.c core/disasm.c | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
+
+$(BUILD)/k3forth_debug: tools/k3forth.c core/vm.c core/memory.c core/isa.c core/ternary.c core/packed.c core/syscall.c core/image.c core/io.c | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
 
 $(BUILD)/k3cc_debug: tools/k3cc.c | $(BUILD)
 	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $< -o $@
 
 examples: $(TOOLS)
 	@mkdir -p $(BUILD)/examples
-	@for src in examples/*.s; do \
+	@set -e; for src in examples/*.s; do \
 		name=$$(basename $$src .s); \
 		echo "AS $$src"; \
 		$(BUILD)/k3asm $$src -o $(BUILD)/examples/$$name.k3 -l $(BUILD)/examples/$$name.lst; \
@@ -374,9 +382,23 @@ examples: $(TOOLS)
 	@echo "MKROMFS $(BUILD)/disk.img"; \
 	python3 tools/scripts/k3_mkromfs.py
 
-test: $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
+$(BUILD)/test_memory: tests/test_memory.c $(LIB)
+	$(CC) $(STD) $(WARNFLAGS) $(CFLAGS) $(CPPFLAGS) $(INCLUDES) $< $(LIB) -o $@
+
+$(BUILD)/test_memory_debug: tests/test_memory.c core/vm.c core/memory.c core/io.c core/ternary.c core/isa.c $(wildcard core/*.h)
+	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
+
+$(BUILD)/math_probe: tests/math_probe.c $(LIB) core/ternary.h
+	$(CC) $(STD) $(WARNFLAGS) $(CFLAGS) $(CPPFLAGS) $(INCLUDES) $< $(LIB) -o $@
+
+$(BUILD)/math_probe_debug: tests/math_probe.c $(BUILD)/ternary_debug.o core/ternary.h
+	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $< $(BUILD)/ternary_debug.o -o $@
+
+test: memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
+	K3MATH=$(abspath $(BUILD)/math_probe) python3 tests/test_math_reference.py
 	./$(TEST_TERNARY)
 	./$(TEST_VM)
+	./$(BUILD)/test_memory
 	./$(TEST_ISA)
 	./$(TEST_PACKED)
 	./$(TEST_SYSCALL)
@@ -391,13 +413,17 @@ test: $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TE
 	OUT=$(abspath $(BUILD)/examples) sh tests/test_examples.sh
 	K3ASM=$(abspath $(BUILD)/k3asm) K3DBG=$(abspath $(BUILD)/k3dbg) \
 	TMP=$(abspath $(BUILD)/dbg-tests) sh tests/test_dbg.sh
+	K3FORTH=$(abspath $(BUILD)/k3forth) K3ASM=$(abspath $(BUILD)/k3asm) \
+	K3VM=$(abspath $(BUILD)/k3vm) TMP=$(abspath $(BUILD)/forth-tests) sh tests/test_forth.sh
 	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) \
 	K3VM=$(abspath $(BUILD)/k3vm) \
 	TMP=$(abspath $(BUILD)/c-tests) sh tests/test_c.sh
 
-debug: $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
+debug: memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
+	$(ASAN_ENV) K3MATH=$(abspath $(BUILD)/math_probe_debug) python3 tests/test_math_reference.py
 	$(ASAN_ENV) ./$(TEST_TERNARY_DEBUG)
 	$(ASAN_ENV) ./$(TEST_VM_DEBUG)
+	$(ASAN_ENV) ./$(BUILD)/test_memory_debug
 	$(ASAN_ENV) ./$(TEST_ISA_DEBUG)
 	$(ASAN_ENV) ./$(TEST_PACKED_DEBUG)
 	$(ASAN_ENV) ./$(TEST_SYSCALL_DEBUG)
@@ -410,6 +436,7 @@ debug: $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DE
 		sh tests/test_asm.sh
 	$(ASAN_ENV) K3ASM=$(abspath $(BUILD)/k3asm_debug) \
 		K3DIS=$(abspath $(BUILD)/k3dis_debug) \
+		K3VM=$(abspath $(BUILD)/k3vm_debug) \
 		TMP=$(abspath $(BUILD)/asm-ext-tests-debug) \
 		sh tests/test_asm_extended.sh
 	$(ASAN_ENV) K3ASM=$(abspath $(BUILD)/k3asm_debug) \
@@ -420,18 +447,28 @@ debug: $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DE
 		K3DBG=$(abspath $(BUILD)/k3dbg_debug) \
 		TMP=$(abspath $(BUILD)/dbg-tests-debug) \
 		sh tests/test_dbg.sh
+	$(ASAN_ENV) K3FORTH=$(abspath $(BUILD)/k3forth_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) \
+	K3VM=$(abspath $(BUILD)/k3vm_debug) TMP=$(abspath $(BUILD)/forth-tests-debug) sh tests/test_forth.sh
 	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) \
 		K3ASM=$(abspath $(BUILD)/k3asm_debug) \
 		K3VM=$(abspath $(BUILD)/k3vm_debug) \
 		TMP=$(abspath $(BUILD)/c-tests-debug) \
 		sh tests/test_c.sh
 
+.PHONY: memory-tools-test memory-tools-debug
+memory-tools-test: $(TOOLS)
+	K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) K3CC=$(abspath $(BUILD)/k3cc) \
+	K3DBG=$(abspath $(BUILD)/k3dbg) K3DIS=$(abspath $(BUILD)/k3dis) K3FORTH=$(abspath $(BUILD)/k3forth) \
+	TMP=$(abspath $(BUILD)/memory-tool-tests) sh tests/test_memory_tools.sh
+
+memory-tools-debug: $(DEBUG_TOOLS)
+	$(ASAN_ENV) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) K3CC=$(abspath $(BUILD)/k3cc_debug) \
+	K3DBG=$(abspath $(BUILD)/k3dbg_debug) K3DIS=$(abspath $(BUILD)/k3dis_debug) K3FORTH=$(abspath $(BUILD)/k3forth_debug) \
+	TMP=$(abspath $(BUILD)/memory-tool-tests-debug) sh tests/test_memory_tools.sh
+
 clean:
 	rm -rf $(BUILD)
 	rm -f k3asm k3vm k3dis k3dbg
 
--include $(LIB_OBJS:.o=.d) $(TOOL_OBJS:.o=.d) \
-         $(TEST_TERNARY_OBJS:.o=.d) $(TEST_VM_OBJS:.o=.d) \
-         $(TEST_ISA_OBJS:.o=.d) \
-         $(DEBUG_TERNARY_OBJS:.o=.d) $(DEBUG_VM_OBJS:.o=.d) \
-         $(DEBUG_ISA_OBJS:.o=.d)
+# Every compiled translation unit must track architecture header changes.
+-include $(wildcard $(BUILD)/*.d)

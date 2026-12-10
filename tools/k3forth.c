@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+
 /*
  * k3forth - Forth compiler and REPL for the K-Three balanced ternary processor.
  *
@@ -17,6 +19,10 @@
  */
 
 #include <ctype.h>
+#include <errno.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -54,6 +60,24 @@ typedef struct forth_compiler {
     bool compiling;
     char current_word[32];
 } forth_compiler_t;
+
+extern char **environ;
+static const char *g_base_argument = "0";
+
+static bool assemble_file(const char *source, const char *output)
+{
+    const char *assembler = getenv("K3ASM");
+    if (assembler == NULL) assembler = "build/k3asm";
+    char *args[] = {(char *)assembler, "--base", (char *)g_base_argument,
+        (char *)source, "-o", (char *)output, NULL};
+    pid_t pid;
+    if (posix_spawnp(&pid, assembler, NULL, NULL, args, environ) != 0) return false;
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
 
 static bool str_eq_ci(const char *a, const char *b)
 {
@@ -119,8 +143,10 @@ static bool is_number(const char *s, long *val)
 {
     char *end = NULL;
     if (s == NULL || *s == '\0') return false;
+    errno = 0;
     long v = strtol(s, &end, 10);
-    if (end != s && *end == '\0') {
+    if (errno != ERANGE && end != s && *end == '\0' &&
+        v >= K3_WORD_MIN && v <= K3_WORD_MAX) {
         if (val) *val = v;
         return true;
     }
@@ -532,6 +558,11 @@ static bool compile_forth_source(forth_compiler_t *fc, const char *source)
 static void run_repl(void)
 {
     char line[512];
+    char temp_dir[] = "/tmp/k3-forth-XXXXXX";
+    if (mkdtemp(temp_dir) == NULL) { perror("mkdtemp"); return; }
+    char source_path[128], image_path[128];
+    snprintf(source_path, sizeof(source_path), "%s/repl.s", temp_dir);
+    snprintf(image_path, sizeof(image_path), "%s/repl.k3", temp_dir);
     printf("=== K-Three Forth REPL ===\n");
     printf("Type Forth expressions, ': name ... ;' or 'bye' to exit.\n");
 
@@ -559,7 +590,7 @@ static void run_repl(void)
         }
 
         /* Write temporary assembly and execute */
-        FILE *tmp_s = fopen("/tmp/k3_forth_repl.s", "w");
+        FILE *tmp_s = fopen(source_path, "w");
         if (tmp_s == NULL) {
             fprintf(stderr, "error: cannot create temporary file\n");
             continue;
@@ -568,17 +599,16 @@ static void run_repl(void)
         fclose(tmp_s);
 
         /* Assemble using k3asm */
-        char cmd[256];
-        snprintf(cmd, sizeof(cmd), "build/k3asm /tmp/k3_forth_repl.s -o /tmp/k3_forth_repl.k3 >/dev/null 2>&1");
-        if (system(cmd) != 0) {
+        if (!assemble_file(source_path, image_path)) {
             fprintf(stderr, "error: assembly failed\n");
             continue;
         }
 
         /* Run on VM */
-        bt_word words[K3_VM_MEMORY_WORDS];
+        bt_word words[K3_IMAGE_MAX_WORDS];
         size_t count = 0;
-        if (k3_image_read("/tmp/k3_forth_repl.k3", words, K3_VM_MEMORY_WORDS, &count)) {
+        uint64_t base = 0, entry = 0;
+        if (k3_image_read_info(image_path, words, K3_IMAGE_MAX_WORDS, &count, &base, &entry)) {
             k3_vm vm;
             k3_vm_callbacks callbacks = {
                 .user = NULL,
@@ -587,12 +617,17 @@ static void run_repl(void)
                 .on_syscall = k3_host_syscall,
             };
             k3_vm_init(&vm, &callbacks);
-            if (k3_vm_load(&vm, words, count, 0)) {
+            if (k3_vm_load(&vm, words, count, base) && k3_vm_set_pc(&vm, entry)) {
                 (void)k3_vm_run(&vm, 1000000, NULL);
             }
+            k3_vm_destroy(&vm);
         }
         printf(" ok\n");
     }
+    remove(source_path);
+    remove(image_path);
+    rmdir(temp_dir);
+    k3_syscall_reset();
 }
 
 int main(int argc, char **argv)
@@ -602,11 +637,13 @@ int main(int argc, char **argv)
     bool emit_only = false;
 
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "--base") == 0 && i + 1 < argc) {
+            g_base_argument = argv[++i];
+        } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             output_asm = argv[++i];
             emit_only = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            printf("usage: %s [input.fs] [-o output.s]\n", argv[0]);
+            printf("usage: %s [--base ADDRESS] [input.fs] [-o output.s]\n", argv[0]);
             printf("  Without arguments, starts the interactive Forth REPL.\n");
             printf("  With input.fs, compiles and executes the Forth program.\n");
             printf("  With -o output.s, compiles to K-Three assembly.\n");
@@ -629,7 +666,11 @@ int main(int argc, char **argv)
 
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
+    if (sz < 0 || (uint64_t)sz >= SIZE_MAX || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        fprintf(stderr, "cannot size input file\n");
+        return 1;
+    }
 
     char *buf = malloc((size_t)sz + 1);
     if (buf == NULL) {
@@ -663,8 +704,11 @@ int main(int argc, char **argv)
     /* Compile to temporary .s, assemble and run */
     char s_path[512];
     char k3_path[512];
-    snprintf(s_path, sizeof(s_path), "%s.s", input_path);
-    snprintf(k3_path, sizeof(k3_path), "%s.k3", input_path);
+    if (snprintf(s_path, sizeof(s_path), "%s.s", input_path) >= (int)sizeof(s_path) ||
+        snprintf(k3_path, sizeof(k3_path), "%s.k3", input_path) >= (int)sizeof(k3_path)) {
+        fprintf(stderr, "input path too long\n");
+        return 1;
+    }
 
     FILE *out = fopen(s_path, "w");
     if (out == NULL) {
@@ -674,16 +718,15 @@ int main(int argc, char **argv)
     write_full_assembly(&fc, out);
     fclose(out);
 
-    char cmd[2048];
-    snprintf(cmd, sizeof(cmd), "build/k3asm \"%s\" -o \"%s\"", s_path, k3_path);
-    if (system(cmd) != 0) {
+    if (!assemble_file(s_path, k3_path)) {
         fprintf(stderr, "assembly failed\n");
         return 1;
     }
 
-    bt_word words[K3_VM_MEMORY_WORDS];
+    bt_word words[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
-    if (!k3_image_read(k3_path, words, K3_VM_MEMORY_WORDS, &count)) {
+    uint64_t base = 0, entry = 0;
+    if (!k3_image_read_info(k3_path, words, K3_IMAGE_MAX_WORDS, &count, &base, &entry)) {
         return 1;
     }
 
@@ -695,10 +738,13 @@ int main(int argc, char **argv)
         .on_syscall = k3_host_syscall,
     };
     k3_vm_init(&vm, &callbacks);
-    if (!k3_vm_load(&vm, words, count, 0)) {
+    if (!k3_vm_load(&vm, words, count, base) || !k3_vm_set_pc(&vm, entry)) {
+        k3_vm_destroy(&vm);
         return 1;
     }
 
-    (void)k3_vm_run(&vm, 10000000, NULL);
-    return 0;
+    k3_vm_status status = k3_vm_run(&vm, 10000000, NULL);
+    k3_vm_destroy(&vm);
+    k3_syscall_reset();
+    return status == K3_VM_HALTED ? 0 : (status == K3_VM_TRAPPED ? 2 : 3);
 }

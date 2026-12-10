@@ -1,8 +1,9 @@
 /*
  * K-Three balanced-ternary reference arithmetic.
  *
- * A "word" is K3_TRITS (= 9) balanced trits.  A trit is stored as one int8_t
- * with the value -1, 0 or +1.  No packing is performed.
+ * A "word" is K3_TRITS (= 27) balanced trits, numerically backed by int64_t.
+ * A trit is stored as one int8_t with the value -1, 0 or +1.  No bit packing is
+ * performed by this module; see packed.h for the 2-bit-per-trit stream format.
  *
  * Trit order: t[0] is the least significant trit (weight 3^0), t[n-1] is the
  * most significant trit (weight 3^(n-1)).  The represented value is
@@ -11,6 +12,14 @@
  *
  * so an n-trit word represents exactly the integers in
  * [-(3^n - 1) / 2, +(3^n - 1) / 2].
+ *
+ * A 27-trit word therefore spans [-3812798742493 .. +3812798742493], which
+ * fits comfortably in an int64_t.
+ *
+ * Memory is addressed in 9-trit "trytes" (3^9 = 19683 values, range
+ * [-9841 .. +9841]); three consecutive trytes form one 27-trit word.  The
+ * tryte helpers below convert between a tryte and its numeric value or its
+ * position inside a word.
  *
  * All functions except bt_valid/bt_to_i64 assume every input trit is -1, 0 or
  * +1.  Passing any other value is outside the contract.  Output buffers must
@@ -24,11 +33,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define K3_TRITS 9
-#define K3_WORD_MIN (-9841)
-#define K3_WORD_MAX (9841)
+/* 27 balanced trits: 3^27 = 7625597484987, symmetric range below. */
+#define K3_TRITS 27
+#define K3_WORD_MIN INT64_C(-3812798742493)
+#define K3_WORD_MAX INT64_C(3812798742493)
+
+/* A tryte is 9 balanced trits: 3^9 = 19683, symmetric range below. */
+#define K3_TRYTE_TRITS 9
+#define K3_TRYTES_PER_WORD 3
+#define K3_TRYTE_MIN (-9841)
+#define K3_TRYTE_MAX (9841)
 
 typedef int8_t trit_t;
+typedef int16_t tryte_t;
 
 typedef struct bt_word {
     trit_t t[K3_TRITS];
@@ -132,9 +149,31 @@ bt_status bt_shl(const trit_t *a, size_t n, size_t amount, trit_t *out);
  */
 void bt_shr(const trit_t *a, size_t n, size_t amount, trit_t *out);
 
-/* Convenience helpers for the fixed 9-trit word. */
+/* Convenience helpers for the fixed 27-trit word. */
 void bt_word_zero(bt_word *w);
 bool bt_word_from_i64(int64_t value, bt_word *w);
 bool bt_word_to_i64(const bt_word *w, int64_t *out);
+
+/* Fast numeric accessors; the canonical word value is an int64_t. */
+int64_t bt_word_value(const bt_word *w);
+void bt_word_set_value(bt_word *w, int64_t value);
+
+/*
+ * Tryte access.  Tryte index 0 is the least significant nine trits (t[0..8]),
+ * index 1 is t[9..17] and index 2 is t[18..26].  Indexes outside 0..2 are
+ * rejected.
+ */
+bool bt_word_get_tryte(const bt_word *w, unsigned index,
+                       trit_t out[K3_TRYTE_TRITS]);
+bool bt_word_set_tryte(bt_word *w, unsigned index,
+                       const trit_t in[K3_TRYTE_TRITS]);
+int64_t bt_word_tryte_value(const bt_word *w, unsigned index);
+bool bt_word_set_tryte_value(bt_word *w, unsigned index, int64_t value);
+
+/* Tryte value conversion (9 trits, [-9841 .. +9841]). */
+bool bt_tryte_from_i64(int64_t value, trit_t out[K3_TRYTE_TRITS]);
+bool bt_tryte_to_i64(const trit_t in[K3_TRYTE_TRITS], int64_t *out);
+bool bt_tryte_valid(const trit_t in[K3_TRYTE_TRITS]);
+bool bt_tryte_value_valid(int64_t value);
 
 #endif /* K3_TERNARY_H */

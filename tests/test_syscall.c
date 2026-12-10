@@ -38,7 +38,7 @@ static int64_t helper_get_reg(const k3_vm *vm, uint8_t r)
     return val;
 }
 
-static void helper_write_mem_str(k3_vm *vm, uint16_t addr, const char *s)
+static void helper_write_mem_str(k3_vm *vm, k3_addr addr, const char *s)
 {
     while (*s) {
         bt_word w;
@@ -53,8 +53,9 @@ static void helper_write_mem_str(k3_vm *vm, uint16_t addr, const char *s)
 
 static void test_system_info_and_math(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
     k3_vm_callbacks cb = { .on_syscall = k3_host_syscall };
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, &cb);
 
     /* Test MEMSIZE */
@@ -83,8 +84,8 @@ static void test_system_info_and_math(void)
     CHECK(handled);
     int64_t t0_low = helper_get_reg(&vm, 0);
     int64_t t0_high = helper_get_reg(&vm, 1);
-    CHECK(t0_low >= -K3_WORD_MAX && t0_low <= K3_WORD_MAX);
-    CHECK(t0_high >= -K3_WORD_MAX && t0_high <= K3_WORD_MAX);
+    CHECK(t0_low >= -K3_TRYTE_MAX && t0_low <= K3_TRYTE_MAX);
+    CHECK(t0_high >= -K3_TRYTE_MAX && t0_high <= K3_TRYTE_MAX);
 
     /* Test INSN_COUNT */
     vm.instruction_count = 1234;
@@ -142,12 +143,14 @@ static void test_system_info_and_math(void)
     handled = k3_host_syscall(NULL, &vm, K3_SYS_EXIT);
     CHECK(handled);
     CHECK(vm.status == K3_VM_HALTED);
+    k3_vm_destroy(&vm);
 }
 
 static void test_file_io(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
     k3_vm_callbacks cb = { .on_syscall = k3_host_syscall };
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, &cb);
     k3_syscall_reset();
 
@@ -200,7 +203,7 @@ static void test_file_io(void)
     for (size_t i = 0; i < msg_len; ++i) {
         bt_word w;
         int64_t ch = 0;
-        k3_vm_get_mem(&vm, (uint16_t)(300 + i), &w);
+        k3_vm_get_mem(&vm, (k3_addr)(300 + i), &w);
         bt_word_to_i64(&w, &ch);
         CHECK(ch == (unsigned char)msg[i]);
     }
@@ -274,17 +277,19 @@ static void test_file_io(void)
 
     /* Clean up */
     k3_syscall_reset();
+    k3_vm_destroy(&vm);
 }
 
 static void test_bank_switching(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
     k3_vm_callbacks cb = { .on_syscall = k3_host_syscall };
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, &cb);
     k3_syscall_reset();
 
     /* Slot 7 is at memory address 7 * 729 = 5103 .. 5831 */
-    uint16_t slot7_addr = (uint16_t)(7 * 729);
+    k3_addr slot7_addr = (k3_addr)(7 * 729);
 
     /* Write a unique value in slot 7 (bank 7) */
     bt_word val1;
@@ -330,10 +335,32 @@ static void test_bank_switching(void)
     CHECK(helper_get_reg(&vm, 0) == -1);
 
     k3_syscall_reset();
+    k3_vm_destroy(&vm);
+}
+
+static void test_audit_invalid_buffers(void)
+{
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
+    k3_vm_init(&vm, NULL);
+    helper_set_reg(&vm, 0, -1000000000000LL);
+    helper_set_reg(&vm, 1, 1000000000000LL);
+    CHECK(k3_host_syscall(NULL, &vm, K3_SYS_WRITE));
+    CHECK(helper_get_reg(&vm, 0) == -1);
+    /* A path without a terminating zero must not be silently truncated. */
+    bt_word ch;
+    bt_word_from_i64('x', &ch);
+    CHECK(k3_vm_set_mem(&vm, (K3_VM_MEMORY_WORDS - 1), &ch));
+    helper_set_reg(&vm, 0, (K3_VM_MEMORY_WORDS - 1));
+    helper_set_reg(&vm, 1, 0);
+    CHECK(k3_host_syscall(NULL, &vm, K3_SYS_OPEN));
+    CHECK(helper_get_reg(&vm, 0) == -1);
+    k3_vm_destroy(&vm);
 }
 
 int main(void)
 {
+    test_audit_invalid_buffers();
     test_system_info_and_math();
     test_file_io();
     test_bank_switching();

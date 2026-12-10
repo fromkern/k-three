@@ -20,23 +20,24 @@ int k3_proc_cpuinfo(char *buf, size_t max_len)
 {
     return snprintf(buf, max_len,
         "processor\t: 0\n"
-        "model name\t: K-Three 9-Trit Balanced Ternary Processor\n"
+        "model name\t: K-Three 27-Trit Balanced Ternary Processor\n"
         "radix\t\t: 3 (balanced ternary: -1, 0, +1)\n"
-        "word size\t: 9 trits (symmetric range [-9841..+9841])\n"
-        "addressing\t: word-addressed (3^8 = 6561 words, 9 pages of 729)\n"
-        "features\t: alu9 mul9 shl9 shr9 setvec eret mmio timer_irq dma_disk vram\n"
+        "word size\t: 27 trits (symmetric range [-3812798742493..+3812798742493])\n"
+        "tryte size\t: 9 trits (symmetric range [-9841..+9841], 3 per word)\n"
+        "addressing\t: word-addressed (3^8 = 6561 words = 19683 trytes, 9 pages of 729)\n"
+        "features\t: alu27 mul27 shl27 shr27 ldt stt setvec eret mmio timer_irq dma_disk vram\n"
         "bogomips\t: 42.00\n"
         "flags\t\t: ternary nommu preempt fpu_none\n"
     );
 }
 
 /*
- * /proc/meminfo: displays memory consumption in 9-trit words.
+ * /proc/meminfo: displays memory consumption in 27-trit words.
  */
 int k3_proc_meminfo(char *buf, size_t max_len)
 {
     return snprintf(buf, max_len,
-        "MemTotal:\t    6561 words\n"
+        "MemTotal:\t    6561 words (19683 trytes)\n"
         "MemFree:\t    5103 words\n"
         "MemAvailable:\t    5103 words\n"
         "Buffers:\t      64 words\n"

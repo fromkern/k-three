@@ -16,7 +16,7 @@ struct task_struct {
     char comm[16];
     struct thread_struct thread;
     bt_word regs[K3_VM_REGISTER_COUNT];
-    uint16_t pc;
+    uint64_t pc;
     int state; /* 0 = RUNNING, 1 = SLEEPING, 2 = ZOMBIE */
 };
 

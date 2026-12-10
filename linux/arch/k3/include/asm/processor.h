@@ -11,8 +11,8 @@
 #include "ptrace.h"
 
 #define K3_CPU_NAME         "K-Three Balanced Ternary"
-#define K3_CPU_WORD_BITS    18      /* 9 trits = 18 bits packed */
-#define K3_CPU_TRITS        9
+#define K3_CPU_WORD_BITS    54      /* 27 trits = 54 bits packed */
+#define K3_CPU_TRITS        27
 #define K3_CPU_REG_COUNT    8
 
 /* Hardware privilege levels */
@@ -23,7 +23,7 @@
 struct thread_struct {
     int64_t ksp;            /* Kernel stack pointer (r7) */
     int64_t krsp;           /* Kernel return stack pointer (r4) */
-    uint16_t pc;            /* Program counter */
+    uint64_t pc;            /* Program counter */
     uint8_t  mode;          /* Execution mode */
     struct pt_regs *regs;   /* Pointer to user registers on kernel stack */
 };

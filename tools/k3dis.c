@@ -1,5 +1,5 @@
 /*
- * k3dis - disassembler for K-Three ISA v0 word images.
+ * k3dis - disassembler for K-Three ISA v1 word images.
  *
  * Input format is the k3asm/k3vm format: whitespace-separated signed decimal
  * words, one or more per line, with ';', '#' and '//' comments.
@@ -75,9 +75,10 @@ int main(int argc, char **argv)
     bool words_only = false;
     bool show_labels = false;
     const char *path = NULL;
-    bt_word words[K3_VM_MEMORY_WORDS];
-    bool labels[K3_VM_MEMORY_WORDS];
+    bt_word words[K3_IMAGE_MAX_WORDS];
+    bool labels[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
+    uint64_t base = 0, entry = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-t") == 0 ||
@@ -110,7 +111,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (!k3_image_read(path, words, K3_VM_MEMORY_WORDS, &count)) {
+    if (!k3_image_read_info(path, words, K3_IMAGE_MAX_WORDS, &count, &base, &entry)) {
         return 1;
     }
 
@@ -126,9 +127,9 @@ int main(int argc, char **argv)
 
         (void)bt_word_to_i64(w, &value);
         if (show_labels && labels[i]) {
-            printf("L%04zu:\n", i);
+            printf("L%04llu:\n", (unsigned long long)(base + i));
         }
-        printf("%04zu: ", i);
+        printf("%04llu: ", (unsigned long long)(base + i));
 
         if (words_only) {
             printf("%lld", (long long)value);

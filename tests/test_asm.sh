@@ -67,10 +67,10 @@ reject() {
 }
 
 # The four encodings listed in ISA.md section 8, trit for trit.
-encode isa_halt 'halt' 'HALT  t=[0--000000]'
-encode isa_add 'ADD r3, r1, r2' 'ADD r3, r1, r2  t=[00--00-+-]'
-encode isa_ldi 'LDI r1, #6' 'LDI r1, #6  t=[-0-0-0-+0]'
-encode isa_brnz 'BRNZ r1, #-2' 'BRNZ r1, -2  t=[0-+0-+-00]'
+encode isa_halt 'halt' 'HALT  t=[0---00000000000000000000000]'
+encode isa_add 'ADD r3, r1, r2' 'ADD r3, r1, r2  t=[00---00-+-00000000000000000]'
+encode isa_ldi 'LDI r1, #6' 'LDI r1, #6  t=[-0--0-00000-+00000000000000]'
+encode isa_brnz 'BRNZ r1, #-2' 'BRNZ r1, -2  t=[0-+-0-0000+-000000000000000]'
 
 # A '#' immediate must not be treated as a comment (regression test).
 encode hash_immediate 'addi r0, #-1' 'ADDI r0, #-1'
@@ -87,7 +87,7 @@ encode lowercase 'lDi R1, #-3' 'LDI r1, #-3'
 encode forward_label 'brnz r0, end
 li r0, #123
 end: halt' 'BRNZ r0, 2'
-encode li_literal 'li r0, #-9841' 'LI r0, #-9841'
+encode li_literal 'li r0, #-3812798742493' 'LI r0, #-3812798742493'
 
 # Labeled disassembly marks the resolved branch target (LI is two words).
 if "$K3DIS" -l "$TMP/forward_label.k3" | grep -Fq 'L0003:'; then
@@ -111,15 +111,15 @@ brnz r0, start' 'BRNZ r0, -2'
 
 # Duplicate labels and malformed input are rejected.
 reject reserved_register 'mov r8, r1' "invalid register 'r8'"
-reject immediate_range 'ldi r0, #41' 'does not fit in 4 trits'
-reject negative_immediate_range 'ldi r0, #-41' 'does not fit in 4 trits'
-reject shift_range 'shli r0, #9' 'must be 0..8'
+reject immediate_range 'ldi r0, #64570082' 'does not fit in 17 trits'
+reject negative_immediate_range 'ldi r0, #-64570082' 'does not fit in 17 trits'
+reject shift_range 'shli r0, #27' 'must be 0..26'
 reject unknown_label 'brz r0, nowhere' "unknown label 'nowhere'"
 reject unknown_mnemonic 'frobnicate r0' "unknown mnemonic 'FROBNICATE'"
 reject wrong_operands 'add r0, r1' 'expects 3 operands'
 reject duplicate_label 'a: halt
 a: halt' "duplicate label 'a'"
-reject literal_range 'li r0, #9842' 'does not fit in 9 trits'
+reject literal_range 'li r0, #3812798742494' 'does not fit in 27 trits'
 
 printf 'test_asm: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

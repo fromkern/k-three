@@ -48,7 +48,7 @@ static int g_failures = 0;
 extern void k3_init_scheduler(void);
 extern int k3_get_current_pid(void);
 extern const char *k3_get_task_comm(int pid);
-extern int k3_create_task(const char *comm, uint16_t entry_pc, uint16_t stack_ptr);
+extern int k3_create_task(const char *comm, k3_addr entry_pc, k3_addr stack_ptr);
 extern void k3_schedule(k3_vm *vm);
 extern void k3_timer_irq_tick(k3_vm *vm);
 
@@ -84,7 +84,8 @@ static void test_sig_handler(int sig)
 
 static void test_linux_signals(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     init_signals();
 
@@ -111,6 +112,7 @@ static void test_linux_signals(void)
 
     /* No more pending signals */
     CHECK(!k3_has_pending_signal(1, &sig_received));
+    k3_vm_destroy(&vm);
 }
 
 static int s_test_irq_fired = 0;
@@ -123,7 +125,8 @@ static int test_irq_handler(int irq, void *dev_id)
 
 static void test_linux_irq_subsystem(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     init_IRQ();
 
@@ -148,6 +151,7 @@ static void test_linux_irq_subsystem(void)
     CHECK(!arch_irqs_disabled_flags(flags));
     arch_local_irq_restore(&vm, flags);
     CHECK(k3_vm_irq_enabled(&vm));
+    k3_vm_destroy(&vm);
 }
 
 static void test_linux_traps_and_atomics(void)
@@ -192,7 +196,8 @@ static void test_linux_traps_and_atomics(void)
 
 static void test_linux_scheduler(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_init_scheduler();
 
@@ -216,11 +221,13 @@ static void test_linux_scheduler(void)
     }
     /* Switched back to PID 1! */
     CHECK_EQ_I64(k3_get_current_pid(), 1);
+    k3_vm_destroy(&vm);
 }
 
 static void test_linux_syscalls(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_init_scheduler();
 
@@ -321,6 +328,7 @@ static void test_linux_syscalls(void)
     CHECK_EQ_I64(w_val, 4);
     CHECK_EQ_I64(k3_dispatch_linux_syscall(&vm, __NR_dup3, 0, 10, 0), 10);
     CHECK_EQ_I64(k3_dispatch_linux_syscall(&vm, __NR_dup3, 5, 5, 0), -1);
+    k3_vm_destroy(&vm);
 }
 
 static void test_linux_procfs(void)
@@ -330,7 +338,7 @@ static void test_linux_procfs(void)
     /* /proc/cpuinfo */
     int n = k3_proc_cpuinfo(buf, sizeof(buf));
     CHECK(n > 0);
-    CHECK(strstr(buf, "K-Three 9-Trit Balanced Ternary Processor") != NULL);
+    CHECK(strstr(buf, "K-Three 27-Trit Balanced Ternary Processor") != NULL);
     CHECK(strstr(buf, "radix\t\t: 3") != NULL);
     CHECK(strstr(buf, "bogomips") != NULL);
 
@@ -352,7 +360,8 @@ static void test_linux_procfs(void)
 
 static void test_linux_uaccess(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
 
     /* Configure user bounds: 1458..6560 */
@@ -384,10 +393,25 @@ static void test_linux_uaccess(void)
     /* Attempting to copy to kernel space at 100: returns -EFAULT */
     CHECK_EQ_I64(copy_to_user(&vm, 100, kbuf, 4), -EFAULT);
     CHECK_EQ_I64(copy_from_user(&vm, dest, 100, 4), -EFAULT);
+    k3_vm_destroy(&vm);
+}
+
+static void test_audit_memory_bounds(void)
+{
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
+    k3_vm_init(&vm, NULL);
+    CHECK(!access_ok(&vm, 1, SIZE_MAX));
+    CHECK(!access_ok(&vm, K3_ADDRESS_SPACE_WORDS, 0));
+    CHECK(PAGE_ALIGN(728) == 729);
+    CHECK(PAGE_ALIGN(729) == 729);
+    CHECK(PAGE_ALIGN(730) == 1458);
+    k3_vm_destroy(&vm);
 }
 
 int main(void)
 {
+    test_audit_memory_bounds();
     test_linux_scheduler();
     test_linux_syscalls();
     test_linux_procfs();

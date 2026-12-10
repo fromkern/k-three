@@ -21,6 +21,7 @@ static FILE *g_host_fds[K3_MAX_HOST_FDS];
 static bool g_fds_initialized = false;
 static uint64_t g_boot_millis = 0;
 static bool g_boot_initialized = false;
+static unsigned g_exec_depth = 0;
 
 static uint64_t host_now_ms(void)
 {
@@ -52,63 +53,6 @@ static void init_fds(void)
 #define K3_MAX_BANKS 5755600
 #define K3_BANK_SIZE 729
 #define K3_BANK_SLOTS 8
-
-/* Sparse dynamic bank lookup table (4 GB virtual pool: ~5.75M banks of 729 words for FPGA DDR4) */
-#define K3_BANK_HASH_SIZE 4096
-typedef struct k3_bank_entry {
-    int bank_id;
-    bt_word *data;
-    struct k3_bank_entry *next;
-} k3_bank_entry;
-
-static k3_bank_entry *g_bank_hash[K3_BANK_HASH_SIZE] = {0};
-static int g_slot_to_bank[K3_BANK_SLOTS] = {0, 1, 2, 3, 4, 5, 6, 7};
-static int g_allocated_banks_count = 0;
-
-static bt_word *get_or_create_bank(int bank_id, bool create)
-{
-    unsigned hash = (unsigned)bank_id % K3_BANK_HASH_SIZE;
-    k3_bank_entry *curr = g_bank_hash[hash];
-    while (curr != NULL) {
-        if (curr->bank_id == bank_id) {
-            return curr->data;
-        }
-        curr = curr->next;
-    }
-    if (!create) return NULL;
-
-    k3_bank_entry *e = (k3_bank_entry *)malloc(sizeof(k3_bank_entry));
-    if (e == NULL) return NULL;
-    e->data = (bt_word *)calloc(K3_BANK_SIZE, sizeof(bt_word));
-    if (e->data == NULL) {
-        free(e);
-        return NULL;
-    }
-    e->bank_id = bank_id;
-    e->next = g_bank_hash[hash];
-    g_bank_hash[hash] = e;
-    g_allocated_banks_count++;
-    return e->data;
-}
-
-static void reset_banks(void)
-{
-    for (int i = 0; i < K3_BANK_SLOTS; ++i) {
-        g_slot_to_bank[i] = i;
-    }
-    for (int i = 0; i < K3_BANK_HASH_SIZE; ++i) {
-        k3_bank_entry *curr = g_bank_hash[i];
-        while (curr != NULL) {
-            k3_bank_entry *next = curr->next;
-            if (curr->data != NULL) free(curr->data);
-            free(curr);
-            curr = next;
-        }
-        g_bank_hash[i] = NULL;
-    }
-    g_allocated_banks_count = 0;
-}
-
 static struct termios g_orig_termios;
 static bool g_in_raw_mode = false;
 
@@ -129,7 +73,6 @@ static void set_raw_mode(bool enable)
 void k3_syscall_reset(void)
 {
     set_raw_mode(false);
-    reset_banks();
     init_fds();
     g_boot_millis = host_now_ms();
     g_boot_initialized = true;
@@ -151,6 +94,13 @@ static int64_t reg_val(const k3_vm *vm, unsigned r)
     return val;
 }
 
+static k3_addr reg_address(const k3_vm *vm, unsigned r)
+{
+    k3_addr address = K3_ADDRESS_SPACE_WORDS;
+    (void)k3_address_from_value(reg_val(vm, r), &address);
+    return address;
+}
+
 static void set_reg_val(k3_vm *vm, unsigned r, int64_t val)
 {
     bt_word w;
@@ -161,16 +111,16 @@ static void set_reg_val(k3_vm *vm, unsigned r, int64_t val)
     (void)k3_vm_set_reg(vm, (uint8_t)r, &w);
 }
 
-static bool read_mem_string(const k3_vm *vm, int64_t addr, char *dst, size_t max_len)
+static bool read_mem_string(const k3_vm *vm, k3_addr addr, char *dst, size_t max_len)
 {
-    if (addr < 0 || addr > K3_VM_MAX_ADDRESS || max_len == 0) {
+    if (addr > (int64_t)K3_VM_MAX_ADDRESS || max_len == 0) {
         return false;
     }
     size_t i = 0;
-    while (i + 1 < max_len && (addr + (int64_t)i) <= K3_VM_MAX_ADDRESS) {
+    while (i + 1 < max_len && (addr + (int64_t)i) <= (int64_t)K3_VM_MAX_ADDRESS) {
         bt_word w;
         int64_t ch = 0;
-        if (!k3_vm_get_mem(vm, (uint16_t)(addr + i), &w)) {
+        if (!k3_vm_get_mem(vm, (k3_addr)(addr + i), &w)) {
             break;
         }
         (void)bt_word_to_i64(&w, &ch);
@@ -180,26 +130,28 @@ static bool read_mem_string(const k3_vm *vm, int64_t addr, char *dst, size_t max
         dst[i++] = (char)(ch & 0xFF);
     }
     dst[i] = '\0';
-    return true;
+    bt_word end;
+    return addr + (int64_t)i <= (int64_t)K3_VM_MAX_ADDRESS &&
+        k3_vm_get_mem(vm, (k3_addr)(addr + i), &end) && bt_word_value(&end) == 0;
 }
 
-static int64_t write_mem_string(k3_vm *vm, int64_t addr, const char *src, int64_t max_len)
+static int64_t write_mem_string(k3_vm *vm, k3_addr addr, const char *src, int64_t max_len)
 {
-    if (addr < 0 || addr > K3_VM_MAX_ADDRESS || max_len <= 0 || src == NULL) {
+    if (addr > (int64_t)K3_VM_MAX_ADDRESS || max_len <= 0 || src == NULL) {
         return 0;
     }
     int64_t count = 0;
-    while (*src && count + 1 < max_len && (addr + count) <= K3_VM_MAX_ADDRESS) {
+    while (*src && count + 1 < max_len && (addr + count) <= (int64_t)K3_VM_MAX_ADDRESS) {
         bt_word w;
         bt_word_from_i64((unsigned char)*src, &w);
-        k3_vm_set_mem(vm, (uint16_t)(addr + count), &w);
+        if (!k3_vm_set_mem(vm, (k3_addr)(addr + count), &w)) break;
         src++;
         count++;
     }
-    if ((addr + count) <= K3_VM_MAX_ADDRESS) {
+    if ((addr + count) <= (int64_t)K3_VM_MAX_ADDRESS) {
         bt_word zero;
         bt_word_zero(&zero);
-        k3_vm_set_mem(vm, (uint16_t)(addr + count), &zero);
+        k3_vm_set_mem(vm, (k3_addr)(addr + count), &zero);
     }
     return count;
 }
@@ -216,9 +168,10 @@ static int host_keyhit(void)
 
 static void run_desktop_app(const char *path, char *status_buf, size_t status_cap)
 {
-    bt_word child_words[K3_VM_MEMORY_WORDS];
+    bt_word child_words[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
-    if (!k3_image_read(path, child_words, K3_VM_MEMORY_WORDS, &count)) {
+    uint64_t entry_point = 0, load_base = 0;
+    if (!k3_image_read_info(path, child_words, K3_IMAGE_MAX_WORDS, &count, &load_base, &entry_point)) {
         snprintf(status_buf, status_cap, "\033[1;31mERR: Cannot open %s\033[0m", path);
         return;
     }
@@ -230,7 +183,9 @@ static void run_desktop_app(const char *path, char *status_buf, size_t status_ca
         .on_syscall = k3_host_syscall,
     };
     k3_vm_init(&child_vm, &cb);
-    if (!k3_vm_load(&child_vm, child_words, count, 0)) {
+    if (!k3_vm_load(&child_vm, child_words, count, load_base) || entry_point > (int64_t)K3_VM_MAX_ADDRESS ||
+        !k3_vm_set_pc(&child_vm, (k3_addr)entry_point)) {
+        k3_vm_destroy(&child_vm);
         snprintf(status_buf, status_cap, "\033[1;31mERR: Failed to load %s\033[0m", path);
         return;
     }
@@ -244,6 +199,7 @@ static void run_desktop_app(const char *path, char *status_buf, size_t status_ca
     const char *st_name = (st == K3_VM_HALTED) ? "HALTED" : ((st == K3_VM_TRAPPED) ? "TRAPPED" : "RUNNING");
     snprintf(status_buf, status_cap, "\033[1;32m%s\033[0m => \033[1;33m%s\033[0m (r0=%lld, r1=%lld, %llu steps)",
              path, st_name, (long long)r0, (long long)r1, (unsigned long long)executed);
+    k3_vm_destroy(&child_vm);
 }
 
 static void render_bar(char *out, size_t cap, int pct, int width)
@@ -315,11 +271,11 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_PUTS: {
-        int64_t addr = reg_val(vm, 0);
-        while (addr >= 0 && addr <= K3_VM_MAX_ADDRESS) {
+        k3_addr addr = reg_address(vm, 0);
+        while (addr <= (int64_t)K3_VM_MAX_ADDRESS) {
             bt_word w;
             int64_t ch = 0;
-            if (!k3_vm_get_mem(vm, (uint16_t)addr, &w)) {
+            if (!k3_vm_get_mem(vm, (k3_addr)addr, &w)) {
                 break;
             }
             (void)bt_word_to_i64(&w, &ch);
@@ -358,15 +314,15 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_GETS: {
-        int64_t addr = reg_val(vm, 0);
+        k3_addr addr = reg_address(vm, 0);
         int64_t max_len = reg_val(vm, 1);
-        if (addr < 0 || addr > K3_VM_MAX_ADDRESS || max_len <= 1) {
+        if (max_len <= 1 || !k3_vm_check(vm, addr, (size_t)max_len, K3_MEM_W)) {
             set_reg_val(vm, 0, -1);
             return true;
         }
         int64_t count = 0;
         int ch;
-        while (count + 1 < max_len && (addr + count) <= K3_VM_MAX_ADDRESS) {
+        while (count + 1 < max_len && (addr + count) <= (int64_t)K3_VM_MAX_ADDRESS) {
             ch = getchar();
             if (ch == EOF) {
                 if (count == 0) count = -1;
@@ -374,27 +330,31 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
             }
             bt_word w;
             bt_word_from_i64(ch, &w);
-            k3_vm_set_mem(vm, (uint16_t)(addr + count), &w);
+            if (!k3_vm_set_mem(vm, (k3_addr)(addr + count), &w)) break;
             count++;
             if (ch == '\n') break;
         }
-        if (count >= 0 && (addr + count) <= K3_VM_MAX_ADDRESS) {
+        if (count >= 0 && (addr + count) <= (int64_t)K3_VM_MAX_ADDRESS) {
             bt_word zero_w;
             bt_word_zero(&zero_w);
-            k3_vm_set_mem(vm, (uint16_t)(addr + count), &zero_w);
+            k3_vm_set_mem(vm, (k3_addr)(addr + count), &zero_w);
         }
         set_reg_val(vm, 0, count);
         return true;
     }
 
     case K3_SYS_WRITE: {
-        int64_t addr = reg_val(vm, 0);
+        k3_addr addr = reg_address(vm, 0);
         int64_t len = reg_val(vm, 1);
+        if (addr > K3_ADDRESS_MAX || len < 0 || !k3_vm_check(vm, addr, (size_t)len, K3_MEM_R)) {
+            set_reg_val(vm, 0, -1);
+            return true;
+        }
         int64_t written = 0;
-        for (int64_t i = 0; i < len && (addr + i) <= K3_VM_MAX_ADDRESS; ++i) {
+        for (int64_t i = 0; i < len && (addr + i) <= (int64_t)K3_VM_MAX_ADDRESS; ++i) {
             bt_word w;
             int64_t ch = 0;
-            if (k3_vm_get_mem(vm, (uint16_t)(addr + i), &w)) {
+            if (k3_vm_get_mem(vm, (k3_addr)(addr + i), &w)) {
                 bt_word_to_i64(&w, &ch);
                 putchar((int)(ch & 0xFF));
                 written++;
@@ -406,7 +366,8 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_RANDOM: {
-        int64_t r = ((int64_t)rand() % (2 * K3_WORD_MAX + 1)) - K3_WORD_MAX;
+        int64_t r = 0;
+        for (unsigned i = 0; i < K3_TRITS; ++i) r = r * 3 + (rand() % 3) - 1;
         set_reg_val(vm, 0, r);
         return true;
     }
@@ -418,7 +379,7 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_OPEN: {
-        int64_t path_addr = reg_val(vm, 0);
+        k3_addr path_addr = reg_address(vm, 0);
         int64_t mode = reg_val(vm, 1);
         char path[256];
         if (!read_mem_string(vm, path_addr, path, sizeof(path))) {
@@ -473,25 +434,25 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
 
     case K3_SYS_READ: {
         int64_t fd = reg_val(vm, 0);
-        int64_t buf_addr = reg_val(vm, 1);
+        k3_addr buf_addr = reg_address(vm, 1);
         int64_t max_count = reg_val(vm, 2);
 
         if (fd < 0 || fd >= K3_MAX_HOST_FDS || g_host_fds[fd] == NULL ||
-            buf_addr < 0 || buf_addr > K3_VM_MAX_ADDRESS || max_count <= 0) {
+            max_count <= 0 || !k3_vm_check(vm, buf_addr, (size_t)max_count, K3_MEM_W)) {
             set_reg_val(vm, 0, -1);
             return true;
         }
 
         int64_t count = 0;
         FILE *f = g_host_fds[fd];
-        for (int64_t i = 0; i < max_count && (buf_addr + i) <= K3_VM_MAX_ADDRESS; ++i) {
+        for (int64_t i = 0; i < max_count && (buf_addr + i) <= (int64_t)K3_VM_MAX_ADDRESS; ++i) {
             int ch = fgetc(f);
             if (ch == EOF) {
                 break;
             }
             bt_word w;
             bt_word_from_i64(ch, &w);
-            k3_vm_set_mem(vm, (uint16_t)(buf_addr + i), &w);
+            k3_vm_set_mem(vm, (k3_addr)(buf_addr + i), &w);
             count++;
         }
         set_reg_val(vm, 0, count);
@@ -500,21 +461,21 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
 
     case K3_SYS_WRITE_FD: {
         int64_t fd = reg_val(vm, 0);
-        int64_t buf_addr = reg_val(vm, 1);
+        k3_addr buf_addr = reg_address(vm, 1);
         int64_t count = reg_val(vm, 2);
 
         if (fd < 0 || fd >= K3_MAX_HOST_FDS || g_host_fds[fd] == NULL ||
-            buf_addr < 0 || buf_addr > K3_VM_MAX_ADDRESS || count <= 0) {
+            count <= 0 || !k3_vm_check(vm, buf_addr, (size_t)count, K3_MEM_R)) {
             set_reg_val(vm, 0, -1);
             return true;
         }
 
         int64_t written = 0;
         FILE *f = g_host_fds[fd];
-        for (int64_t i = 0; i < count && (buf_addr + i) <= K3_VM_MAX_ADDRESS; ++i) {
+        for (int64_t i = 0; i < count && (buf_addr + i) <= (int64_t)K3_VM_MAX_ADDRESS; ++i) {
             bt_word w;
             int64_t ch = 0;
-            if (k3_vm_get_mem(vm, (uint16_t)(buf_addr + i), &w)) {
+            if (k3_vm_get_mem(vm, (k3_addr)(buf_addr + i), &w)) {
                 bt_word_to_i64(&w, &ch);
                 if (fputc((int)(ch & 0xFF), f) != EOF) {
                     written++;
@@ -550,7 +511,7 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_REMOVE: {
-        int64_t path_addr = reg_val(vm, 0);
+        k3_addr path_addr = reg_address(vm, 0);
         char path[256];
         if (!read_mem_string(vm, path_addr, path, sizeof(path))) {
             set_reg_val(vm, 0, -1);
@@ -562,8 +523,8 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_RENAME: {
-        int64_t old_addr = reg_val(vm, 0);
-        int64_t new_addr = reg_val(vm, 1);
+        k3_addr old_addr = reg_address(vm, 0);
+        k3_addr new_addr = reg_address(vm, 1);
         char old_path[256];
         char new_path[256];
         if (!read_mem_string(vm, old_addr, old_path, sizeof(old_path)) ||
@@ -576,7 +537,7 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_FILE_SIZE: {
-        int64_t path_addr = reg_val(vm, 0);
+        k3_addr path_addr = reg_address(vm, 0);
         char path[256];
         if (!read_mem_string(vm, path_addr, path, sizeof(path))) {
             set_reg_val(vm, 0, -1);
@@ -603,7 +564,7 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_FILE_EXISTS: {
-        int64_t path_addr = reg_val(vm, 0);
+        k3_addr path_addr = reg_address(vm, 0);
         char path[256];
         if (!read_mem_string(vm, path_addr, path, sizeof(path))) {
             set_reg_val(vm, 0, 0);
@@ -622,8 +583,11 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     case K3_SYS_TIME: {
         init_time();
         uint64_t elapsed = host_now_ms() - g_boot_millis;
-        int64_t low = (int64_t)(elapsed % (K3_WORD_MAX + 1));
-        int64_t high = (int64_t)((elapsed / (K3_WORD_MAX + 1)) % (K3_WORD_MAX + 1));
+        int64_t modulus = 2 * K3_TRYTE_MAX + 1;
+        int64_t low = (int64_t)(elapsed % (uint64_t)modulus);
+        if (low > K3_TRYTE_MAX) low -= modulus;
+        int64_t high = (int64_t)((elapsed / (uint64_t)modulus) % (uint64_t)modulus);
+        if (high > K3_TRYTE_MAX) high -= modulus;
         set_reg_val(vm, 0, low);
         set_reg_val(vm, 1, high);
         return true;
@@ -662,17 +626,17 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_MEMSIZE: {
-        set_reg_val(vm, 0, (int64_t)K3_VM_MEMORY_WORDS);
+        set_reg_val(vm, 0, (int64_t)k3_vm_memory_words(vm));
         return true;
     }
 
     case K3_SYS_INSN_COUNT: {
         uint64_t insns = vm->instruction_count;
-        int64_t mod = 19683;
+        int64_t mod = 2 * K3_TRYTE_MAX + 1;
         int64_t low = (int64_t)(insns % (uint64_t)mod);
-        if (low > K3_WORD_MAX) low -= mod;
+        if (low > K3_TRYTE_MAX) low -= mod;
         int64_t high = (int64_t)((insns / (uint64_t)mod) % (uint64_t)mod);
-        if (high > K3_WORD_MAX) high -= mod;
+        if (high > K3_TRYTE_MAX) high -= mod;
         set_reg_val(vm, 0, low);
         set_reg_val(vm, 1, high);
         return true;
@@ -686,11 +650,11 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_PUTS_ERR: {
-        int64_t addr = reg_val(vm, 0);
-        while (addr >= 0 && addr <= K3_VM_MAX_ADDRESS) {
+        k3_addr addr = reg_address(vm, 0);
+        while (addr <= (int64_t)K3_VM_MAX_ADDRESS) {
             bt_word w;
             int64_t ch = 0;
-            if (!k3_vm_get_mem(vm, (uint16_t)addr, &w)) {
+            if (!k3_vm_get_mem(vm, (k3_addr)addr, &w)) {
                 break;
             }
             (void)bt_word_to_i64(&w, &ch);
@@ -705,16 +669,20 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_EXEC: {
-        int64_t path_addr = reg_val(vm, 0);
+        k3_addr path_addr = reg_address(vm, 0);
         char path[256];
         if (!read_mem_string(vm, path_addr, path, sizeof(path))) {
             set_reg_val(vm, 0, -1);
             return true;
         }
 
-        bt_word child_words[K3_VM_MEMORY_WORDS];
+        if (g_exec_depth >= 8) { set_reg_val(vm, 0, -1); return true; }
+        bt_word *child_words = malloc(K3_IMAGE_MAX_WORDS * sizeof(*child_words));
+        if (!child_words) { set_reg_val(vm, 0, -1); return true; }
         size_t count = 0;
-        if (!k3_image_read(path, child_words, K3_VM_MEMORY_WORDS, &count)) {
+        uint64_t entry_point = 0, load_base = 0;
+        if (!k3_image_read_info(path, child_words, K3_IMAGE_MAX_WORDS, &count, &load_base, &entry_point)) {
+            free(child_words);
             set_reg_val(vm, 0, -1);
             return true;
         }
@@ -727,13 +695,21 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
             .on_syscall = k3_host_syscall,
         };
         k3_vm_init(&child_vm, &cb);
-        if (!k3_vm_load(&child_vm, child_words, count, 0)) {
+        if (!k3_vm_set_memory_limit(&child_vm, vm->memory.limit) ||
+            !k3_vm_load(&child_vm, child_words, count, load_base) || entry_point > (int64_t)K3_VM_MAX_ADDRESS ||
+            !k3_vm_set_pc(&child_vm, (k3_addr)entry_point)) {
+            free(child_words);
+            k3_vm_destroy(&child_vm);
             set_reg_val(vm, 0, -1);
             return true;
         }
 
+        free(child_words);
+        ++g_exec_depth;
         k3_vm_status st = k3_vm_run(&child_vm, 10000000, NULL);
-        int64_t ret = (st == K3_VM_HALTED) ? 0 : (int64_t)st;
+        --g_exec_depth;
+        int64_t ret = (st == K3_VM_HALTED) ? 0 : (st == K3_VM_TRAPPED ? 2 : 3);
+        k3_vm_destroy(&child_vm);
         set_reg_val(vm, 0, ret);
         return true;
     }
@@ -756,7 +732,7 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_HOST_INFO: {
-        int64_t buf_addr = reg_val(vm, 0);
+        k3_addr buf_addr = reg_address(vm, 0);
         int64_t max_len = reg_val(vm, 1);
         int64_t sel = reg_val(vm, 2);
 
@@ -865,22 +841,23 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_DRAW_VRAM: {
-        int64_t base = reg_val(vm, 0);
+        k3_addr base = reg_address(vm, 0);
         int64_t w = reg_val(vm, 1);
         int64_t h = reg_val(vm, 2);
 
-        if (base < 0 || base > K3_VM_MAX_ADDRESS || w <= 0 || h <= 0) {
+        if (w <= 0 || h <= 0 || (uint64_t)h > K3_ADDRESS_SPACE_WORDS / (uint64_t)w ||
+            !k3_vm_check(vm, base, (size_t)((uint64_t)w * (uint64_t)h), K3_MEM_R)) {
             set_reg_val(vm, 0, -1);
             return true;
         }
 
         for (int64_t y = 0; y < h; ++y) {
             for (int64_t x = 0; x < w; ++x) {
-                int64_t addr = base + y * w + x;
-                if (addr > K3_VM_MAX_ADDRESS) break;
+                k3_addr addr = base + (uint64_t)y * (uint64_t)w + (uint64_t)x;
+                if (addr > (int64_t)K3_VM_MAX_ADDRESS) break;
                 bt_word word;
                 int64_t val = 0;
-                if (k3_vm_get_mem(vm, (uint16_t)addr, &word)) {
+                if (k3_vm_get_mem(vm, (k3_addr)addr, &word)) {
                     (void)bt_word_to_i64(&word, &val);
                 }
                 if (val == 1) {
@@ -916,7 +893,7 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
 
         int active_tab = 0; /* 0: System, 1: Apps, 2: Memory, 3: Scope */
         int scope_mode = 0; /* 0: Waveform, 1: Memory Scope, 2: Noise */
-        int mem_scroll = 0; /* Memory viewer offset 0..2180 */
+        k3_addr mem_scroll = 0; /* Memory viewer offset 0..2180 */
         char app_msg[128] = "Press [A] Factorial, [B] Counter, [C] Overflow to execute.";
         int frame = 0;
         uint64_t prev_vm_insns = vm->instruction_count;
@@ -951,7 +928,8 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
             int non_zero_words = 0;
             for (size_t mi = 0; mi < K3_VM_MEMORY_WORDS; ++mi) {
                 for (size_t ti = 0; ti < K3_TRITS; ++ti) {
-                    if (vm->memory[mi].t[ti] != 0) {
+                    bt_word sample;
+                    if (k3_vm_get_mem(vm, mi, &sample) && sample.t[ti] != 0) {
                         non_zero_words++;
                         break;
                     }
@@ -983,8 +961,8 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
             if (active_tab == 0) {
                 /* Tab 0: System Telemetry */
                 printf("\033[1;36m┌──[ System Telemetry ]─────────────────────────────────────────┐\033[0m\n");
-                printf("\033[1;36m│\033[0m  Architecture: \033[1;33mTernary (9-trit balanced)\033[0m                      \033[1;36m│\033[0m\n");
-                printf("\033[1;36m│\033[0m  Memory Space: \033[1;32m4 GB FPGA Pool (MMU: %d banks x 729w)\033[0m       \033[1;36m│\033[0m\n", K3_MAX_BANKS);
+                printf("\033[1;36m│\033[0m  Architecture: \033[1;33mTernary (27-trit balanced)\033[0m                     \033[1;36m│\033[0m\n");
+                printf("\033[1;36m│\033[0m  Memory Space: \033[1;32mSparse Guest Pool (banks: %d banks x 729w)\033[0m       \033[1;36m│\033[0m\n", K3_MAX_BANKS);
                 printf("\033[1;36m│\033[0m  Active Window:\033[1;37m %d words (3^8 addressing, 8 slots)\033[0m            \033[1;36m│\033[0m\n", K3_VM_MEMORY_WORDS);
                 printf("\033[1;36m│\033[0m  Host Kernel:  \033[1;37m%s %s (%d cores)\033[0m                        \033[1;36m│\033[0m\n", u.sysname, u.machine, cores);
                 printf("\033[1;36m│\033[0m  Host RAM:     \033[1;37m%ld MiB Physical Memory\033[0m                         \033[1;36m│\033[0m\n", total_mb);
@@ -1009,16 +987,17 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
                 printf("\033[1;33m└───────────────────────────────────────────────────────────────┘\033[0m\n\n");
             } else if (active_tab == 2) {
                 /* Tab 2: Memory Inspector */
-                printf("\033[1;35m┌──[ Live Memory Inspector (Address %04d..%04d / %d) ]──────────┐\033[0m\n",
-                       mem_scroll, mem_scroll + 7, K3_VM_MEMORY_WORDS);
+                printf("\033[1;35m┌──[ Live Memory Inspector (Address %04llu..%04llu / %d) ]──────────┐\033[0m\n",
+                       (unsigned long long)mem_scroll, (unsigned long long)(mem_scroll + 7), K3_VM_MEMORY_WORDS);
                 for (int i = 0; i < 8; ++i) {
-                    uint16_t addr = (uint16_t)(mem_scroll + i);
+                    k3_addr addr = mem_scroll + (k3_addr)i;
                     bt_word w;
+                    bt_word_zero(&w);
                     int64_t val = 0;
                     if (k3_vm_get_mem(vm, addr, &w)) {
                         (void)bt_word_to_i64(&w, &val);
                     }
-                    printf("\033[1;35m│\033[0m  mem[%04u] = %6lld  [", addr, (long long)val);
+                    printf("\033[1;35m│\033[0m  mem[%04llu] = %6lld  [", (unsigned long long)addr, (long long)val);
                     for (size_t t = 0; t < K3_TRITS; ++t) {
                         if (w.t[t] > 0) printf("\033[1;32m+\033[0m");
                         else if (w.t[t] < 0) printf("\033[1;31m-\033[0m");
@@ -1058,8 +1037,8 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
                         for (int col = 0; col < 27; ++col) {
                             bt_word w;
                             int val = 0;
-                            if (k3_vm_get_mem(vm, (uint16_t)((col + frame) % 27), &w)) {
-                                val = w.t[(col + frame) % 9];
+                            if (k3_vm_get_mem(vm, (k3_addr)((col + frame) % 27), &w)) {
+                                val = w.t[(col + frame) % K3_TRITS];
                             }
                             if (val == row) {
                                 if (row > 0) printf("\033[1;32m█\033[0m ");
@@ -1114,7 +1093,7 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
                     } else if (ch == 'r' || ch == 'R') {
                         frame += 3;
                     } else if (ch == 'j' || ch == 'J' || ch == '+') {
-                        if (mem_scroll + 8 <= K3_VM_MAX_ADDRESS - 7) mem_scroll += 8;
+                        if (mem_scroll + 8 <= (int64_t)K3_VM_MAX_ADDRESS - 7) mem_scroll += 8;
                     } else if (ch == 'k' || ch == 'K' || ch == '-') {
                         if (mem_scroll >= 8) mem_scroll -= 8;
                         else mem_scroll = 0;
@@ -1161,47 +1140,38 @@ bool k3_host_syscall(void *user, k3_vm *vm, int32_t code)
     }
 
     case K3_SYS_BANK_SWITCH: {
-        int64_t slot = reg_val(vm, 0);
-        int64_t new_bank = reg_val(vm, 1);
-        if (slot < 0 || slot >= K3_BANK_SLOTS || new_bank < 0 || new_bank >= K3_MAX_BANKS) {
-            set_reg_val(vm, 0, -1);
-            return true;
+        int64_t slot = reg_val(vm, 0), bank = reg_val(vm, 1);
+        if (vm->mode != K3_MODE_KERNEL || slot < 0 || slot >= K3_BANK_SLOTS ||
+            bank < 0 || bank >= K3_MAX_BANKS) { set_reg_val(vm, 0, -1); return true; }
+        k3_addr va = (k3_addr)slot * K3_PAGE_WORDS, old_pa;
+        k3_page_fault fault;
+        if (!k3_memory_translate(&vm->memory, vm->asid, va, 0, false, &old_pa, &fault)) {
+            set_reg_val(vm, 0, -1); return true;
         }
-
-        int old_bank = g_slot_to_bank[slot];
-        if (old_bank == new_bank) {
-            set_reg_val(vm, 0, (int64_t)old_bank);
-            return true;
+        k3_addr target = (k3_addr)bank * K3_PAGE_WORDS, ignored;
+        if (old_pa == target) { set_reg_val(vm, 0, bank); return true; }
+        /* Bank ownership is retained by aliases in a reserved host-only space. */
+        const uint32_t banks = UINT32_MAX;
+        bool created_space = !k3_memory_has_space(&vm->memory, banks);
+        bool created_old = false;
+        if (created_space && !k3_memory_space(&vm->memory, banks)) {
+            set_reg_val(vm, 0, -1); return true;
         }
-
-        /* 1. Flush current slot contents back to old bank storage */
-        bt_word *old_storage = get_or_create_bank(old_bank, true);
-        if (old_storage != NULL) {
-            for (int i = 0; i < K3_BANK_SIZE; ++i) {
-                uint16_t addr = (uint16_t)(slot * K3_BANK_SIZE + i);
-                (void)k3_vm_get_mem(vm, addr, &old_storage[i]);
+        if (!k3_memory_translate(&vm->memory, banks, old_pa, 0, false, &ignored, &fault)) {
+            created_old = k3_memory_map(&vm->memory, banks, old_pa, old_pa, K3_MEM_R | K3_MEM_W);
+            if (!created_old) {
+                if (created_space) k3_memory_drop_space(&vm->memory, banks);
+                set_reg_val(vm, 0, -1); return true;
             }
         }
-
-        /* 2. Map new bank into slot */
-        g_slot_to_bank[slot] = (int)new_bank;
-        bt_word *new_storage = get_or_create_bank((int)new_bank, false);
-        if (new_storage != NULL) {
-            for (int i = 0; i < K3_BANK_SIZE; ++i) {
-                uint16_t addr = (uint16_t)(slot * K3_BANK_SIZE + i);
-                (void)k3_vm_set_mem(vm, addr, &new_storage[i]);
-            }
-        } else {
-            /* Unallocated bank initializes to zeroes on first map */
-            bt_word zero;
-            bt_word_zero(&zero);
-            for (int i = 0; i < K3_BANK_SIZE; ++i) {
-                uint16_t addr = (uint16_t)(slot * K3_BANK_SIZE + i);
-                (void)k3_vm_set_mem(vm, addr, &zero);
-            }
+        if (!k3_memory_translate(&vm->memory, banks, target, 0, false, &ignored, &fault) &&
+            !k3_memory_map(&vm->memory, banks, target, target, K3_MEM_R | K3_MEM_W)) {
+            if (created_old) k3_memory_unmap(&vm->memory, banks, old_pa);
+            if (created_space) k3_memory_drop_space(&vm->memory, banks);
+            set_reg_val(vm, 0, -1); return true;
         }
-
-        set_reg_val(vm, 0, (int64_t)old_bank);
+        bool ok = k3_memory_remap(&vm->memory, vm->asid, va, target, K3_MEM_RWX | K3_MEM_USER);
+        set_reg_val(vm, 0, ok ? (int64_t)(old_pa / K3_PAGE_WORDS) : -1);
         return true;
     }
 

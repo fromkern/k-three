@@ -23,10 +23,10 @@ struct pt_regs {
     int64_t r6;     /* Link Register / Return Address */
     int64_t r7;     /* Data Stack Pointer */
 
-    uint16_t epc;       /* Exception Program Counter (saved_pc) */
-    uint16_t status;    /* CPU status flags */
+    uint64_t epc;       /* Exception Program Counter (saved_pc) */
+    uint64_t status;    /* CPU status flags */
     uint8_t  mode;      /* Saved privilege mode (0 = Kernel, 1 = User) */
-    int32_t  orig_r0;   /* Original r0 before syscall dispatch */
+    int64_t  orig_r0;   /* Original r0 before syscall dispatch */
 };
 
 #endif /* _ASM_K3_PTRACE_H */

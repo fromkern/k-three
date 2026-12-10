@@ -4,9 +4,12 @@
  * Compiles a subset of C into K-Three assembly (.s).
  *
  * Supported language features:
- *   - Types: int (9-trit balanced ternary word [-9841..+9841])
+ *   - Types: int (27-trit balanced ternary word [-3812798742493..+3812798742493])
+ *     sizeof(char) = 1 tryte (9 trits); sizeof(int) = sizeof(void*) = 1 word
+ *     (3 trytes).  Scalars are currently allocated one word each by the
+ *     backend; char operations currently have word semantics.
  *   - Variables: global variables and local variables
- *   - Functions: arguments, return values, recursion (using r0..r4, r6=link, r7=stack)
+ *   - Functions: arguments, return values, recursion (r0/r1/r2/r4 + stack argument five, r6=link, r7=stack)
  *   - Control flow: if / else, while, for, return
  *   - Expressions: +, -, *, <, >, ==, !=, <=, >=, =, variable access, integer literals
  *   - Builtins: print(x), putc(c), halt() via K-Three syscalls
@@ -15,6 +18,7 @@
  */
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,7 +30,8 @@
 #define MAX_FUNCS 64
 #define MAX_IDENT 64
 #define MAX_ARGS 5 /* r0, r1, r2, r4, r5 (r3 is reserved as frame pointer) */
-#define K3_MAX_WORDS 6561 /* total VM memory words (3^8) */
+#define K3_MAX_WORDS 6561 /* base VM memory words (3^8); the window is extensible */
+#define K3CC_WORD_TRYTES 3 /* trytes per 27-trit word */
 #define MAX_STRINGS 256
 #define MAX_STR 1024 /* matches k3asm's quoted-string buffer */
 #define MAX_SWITCH_CASES 128
@@ -101,6 +106,7 @@ static size_t g_token_count = 0;
 static size_t g_token_pos = 0;
 
 static int g_label_counter = 0;
+static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
 
 /* Stack of enclosing loops for break/continue. */
@@ -115,7 +121,8 @@ typedef struct {
     char name[MAX_IDENT];
     bool is_global;
     int index;      /* 0 for 1st local, 1 for 2nd local, etc. */
-    int size;       /* 1 for a scalar, N for an array of N words */
+    int size;       /* Storage words; array identity is independent of size. */
+    bool is_array;
     int struct_idx; /* -1 for non-struct, >=0 index into g_structs */
 } var_symbol;
 
@@ -126,6 +133,7 @@ static size_t g_frame_words = 0; /* number of live frame words */
 static char g_globals[MAX_VARS][MAX_IDENT];
 static int64_t g_global_values[MAX_VARS];
 static int g_global_sizes[MAX_VARS];
+static bool g_global_is_array[MAX_VARS];
 static size_t g_global_count = 0;
 
 /* Constant array initializers for globals are collected while parsing and
@@ -386,7 +394,13 @@ static void lex_internal(const char *src, const char *basedir, int depth)
                             if (*p == '\'') p++;
                         } else {
                             char *end = NULL;
+                            errno = 0;
                             mval = strtoll(p, &end, 10);
+                            if (errno == ERANGE || mval < INT64_C(-3812798742493) ||
+                                mval > INT64_C(3812798742493)) {
+                                fprintf(stderr, "k3cc: error: macro outside 27-trit range\n");
+                                exit(1);
+                            }
                             p = end;
                         }
                         if (g_macro_count < MAX_MACROS) {
@@ -478,7 +492,12 @@ static void lex_internal(const char *src, const char *basedir, int depth)
         if (isdigit((unsigned char)*p)) {
             char *end;
             tok->type = TOK_NUM;
+            errno = 0;
             tok->val = strtoll(p, &end, 10);
+            if (errno == ERANGE || tok->val > INT64_C(3812798742493)) {
+                fprintf(stderr, "k3cc:%d: error: integer outside 27-trit range\n", line);
+                exit(1);
+            }
             p = end;
             continue;
         }
@@ -649,8 +668,8 @@ static void parse_lvalue_load(FILE *out)
                     id->line, name);
             exit(1);
         }
-        if ((loc >= 0 && g_locals[loc].size <= 1) ||
-            (loc < 0 && g_global_sizes[gl] <= 1)) {
+        if ((loc >= 0 && !g_locals[loc].is_array) ||
+            (loc < 0 && !g_global_is_array[gl])) {
             /* Pointer indexing: ptr[index] */
             parse_expression(out); /* index in r0 */
             expect_tok(TOK_RBRACKET, "']' after array index");
@@ -681,6 +700,20 @@ static void parse_lvalue_load(FILE *out)
                 id->line, name);
         exit(1);
     }
+}
+
+/* Architectural size of a type in trytes.  char is one tryte; int, void and
+ * pointers are one 27-trit word (three trytes).  The backend currently gives
+ * every scalar a word-sized slot, so this reports the architectural size. */
+static int type_size_trytes(const char *name, bool pointer)
+{
+    if (pointer) {
+        return K3CC_WORD_TRYTES;
+    }
+    if (name != NULL && strcmp(name, "char") == 0) {
+        return 1;
+    }
+    return K3CC_WORD_TRYTES;
 }
 
 /* Primary Expression: numbers, identifiers, function calls, parens */
@@ -731,8 +764,28 @@ static void parse_primary(FILE *out)
             exit(1);
         }
     } else if (match_tok(TOK_SIZEOF)) {
-        /* sizeof type: r0 = size of type (1 word) */
-        fprintf(out, "    li r0, #1\n");
+        /* sizeof type: r0 = architectural size in trytes. */
+        bool paren = match_tok(TOK_LPAREN);
+        char tbuf[MAX_IDENT];
+        const char *tname = NULL;
+        bool pointer = false;
+
+        if (cur_tok()->type == TOK_INT) {
+            tname = "int";
+            advance_tok();
+        } else if (cur_tok()->type == TOK_IDENT) {
+            strncpy(tbuf, cur_tok()->text, sizeof(tbuf) - 1);
+            tbuf[sizeof(tbuf) - 1] = '\0';
+            tname = tbuf;
+            advance_tok();
+        }
+        while (match_tok(TOK_STAR)) {
+            pointer = true;
+        }
+        if (paren) {
+            expect_tok(TOK_RPAREN, "')' after sizeof type");
+        }
+        fprintf(out, "    li r0, #%d\n", type_size_trytes(tname, pointer));
     } else if (match_tok(TOK_INC)) {
         parse_lvalue_load(out);
         fprintf(out, "    addi r0, #1\n");
@@ -828,11 +881,14 @@ static void parse_primary(FILE *out)
             for (int a = arg_count - 1; a >= 0; --a) {
                 fprintf(out, "    pop r%d\n", arg_regs[a]);
             }
+            /* CALL uses r5 for the target. Pass argument five on the stack. */
+            if (arg_count == 5) fprintf(out, "    push r5\n");
             fprintf(out, "    push r6\n");
             fprintf(out, "    push r3\n");
             fprintf(out, "    call fn_%s\n", name);
             fprintf(out, "    pop r3\n");
             fprintf(out, "    pop r6\n");
+            if (arg_count == 5) fprintf(out, "    addi r7, #1\n");
         } else {
             /* Variable or array element read */
             int loc = find_local(name);
@@ -844,8 +900,8 @@ static void parse_primary(FILE *out)
                             tok->line, name);
                     exit(1);
                 }
-                if ((loc >= 0 && g_locals[loc].size <= 1) ||
-                    (loc < 0 && g_global_sizes[gl] <= 1)) {
+                if ((loc >= 0 && !g_locals[loc].is_array) ||
+                    (loc < 0 && !g_global_is_array[gl])) {
                     /* Pointer indexing: ptr[index] */
                     parse_expression(out); /* index in r0 */
                     expect_tok(TOK_RBRACKET, "']' after array index");
@@ -866,8 +922,9 @@ static void parse_primary(FILE *out)
                     fprintf(out, "    load r0, [r1]\n");
                 }
             } else if (loc >= 0) {
-                if (g_locals[loc].size > 1) {
-                    /* Array decays to pointer: compute base address of array */
+                if (g_locals[loc].is_array) {
+                    /* Array decay uses the base, independent of the previous r0. */
+                    fprintf(out, "    ldi r0, #0\n");
                     gen_array_addr(out, name, loc);
                     fprintf(out, "    mov r0, r1\n");
                 } else {
@@ -876,7 +933,7 @@ static void parse_primary(FILE *out)
                 }
             } else if (is_global(name)) {
                 int gl = find_global(name);
-                if (gl >= 0 && g_global_sizes[gl] > 1) {
+                if (gl >= 0 && g_global_is_array[gl]) {
                     /* Global array decays to pointer */
                     fprintf(out, "    li r0, g_%s\n", name);
                 } else {
@@ -1470,8 +1527,8 @@ static void parse_expression(FILE *out)
                     name);
             exit(1);
         }
-        if ((loc >= 0 && g_locals[loc].size <= 1) ||
-            (loc < 0 && g_global_sizes[gl] <= 1)) {
+        if ((loc >= 0 && !g_locals[loc].is_array) ||
+            (loc < 0 && !g_global_is_array[gl])) {
             /* Pointer indexing assignment: ptr[index] = expr */
             parse_expression(out); /* index in r0 */
             expect_tok(TOK_RBRACKET, "']' after array index");
@@ -1519,7 +1576,7 @@ static void parse_expression(FILE *out)
 static void parse_statement(FILE *out);
 
 /* Parse an optionally signed decimal constant used in an initializer.  The
- * value must fit the 9-trit word range so that `li` can encode it. */
+ * value must fit the 27-trit word range so that `li` can encode it. */
 static int64_t parse_const_int(const char *what)
 {
     int64_t sign = 1;
@@ -1536,9 +1593,9 @@ static int64_t parse_const_int(const char *what)
     }
     expect_tok(TOK_NUM, what);
     int64_t value = sign * v->val;
-    if (value < -9841 || value > 9841) {
+    if (value < INT64_C(-3812798742493) || value > INT64_C(3812798742493)) {
         fprintf(stderr, "k3cc:%d: error: %s value %lld does not fit in a "
-                        "9-trit word [-9841..9841]\n",
+                        "27-trit word [-3812798742493..3812798742493]\n",
                 v->line, what, (long long)value);
         exit(1);
     }
@@ -1633,6 +1690,7 @@ static void parse_declaration(FILE *out)
             g_locals[g_local_count].is_global = false;
             g_locals[g_local_count].index = (int)g_frame_words;
             g_locals[g_local_count].size = total;
+            g_locals[g_local_count].is_array = false;
             g_locals[g_local_count].struct_idx = si;
             g_local_count++;
             g_frame_words += (size_t)total;
@@ -1663,7 +1721,9 @@ static void parse_declaration(FILE *out)
     }
 
     int size = 1;
+    bool is_array = false;
     if (match_tok(TOK_LBRACKET)) {
+        is_array = true;
         token *n = cur_tok();
         if (n->type != TOK_NUM || n->val <= 0 || n->val > K3_MAX_WORDS) {
             fprintf(stderr,
@@ -1688,11 +1748,12 @@ static void parse_declaration(FILE *out)
     g_locals[g_local_count].is_global = false;
     g_locals[g_local_count].index = (int)g_frame_words;
     g_locals[g_local_count].size = size;
+    g_locals[g_local_count].is_array = is_array;
     g_locals[g_local_count].struct_idx = -1;
     g_local_count++;
     g_frame_words += (size_t)size;
 
-    if (size == 1) {
+    if (!is_array) {
         /* Allocate one word on the stack and zero it. */
         fprintf(out, "    ldi r0, #0\n");
         fprintf(out, "    push r0\n");
@@ -1731,9 +1792,9 @@ static void emit_function_return(FILE *out)
     fprintf(out, "    ret\n");
 }
 
-/* Emit "if (r0 cond) goto .L<label>".  Conditional branches only carry a
- * 4-trit displacement (-40..40), so the long-range case is expressed as an
- * inverted short branch over an absolute JMP (which uses a 9-trit address). */
+/* Emit "if (r0 cond) goto .L<label>".  Conditional branches carry a 17-trit
+ * displacement; the long-range case is still expressed as an inverted short
+ * branch over an absolute JMP (which uses a full 27-trit address). */
 static void emit_cond_jump(FILE *out, const char *cond, int label)
 {
     int skip = ++g_label_counter;
@@ -1787,10 +1848,10 @@ static size_t scan_switch_body(size_t start, int64_t *values, int *labels,
                 exit(1);
             }
             int64_t value = sign * g_tokens[j].val;
-            if (value < -9841 || value > 9841) {
+            if (value < INT64_C(-3812798742493) || value > INT64_C(3812798742493)) {
                 fprintf(stderr,
                         "k3cc:%d: error: case label %lld does not fit in a "
-                        "9-trit word [-9841..9841]\n",
+                        "27-trit word [-3812798742493..3812798742493]\n",
                         g_tokens[j].line, (long long)value);
                 exit(1);
             }
@@ -2053,7 +2114,7 @@ static void parse_program(FILE *out)
 
     /* Entry point jump to main */
     fprintf(out, "; Generated by k3cc (K-Three C Compiler)\n");
-    fprintf(out, "    li r7, #6560\n");
+    fprintf(out, "    li r7, #%lld\n", (long long)g_stack_value);
     fprintf(out, "    call fn_main\n");
     fprintf(out, "    halt\n\n");
 
@@ -2105,6 +2166,7 @@ static void parse_program(FILE *out)
                 g_globals[g_global_count][MAX_IDENT - 1] = '\0';
                 g_global_values[g_global_count]  = 0;
                 g_global_sizes[g_global_count]   = total;
+                g_global_is_array[g_global_count] = false;
                 g_global_init_start[g_global_count]  = 0;
                 g_global_init_counts[g_global_count] = 0;
                 g_global_struct_idx[g_global_count]  = esi;
@@ -2191,10 +2253,17 @@ static void parse_program(FILE *out)
                     token *pid = cur_tok();
                     expect_tok(TOK_IDENT, "parameter name");
 
+                    if (param_count >= MAX_ARGS) {
+                        fprintf(stderr, "k3cc:%d: error: maximum %d parameters\n", pid->line, MAX_ARGS);
+                        exit(1);
+                    }
                     strncpy(g_locals[g_local_count].name, pid->text, MAX_IDENT - 1);
                     g_locals[g_local_count].name[MAX_IDENT - 1] = '\0';
                     g_locals[g_local_count].is_global = false;
                     g_locals[g_local_count].index = (int)g_frame_words;
+                    g_locals[g_local_count].size = 1;
+                    g_locals[g_local_count].is_array = false;
+                    g_locals[g_local_count].struct_idx = -1;
                     g_local_count++;
                     g_frame_words++;
                     param_count++;
@@ -2213,6 +2282,10 @@ static void parse_program(FILE *out)
             }
 
             fprintf(out, "fn_%s:\n", func_name);
+
+            if (param_count == 5) {
+                fprintf(out, "    mov r5, r7\n    addi r5, #2\n    load r5, [r5]\n");
+            }
 
             /* Push parameters from argument registers (r0, r1, r2, r4, r5) to stack */
             static const int arg_regs[MAX_ARGS] = {0, 1, 2, 4, 5};
@@ -2246,7 +2319,9 @@ static void parse_program(FILE *out)
             g_globals[g_global_count][MAX_IDENT - 1] = '\0';
 
             int size = 1;
+            bool is_array = false;
             if (match_tok(TOK_LBRACKET)) {
+                is_array = true;
                 token *n = cur_tok();
                 if (n->type != TOK_NUM || n->val <= 0 ||
                     n->val > K3_MAX_WORDS) {
@@ -2270,7 +2345,7 @@ static void parse_program(FILE *out)
                     token *stok = cur_tok();
                     init_str_ref = (int)stok->val;
                     advance_tok();
-                } else if (size == 1) {
+                } else if (!is_array) {
                     init_val = parse_const_int("global initializer");
                 } else {
                     if (!match_tok(TOK_LBRACE)) {
@@ -2308,6 +2383,7 @@ static void parse_program(FILE *out)
             }
             g_global_values[g_global_count] = init_val;
             g_global_sizes[g_global_count] = size;
+            g_global_is_array[g_global_count] = is_array;
             g_global_init_start[g_global_count] = init_start;
             g_global_init_counts[g_global_count] = init_count;
             g_global_struct_idx[g_global_count] = -1;
@@ -2318,21 +2394,31 @@ static void parse_program(FILE *out)
         }
     }
 
-    /* Signed division/modulo helper, emitted only when used. */
+    /* Signed division/modulo helper, emitted only when used.
+     *
+     * Ternary long division by shifted subtraction.  The naive repeated-
+     * subtraction loop is O(dividend), which is unusable for 27-trit words;
+     * this version builds the powers b*3^k and 3^k on the stack (O(trits))
+     * and then subtracts them from the largest down.  r0/r1 hold the
+     * dividend/divisor, r3 the quotient, r4 the remainder; r2 and r5 are
+     * scratch.  The caller saves r3 and r6 around the call. */
     if (g_uses_divmod) {
         fprintf(out, "; __k3_divmod: r0 = r0 / r1, r1 = r0 %% r1 (toward zero)\n");
+        fprintf(out, "; Ternary long division: O(trits) shifted subtraction.\n");
         fprintf(out, "__k3_divmod:\n");
         fprintf(out, "    brnz r1, .Ldiv_go\n");
         fprintf(out, "    ldi r0, #0\n");
         fprintf(out, "    ldi r1, #0\n");
         fprintf(out, "    ret\n");
         fprintf(out, ".Ldiv_go:\n");
+        /* Save sign(a) then sign(b) on the stack. */
         fprintf(out, "    mov r2, r0\n");
         fprintf(out, "    cmpi r2, #0\n");
         fprintf(out, "    push r2\n");
         fprintf(out, "    mov r2, r1\n");
         fprintf(out, "    cmpi r2, #0\n");
         fprintf(out, "    push r2\n");
+        /* Work with magnitudes. */
         fprintf(out, "    brn r0, .Ldiv_nega\n");
         fprintf(out, "    jmp .Ldiv_absa\n");
         fprintf(out, ".Ldiv_nega:\n");
@@ -2343,29 +2429,61 @@ static void parse_program(FILE *out)
         fprintf(out, ".Ldiv_negb:\n");
         fprintf(out, "    neg r1, r1\n");
         fprintf(out, ".Ldiv_absb:\n");
-        fprintf(out, "    mov r2, r0\n");
-        fprintf(out, "    ldi r0, #0\n");
+        /* p = b, d = 1; push (d, p) for each power that still fits. */
+        fprintf(out, "    mov r2, r1\n");
+        fprintf(out, "    ldi r4, #1\n");
+        fprintf(out, "    push r4\n");
+        fprintf(out, "    push r2\n");
+        /* floor(K3_WORD_MAX / 3): p*3 cannot overflow while p <= this. */
+        fprintf(out, "    li r1, #1270932914164\n");
+        fprintf(out, ".Ldiv_grow:\n");
+        fprintf(out, "    cmp r3, r2, r1\n");
+        fprintf(out, "    brp r3, .Ldiv_build\n");
+        fprintf(out, "    li r3, #3\n");
+        fprintf(out, "    mul r5, r2, r3\n");
+        fprintf(out, "    cmp r3, r5, r0\n");
+        fprintf(out, "    brp r3, .Ldiv_build\n");
+        fprintf(out, "    mov r2, r5\n");
+        fprintf(out, "    li r3, #3\n");
+        fprintf(out, "    mul r4, r4, r3\n");
+        fprintf(out, "    push r4\n");
+        fprintf(out, "    push r2\n");
+        fprintf(out, "    jmp .Ldiv_grow\n");
+        fprintf(out, ".Ldiv_build:\n");
+        fprintf(out, "    ldi r3, #0\n");
         fprintf(out, ".Ldiv_loop:\n");
-        fprintf(out, "    sub r2, r2, r1\n");
-        fprintf(out, "    brn r2, .Ldiv_undo\n");
-        fprintf(out, "    addi r0, #1\n");
-        fprintf(out, "    jmp .Ldiv_loop\n");
-        fprintf(out, ".Ldiv_undo:\n");
-        fprintf(out, "    add r2, r2, r1\n");
+        fprintf(out, "    pop r2\n");
         fprintf(out, "    pop r4\n");
+        fprintf(out, "    cmp r5, r0, r2\n");
+        fprintf(out, "    brn r5, .Ldiv_skip1\n");
+        fprintf(out, "    sub r0, r0, r2\n");
+        fprintf(out, "    add r3, r3, r4\n");
+        fprintf(out, "    cmp r5, r0, r2\n");
+        fprintf(out, "    brn r5, .Ldiv_skip1\n");
+        fprintf(out, "    sub r0, r0, r2\n");
+        fprintf(out, "    add r3, r3, r4\n");
+        fprintf(out, ".Ldiv_skip1:\n");
+        fprintf(out, "    li r5, #1\n");
+        fprintf(out, "    cmp r5, r4, r5\n");
+        fprintf(out, "    brz r5, .Ldiv_done\n");
+        fprintf(out, "    jmp .Ldiv_loop\n");
+        fprintf(out, ".Ldiv_done:\n");
+        fprintf(out, "    mov r4, r0\n");
+        fprintf(out, "    mov r0, r3\n");
         fprintf(out, "    pop r1\n");
-        fprintf(out, "    mul r4, r1, r4\n");
-        fprintf(out, "    brn r4, .Ldiv_negq\n");
+        fprintf(out, "    pop r5\n");
+        fprintf(out, "    mul r2, r5, r1\n");
+        fprintf(out, "    brn r2, .Ldiv_negq\n");
         fprintf(out, "    jmp .Ldiv_qdone\n");
         fprintf(out, ".Ldiv_negq:\n");
         fprintf(out, "    neg r0, r0\n");
         fprintf(out, ".Ldiv_qdone:\n");
-        fprintf(out, "    brn r1, .Ldiv_negrem\n");
+        fprintf(out, "    brn r5, .Ldiv_negrem\n");
         fprintf(out, "    jmp .Ldiv_remdone\n");
         fprintf(out, ".Ldiv_negrem:\n");
-        fprintf(out, "    neg r2, r2\n");
+        fprintf(out, "    neg r4, r4\n");
         fprintf(out, ".Ldiv_remdone:\n");
-        fprintf(out, "    mov r1, r2\n");
+        fprintf(out, "    mov r1, r4\n");
         fprintf(out, "    ret\n\n");
     }
 
@@ -2377,7 +2495,7 @@ static void parse_program(FILE *out)
             if (g_global_str_refs[g] >= 0) {
                 fprintf(out, "g_%s: .word __str_%d\n",
                         g_globals[g], g_global_str_refs[g]);
-            } else if (g_global_sizes[g] > 1) {
+            } else if (g_global_is_array[g] || g_global_sizes[g] > 1) {
                 int n = g_global_init_counts[g];
                 if (n == 0) {
                     fprintf(out, "g_%s: .space %d\n",
@@ -2421,13 +2539,21 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             out_path = argv[++i];
+        } else if (strcmp(argv[i], "--stack") == 0 && i + 1 < argc) {
+            const char *arg = argv[++i]; char *end;
+            errno = 0; uint64_t address = strtoull(arg, &end, 10);
+            if (*arg == '-' || end == arg || *end || errno || address >= UINT64_C(7625597484987)) {
+                fprintf(stderr, "invalid logical stack address\n"); return 1;
+            }
+            g_stack_value = address <= UINT64_C(3812798742493) ? (int64_t)address :
+                (int64_t)address - INT64_C(7625597484987);
         } else if (in_path == NULL) {
             in_path = argv[i];
         }
     }
 
     if (in_path == NULL) {
-        fprintf(stderr, "usage: k3cc <source.c> [-o output.s]\n");
+        fprintf(stderr, "usage: k3cc <source.c> [--stack ADDRESS] [-o output.s]\n");
         return 1;
     }
 

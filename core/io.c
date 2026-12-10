@@ -14,8 +14,8 @@
 #include "vm.h"
 
 typedef struct {
-    uint16_t base;
-    uint16_t size;
+    k3_addr base;
+    k3_addr size;
     k3_mmio_read_fn read_fn;
     k3_mmio_write_fn write_fn;
     void *user;
@@ -35,7 +35,7 @@ static uint64_t s_rng_state = 0x123456789ABCDEFULL;
 /* Block Storage Device State */
 static bt_word s_disk[K3_DISK_MAX_SECTORS * K3_DISK_SECTOR_WORDS];
 static int64_t s_disk_sector = 0;
-static int64_t s_disk_dma_addr = 0;
+static k3_addr s_disk_dma_addr = 0;
 static int64_t s_disk_count = K3_DISK_SECTOR_WORDS;
 static int64_t s_disk_status = K3_DISK_STATUS_IDLE;
 static char s_disk_path[512] = { 0 };
@@ -87,7 +87,7 @@ static bool stdin_has_data(void)
 }
 
 /* Built-in standard peripheral handler */
-static bool standard_peripheral_read(k3_vm *vm, uint16_t address, bt_word *out)
+static bool standard_peripheral_read(k3_vm *vm, k3_addr address, bt_word *out)
 {
     int64_t val = 0;
 
@@ -117,12 +117,13 @@ static bool standard_peripheral_read(k3_vm *vm, uint16_t address, bt_word *out)
 
     case K3_MMIO_TIMER_L: {
         int64_t ms = get_monotonic_ms();
-        int64_t high = ms / 19683;
-        int64_t low = ms - high * 19683;
-        if (low > K3_WORD_MAX) {
-            low -= 19683;
-        } else if (low < -K3_WORD_MAX) {
-            low += 19683;
+        int64_t modulus = 2 * K3_TRYTE_MAX + 1;
+        int64_t high = ms / modulus;
+        int64_t low = ms - high * modulus;
+        if (low > K3_TRYTE_MAX) {
+            low -= modulus;
+        } else if (low < -K3_TRYTE_MAX) {
+            low += modulus;
         }
         val = low;
         break;
@@ -130,9 +131,9 @@ static bool standard_peripheral_read(k3_vm *vm, uint16_t address, bt_word *out)
 
     case K3_MMIO_TIMER_H: {
         int64_t ms = get_monotonic_ms();
-        int64_t high = ms / 19683;
-        if (high > K3_WORD_MAX) high = K3_WORD_MAX;
-        if (high < -K3_WORD_MAX) high = -K3_WORD_MAX;
+        int64_t high = ms / (2 * K3_TRYTE_MAX + 1);
+        if (high > K3_TRYTE_MAX) high = K3_TRYTE_MAX;
+        if (high < -K3_TRYTE_MAX) high = -K3_TRYTE_MAX;
         val = high;
         break;
     }
@@ -176,31 +177,32 @@ static bool standard_peripheral_read(k3_vm *vm, uint16_t address, bt_word *out)
 
     case K3_MMIO_SYS_TICKS_L: {
         uint64_t count = vm ? vm->instruction_count : 0;
-        int64_t high = (int64_t)(count / 19683);
-        int64_t low = (int64_t)(count - (uint64_t)high * 19683);
-        if (low > K3_WORD_MAX) low -= 19683;
+        int64_t modulus = 2 * K3_TRYTE_MAX + 1;
+        int64_t high = (int64_t)(count / (uint64_t)modulus);
+        int64_t low = (int64_t)(count - (uint64_t)high * (uint64_t)modulus);
+        if (low > K3_TRYTE_MAX) low -= modulus;
         val = low;
         break;
     }
 
     case K3_MMIO_SYS_TICKS_H: {
         uint64_t count = vm ? vm->instruction_count : 0;
-        int64_t high = (int64_t)(count / 19683);
-        if (high > K3_WORD_MAX) high = K3_WORD_MAX;
+        int64_t high = (int64_t)(count / (uint64_t)(2 * K3_TRYTE_MAX + 1));
+        if (high > K3_TRYTE_MAX) high = K3_TRYTE_MAX;
         val = high;
         break;
     }
 
     case K3_MMIO_SYS_MEMSIZE:
-        val = K3_VM_MEMORY_WORDS;
+        val = (int64_t)k3_vm_memory_words(vm);
         break;
 
     case K3_MMIO_SYS_USER_BASE:
-        val = vm ? vm->user_base : 0;
+        if (vm) (void)k3_address_to_value(vm->user_base, &val);
         break;
 
     case K3_MMIO_SYS_USER_LIMIT:
-        val = vm ? vm->user_limit : K3_VM_MAX_ADDRESS;
+        if (vm) (void)k3_address_to_value(vm->user_limit, &val);
         break;
 
     /* Block Device / Disk Registers */
@@ -209,7 +211,7 @@ static bool standard_peripheral_read(k3_vm *vm, uint16_t address, bt_word *out)
         break;
 
     case K3_MMIO_DISK_DMA_ADDR:
-        val = s_disk_dma_addr;
+        (void)k3_address_to_value(s_disk_dma_addr, &val);
         break;
 
     case K3_MMIO_DISK_COUNT:
@@ -247,7 +249,7 @@ static bool standard_peripheral_read(k3_vm *vm, uint16_t address, bt_word *out)
     return bt_word_from_i64(val, out);
 }
 
-static bool standard_peripheral_write(k3_vm *vm, uint16_t address, const bt_word *value)
+static bool standard_peripheral_write(k3_vm *vm, k3_addr address, const bt_word *value)
 {
     int64_t val = 0;
     if (!bt_word_to_i64(value, &val)) {
@@ -316,13 +318,13 @@ static bool standard_peripheral_write(k3_vm *vm, uint16_t address, const bt_word
 
     case K3_MMIO_SYS_USER_BASE:
         if (vm != NULL && vm->mode == K3_MODE_KERNEL) {
-            vm->user_base = (val >= 0 && val <= K3_VM_MAX_ADDRESS) ? (uint16_t)val : 0;
+            (void)k3_address_from_value(val, &vm->user_base);
         }
         return true;
 
     case K3_MMIO_SYS_USER_LIMIT:
         if (vm != NULL && vm->mode == K3_MODE_KERNEL) {
-            vm->user_limit = (val >= 0 && val <= K3_VM_MAX_ADDRESS) ? (uint16_t)val : K3_VM_MAX_ADDRESS;
+            (void)k3_address_from_value(val, &vm->user_limit);
         }
         return true;
 
@@ -332,7 +334,7 @@ static bool standard_peripheral_write(k3_vm *vm, uint16_t address, const bt_word
         return true;
 
     case K3_MMIO_DISK_DMA_ADDR:
-        s_disk_dma_addr = val;
+        (void)k3_address_from_value(val, &s_disk_dma_addr);
         return true;
 
     case K3_MMIO_DISK_COUNT:
@@ -347,24 +349,22 @@ static bool standard_peripheral_write(k3_vm *vm, uint16_t address, const bt_word
         if (val == K3_DISK_CMD_READ) {
             if (s_disk_sector < 0 || s_disk_sector >= K3_DISK_MAX_SECTORS ||
                 s_disk_count <= 0 || s_disk_count > K3_DISK_SECTOR_WORDS ||
-                s_disk_dma_addr < 0 || s_disk_dma_addr + s_disk_count > K3_VM_MEMORY_WORDS) {
+                !k3_address_range(s_disk_dma_addr, (uint64_t)s_disk_count)) {
                 s_disk_status = K3_DISK_STATUS_ERROR;
             } else {
                 size_t disk_offset = (size_t)s_disk_sector * K3_DISK_SECTOR_WORDS;
-                memcpy(&vm->memory[s_disk_dma_addr], &s_disk[disk_offset],
-                       (size_t)s_disk_count * sizeof(bt_word));
-                s_disk_status = K3_DISK_STATUS_IDLE;
+                s_disk_status = k3_vm_dma_write(vm, s_disk_dma_addr, &s_disk[disk_offset],
+                    (size_t)s_disk_count) ? K3_DISK_STATUS_IDLE : K3_DISK_STATUS_ERROR;
             }
         } else if (val == K3_DISK_CMD_WRITE) {
             if (s_disk_sector < 0 || s_disk_sector >= K3_DISK_MAX_SECTORS ||
                 s_disk_count <= 0 || s_disk_count > K3_DISK_SECTOR_WORDS ||
-                s_disk_dma_addr < 0 || s_disk_dma_addr + s_disk_count > K3_VM_MEMORY_WORDS) {
+                !k3_address_range(s_disk_dma_addr, (uint64_t)s_disk_count)) {
                 s_disk_status = K3_DISK_STATUS_ERROR;
             } else {
                 size_t disk_offset = (size_t)s_disk_sector * K3_DISK_SECTOR_WORDS;
-                memcpy(&s_disk[disk_offset], &vm->memory[s_disk_dma_addr],
-                       (size_t)s_disk_count * sizeof(bt_word));
-                s_disk_status = K3_DISK_STATUS_IDLE;
+                s_disk_status = k3_vm_dma_read(vm, s_disk_dma_addr, &s_disk[disk_offset],
+                    (size_t)s_disk_count) ? K3_DISK_STATUS_IDLE : K3_DISK_STATUS_ERROR;
             }
         } else if (val == K3_DISK_CMD_SYNC) {
             s_disk_status = K3_DISK_STATUS_IDLE;
@@ -437,14 +437,17 @@ void k3_io_reset(void)
     k3_io_init();
 }
 
-bool k3_io_register_device(uint16_t base, uint16_t size,
+bool k3_io_register_device(k3_addr base, k3_addr size,
                            k3_mmio_read_fn read_fn,
                            k3_mmio_write_fn write_fn,
                            void *user)
 {
-    if (s_device_count >= K3_MMIO_MAX_DEVICES || size == 0) {
+    if (s_device_count >= K3_MMIO_MAX_DEVICES || size == 0 || !k3_address_range(base, size) ||
+        (base < K3_MMIO_BASE + 130 && K3_MMIO_BASE < base + size)) {
         return false;
     }
+    for (size_t i = 0; i < s_device_count; ++i)
+        if (base < s_devices[i].base + s_devices[i].size && s_devices[i].base < base + size) return false;
     s_devices[s_device_count].base = base;
     s_devices[s_device_count].size = size;
     s_devices[s_device_count].read_fn = read_fn;
@@ -454,9 +457,10 @@ bool k3_io_register_device(uint16_t base, uint16_t size,
     return true;
 }
 
-bool k3_io_mmio_read(void *user, k3_vm *vm, uint16_t address, bt_word *out)
+bool k3_io_mmio_read(void *user, k3_vm *vm, k3_addr address, bt_word *out)
 {
     (void)user;
+    if (!vm || vm->mode != K3_MODE_KERNEL) return false;
 
     /* Check standard peripheral range */
     if (address >= K3_MMIO_BASE && address <= (K3_MMIO_BASE + 31)) {
@@ -484,9 +488,10 @@ bool k3_io_mmio_read(void *user, k3_vm *vm, uint16_t address, bt_word *out)
     return false;
 }
 
-bool k3_io_mmio_write(void *user, k3_vm *vm, uint16_t address, const bt_word *value)
+bool k3_io_mmio_write(void *user, k3_vm *vm, k3_addr address, const bt_word *value)
 {
     (void)user;
+    if (!vm || vm->mode != K3_MODE_KERNEL) return false;
 
     /* Check standard peripheral range */
     if (address >= K3_MMIO_BASE && address <= (K3_MMIO_BASE + 31)) {
@@ -517,6 +522,9 @@ bool k3_io_mmio_write(void *user, k3_vm *vm, uint16_t address, const bt_word *va
 void k3_io_attach(k3_vm *vm)
 {
     if (vm == NULL) return;
+    (void)k3_vm_add_device(vm, K3_MMIO_BASE, 130, K3_MEM_R | K3_MEM_W);
+    for (size_t i = 0; i < s_device_count; ++i)
+        (void)k3_vm_add_device(vm, s_devices[i].base, s_devices[i].size, K3_MEM_R | K3_MEM_W);
     vm->callbacks.on_mmio_read = k3_io_mmio_read;
     vm->callbacks.on_mmio_write = k3_io_mmio_write;
 }

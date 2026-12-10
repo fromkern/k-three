@@ -31,14 +31,14 @@ bad() {
 build() {
     "$K3CC" "$TMP/$1.c" -o "$TMP/$1.s"
     "$K3ASM" "$TMP/$1.s" -o "$TMP/$1.k3"
-    out=$("$K3VM" -d "$TMP/$1.k3")
+    out=$(timeout 20 "$K3VM" -d -s 2000000 "$TMP/$1.k3" </dev/null)
 }
 
 expect_reg() {
     name=$1
     reg=$2
     want=$3
-    if printf '%s\n' "$out" | grep -Fq "$reg = $want" && \
+    if printf '%s\n' "$out" | grep -Fxq "$reg = $want" && \
        printf '%s\n' "$out" | grep -Fq "status=halted"; then
         ok
     else
@@ -763,7 +763,7 @@ fi
 
 # Test 43: the examples/c_os.c shell compiles and runs
 "$K3CC" "$ROOT/examples/c_os.c" -o "$TMP/c_os.s"
-"$K3ASM" "$TMP/c_os.s" -o "$TMP/c_os.k3"
+"$K3ASM" --base 10000 "$TMP/c_os.s" -o "$TMP/c_os.k3"
 out=$("$K3VM" -d "$TMP/c_os.k3")
 if printf '%s\n' "$out" | grep -Fq 'K-Three Operating System (Pure C Edition)' && \
    printf '%s\n' "$out" | grep -Fq 'Disk DMA Sector 3 Transfer: [PASSED]' && \
@@ -786,6 +786,55 @@ if printf '%s\n' "$out" | grep -Fqx 'K-Three C demo' && \
     ok
 else
     bad test_c_demo "expected examples/c_demo.c output"
+fi
+
+# Regression: array identity must not depend on its number of elements.
+cat << 'EOF' > "$TMP/one_array.c"
+int g[1] = {7};
+int first(int *p) { return p[0]; }
+int main() {
+    int a[1] = {10};
+    a[0] += 2;
+    ++a[0];
+    g[0]++;
+    int *p = a;
+    return first(a) + p[0] + first(g);
+}
+EOF
+build one_array
+expect_reg one_array r0 34
+expect_reg one_array_stack r7 6560
+
+# Regression: CALL's r5 target scratch must not destroy argument five.
+cat << 'EOF' > "$TMP/five_args.c"
+int sum(int a, int b, int c, int d, int e) {
+    if (a == 0) { return e; }
+    return sum(0, b, c, d, e) + a + b + c + d;
+}
+int main() { return sum(1, 2, 3, 4, sum(0, 0, 0, 0, 17)); }
+EOF
+build five_args
+expect_reg five_args r0 27
+expect_reg five_args_stack r7 6560
+
+# Full-width division must finish within the normal instruction budget.
+cat << 'EOF' > "$TMP/wide_div.c"
+int main() {
+    return 3812798742493 / 3 + (-3812798742493 % 3);
+}
+EOF
+build wide_div
+expect_reg wide_div r0 1270932914163
+
+cat << 'EOF' > "$TMP/overflow_literal.c"
+#define BAD -9223372036854775808
+int g = -BAD;
+int main() { return g; }
+EOF
+if "$K3CC" "$TMP/overflow_literal.c" -o "$TMP/overflow_literal.s" 2>"$TMP/overflow_literal.err"; then
+    bad overflow_literal "expected out-of-range macro to be rejected"
+else
+    ok
 fi
 
 printf 'test_c: %d passed, %d failed\n' "$pass" "$fail"

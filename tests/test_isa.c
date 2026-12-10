@@ -18,32 +18,7 @@ static void check(int condition, const char *what)
     }
 }
 
-static bt_word word_from_trits(const int t[K3_TRITS])
-{
-    bt_word w;
-
-    for (size_t i = 0; i < K3_TRITS; ++i) {
-        w.t[i] = (trit_t)t[i];
-    }
-    return w;
-}
-
-static void check_decoded(const char *name, const int t[K3_TRITS],
-                          unsigned opcode, unsigned a, unsigned b,
-                          unsigned c, int32_t imm)
-{
-    bt_word w = word_from_trits(t);
-    k3_isa_insn in;
-
-    k3_isa_decode(&w, &in);
-    check(in.opcode == opcode, name);
-    check(in.a == a, name);
-    check(in.b == b, name);
-    check(in.c == c, name);
-    check(in.imm == imm, name);
-}
-
-/* Encode a register field the way the assembler does: trit = digit - 1. */
+/* Encode a register/opcode field the way the assembler does: trit = digit - 1. */
 static void put_digits(trit_t *t, unsigned value, size_t width)
 {
     unsigned place = 1;
@@ -56,73 +31,110 @@ static void put_digits(trit_t *t, unsigned value, size_t width)
 
 int main(void)
 {
-    /* The four encodings listed in ISA.md section 8. */
-    static const int halt_t[K3_TRITS] =
-        {0, -1, -1, 0, 0, 0, 0, 0, 0};
-    static const int add_t[K3_TRITS] =
-        {0, 0, -1, -1, 0, 0, -1, 1, -1};
-    static const int ldi_t[K3_TRITS] =
-        {-1, 0, -1, 0, -1, 0, -1, 1, 0};
-    static const int brnz_t[K3_TRITS] =
-        {0, -1, 1, 0, -1, 1, -1, 0, 0};
+    /* Field layout: opcode t[0..3], A t[4..5], B t[6..7], C t[8..9],
+     * immediate t[10..26].  Build the reference encodings with put_digits. */
+    bt_word w;
+    k3_isa_insn in;
 
-    check_decoded("HALT", halt_t, K3_OP_HALT, 4, 4, 4, 0);
-    check_decoded("ADD r3, r1, r2", add_t, K3_OP_ADD, 3, 1, 2, -21);
-    check_decoded("LDI r1, #6", ldi_t, K3_OP_LDI, 1, 1, 5, 6);
-    check_decoded("BRNZ r1, #-2", brnz_t, K3_OP_BRNZ, 1, 2, 4, -2);
+    bt_word_zero(&w);
+    put_digits(&w.t[0], K3_OP_HALT, 4);
+    put_digits(&w.t[4], 4, 2);
+    put_digits(&w.t[6], 4, 2);
+    put_digits(&w.t[8], 4, 2);
+    k3_isa_decode(&w, &in);
+    check(in.opcode == K3_OP_HALT, "HALT opcode");
+    check(in.a == 4 && in.b == 4 && in.c == 4, "HALT unused register fields");
+    check(in.imm == 0, "HALT immediate is zero");
+
+    bt_word_zero(&w);
+    put_digits(&w.t[0], K3_OP_ADD, 4);
+    put_digits(&w.t[4], 3, 2);
+    put_digits(&w.t[6], 1, 2);
+    put_digits(&w.t[8], 2, 2);
+    k3_isa_decode(&w, &in);
+    check(in.opcode == K3_OP_ADD, "ADD opcode");
+    check(in.a == 3 && in.b == 1 && in.c == 2, "ADD r3, r1, r2 registers");
+
+    bt_word_zero(&w);
+    put_digits(&w.t[0], K3_OP_LDI, 4);
+    put_digits(&w.t[4], 1, 2);
+    check(bt_from_i64(6, &w.t[10], K3_ISA_IMM_TRITS),
+          "LDI #6 immediate encodes");
+    k3_isa_decode(&w, &in);
+    check(in.opcode == K3_OP_LDI && in.a == 1, "LDI r1 opcode/register");
+    check(in.imm == 6, "LDI r1, #6 immediate");
+
+    bt_word_zero(&w);
+    put_digits(&w.t[0], K3_OP_BRNZ, 4);
+    put_digits(&w.t[4], 1, 2);
+    put_digits(&w.t[6], 2, 2);
+    check(bt_from_i64(-2, &w.t[10], K3_ISA_IMM_TRITS),
+          "BRNZ #-2 immediate encodes");
+    k3_isa_decode(&w, &in);
+    check(in.opcode == K3_OP_BRNZ && in.a == 1 && in.b == 2,
+          "BRNZ r1, #-2 fields");
+    check(in.imm == -2, "BRNZ r1, #-2 immediate");
 
     /* Every register field value decodes in 0..8. */
     for (unsigned reg = 0; reg <= 8; ++reg) {
-        bt_word w;
-        k3_isa_insn in;
-
         bt_word_zero(&w);
-        put_digits(&w.t[0], K3_OP_NOP, 3);
-        put_digits(&w.t[3], reg, 2);
-        put_digits(&w.t[5], reg, 2);
-        put_digits(&w.t[7], reg, 2);
+        put_digits(&w.t[0], K3_OP_NOP, 4);
+        put_digits(&w.t[4], reg, 2);
+        put_digits(&w.t[6], reg, 2);
+        put_digits(&w.t[8], reg, 2);
         k3_isa_decode(&w, &in);
         check(in.a == reg && in.b == reg && in.c == reg,
               "register field decodes 0..8");
     }
 
-    /* Every opcode value decodes in 0..26. */
+    /* Every opcode value decodes in 0..K3_OPCODE_COUNT-1. */
     for (unsigned opcode = 0; opcode < K3_OPCODE_COUNT; ++opcode) {
-        bt_word w;
-        k3_isa_insn in;
-
         bt_word_zero(&w);
-        put_digits(&w.t[0], opcode, 3);
+        put_digits(&w.t[0], opcode, 4);
         k3_isa_decode(&w, &in);
-        check(in.opcode == opcode, "opcode field decodes 0..26");
+        check(in.opcode == opcode, "opcode field decodes 0..28");
     }
 
-    /* The immediate is a balanced 4-trit value over its whole range. */
-    for (int value = -40; value <= 40; ++value) {
-        bt_word w;
-        k3_isa_insn in;
+    /* A reserved opcode digit (e.g. 40) still round-trips through the field. */
+    bt_word_zero(&w);
+    put_digits(&w.t[0], 40, 4);
+    k3_isa_decode(&w, &in);
+    check(in.opcode == 40, "reserved opcode digit decodes");
 
-        bt_word_zero(&w);
-        put_digits(&w.t[0], K3_OP_LDI, 3);
-        check(bt_from_i64((int64_t)value, &w.t[5], 4),
-              "4-trit immediate encodes -40..40");
-        k3_isa_decode(&w, &in);
-        check(in.imm == value, "4-trit immediate decodes -40..40");
-    }
+    /* The immediate is a balanced 17-trit value over its whole range. */
     {
-        trit_t tmp[4];
+        static const int64_t samples[] = {
+            0, 1, -1, 2, -2, 3, -3, 13, -13, 40, -40, 41, -41,
+            9841, -9841, 1000000, -1000000,
+            K3_ISA_IMM_MAX, K3_ISA_IMM_MIN,
+            K3_ISA_IMM_MAX - 1, K3_ISA_IMM_MIN + 1
+        };
 
-        check(!bt_from_i64(41, tmp, 4), "41 does not fit in 4 trits");
-        check(!bt_from_i64(-41, tmp, 4), "-41 does not fit in 4 trits");
+        for (size_t i = 0; i < sizeof samples / sizeof samples[0]; ++i) {
+            bt_word_zero(&w);
+            put_digits(&w.t[0], K3_OP_LDI, 4);
+            check(bt_from_i64(samples[i], &w.t[10], K3_ISA_IMM_TRITS),
+                  "17-trit immediate encodes");
+            k3_isa_decode(&w, &in);
+            check(in.imm == samples[i], "17-trit immediate decodes");
+        }
+
+        trit_t tmp[K3_ISA_IMM_TRITS];
+        check(!bt_from_i64(K3_ISA_IMM_MAX + 1, tmp, K3_ISA_IMM_TRITS),
+              "IMM_MAX+1 does not fit in 17 trits");
+        check(!bt_from_i64(K3_ISA_IMM_MIN - 1, tmp, K3_ISA_IMM_TRITS),
+              "IMM_MIN-1 does not fit in 17 trits");
     }
 
-    /* Opcodes 0..26 are known and have mnemonics; 27 is unknown. */
+    /* Opcodes 0..28 are known and have mnemonics; 29 is unknown. */
     check(k3_isa_known(K3_OP_NOP), "0 is known");
     check(k3_isa_known(K3_OP_CMPI), "24 is known");
     check(k3_isa_known(K3_OP_ERET), "25 is known (ERET)");
     check(k3_isa_known(K3_OP_SETVEC), "26 is known (SETVEC)");
-    check(!k3_isa_known(27), "27 is unknown");
-    check(k3_isa_mnemonic(27) == NULL, "27 has no mnemonic");
+    check(k3_isa_known(K3_OP_LDT), "27 is known (LDT)");
+    check(k3_isa_known(K3_OP_STT), "28 is known (STT)");
+    check(!k3_isa_known(K3_OPCODE_COUNT), "29 is unknown");
+    check(k3_isa_mnemonic(K3_OPCODE_COUNT) == NULL, "29 has no mnemonic");
 
     /* Spellings match ISA.md. */
     check(k3_isa_mnemonic(K3_OP_NOP) != NULL &&
@@ -133,7 +145,11 @@ int main(void)
           strcmp(k3_isa_mnemonic(K3_OP_ERET), "ERET") == 0, "ERET mnemonic");
     check(k3_isa_mnemonic(K3_OP_SETVEC) != NULL &&
           strcmp(k3_isa_mnemonic(K3_OP_SETVEC), "SETVEC") == 0, "SETVEC mnemonic");
-    for (unsigned op = 0; op <= K3_OP_SETVEC; ++op) {
+    check(k3_isa_mnemonic(K3_OP_LDT) != NULL &&
+          strcmp(k3_isa_mnemonic(K3_OP_LDT), "LDT") == 0, "LDT mnemonic");
+    check(k3_isa_mnemonic(K3_OP_STT) != NULL &&
+          strcmp(k3_isa_mnemonic(K3_OP_STT), "STT") == 0, "STT mnemonic");
+    for (unsigned op = 0; op < K3_OPCODE_COUNT; ++op) {
         check(k3_isa_mnemonic(op) != NULL, "known opcode has a mnemonic");
     }
 

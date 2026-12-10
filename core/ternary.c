@@ -292,3 +292,92 @@ bool bt_word_to_i64(const bt_word *w, int64_t *out)
 {
     return bt_to_i64(w->t, K3_TRITS, out);
 }
+
+int64_t bt_word_value(const bt_word *w)
+{
+    int64_t value = 0;
+
+    (void)bt_word_to_i64(w, &value);
+    return value;
+}
+
+void bt_word_set_value(bt_word *w, int64_t value)
+{
+    if (!bt_word_from_i64(value, w)) {
+        bt_word_zero(w);
+    }
+}
+
+bool bt_tryte_valid(const trit_t in[K3_TRYTE_TRITS])
+{
+    return bt_valid(in, K3_TRYTE_TRITS);
+}
+
+bool bt_tryte_value_valid(int64_t value)
+{
+    return value >= K3_TRYTE_MIN && value <= K3_TRYTE_MAX;
+}
+
+bool bt_tryte_from_i64(int64_t value, trit_t out[K3_TRYTE_TRITS])
+{
+    if (!bt_tryte_value_valid(value)) {
+        if (out != NULL) {
+            bt_zero(out, K3_TRYTE_TRITS);
+        }
+        return false;
+    }
+    return bt_from_i64(value, out, K3_TRYTE_TRITS);
+}
+
+bool bt_tryte_to_i64(const trit_t in[K3_TRYTE_TRITS], int64_t *out)
+{
+    return bt_to_i64(in, K3_TRYTE_TRITS, out);
+}
+
+bool bt_word_get_tryte(const bt_word *w, unsigned index,
+                       trit_t out[K3_TRYTE_TRITS])
+{
+    if (w == NULL || out == NULL || index >= K3_TRYTES_PER_WORD) {
+        return false;
+    }
+    for (size_t i = 0; i < K3_TRYTE_TRITS; ++i) {
+        out[i] = w->t[index * K3_TRYTE_TRITS + i];
+    }
+    return true;
+}
+
+bool bt_word_set_tryte(bt_word *w, unsigned index,
+                       const trit_t in[K3_TRYTE_TRITS])
+{
+    if (w == NULL || in == NULL || index >= K3_TRYTES_PER_WORD ||
+        !bt_tryte_valid(in)) {
+        return false;
+    }
+    for (size_t i = 0; i < K3_TRYTE_TRITS; ++i) {
+        w->t[index * K3_TRYTE_TRITS + i] = in[i];
+    }
+    return true;
+}
+
+int64_t bt_word_tryte_value(const bt_word *w, unsigned index)
+{
+    trit_t buf[K3_TRYTE_TRITS];
+    int64_t value = 0;
+
+    if (!bt_word_get_tryte(w, index, buf)) {
+        return 0;
+    }
+    (void)bt_tryte_to_i64(buf, &value);
+    return value;
+}
+
+bool bt_word_set_tryte_value(bt_word *w, unsigned index, int64_t value)
+{
+    trit_t buf[K3_TRYTE_TRITS];
+
+    if (w == NULL || index >= K3_TRYTES_PER_WORD ||
+        !bt_tryte_from_i64(value, buf)) {
+        return false;
+    }
+    return bt_word_set_tryte(w, index, buf);
+}

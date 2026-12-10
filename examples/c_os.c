@@ -48,7 +48,7 @@ int read_line(int *buf, int max_len) {
 int print_banner() {
     k3_printf("\n==================================================\n", 0, 0, 0, 0);
     k3_printf("  K-Three Operating System (Pure C Edition)\n", 0, 0, 0, 0);
-    k3_printf("  CPU: 9-Trit Balanced Ternary [-9841..+9841]\n", 0, 0, 0, 0);
+    k3_printf("  CPU: 27-Trit Balanced Ternary [-3812798742493..+3812798742493]\n", 0, 0, 0, 0);
     k3_printf("==================================================\n\n", 0, 0, 0, 0);
     return 0;
 }

@@ -1,5 +1,5 @@
 /*
- * k3dbg - scriptable debugger for K-Three ISA v0.
+ * k3dbg - scriptable debugger for K-Three ISA v1.
  *
  * Commands are read from stdin, one per line.  Prompts and the banner go to
  * stderr so that stdout remains a clean, parseable command log.  With -q the
@@ -23,13 +23,42 @@
 #include "vm.h"
 
 typedef struct debugger {
-    bt_word image[K3_VM_MEMORY_WORDS];
+    bt_word image[K3_IMAGE_MAX_WORDS];
     size_t image_count;
-    bool breakpoints[K3_VM_MEMORY_WORDS];
+    k3_addr entry_point;
+    k3_addr breakpoints[128];
+    size_t breakpoint_count;
+    k3_addr load_base;
+    k3_addr stack_address;
     bool show_labels;
     unsigned long long step_limit;
     k3_vm vm;
 } debugger;
+
+static bool has_breakpoint(const debugger *d, k3_addr addr)
+{
+    for (size_t i = 0; i < d->breakpoint_count; ++i) if (d->breakpoints[i] == addr) return true;
+    return false;
+}
+
+static void set_breakpoint(debugger *d, k3_addr addr, bool enable)
+{
+    for (size_t i = 0; i < d->breakpoint_count; ++i) if (d->breakpoints[i] == addr) {
+        if (!enable) d->breakpoints[i] = d->breakpoints[--d->breakpoint_count];
+        return;
+    }
+    if (enable && d->breakpoint_count < 128) d->breakpoints[d->breakpoint_count++] = addr;
+}
+
+static size_t format_at(const debugger *d, k3_addr address, char *text, size_t cap)
+{
+    bt_word words[2];
+    if (!k3_vm_get_mem(&d->vm, address, &words[0])) {
+        snprintf(text, cap, "<unmapped or protected>"); return 1;
+    }
+    size_t n = address < K3_ADDRESS_MAX && k3_vm_get_mem(&d->vm, address + 1, &words[1]) ? 2 : 1;
+    return k3_disasm_format(words, n, 0, text, cap);
+}
 
 static bool str_eq_ci(const char *a, const char *b)
 {
@@ -77,7 +106,7 @@ static const char *reason_name(k3_trap_reason reason)
     }
 }
 
-static bool parse_address(const char *text, uint32_t *out)
+static bool parse_address(const char *text, k3_addr *out)
 {
     char *end = NULL;
     long long value;
@@ -90,7 +119,7 @@ static bool parse_address(const char *text, uint32_t *out)
         value < 0 || (uint64_t)value > K3_VM_MAX_ADDRESS) {
         return false;
     }
-    *out = (uint32_t)value;
+    *out = (k3_addr)value;
     return true;
 }
 
@@ -160,10 +189,10 @@ static void print_trits(const bt_word *w)
 static void print_status(const debugger *d)
 {
     k3_vm_status status = k3_vm_get_status(&d->vm);
-    uint32_t pc = status == K3_VM_RUNNING ? k3_vm_pc(&d->vm)
+    k3_addr pc = status == K3_VM_RUNNING ? k3_vm_pc(&d->vm)
                                           : k3_vm_stop_pc(&d->vm);
 
-    printf("status=%s pc=%u steps=%llu", status_name(status), (unsigned)pc,
+    printf("status=%s pc=%llu steps=%llu", status_name(status), (unsigned long long)pc,
            (unsigned long long)k3_vm_instruction_count(&d->vm));
     if (status == K3_VM_TRAPPED) {
         printf(" reason=%s code=%d",
@@ -173,23 +202,17 @@ static void print_status(const debugger *d)
     printf("\n");
 }
 
-static size_t available_words(size_t address)
-{
-    return address + 1 < K3_VM_MEMORY_WORDS ? 2 : 1;
-}
-
 static void print_here(const debugger *d)
 {
-    uint32_t pc = k3_vm_pc(&d->vm);
+    k3_addr pc = k3_vm_pc(&d->vm);
     char text[160];
 
     if (pc > K3_VM_MAX_ADDRESS) {
-        printf("pc=%04u  <fetch fault>\n", (unsigned)pc);
+        printf("pc=%04llu  <fetch fault>\n", (unsigned long long)pc);
         return;
     }
-    (void)k3_disasm_format(&d->vm.memory[pc], available_words(pc), 0,
-                           text, sizeof(text));
-    printf("pc=%04u  %s\n", (unsigned)pc, text);
+    (void)format_at(d, pc, text, sizeof(text));
+    printf("pc=%04llu  %s\n", (unsigned long long)pc, text);
 }
 
 static bool is_branch(unsigned opcode)
@@ -215,38 +238,26 @@ static void mark_labels(const bt_word *words, size_t count, bool *labels)
     }
 }
 
-static void disassemble(const debugger *d, uint16_t start, size_t count)
+static void disassemble(const debugger *d, k3_addr start, size_t count)
 {
-    bool labels[K3_VM_MEMORY_WORDS];
-    size_t end = (size_t)start;
-
-    if (count > K3_VM_MEMORY_WORDS - end) {
-        end = K3_VM_MEMORY_WORDS;
-    } else {
-        end += count;
-    }
-    memset(labels, 0, sizeof(labels));
-    if (d->show_labels) {
-        mark_labels(d->vm.memory, K3_VM_MEMORY_WORDS, labels);
-    }
-
-    for (size_t addr = start; addr < end; ) {
+    bt_word words[K3_IMAGE_MAX_WORDS];
+    bool labels[K3_VM_MEMORY_WORDS] = {false};
+    size_t n = 0;
+    if (count > K3_VM_MEMORY_WORDS) count = K3_VM_MEMORY_WORDS;
+    while (n < count && k3_address_range(start, n + 1) && k3_vm_get_mem(&d->vm, start + n, &words[n])) ++n;
+    if (d->show_labels) mark_labels(words, n, labels);
+    for (size_t i = 0; i < n;) {
         char text[160];
-        size_t used;
-
-        if (d->show_labels && labels[addr]) {
-            printf("L%04zu:\n", addr);
-        }
-        used = k3_disasm_format(&d->vm.memory[addr], available_words(addr), 0,
-                                text, sizeof(text));
-        printf("%04zu: %s\n", addr, text);
-        addr += used == 0 ? 1 : used;
+        if (d->show_labels && labels[i]) printf("L%04llu:\n", (unsigned long long)(start + i));
+        size_t used = k3_disasm_format(words, n, i, text, sizeof(text));
+        printf("%04llu: %s\n", (unsigned long long)(start + i), text);
+        i += used ? used : 1;
     }
 }
 
 static void print_registers(const debugger *d)
 {
-    printf("pc = %u\n", (unsigned)k3_vm_pc(&d->vm));
+    printf("pc = %llu\n", (unsigned long long)k3_vm_pc(&d->vm));
     printf("status = %s\n", status_name(k3_vm_get_status(&d->vm)));
     for (unsigned i = 0; i < K3_VM_REGISTER_COUNT; ++i) {
         bt_word word;
@@ -260,38 +271,21 @@ static void print_registers(const debugger *d)
 
 static void print_breakpoints(const debugger *d)
 {
-    bool any = false;
-
-    for (size_t i = 0; i < K3_VM_MEMORY_WORDS; ++i) {
-        if (d->breakpoints[i]) {
-            if (!any) {
-                printf("breakpoints:");
-                any = true;
-            }
-            printf(" %zu", i);
-        }
-    }
-    printf("%s\n", any ? "" : "breakpoints: none");
+    if (!d->breakpoint_count) { printf("breakpoints: none\n"); return; }
+    printf("breakpoints:");
+    for (size_t i = 0; i < d->breakpoint_count; ++i) printf(" %llu", (unsigned long long)d->breakpoints[i]);
+    printf("\n");
 }
 
-static void print_memory(const debugger *d, uint32_t start, size_t count)
+static void print_memory(const debugger *d, k3_addr start, size_t count)
 {
-    size_t end = (size_t)start;
-
-    if (count > K3_VM_MEMORY_WORDS - end) {
-        end = K3_VM_MEMORY_WORDS;
-    } else {
-        end += count;
-    }
-    for (size_t addr = start; addr < end; ++addr) {
+    if (count > K3_VM_MEMORY_WORDS) count = K3_VM_MEMORY_WORDS;
+    for (size_t i = 0; i < count && k3_address_range(start, i + 1); ++i) {
         bt_word word;
-        int64_t value = 0;
-
-        (void)k3_vm_get_mem(&d->vm, (uint32_t)addr, &word);
-        (void)bt_word_to_i64(&word, &value);
-        printf("mem[%zu] = %lld", addr, (long long)value);
-        print_trits(&word);
-        printf("\n");
+        if (!k3_vm_get_mem(&d->vm, start + i, &word)) {
+            printf("%04llu: <unmapped or protected>\n", (unsigned long long)(start + i)); break;
+        }
+        printf("mem[%llu] = %lld\n", (unsigned long long)(start + i), (long long)bt_word_value(&word));
     }
 }
 
@@ -323,10 +317,10 @@ static void do_continue(debugger *d)
 
     while (steps < d->step_limit &&
            k3_vm_get_status(&d->vm) == K3_VM_RUNNING) {
-        uint16_t pc = k3_vm_pc(&d->vm);
+        k3_addr pc = k3_vm_pc(&d->vm);
 
-        if (!first && pc < K3_VM_MEMORY_WORDS && d->breakpoints[pc]) {
-            printf("breakpoint at %u\n", (unsigned)pc);
+        if (!first && has_breakpoint(d, pc)) {
+            printf("breakpoint at %llu\n", (unsigned long long)pc);
             break;
         }
         first = false;
@@ -353,8 +347,18 @@ static void do_reset(debugger *d)
         .on_stop = NULL,
         .on_syscall = k3_host_syscall,
     };
+    k3_vm_destroy(&d->vm);
     k3_vm_init(&d->vm, &callbacks);
-    (void)k3_vm_load(&d->vm, d->image, d->image_count, 0);
+    (void)k3_vm_load(&d->vm, d->image, d->image_count, d->load_base);
+    (void)k3_vm_set_pc(&d->vm, (k3_addr)d->entry_point);
+    if (d->stack_address) {
+        k3_addr page = (d->stack_address - 1) / K3_PAGE_WORDS * K3_PAGE_WORDS;
+        k3_addr pa; k3_page_fault fault;
+        if (!k3_memory_translate(&d->vm.memory, d->vm.asid, page, K3_MEM_W, false, &pa, &fault))
+            (void)k3_vm_map_page(&d->vm, d->vm.asid, page, page, K3_MEM_R | K3_MEM_W | K3_MEM_USER);
+        int64_t value; k3_address_to_value(d->stack_address, &value);
+        bt_word_set_value(&d->vm.regs[7], value);
+    }
     printf("reset\n");
     print_here(d);
 }
@@ -374,7 +378,7 @@ static void print_dashboard(const debugger *d)
             trits[t] = word.t[t] < 0 ? '-' : (word.t[t] > 0 ? '+' : '0');
         }
         trits[K3_TRITS] = '\0';
-        printf("  r%u = %6lld  [%s]%s", i, (long long)val, trits,
+        printf("  r%u = %14lld  [%s]%s", i, (long long)val, trits,
                (i % 2 == 1) ? "\n" : "   ");
     }
 
@@ -382,26 +386,25 @@ static void print_dashboard(const debugger *d)
     int64_t sp_val = 0;
     (void)k3_vm_get_reg(&d->vm, 7, &sp_word);
     (void)bt_word_to_i64(&sp_word, &sp_val);
-    if (sp_val >= 0 && sp_val < K3_VM_MEMORY_WORDS) {
-        printf("--- Stack (SP = r7 = %lld) ---\n", (long long)sp_val);
-        for (size_t offset = 0; offset < 4 && sp_val + (int64_t)offset < K3_VM_MEMORY_WORDS; ++offset) {
+    k3_addr sp;
+    if (k3_address_from_value(sp_val, &sp)) {
+        printf("--- Stack (SP = r7 = %llu) ---\n", (unsigned long long)sp);
+        for (size_t offset = 0; offset < 4 && k3_address_range(sp, offset + 1); ++offset) {
             bt_word mem_w;
-            int64_t mem_v = 0;
-            (void)k3_vm_get_mem(&d->vm, (uint32_t)(sp_val + offset), &mem_w);
-            (void)bt_word_to_i64(&mem_w, &mem_v);
-            printf("  [%04lld] = %lld\n", (long long)(sp_val + offset), (long long)mem_v);
+            if (!k3_vm_get_mem(&d->vm, sp + offset, &mem_w)) break;
+            printf("  [%04llu] = %lld\n", (unsigned long long)(sp + offset), (long long)bt_word_value(&mem_w));
         }
     }
 
     printf("--- Disassembly ---\n");
-    uint32_t cur_pc = k3_vm_get_status(&d->vm) == K3_VM_RUNNING ? k3_vm_pc(&d->vm) : k3_vm_stop_pc(&d->vm);
-    uint32_t start_pc = (cur_pc >= 2) ? (uint32_t)(cur_pc - 2) : 0;
-    for (size_t i = 0; i < 6 && (size_t)start_pc + i < d->image_count; ++i) {
-        uint32_t addr = (uint32_t)(start_pc + i);
+    k3_addr cur_pc = k3_vm_get_status(&d->vm) == K3_VM_RUNNING ? k3_vm_pc(&d->vm) : k3_vm_stop_pc(&d->vm);
+    k3_addr start_pc = (cur_pc >= 2) ? (k3_addr)(cur_pc - 2) : 0;
+    for (size_t i = 0; i < 6 && k3_address_range(start_pc, i + 1); ++i) {
+        k3_addr addr = (k3_addr)(start_pc + i);
         char text[160];
-        (void)k3_disasm_format(&d->vm.memory[addr], available_words(addr), 0, text, sizeof(text));
-        const char *marker = (addr == cur_pc) ? "=>" : (d->breakpoints[addr] ? " *" : "  ");
-        printf("%s %04u: %s\n", marker, (unsigned)addr, text);
+        (void)format_at(d, addr, text, sizeof(text));
+        const char *marker = (addr == cur_pc) ? "=>" : (has_breakpoint(d, addr) ? " *" : "  ");
+        printf("%s %04llu: %s\n", marker, (unsigned long long)addr, text);
     }
     printf("=============================\n");
 }
@@ -412,26 +415,23 @@ static void print_stack(const debugger *d, size_t count)
     int64_t sp_val = 0;
     (void)k3_vm_get_reg(&d->vm, 7, &sp_word);
     (void)bt_word_to_i64(&sp_word, &sp_val);
-    if (sp_val < 0 || sp_val >= K3_VM_MEMORY_WORDS) {
-        printf("stack pointer r7 (%lld) is out of memory range\n", (long long)sp_val);
-        return;
+    k3_addr sp;
+    if (!k3_address_from_value(sp_val, &sp)) {
+        printf("invalid stack pointer\n"); return;
     }
-    printf("Stack top at %lld:\n", (long long)sp_val);
-    for (size_t i = 0; i < count && sp_val + (int64_t)i < K3_VM_MEMORY_WORDS; ++i) {
-        uint32_t addr = (uint32_t)(sp_val + i);
+    printf("Stack top at %llu:\n", (unsigned long long)sp);
+    if (count > K3_VM_MEMORY_WORDS) count = K3_VM_MEMORY_WORDS;
+    for (size_t i = 0; i < count && k3_address_range(sp, i + 1); ++i) {
         bt_word w;
-        int64_t val = 0;
-        (void)k3_vm_get_mem(&d->vm, addr, &w);
-        (void)bt_word_to_i64(&w, &val);
-        printf("  [%04u] (SP+%zu) = %lld", (unsigned)addr, i, (long long)val);
-        print_trits(&w);
-        printf("\n");
+        if (!k3_vm_get_mem(&d->vm, sp + i, &w)) break;
+        printf("  [%04llu] (SP+%zu) = %lld", (unsigned long long)(sp + i), i, (long long)bt_word_value(&w));
+        print_trits(&w); printf("\n");
     }
 }
 
 static void do_save(const debugger *d, const char *path, bool binary)
 {
-    bt_word words[K3_VM_MEMORY_WORDS];
+    bt_word words[K3_IMAGE_MAX_WORDS];
     bool ok;
 
     if (path == NULL) {
@@ -439,18 +439,20 @@ static void do_save(const debugger *d, const char *path, bool binary)
         return;
     }
 
-    for (size_t i = 0; i < K3_VM_MEMORY_WORDS; ++i) {
-        (void)k3_vm_get_mem(&d->vm, (uint16_t)i, &words[i]);
+    size_t count = d->load_base ? d->image_count : K3_VM_MEMORY_WORDS;
+    for (size_t i = 0; i < count; ++i) {
+        if (!k3_vm_get_mem(&d->vm, d->load_base + i, &words[i])) {
+            printf("error: unmapped or protected memory\n"); return;
+        }
     }
 
-    ok = binary ? k3_image_write_binary(path, words, K3_VM_MEMORY_WORDS, 0)
-                : k3_image_write(path, words, K3_VM_MEMORY_WORDS);
+    ok = k3_image_write_at(path, words, count, d->load_base, d->entry_point, binary);
     if (!ok) {
         printf("error: cannot write '%s'\n", path);
         return;
     }
-    printf("saved %s (%u words, %s)\n", path,
-           (unsigned)K3_VM_MEMORY_WORDS, binary ? "binary" : "text");
+    printf("saved %s (%zu words, %s)\n", path,
+           count, binary ? "binary" : "text");
 }
 
 static void help(void)
@@ -481,6 +483,7 @@ int main(int argc, char **argv)
     debugger d;
     bool quiet = false;
     const char *path = NULL;
+
     char line[256];
 
     memset(&d, 0, sizeof(d));
@@ -490,6 +493,8 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "-q") == 0 ||
             strcmp(argv[i], "--quiet") == 0) {
             quiet = true;
+        } else if (strcmp(argv[i], "--stack") == 0 && i + 1 < argc) {
+            if (!parse_address(argv[++i], &d.stack_address) || !d.stack_address) return 1;
         } else if (strcmp(argv[i], "-l") == 0 ||
                    strcmp(argv[i], "--labels") == 0) {
             d.show_labels = true;
@@ -498,7 +503,7 @@ int main(int argc, char **argv)
             char *end = NULL;
 
             if (i + 1 >= argc) {
-                fprintf(stderr, "usage: %s [-q] [-l] [-s N] program.k3\n",
+                fprintf(stderr, "usage: %s [-q] [-l] [--stack ADDRESS] [-s N] program.k3\n",
                         argv[0]);
                 return 1;
             }
@@ -511,7 +516,7 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "-h") == 0 ||
                    strcmp(argv[i], "--help") == 0) {
             fprintf(stderr,
-                    "usage: %s [-q] [-l] [-s N] program.k3\n"
+                    "usage: %s [-q] [-l] [--stack ADDRESS] [-s N] program.k3\n"
                     "  -q, --quiet   suppress the banner and prompts\n"
                     "  -l, --labels  mark branch targets in disassembly\n"
                     "  -s, --steps N continue step limit (default 1000000)\n",
@@ -523,17 +528,17 @@ int main(int argc, char **argv)
         } else if (path == NULL) {
             path = argv[i];
         } else {
-            fprintf(stderr, "usage: %s [-q] [-l] [-s N] program.k3\n",
+            fprintf(stderr, "usage: %s [-q] [-l] [--stack ADDRESS] [-s N] program.k3\n",
                     argv[0]);
             return 1;
         }
     }
 
     if (path == NULL) {
-        fprintf(stderr, "usage: %s [-q] [-l] [-s N] program.k3\n", argv[0]);
+        fprintf(stderr, "usage: %s [-q] [-l] [--stack ADDRESS] [-s N] program.k3\n", argv[0]);
         return 1;
     }
-    if (!k3_image_read(path, d.image, K3_VM_MEMORY_WORDS, &d.image_count)) {
+    if (!k3_image_read_info(path, d.image, K3_IMAGE_MAX_WORDS, &d.image_count, &d.load_base, &d.entry_point)) {
         return 1;
     }
     if (d.image_count == 0) {
@@ -548,13 +553,27 @@ int main(int argc, char **argv)
         .on_syscall = k3_host_syscall,
     };
     k3_vm_init(&d.vm, &callbacks);
-    if (!k3_vm_load(&d.vm, d.image, d.image_count, 0)) {
+    if (!k3_vm_load(&d.vm, d.image, d.image_count, d.load_base) ||
+        d.entry_point > K3_VM_MAX_ADDRESS ||
+        !k3_vm_set_pc(&d.vm, (k3_addr)d.entry_point)) {
         fprintf(stderr, "%s: failed to load program\n", path);
+        k3_vm_destroy(&d.vm);
         return 1;
     }
 
+    if (d.stack_address) {
+        k3_addr page = (d.stack_address - 1) / K3_PAGE_WORDS * K3_PAGE_WORDS;
+        k3_addr pa; k3_page_fault fault;
+        if (!k3_memory_translate(&d.vm.memory, d.vm.asid, page, K3_MEM_W, false, &pa, &fault) &&
+            !k3_vm_map_page(&d.vm, d.vm.asid, page, page, K3_MEM_R | K3_MEM_W | K3_MEM_USER)) {
+            k3_vm_destroy(&d.vm); return 1;
+        }
+        int64_t pointer; k3_address_to_value(d.stack_address, &pointer);
+        bt_word_set_value(&d.vm.regs[7], pointer);
+    }
+
     if (!quiet) {
-        fprintf(stderr, "k3dbg - K-Three ISA v0 debugger\n");
+        fprintf(stderr, "k3dbg - K-Three ISA v1 debugger\n");
         fprintf(stderr, "loaded %s: %zu words\n", path, d.image_count);
         fprintf(stderr, "type 'help' for commands\n");
     }
@@ -625,14 +644,14 @@ int main(int argc, char **argv)
                 continue;
             }
             if (str_eq_ci(arg1, "pc")) {
-                uint32_t pc;
+                k3_addr pc;
 
                 if (!parse_address(arg2, &pc)) {
                     printf("error: invalid pc\n");
                     continue;
                 }
                 (void)k3_vm_set_pc(&d.vm, pc);
-                printf("pc = %u\n", (unsigned)pc);
+                printf("pc = %llu\n", (unsigned long long)pc);
             } else {
                 unsigned reg;
                 bt_word word;
@@ -642,7 +661,7 @@ int main(int argc, char **argv)
                     continue;
                 }
                 if (!parse_word_value(arg2, &word)) {
-                    printf("error: value must fit in 9 trits (-9841..9841)\n");
+                    printf("error: value must fit in 27 trits (-3812798742493..3812798742493)\n");
                     continue;
                 }
                 (void)k3_vm_set_reg(&d.vm, (uint8_t)reg, &word);
@@ -651,7 +670,7 @@ int main(int argc, char **argv)
                 printf("r%u = %lld\n", reg, (long long)value);
             }
         } else if (str_eq_ci(cmd, "mem")) {
-            uint32_t addr;
+            k3_addr addr;
             unsigned long long count;
 
             if (!parse_address(arg1, &addr)) {
@@ -664,7 +683,7 @@ int main(int argc, char **argv)
             }
             print_memory(&d, addr, (size_t)count);
         } else if (str_eq_ci(cmd, "setmem")) {
-            uint32_t addr;
+            k3_addr addr;
             bt_word word;
 
             if (!parse_address(arg1, &addr) || !parse_word_value(arg2, &word)) {
@@ -674,9 +693,9 @@ int main(int argc, char **argv)
             (void)k3_vm_set_mem(&d.vm, addr, &word);
             int64_t value = 0;
             (void)bt_word_to_i64(&word, &value);
-            printf("mem[%u] = %lld\n", (unsigned)addr, (long long)value);
+            printf("mem[%llu] = %lld\n", (unsigned long long)addr, (long long)value);
         } else if (str_eq_ci(cmd, "dis") || str_eq_ci(cmd, "d")) {
-            uint32_t addr = k3_vm_get_status(&d.vm) == K3_VM_RUNNING
+            k3_addr addr = k3_vm_get_status(&d.vm) == K3_VM_RUNNING
                                 ? k3_vm_pc(&d.vm)
                                 : k3_vm_stop_pc(&d.vm);
             unsigned long long count;
@@ -694,7 +713,7 @@ int main(int argc, char **argv)
             }
             disassemble(&d, addr, (size_t)count);
         } else if (str_eq_ci(cmd, "break") || str_eq_ci(cmd, "b")) {
-            uint32_t addr;
+            k3_addr addr;
 
             if (arg1 == NULL) {
                 print_breakpoints(&d);
@@ -704,22 +723,22 @@ int main(int argc, char **argv)
                 printf("error: invalid address\n");
                 continue;
             }
-            d.breakpoints[addr] = true;
-            printf("breakpoint at %u\n", (unsigned)addr);
+            set_breakpoint(&d, addr, true);
+            printf("breakpoint at %llu\n", (unsigned long long)addr);
         } else if (str_eq_ci(cmd, "delete")) {
             if (arg1 == NULL) {
-                memset(d.breakpoints, 0, sizeof(d.breakpoints));
+                d.breakpoint_count = 0;
                 printf("all breakpoints cleared\n");
                 continue;
             }
-            uint32_t addr;
+            k3_addr addr;
 
             if (!parse_address(arg1, &addr)) {
                 printf("error: invalid address\n");
                 continue;
             }
-            d.breakpoints[addr] = false;
-            printf("breakpoint cleared at %u\n", (unsigned)addr);
+            set_breakpoint(&d, addr, false);
+            printf("breakpoint cleared at %llu\n", (unsigned long long)addr);
         } else if (str_eq_ci(cmd, "info") || str_eq_ci(cmd, "i")) {
             print_status(&d);
             print_breakpoints(&d);
@@ -750,5 +769,7 @@ int main(int argc, char **argv)
 
     }
 
+    k3_vm_destroy(&d.vm);
+    k3_syscall_reset();
     return 0;
 }

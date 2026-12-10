@@ -63,7 +63,7 @@ static bt_word encode_none(unsigned opcode)
 {
     bt_word w;
     bt_word_zero(&w);
-    set_base3(w.t, 3, opcode);
+    set_base3(w.t, 4, opcode);
     return w;
 }
 
@@ -71,34 +71,34 @@ static bt_word encode_r2(unsigned opcode, unsigned a, unsigned b)
 {
     bt_word w;
     bt_word_zero(&w);
-    set_base3(w.t, 3, opcode);
-    set_base3(&w.t[3], 2, a);
-    set_base3(&w.t[5], 2, b);
+    set_base3(w.t, 4, opcode);
+    set_base3(&w.t[4], 2, a);
+    set_base3(&w.t[6], 2, b);
     return w;
 }
 
 /* Encode: LI rd, #imm (2 words) */
-static void encode_li(k3_vm *vm, uint16_t addr, uint8_t rd, int64_t imm)
+static void encode_li(k3_vm *vm, k3_addr addr, uint8_t rd, int64_t imm)
 {
     bt_word op;
     bt_word lit;
     bt_word_zero(&op);
-    set_base3(op.t, 3, OP_LI);
-    set_base3(&op.t[3], 2, rd);
+    set_base3(op.t, 4, OP_LI);
+    set_base3(&op.t[4], 2, rd);
     bt_word_from_i64(imm, &lit);
     k3_vm_set_mem(vm, addr, &op);
     k3_vm_set_mem(vm, addr + 1, &lit);
 }
 
 /* Encode: LOAD rd, [ra] */
-static void encode_load(k3_vm *vm, uint16_t addr, uint8_t rd, uint8_t ra)
+static void encode_load(k3_vm *vm, k3_addr addr, uint8_t rd, uint8_t ra)
 {
     bt_word op = encode_r2(OP_LOAD, rd, ra);
     k3_vm_set_mem(vm, addr, &op);
 }
 
 /* Encode: STORE rd, [ra] */
-static void encode_store(k3_vm *vm, uint16_t addr, uint8_t rd, uint8_t ra)
+static void encode_store(k3_vm *vm, k3_addr addr, uint8_t rd, uint8_t ra)
 {
     bt_word op = encode_r2(OP_STORE, rd, ra);
     k3_vm_set_mem(vm, addr, &op);
@@ -106,7 +106,8 @@ static void encode_store(k3_vm *vm, uint16_t addr, uint8_t rd, uint8_t ra)
 
 static void test_standard_mmio_read(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_io_init();
     k3_io_attach(&vm);
@@ -159,11 +160,13 @@ static void test_standard_mmio_read(void)
     CHECK_EQ_I64(status, K3_VM_HALTED);
     int64_t timer_val = helper_get_reg(&vm, 0);
     CHECK(timer_val >= -K3_WORD_MAX && timer_val <= K3_WORD_MAX);
+    k3_vm_destroy(&vm);
 }
 
 static void test_standard_mmio_write(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_io_init();
     k3_io_attach(&vm);
@@ -206,12 +209,13 @@ static void test_standard_mmio_write(void)
 
     status = k3_vm_run(&vm, 100, &executed);
     CHECK_EQ_I64(status, K3_VM_HALTED);
+    k3_vm_destroy(&vm);
 }
 
 /* Custom MMIO device test */
 static int64_t s_custom_dev_reg = 0;
 
-static bool custom_dev_read(void *user, k3_vm *vm, uint16_t addr, bt_word *out)
+static bool custom_dev_read(void *user, k3_vm *vm, k3_addr addr, bt_word *out)
 {
     (void)user;
     (void)vm;
@@ -221,7 +225,7 @@ static bool custom_dev_read(void *user, k3_vm *vm, uint16_t addr, bt_word *out)
     return false;
 }
 
-static bool custom_dev_write(void *user, k3_vm *vm, uint16_t addr, const bt_word *val)
+static bool custom_dev_write(void *user, k3_vm *vm, k3_addr addr, const bt_word *val)
 {
     (void)user;
     (void)vm;
@@ -236,12 +240,12 @@ static bool custom_dev_write(void *user, k3_vm *vm, uint16_t addr, const bt_word
 
 static void test_custom_device(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_io_init();
-    k3_io_attach(&vm);
-
     CHECK(k3_io_register_device(5100, 1, custom_dev_read, custom_dev_write, NULL));
+    k3_io_attach(&vm);
 
     bt_word halt_op = encode_none(OP_HALT);
 
@@ -266,20 +270,21 @@ static void test_custom_device(void)
     status = k3_vm_run(&vm, 100, &executed);
     CHECK_EQ_I64(status, K3_VM_HALTED);
     CHECK_EQ_I64(helper_get_reg(&vm, 0), 30);
+    k3_vm_destroy(&vm);
 }
 
 /* Encode: SETVEC ra */
-static void encode_setvec(k3_vm *vm, uint16_t addr, uint8_t ra)
+static void encode_setvec(k3_vm *vm, k3_addr addr, uint8_t ra)
 {
     bt_word op;
     bt_word_zero(&op);
-    set_base3(op.t, 3, OP_SETVEC);
-    set_base3(&op.t[3], 2, ra);
+    set_base3(op.t, 4, OP_SETVEC);
+    set_base3(&op.t[4], 2, ra);
     k3_vm_set_mem(vm, addr, &op);
 }
 
 /* Encode: ERET */
-static void encode_eret(k3_vm *vm, uint16_t addr)
+static void encode_eret(k3_vm *vm, k3_addr addr)
 {
     bt_word op = encode_none(OP_ERET);
     k3_vm_set_mem(vm, addr, &op);
@@ -287,7 +292,8 @@ static void encode_eret(k3_vm *vm, uint16_t addr)
 
 static void test_hardware_interrupts(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_io_init();
     k3_io_attach(&vm);
@@ -368,11 +374,13 @@ static void test_hardware_interrupts(void)
     k3_vm_status status = k3_vm_run(&vm, 100, &executed);
     CHECK_EQ_I64(status, K3_VM_HALTED);
     CHECK_EQ_I64(helper_get_reg(&vm, 2), 777);
+    k3_vm_destroy(&vm);
 }
 
 static void test_disk_controller(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_io_init();
     k3_io_attach(&vm);
@@ -395,7 +403,7 @@ static void test_disk_controller(void)
     for (int i = 0; i < 4; ++i) {
         bt_word w;
         bt_word_from_i64(100 + i * 11, &w);
-        CHECK(k3_vm_set_mem(&vm, (uint16_t)(200 + i), &w));
+        CHECK(k3_vm_set_mem(&vm, (k3_addr)(200 + i), &w));
     }
 
     /* Program to trigger DMA Write of 4 words from RAM 200 to sector 12:
@@ -470,22 +478,24 @@ static void test_disk_controller(void)
     for (int i = 0; i < 4; ++i) {
         bt_word read_w;
         int64_t val = 0;
-        CHECK(k3_vm_get_mem(&vm, (uint16_t)(300 + i), &read_w));
+        CHECK(k3_vm_get_mem(&vm, (k3_addr)(300 + i), &read_w));
         CHECK(bt_word_to_i64(&read_w, &val));
         CHECK_EQ_I64(val, 100 + i * 11);
     }
+    k3_vm_destroy(&vm);
 }
 
 static void test_memory_protection(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_io_init();
     k3_io_attach(&vm);
 
     /* Set user space bounds: 2000..4000 */
     k3_vm_set_user_bounds(&vm, 2000, 4000);
-    uint16_t b = 0, l = 0;
+    k3_addr b = 0, l = 0;
     k3_vm_get_user_bounds(&vm, &b, &l);
     CHECK_EQ_I64(b, 2000);
     CHECK_EQ_I64(l, 4000);
@@ -535,11 +545,13 @@ static void test_memory_protection(void)
     k3_vm_step(&vm); /* STORE r0, [r1] where r1=5012 -> TRAP MEMORY! */
     CHECK_EQ_I64(vm.status, K3_VM_TRAPPED);
     CHECK_EQ_I64(vm.trap_reason, K3_TRAP_MEMORY);
+    k3_vm_destroy(&vm);
 }
 
 static void test_fallback_to_memory(void)
 {
-    k3_vm vm;
+    k3_vm vm = {0};
+    k3_vm_destroy(&vm);
     k3_vm_init(&vm, NULL);
     k3_io_init();
     k3_io_attach(&vm);
@@ -559,6 +571,7 @@ static void test_fallback_to_memory(void)
     k3_vm_status status = k3_vm_run(&vm, 100, &executed);
     CHECK_EQ_I64(status, K3_VM_HALTED);
     CHECK_EQ_I64(helper_get_reg(&vm, 0), 777);
+    k3_vm_destroy(&vm);
 }
 
 int main(void)

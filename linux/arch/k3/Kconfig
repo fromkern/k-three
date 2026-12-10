@@ -10,13 +10,14 @@ config K3
 	select GENERIC_ATOMIC64
 	select GENERIC_IRQ_SHOW
 	help
-	  K-Three (Kord-Three) is a 9-trit balanced-ternary RISC processor
+	  K-Three (Kord-Three) is a 27-trit balanced-ternary RISC processor
 	  architecture developed as an alternative to binary computing.
 	  Features:
 	  - Radix-3 balanced ternary (-1, 0, +1 trits)
-	  - 9 trits per word (symmetric range [-9841..+9841])
-	  - Flat word-addressed physical memory (6561 words, 9 pages of 729)
-	  - 8 general-purpose 9-trit registers (r0..r7)
+	  - 27 trits per word (symmetric range [-3812798742493..+3812798742493])
+	  - 9-trit trytes as the addressable data unit (3 trytes per word)
+	  - Flat word-addressed physical memory (6561-word base window, 9 pages of 729)
+	  - 8 general-purpose 27-trit registers (r0..r7)
 	  - Hardware MMIO, hardware timer IRQ, and DMA block storage
 
 config BALANCED_TERNARY
@@ -28,7 +29,7 @@ config BALANCED_TERNARY
 config MMU
 	def_bool n
 	help
-	  The baseline K-Three ISA v0 uses a flat word-addressed NOMMU
+	  The baseline K-Three ISA v1 uses a flat word-addressed NOMMU
 	  memory model with hardware memory protection bounds.
 
 config PAGE_OFFSET
@@ -41,7 +42,7 @@ config STACK_POINTER_OFFSET
 
 config CPU_NAME
 	string
-	default "K-Three 9-Trit Balanced Ternary Processor"
+	default "K-Three 27-Trit Balanced Ternary Processor"
 
 config HZ
 	int
@@ -62,11 +63,11 @@ config K3_MAX_TASKS
 menu "K-Three Machine Setup"
 
 config K3_EXTENDED_MEMORY
-	bool "Support Extended 18/27-Trit Linear RAM Pool (16MB+)"
+	bool "Experimental host data storage (not executable extended RAM)"
 	default y
 	help
-	  Enable extended linear memory addressing for running full Linux kernel
-	  and userspace workloads beyond the base 6561-word footprint.
+	  Describe an experimental data pool. The reference VM still fetches and
+	  executes only within the base 6561-word window.
 
 config K3_RAM_WORDS
 	int "Physical RAM words"

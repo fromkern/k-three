@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "image.h"
+#include "packed.h"
 #include "ternary.h"
 
 static int g_checks = 0;
@@ -39,7 +40,10 @@ static void words_to_i64(const bt_word *words, size_t count, int64_t *out)
 
 static void test_text_roundtrip(void)
 {
-    const int64_t values[] = { 0, 1, -1, 9841, -9841, 1234, -5678 };
+    const int64_t values[] = {
+        0, 1, -1, 9841, -9841, 1234, -5678,
+        K3_WORD_MAX, K3_WORD_MIN, INT64_C(1234567890123)
+    };
     const size_t count = sizeof(values) / sizeof(values[0]);
     bt_word words[16];
     bt_word loaded[16];
@@ -62,7 +66,10 @@ static void test_text_roundtrip(void)
 
 static void test_binary_roundtrip(void)
 {
-    const int64_t values[] = { 2, 3, 5, 7, 11, 13, 17, 19, 23 };
+    const int64_t values[] = {
+        2, 3, 5, 7, 11, 13, 17, 19, 23,
+        K3_WORD_MAX, K3_WORD_MIN, -1
+    };
     const size_t count = sizeof(values) / sizeof(values[0]);
     bt_word words[16];
     bt_word loaded[16];
@@ -73,13 +80,35 @@ static void test_binary_roundtrip(void)
         CHECK(bt_word_from_i64(values[i], &words[i]));
     }
 
-    CHECK(k3_image_write_binary(BIN_PATH, words, count, 0));
+    CHECK(k3_image_write_binary(BIN_PATH, words, count, 1234));
     CHECK(k3_image_is_binary(BIN_PATH));
     CHECK(k3_image_read(BIN_PATH, loaded, 16, &read));
     CHECK(read == count);
     words_to_i64(loaded, read, got);
     for (size_t i = 0; i < count; ++i) {
         CHECK(got[i] == values[i]);
+    }
+
+    /* Verify the on-disk header and payload length. */
+    {
+        FILE *f = fopen(BIN_PATH, "rb");
+        CHECK(f != NULL);
+        if (f != NULL) {
+            k3b_header header;
+            long size;
+            CHECK(fread(&header, sizeof header, 1, f) == 1);
+            CHECK(memcmp(header.magic, "\x7FK3W", 4) == 0);
+            CHECK(header.version == 3);
+            CHECK(header.load_base == 0);
+            CHECK(header.reserved == 0);
+            CHECK(header.entry_point == 1234);
+            CHECK(header.word_count == count);
+            CHECK(header.payload_bytes == bt_packed_stream_size(count));
+            CHECK(fseek(f, 0, SEEK_END) == 0);
+            size = ftell(f);
+            CHECK(size == (long)(sizeof header + header.payload_bytes));
+            fclose(f);
+        }
     }
 
     /* A capacity smaller than the stored word count is rejected. */
@@ -121,7 +150,7 @@ static void test_empty_and_errors(void)
         FILE *f = fopen(BAD_PATH, "w");
         CHECK(f != NULL);
         if (f != NULL) {
-            fputs("99999\n", f);
+            fputs("3812798742494\n", f);
             fclose(f);
         }
     }
@@ -170,8 +199,46 @@ static void test_comment_parsing(void)
     remove(path);
 }
 
+static void test_corrupt_binary(void)
+{
+    bt_word words[4];
+    bt_word zero;
+    bt_word_zero(&zero);
+    size_t count = 0;
+    uint64_t entry = 0;
+    CHECK(k3_image_write_binary(BIN_PATH, &zero, 1, 7));
+    CHECK(k3_image_read_entry(BIN_PATH, words, 4, &count, &entry));
+    CHECK(count == 1 && entry == 7);
+    /* Mutate one field or payload byte at a time in a fresh valid image. */
+    const long offsets[] = {4, 6, 32, 40, 46};
+    const int values[] = {1, 1, 0, 3, 64};
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
+        CHECK(k3_image_write_binary(BIN_PATH, &zero, 1, 0));
+        FILE *f = fopen(BIN_PATH, "r+b");
+        CHECK(f != NULL);
+        if (f == NULL) continue;
+        CHECK(fseek(f, offsets[i], SEEK_SET) == 0);
+        CHECK(fputc(values[i], f) != EOF);
+        fclose(f);
+        count = 99;
+        CHECK(!k3_image_read(BIN_PATH, words, 4, &count));
+        CHECK(count == 0);
+    }
+    CHECK(k3_image_write_binary(BIN_PATH, &zero, 1, 0));
+    FILE *f = fopen(BIN_PATH, "ab");
+    CHECK(f != NULL);
+    if (f != NULL) { fputc(0, f); fclose(f); }
+    CHECK(!k3_image_read(BIN_PATH, words, 4, &count));
+    zero.t[0] = 2;
+    CHECK(!k3_image_write_binary(BIN_PATH, &zero, 1, 0));
+    CHECK(!k3_image_write(TEXT_PATH, &zero, 1));
+    CHECK(!k3_image_write_binary(BIN_PATH, words, SIZE_MAX, 0));
+    CHECK(!k3_image_read(NULL, words, 4, &count));
+}
+
 int main(void)
 {
+    test_corrupt_binary();
     test_text_roundtrip();
     test_binary_roundtrip();
     test_empty_and_errors();

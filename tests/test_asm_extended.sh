@@ -129,7 +129,7 @@ loop:
 EOF
 "$K3ASM" -b "$TMP/binary.s" -o "$TMP/binary.k3b"
 magic=$(od -An -tx1 -N4 "$TMP/binary.k3b" | tr -d ' \n')
-if [ "$magic" = "7f4b3342" ] && \
+if [ "$magic" = "7f4b3357" ] && \
    "$K3DIS" "$TMP/binary.k3b" | grep -Fq "MUL r1, r1, r0" && \
    "$K3VM" -d "$TMP/binary.k3b" | grep -Fq "r1 = 5040"; then
     ok
@@ -145,6 +145,30 @@ if [ -s "$TMP/bin2.k3b" ]; then
     ok
 else
     bad binary_default "missing default .k3b output"
+fi
+
+# Regression: long ternary literals must be rejected before host overflow.
+printf 'li r0, #0t++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++\n' > "$TMP/huge.s"
+if "$K3ASM" "$TMP/huge.s" -o "$TMP/huge.k3" 2>"$TMP/huge.err"; then
+    bad huge_literal "expected oversized ternary literal rejection"
+else
+    ok
+fi
+
+# Regression: a nonzero binary entry point must be used by the VM.
+python3 - "$TMP/binary.k3b" "$TMP/entry.k3b" <<'PYTHON'
+import sys
+from pathlib import Path
+image = bytearray(Path(sys.argv[1]).read_bytes())
+image[8:12] = (5).to_bytes(4, 'little')  # HALT, bypassing factorial
+Path(sys.argv[2]).write_bytes(image)
+PYTHON
+out=$("$K3VM" -d "$TMP/entry.k3b")
+if printf '%s\n' "$out" | grep -Fxq 'r1 = 0' && \
+   printf '%s\n' "$out" | grep -Fq 'status=halted steps=1 pc=5'; then
+    ok
+else
+    bad entry_point "binary entry point was not honored"
 fi
 
 printf 'test_asm_extended: %d passed, %d failed\n' "$pass" "$fail"

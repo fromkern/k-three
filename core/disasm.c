@@ -26,19 +26,19 @@ size_t k3_disasm_format(const bt_word *words, size_t count, size_t index,
         snprintf(buf, cap, "MOV r%u, r%u", in.a, in.b);
         return 1;
     case K3_OP_LDI:
-        snprintf(buf, cap, "LDI r%u, #%d", in.a, (int)in.imm);
+        snprintf(buf, cap, "LDI r%u, #%lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_ADD:
         snprintf(buf, cap, "ADD r%u, r%u, r%u", in.a, in.b, in.c);
         return 1;
     case K3_OP_ADDI:
-        snprintf(buf, cap, "ADDI r%u, #%d", in.a, (int)in.imm);
+        snprintf(buf, cap, "ADDI r%u, #%lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_SUB:
         snprintf(buf, cap, "SUB r%u, r%u, r%u", in.a, in.b, in.c);
         return 1;
     case K3_OP_SUBI:
-        snprintf(buf, cap, "SUBI r%u, #%d", in.a, (int)in.imm);
+        snprintf(buf, cap, "SUBI r%u, #%lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_NEG:
         snprintf(buf, cap, "NEG r%u, r%u", in.a, in.b);
@@ -53,13 +53,13 @@ size_t k3_disasm_format(const bt_word *words, size_t count, size_t index,
         snprintf(buf, cap, "SHL r%u, r%u, r%u", in.a, in.b, in.c);
         return 1;
     case K3_OP_SHLI:
-        snprintf(buf, cap, "SHLI r%u, #%d", in.a, (int)in.imm);
+        snprintf(buf, cap, "SHLI r%u, #%lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_SHR:
         snprintf(buf, cap, "SHR r%u, r%u, r%u", in.a, in.b, in.c);
         return 1;
     case K3_OP_SHRI:
-        snprintf(buf, cap, "SHRI r%u, #%d", in.a, (int)in.imm);
+        snprintf(buf, cap, "SHRI r%u, #%lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_LOAD:
         snprintf(buf, cap, "LOAD r%u, [r%u]", in.a, in.b);
@@ -67,26 +67,36 @@ size_t k3_disasm_format(const bt_word *words, size_t count, size_t index,
     case K3_OP_STORE:
         snprintf(buf, cap, "STORE r%u, [r%u]", in.a, in.b);
         return 1;
+    case K3_OP_LDT:
+        if (in.imm >= 1 && in.imm <= 3)
+            snprintf(buf, cap, "LDT r%u, [r%u], #%lld", in.a, in.b, (long long)(in.imm - 1));
+        else snprintf(buf, cap, "LDT r%u, [r%u]", in.a, in.b);
+        return 1;
+    case K3_OP_STT:
+        if (in.imm >= 1 && in.imm <= 3)
+            snprintf(buf, cap, "STT r%u, [r%u], #%lld", in.a, in.b, (long long)(in.imm - 1));
+        else snprintf(buf, cap, "STT r%u, [r%u]", in.a, in.b);
+        return 1;
     case K3_OP_JMP:
         snprintf(buf, cap, "JMP r%u", in.a);
         return 1;
     case K3_OP_BRZ:
-        snprintf(buf, cap, "BRZ r%u, %d", in.a, (int)in.imm);
+        snprintf(buf, cap, "BRZ r%u, %lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_BRNZ:
-        snprintf(buf, cap, "BRNZ r%u, %d", in.a, (int)in.imm);
+        snprintf(buf, cap, "BRNZ r%u, %lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_BRN:
-        snprintf(buf, cap, "BRN r%u, %d", in.a, (int)in.imm);
+        snprintf(buf, cap, "BRN r%u, %lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_BRP:
-        snprintf(buf, cap, "BRP r%u, %d", in.a, (int)in.imm);
+        snprintf(buf, cap, "BRP r%u, %lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_TRAP:
-        snprintf(buf, cap, "TRAP #%d", (int)in.imm);
+        snprintf(buf, cap, "TRAP #%lld", (long long)in.imm);
         return 1;
     case K3_OP_CMPI:
-        snprintf(buf, cap, "CMPI r%u, #%d", in.a, (int)in.imm);
+        snprintf(buf, cap, "CMPI r%u, #%lld", in.a, (long long)in.imm);
         return 1;
     case K3_OP_ERET:
         snprintf(buf, cap, "ERET");

@@ -58,8 +58,8 @@ struct sigaction {
  */
 struct sigcontext {
     int64_t  regs[8];       /* Saved general-purpose registers r0..r7 */
-    uint16_t epc;           /* Exception program counter to return to */
-    uint16_t status;        /* Machine status */
+    uint64_t epc;           /* Exception program counter to return to */
+    uint64_t status;        /* Machine status */
     uint8_t  mode;          /* Previous execution mode */
     sigset_t oldmask;       /* Blocked signal mask */
 };

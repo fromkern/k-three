@@ -16,7 +16,7 @@
 #include "arch/k3/include/asm/processor.h"
 
 extern void k3_kernel_banner(void);
-extern void k3_setup_arch(k3_vm *vm, uint16_t trap_vector_addr);
+extern void k3_setup_arch(k3_vm *vm, uint64_t trap_vector_addr);
 extern void k3_init_tasks(void);
 extern void k3_init_scheduler(void);
 extern void k3_timer_irq_tick(k3_vm *vm);
@@ -61,15 +61,17 @@ int main(int argc, char **argv)
     k3_vm_set_user_bounds(&vm, 0, K3_VM_MAX_ADDRESS);
 
     /* 5. Load /sbin/init image into user memory */
-    bt_word words[K3_VM_MEMORY_WORDS];
+    bt_word words[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
-    if (!k3_image_read(init_image, words, K3_VM_MEMORY_WORDS, &count)) {
+    if (!k3_image_read(init_image, words, K3_IMAGE_MAX_WORDS, &count)) {
         fprintf(stderr, "\033[1;31m[kernel panic] VFS: Unable to mount root fs or open %s\033[0m\n", init_image);
+        k3_vm_destroy(&vm);
         return 1;
     }
 
     if (!k3_vm_load(&vm, words, count, 0)) {
         fprintf(stderr, "\033[1;31m[kernel panic] Failed to load %s into memory\033[0m\n", init_image);
+        k3_vm_destroy(&vm);
         return 1;
     }
 
@@ -85,5 +87,7 @@ int main(int argc, char **argv)
         printf("\n\033[1;31m[kernel panic] Process 1 died with status %d\033[0m\n", status);
     }
 
+    k3_vm_destroy(&vm);
+    k3_syscall_reset();
     return (status == K3_VM_HALTED) ? 0 : 1;
 }

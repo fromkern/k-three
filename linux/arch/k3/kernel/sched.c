@@ -34,7 +34,7 @@ struct task_struct {
 
     /* Architectural Context */
     bt_word regs[K3_VM_REGISTER_COUNT];
-    uint16_t pc;
+    uint64_t pc;
     uint8_t mode;
 };
 
@@ -84,7 +84,7 @@ const char *k3_get_task_comm(int pid)
     return "unknown";
 }
 
-int k3_create_task(const char *comm, uint16_t entry_pc, uint16_t stack_ptr)
+int k3_create_task(const char *comm, uint64_t entry_pc, uint64_t stack_ptr)
 {
     for (int i = 2; i < K3_MAX_TASKS; ++i) {
         if (s_tasks[i].state == TASK_ZOMBIE || s_tasks[i].pid == 0) {

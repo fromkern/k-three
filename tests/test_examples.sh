@@ -30,7 +30,7 @@ good() {
 run() {
     name=$1
     set +e
-    RUN_OUT=$("$K3VM" -d -m "$OUT/$name.k3" 2>"$OUT/$name.err")
+    RUN_OUT=$(timeout 20 "$K3VM" -d -m -s 2000000 "$OUT/$name.k3" </dev/null 2>"$OUT/$name.err")
     RUN_RC=$?
     set -e
 }
@@ -121,9 +121,9 @@ if expect isa_example "r1 = 728" && expect isa_example "r2 = 0" && \
     good
 fi
 
-# overflow: traps with reason overflow and leaves r0 at 9841.
+# overflow: traps with reason overflow and leaves r0 at 3812798742493.
 run overflow
-if expect overflow "r0 = 9841" && expect_rc overflow 2 && \
+if expect overflow "r0 = 3812798742493" && expect_rc overflow 2 && \
    expect_match overflow "status=trapped" && \
    expect_match overflow "reason=overflow"; then
     good
@@ -147,8 +147,10 @@ fi
 
 # snake: real-time game boots, handles 'q' and halts cleanly with rc 0.
 printf 'q\n' > "$OUT/snake.in"
-RUN_OUT=$("$K3VM" "$OUT/snake.k3" < "$OUT/snake.in" 2>"$OUT/snake.err")
+set +e
+RUN_OUT=$(timeout 20 "$K3VM" -s 2000000 "$OUT/snake.k3" < "$OUT/snake.in" 2>"$OUT/snake.err")
 RUN_RC=$?
+set -e
 if expect_match snake "K3 TERNARY SNAKE" && \
    expect_match snake "GAME OVER" && \
    expect_rc snake 0; then

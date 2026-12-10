@@ -1,85 +1,48 @@
-# Contributing to K-Three (Kord-Three)
+# Contributing to K-THREE
 
-Welcome to the **K-Three** project! We are building a software reference model and operating system ecosystem for a balanced-ternary processor concept.
+K-THREE is KernLabs' experimental balanced ternary reference computer. Review
+[ISA.md](ISA.md) and [AUDIT_REPORT.md](AUDIT_REPORT.md) before proposing changes.
+The current local implementation uses 27-trit data and instructions, with a
+full 3^27-word sparse logical namespace and host-managed paged MMU. Older 9-trit design notes are obsolete.
 
-Whether you are fixing a bug, adding new ternary assembly programs, expanding the syscall layer, or enhancing the toolchain, your contributions are welcome.
+## Build and test
 
----
+Use a 64-bit Linux host, GCC or Clang, GNU Make, a POSIX shell, Python 3 and
+GNU coreutils `timeout`. No external C libraries are needed.
 
-## 1. Project Philosophy & Standards
-
-1. **Pure C11 Standard:**
-   * The core virtual machine, toolchain, and libraries require only a standard C11 compiler (`gcc` or `clang`) and POSIX `make`.
-   * **Zero external dependencies.** Do not introduce third-party libraries (no ncurses, no external graphics libs). Terminal interaction relies on standard ANSI escape codes and POSIX termios.
-
-2. **Mathematical Purity:**
-   * K-Three uses a **balanced-ternary** number system with trits: `-1` (`-`), `0` (`0`), and `+1` (`+`).
-   * A data word is exactly 9 trits in the symmetric range `[-9841 .. +9841]`.
-   * Memory size is a power of three: $3^8 = 6561$ words (`0 .. 6560`).
-
-3. **Zero-Warning & Zero-Leak Policy:**
-   * The project builds with `-std=c11 -Wall -Wextra -Wpedantic`. Code must compile without warnings.
-   * All changes must pass cleanly under AddressSanitizer and UndefinedBehaviorSanitizer (`make debug`) with zero memory leaks and zero runtime faults.
-
----
-
-## 2. Development Workflow
-
-### Building
 ```sh
-# Build static library build/libk3.a and all host tools in build/
-make
-
-# Assemble all assembly programs in examples/ and userspace/
-make examples
-
-# Clean build artifacts
 make clean
-```
-
-### Testing
-Always verify that your changes pass all unit tests, integration scripts, and sanitizer runs:
-```sh
-# Run the complete test suite (ternary, VM, ISA, packed, syscalls, examples, debugger)
+make -j4
 make test
-
-# Run the complete test suite under AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan)
 make debug
 ```
 
----
+The debug target runs ASan, UBSan and leak detection. A ptrace sandbox may
+prevent LeakSanitizer from inspecting processes; rerun on a suitable host and
+report the distinction. All compiler warnings, failing assertions and unexpected
+timeouts need investigation. Do not remove tests to obtain a passing result.
 
-## 3. Repository Structure
+## Changes
 
-* `ternary.h` / `ternary.c`: Public balanced ternary arithmetic API (addition, subtraction, multiplication, shifting).
-* `core/`: K-Three processor architectural state, arithmetic, instruction decoder, MMIO, host syscalls, image reader.
-* `tools/`: Toolchain CLI programs (`k3asm`, `k3vm`, `k3dis`, `k3dbg`, `k3forth`, `k3cc`).
-* `linux/`: Ternary Linux architecture port (`arch/k3/` port, dmesg boot, trap vectors, preemptive scheduler, procfs, kernel patch).
-* `userspace/`: Linux userspace init daemons (`kinit.c`, `kinit.s`, `init.s`).
-* `include/`: Standalone C standard library and hardware drivers (`k3libc.h`).
-* `examples/`: K-Three assembly and C programs (`c_os.c`, `c_hardware.c`, `k3os.s`, `snake.s`, `factorial.s`, etc.).
-* `tests/`: C unit test suites and shell test runners.
+Use C11, four-space indentation and `-Wall -Wextra -Wpedantic`. Keep architecture
+constants synchronized with ISA.md. Validate bounds before converting wide
+register values to host address types; use subtraction-based size checks to
+avoid overflow. Add a targeted regression for confirmed behavior changes.
+`tests/test_math_reference.py` checks arithmetic against independent Python math.
 
----
+Document the reason for any architectural change, including ABI, address units,
+trap semantics, image versions and memory layout. Distinguish implemented code
+from simulation, stubs and plans. Do not claim Linux bootability or hardware
+performance without reproducible evidence. The system and host syscalls are
+intended for trusted programs and do not isolate guest filesystem access.
 
-## 4. Coding Conventions
+Use focused patches and explain the problem, resulting behavior, validation
+and remaining limits. Avoid unrelated features or mechanical mass rewrites.
+AI-assisted contributions are welcome but require the same review and evidence.
 
-* **Indentation:** 4 spaces. No tabs in C source files.
-* **Naming:**
-  * Functions: `k3_<module>_<action>` (e.g. `k3_vm_step`, `k3_host_syscall`).
-  * Types: `k3_<name>` or `<name>_t`.
-  * Constants / Macros: `K3_<NAME>` in uppercase.
-* **Safety:**
-  * Always validate buffer capacities and bounds before memory operations.
-  * Check memory addresses against `K3_VM_MAX_ADDRESS` (6560).
-* **Git Commits:**
-  * Use clear, imperative commit messages (e.g., `vm: add privilege mode and trap vectoring`).
+## Licensing
 
----
-
-## 5. Pull Request Guidelines
-
-1. Create a feature branch from `main`.
-2. Ensure `make test` and `make debug` pass with **0 failures**.
-3. If adding a new syscall or instruction, update `tests/test_syscall.c` or `tests/test_vm.c`.
-4. Submit a Pull Request describing your changes and testing results.
+EUPL-1.2 is the intended default for new original contributions. Existing GPL v2
+components and Linux-syscall-note exceptions retain their terms. The migration
+from Apache-2.0 needs rights-holder verification; do not relabel historical code
+without provenance evidence. See [LICENSES/README.md](LICENSES/README.md).

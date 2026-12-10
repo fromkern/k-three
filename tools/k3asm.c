@@ -1,8 +1,8 @@
 /*
- * k3asm - assembler for the K-Three ISA v0 (extended).
+ * k3asm - assembler for the K-Three ISA v1 (extended).
  *
  * Directives:
- *   .word N           emit one 9-trit word with value N
+ *   .word N           emit one 27-trit word with value N
  *   .string "..."     emit null-terminated ASCII string words
  *   .ascii "..."      emit ASCII string words without null terminator
  *   .space N          emit N zero words (.zero N is an alias)
@@ -26,6 +26,8 @@
  */
 
 #include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,20 +39,23 @@
 
 #define K3_MAX_LABELS 1024
 #define K3_MAX_EQUS 512
-#define K3_MAX_WORDS 8192
+#define K3_MAX_WORDS K3_IMAGE_MAX_WORDS
 #define K3_MAX_OPERANDS 4
 #define K3_MAX_INCLUDE_DEPTH 16
 
 static FILE *g_list_file = NULL;
+static uint64_t g_load_base = 0;
+static uint64_t g_entry = 0;
+static bool g_entry_set = false;
 
 typedef struct label {
     char name[64];
-    long addr;
+    int64_t addr;
 } label_t;
 
 typedef struct equ {
     char name[64];
-    long val;
+    int64_t val;
 } equ_t;
 
 typedef struct instr {
@@ -67,7 +72,7 @@ typedef struct assembler {
     equ_t equs[K3_MAX_EQUS];
     int nequs;
     bt_word words[K3_MAX_WORDS];
-    long nwords;
+    int64_t nwords;
     int errors;
 } assembler_t;
 
@@ -321,7 +326,7 @@ static bool parse_register(const char *s, unsigned *out)
 {
     const char *p = s;
     char *end = NULL;
-    long v;
+    int64_t v;
 
     if (s == NULL) {
         return false;
@@ -339,6 +344,7 @@ static bool parse_register(const char *s, unsigned *out)
     if (!isdigit((unsigned char)*p)) {
         return false;
     }
+    errno = 0;
     v = strtol(p, &end, 10);
     if (end == p || (*end != '\0' && *end != ']')) {
         return false;
@@ -350,7 +356,7 @@ static bool parse_register(const char *s, unsigned *out)
     return true;
 }
 
-static bool parse_char_literal(const char *s, long *out)
+static bool parse_char_literal(const char *s, int64_t *out)
 {
     if (s == NULL) return false;
     while (*s == ' ' || *s == '\t') s++;
@@ -378,7 +384,7 @@ static bool parse_char_literal(const char *s, long *out)
     return (*s == '\'');
 }
 
-static bool parse_ternary_literal(const char *s, long *out)
+static bool parse_ternary_literal(const char *s, int64_t *out)
 {
     if (s == NULL) return false;
     while (*s == ' ' || *s == '\t') s++;
@@ -391,23 +397,24 @@ static bool parse_ternary_literal(const char *s, long *out)
         return false;
     }
     if (*s == '\0') return false;
-    long val = 0;
+    int64_t val = 0;
     for (; *s != '\0'; s++) {
         val *= 3;
         if (*s == '+') val += 1;
         else if (*s == '-') val -= 1;
         else if (*s == '0') val += 0;
         else return false;
+        if (val < K3_WORD_MIN || val > K3_WORD_MAX) return false;
     }
     *out = val;
     return true;
 }
 
-static bool parse_integer(assembler_t *as, const char *s, long *out)
+static bool parse_integer(assembler_t *as, const char *s, int64_t *out)
 {
     const char *p = s;
     char *end = NULL;
-    long v;
+    int64_t v;
 
     if (s == NULL) {
         return false;
@@ -435,8 +442,15 @@ static bool parse_integer(assembler_t *as, const char *s, long *out)
         return true;
     }
 
+    errno = 0;
+    if (*p == '@') {
+        char *tail; errno = 0;
+        unsigned long long address = strtoull(p + 1, &tail, 10);
+        if (p[1] == '-' || tail == p + 1 || *tail || errno || address > K3_ADDRESS_MAX) return false;
+        return k3_address_to_value(address, out);
+    }
     v = strtol(p, &end, 10);
-    if (end == p || *end != '\0') {
+    if (errno == ERANGE || end == p || *end != '\0') {
         return false;
     }
     *out = v;
@@ -465,34 +479,34 @@ static bt_word encode(unsigned opcode, int a, int b, int c)
     bt_word w;
 
     bt_word_zero(&w);
-    put_digits(&w.t[0], opcode, 3);
-    put_register(&w.t[3], a);
-    put_register(&w.t[5], b);
-    put_register(&w.t[7], c);
+    put_digits(&w.t[0], opcode, 4);
+    put_register(&w.t[4], a);
+    put_register(&w.t[6], b);
+    put_register(&w.t[8], c);
     return w;
 }
 
-static bool encode_i4(bt_word *w, unsigned opcode, int a, long imm)
+static bool encode_imm(bt_word *w, unsigned opcode, int a, int64_t imm)
 {
     bt_word_zero(w);
-    put_digits(&w->t[0], opcode, 3);
-    put_register(&w->t[3], a);
-    return bt_from_i64(imm, &w->t[5], 4);
+    put_digits(&w->t[0], opcode, 4);
+    put_register(&w->t[4], a);
+    return bt_from_i64(imm, &w->t[10], K3_ISA_IMM_TRITS);
 }
 
-static bool encode_i4_none(bt_word *w, unsigned opcode, long imm)
+static bool encode_imm_none(bt_word *w, unsigned opcode, int64_t imm)
 {
     bt_word_zero(w);
-    put_digits(&w->t[0], opcode, 3);
-    return bt_from_i64(imm, &w->t[5], 4);
+    put_digits(&w->t[0], opcode, 4);
+    return bt_from_i64(imm, &w->t[10], K3_ISA_IMM_TRITS);
 }
 
-static bool fits_i4(long v)
+static bool fits_imm(int64_t v)
 {
-    return v >= -40 && v <= 40;
+    return v >= K3_ISA_IMM_MIN && v <= K3_ISA_IMM_MAX;
 }
 
-static bool fits_i9(long v)
+static bool fits_i27(int64_t v)
 {
     return v >= K3_WORD_MIN && v <= K3_WORD_MAX;
 }
@@ -509,7 +523,8 @@ static int instruction_size(assembler_t *as, const instr_t *in)
         strcmp(mnem, "CMP") == 0 || strcmp(mnem, "SHL") == 0 ||
         strcmp(mnem, "SHLI") == 0 || strcmp(mnem, "SHR") == 0 ||
         strcmp(mnem, "SHRI") == 0 || strcmp(mnem, "LOAD") == 0 ||
-        strcmp(mnem, "STORE") == 0 ||
+        strcmp(mnem, "STORE") == 0 || strcmp(mnem, "LDT") == 0 ||
+        strcmp(mnem, "STT") == 0 ||
         strcmp(mnem, "BRZ") == 0 || strcmp(mnem, "BRNZ") == 0 ||
         strcmp(mnem, "BRN") == 0 || strcmp(mnem, "BRP") == 0 ||
         strcmp(mnem, "TRAP") == 0 || strcmp(mnem, "CMPI") == 0 ||
@@ -540,8 +555,8 @@ static int instruction_size(assembler_t *as, const instr_t *in)
         return 1;
     }
     if (strcmp(mnem, ".SPACE") == 0 || strcmp(mnem, ".ZERO") == 0) {
-        long count = 0;
-        if (in->nops > 0 && parse_integer(as, in->ops[0], &count) && count > 0) {
+        int64_t count = 0;
+        if (in->nops > 0 && parse_integer(as, in->ops[0], &count) && count > 0 && count <= K3_MAX_WORDS) {
             return (int)count;
         }
         return 1;
@@ -590,8 +605,8 @@ static bool operand_register(assembler_t *as, int line,
     return true;
 }
 
-static bool operand_i4(assembler_t *as, int line,
-                       const instr_t *in, int index, long *out)
+static bool operand_imm(assembler_t *as, int line,
+                       const instr_t *in, int index, int64_t *out)
 {
     if (!parse_integer(as, in->ops[index], out)) {
         char msg[128];
@@ -600,10 +615,10 @@ static bool operand_i4(assembler_t *as, int line,
         report(as, line, msg);
         return false;
     }
-    if (!fits_i4(*out)) {
+    if (!fits_imm(*out)) {
         char msg[128];
         snprintf(msg, sizeof(msg),
-                 "immediate %ld does not fit in 4 trits (-40..40)", *out);
+                 "immediate %" PRId64 " does not fit in 17 trits (-64570081..64570081)", *out);
         report(as, line, msg);
         return false;
     }
@@ -611,9 +626,9 @@ static bool operand_i4(assembler_t *as, int line,
 }
 
 static bool operand_branch(assembler_t *as, int line,
-                           const instr_t *in, int index, long pc, long *out)
+                           const instr_t *in, int index, int64_t pc, int64_t *out)
 {
-    long value;
+    int64_t value;
 
     if (parse_integer(as, in->ops[index], &value)) {
         *out = value;
@@ -628,10 +643,10 @@ static bool operand_branch(assembler_t *as, int line,
         }
         *out = as->labels[id].addr - (pc + 1);
     }
-    if (!fits_i4(*out)) {
+    if (!fits_imm(*out)) {
         char msg[160];
         snprintf(msg, sizeof(msg),
-                 "branch offset %ld does not fit in 4 trits (-40..40); "
+                 "branch offset %" PRId64 " does not fit in 17 trits (-64570081..64570081); "
                  "use a longer jump sequence", *out);
         report(as, line, msg);
         return false;
@@ -647,7 +662,7 @@ static void format_trits_list(const bt_word *w, char out[K3_TRITS + 1])
     out[K3_TRITS] = '\0';
 }
 
-static void emit(assembler_t *as, int line, long addr, const bt_word *w)
+static void emit(assembler_t *as, int line, int64_t addr, const bt_word *w)
 {
     if (as->nwords >= K3_MAX_WORDS) {
         report(as, line, "program too large");
@@ -658,19 +673,19 @@ static void emit(assembler_t *as, int line, long addr, const bt_word *w)
         int64_t value = 0;
         (void)bt_word_to_i64(w, &value);
         format_trits_list(w, trits);
-        fprintf(g_list_file, "%04ld: %6lld  t=[%s]\n", addr, (long long)value,
+        fprintf(g_list_file, "%04" PRId64 ": %14lld  t=[%s]\n", addr, (long long)value,
                 trits);
     }
     as->words[as->nwords++] = *w;
 }
 
 static void assemble_instruction(assembler_t *as, int line,
-                                 instr_t *in, long pc)
+                                 instr_t *in, int64_t pc)
 {
     unsigned a = 0;
     unsigned b = 0;
     unsigned c = 0;
-    long imm = 0;
+    int64_t imm = 0;
     bt_word w;
 
     if (strcmp(in->mnem, "NOP") == 0) {
@@ -690,8 +705,8 @@ static void assemble_instruction(assembler_t *as, int line,
     } else if (strcmp(in->mnem, "LDI") == 0) {
         if (!need_operands(as, line, in, 2)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
-        if (!operand_i4(as, line, in, 1, &imm)) return;
-        if (!encode_i4(&w, K3_OP_LDI, (int)a, imm)) {
+        if (!operand_imm(as, line, in, 1, &imm)) return;
+        if (!encode_imm(&w, K3_OP_LDI, (int)a, imm)) {
             report(as, line, "immediate out of range");
             return;
         }
@@ -720,8 +735,8 @@ static void assemble_instruction(assembler_t *as, int line,
         else opcode = K3_OP_CMPI;
         if (!need_operands(as, line, in, 2)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
-        if (!operand_i4(as, line, in, 1, &imm)) return;
-        if (!encode_i4(&w, opcode, (int)a, imm)) {
+        if (!operand_imm(as, line, in, 1, &imm)) return;
+        if (!encode_imm(&w, opcode, (int)a, imm)) {
             report(as, line, "immediate out of range");
             return;
         }
@@ -730,14 +745,14 @@ static void assemble_instruction(assembler_t *as, int line,
         unsigned opcode = strcmp(in->mnem, "SHLI") == 0 ? K3_OP_SHLI : K3_OP_SHRI;
         if (!need_operands(as, line, in, 2)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
-        if (!operand_i4(as, line, in, 1, &imm)) return;
-        if (imm < 0 || imm > 8) {
+        if (!operand_imm(as, line, in, 1, &imm)) return;
+        if (imm < 0 || imm > K3_TRITS - 1) {
             char msg[128];
-            snprintf(msg, sizeof(msg), "shift amount %ld must be 0..8", imm);
+            snprintf(msg, sizeof(msg), "shift amount %" PRId64 " must be 0..%d", imm, K3_TRITS - 1);
             report(as, line, msg);
             return;
         }
-        if (!encode_i4(&w, opcode, (int)a, imm)) {
+        if (!encode_imm(&w, opcode, (int)a, imm)) {
             report(as, line, "immediate out of range");
             return;
         }
@@ -748,12 +763,25 @@ static void assemble_instruction(assembler_t *as, int line,
         if (!operand_register(as, line, in, 1, &b)) return;
         w = encode(K3_OP_NEG, (int)a, (int)b, -1);
         emit(as, line, pc, &w);
-    } else if (strcmp(in->mnem, "LOAD") == 0 || strcmp(in->mnem, "STORE") == 0) {
-        unsigned opcode = strcmp(in->mnem, "LOAD") == 0 ? K3_OP_LOAD : K3_OP_STORE;
-        if (!need_operands(as, line, in, 2)) return;
+    } else if (strcmp(in->mnem, "LOAD") == 0 || strcmp(in->mnem, "STORE") == 0 ||
+               strcmp(in->mnem, "LDT") == 0 || strcmp(in->mnem, "STT") == 0) {
+        unsigned opcode;
+        if (strcmp(in->mnem, "LOAD") == 0) opcode = K3_OP_LOAD;
+        else if (strcmp(in->mnem, "STORE") == 0) opcode = K3_OP_STORE;
+        else if (strcmp(in->mnem, "LDT") == 0) opcode = K3_OP_LDT;
+        else opcode = K3_OP_STT;
+        bool tryte_op = opcode == K3_OP_LDT || opcode == K3_OP_STT;
+        if (!need_operands(as, line, in, tryte_op && in->nops == 3 ? 3 : 2)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
         if (!operand_register(as, line, in, 1, &b)) return;
         w = encode(opcode, (int)a, (int)b, -1);
+        if (tryte_op && in->nops == 3) {
+            int64_t slot;
+            if (!parse_integer(as, in->ops[2], &slot) || slot < 0 || slot > 2) {
+                report(as, line, "tryte slot must be 0..2"); return;
+            }
+            (void)bt_from_i64(slot + 1, &w.t[10], K3_ISA_IMM_TRITS);
+        }
         emit(as, line, pc, &w);
     } else if (strcmp(in->mnem, "JMP") == 0) {
         if (!need_operands(as, line, in, 1)) return;
@@ -763,7 +791,7 @@ static void assemble_instruction(assembler_t *as, int line,
         } else {
             int lbl = find_label(as, in->ops[0]);
             if (lbl >= 0) {
-                imm = as->labels[lbl].addr;
+                (void)k3_address_to_value((k3_addr)as->labels[lbl].addr, &imm);
             } else if (!parse_integer(as, in->ops[0], &imm)) {
                 char msg[128];
                 snprintf(msg, sizeof(msg), "unknown jmp target '%s'", in->ops[0]);
@@ -788,7 +816,7 @@ static void assemble_instruction(assembler_t *as, int line,
         if (!need_operands(as, line, in, 2)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
         if (!operand_branch(as, line, in, 1, pc, &imm)) return;
-        if (!encode_i4(&w, opcode, (int)a, imm)) {
+        if (!encode_imm(&w, opcode, (int)a, imm)) {
             report(as, line, "immediate out of range");
             return;
         }
@@ -801,11 +829,11 @@ static void assemble_instruction(assembler_t *as, int line,
             report(as, line, msg);
             return;
         }
-        if (!fits_i4(imm)) {
-            report(as, line, "trap code does not fit in 4 trits (-40..40)");
+        if (!fits_imm(imm)) {
+            report(as, line, "trap code does not fit in 17 trits (-64570081..64570081)");
             return;
         }
-        if (!encode_i4_none(&w, K3_OP_TRAP, imm)) {
+        if (!encode_imm_none(&w, K3_OP_TRAP, imm)) {
             report(as, line, "immediate out of range");
             return;
         }
@@ -815,17 +843,17 @@ static void assemble_instruction(assembler_t *as, int line,
         if (!operand_register(as, line, in, 0, &a)) return;
         int lbl = find_label(as, in->ops[1]);
         if (lbl >= 0) {
-            imm = as->labels[lbl].addr;
+            (void)k3_address_to_value((k3_addr)as->labels[lbl].addr, &imm);
         } else if (!parse_integer(as, in->ops[1], &imm)) {
             char msg[128];
             snprintf(msg, sizeof(msg), "invalid literal '%s'", in->ops[1]);
             report(as, line, msg);
             return;
         }
-        if (!fits_i9(imm)) {
+        if (!fits_i27(imm)) {
             char msg[128];
             snprintf(msg, sizeof(msg),
-                     "literal %ld does not fit in 9 trits (-9841..9841)", imm);
+                     "literal %" PRId64 " does not fit in 27 trits (-3812798742493..3812798742493)", imm);
             report(as, line, msg);
             return;
         }
@@ -841,7 +869,7 @@ static void assemble_instruction(assembler_t *as, int line,
             int64_t value = 0;
             (void)bt_word_to_i64(&w, &value);
             format_trits_list(&w, trits);
-            fprintf(g_list_file, "%04ld: %6lld  t=[%s]  (literal)\n",
+            fprintf(g_list_file, "%04" PRId64 ": %14lld  t=[%s]  (literal)\n",
                     as->nwords, (long long)value, trits);
         }
         if (as->nwords >= K3_MAX_WORDS) {
@@ -854,7 +882,7 @@ static void assemble_instruction(assembler_t *as, int line,
         if (!parse_integer(as, in->ops[0], &imm)) {
             int lbl = find_label(as, in->ops[0]);
             if (lbl >= 0) {
-                imm = as->labels[lbl].addr;
+                (void)k3_address_to_value((k3_addr)as->labels[lbl].addr, &imm);
             } else {
                 char msg[128];
                 snprintf(msg, sizeof(msg), "invalid word '%s'", in->ops[0]);
@@ -862,8 +890,8 @@ static void assemble_instruction(assembler_t *as, int line,
                 return;
             }
         }
-        if (!fits_i9(imm)) {
-            report(as, line, "word does not fit in 9 trits (-9841..9841)");
+        if (!fits_i27(imm)) {
+            report(as, line, "word does not fit in 27 trits (-3812798742493..3812798742493)");
             return;
         }
         bt_word_zero(&w);
@@ -874,12 +902,12 @@ static void assemble_instruction(assembler_t *as, int line,
         emit(as, line, pc, &w);
     } else if (strcmp(in->mnem, ".SPACE") == 0 || strcmp(in->mnem, ".ZERO") == 0) {
         if (!need_operands(as, line, in, 1)) return;
-        if (!parse_integer(as, in->ops[0], &imm) || imm < 0) {
+        if (!parse_integer(as, in->ops[0], &imm) || imm < 0 || imm > K3_MAX_WORDS) {
             report(as, line, "invalid space count");
             return;
         }
         bt_word_zero(&w);
-        for (long i = 0; i < imm; ++i) {
+        for (int64_t i = 0; i < imm; ++i) {
             emit(as, line, pc + i, &w);
         }
     } else if (strcmp(in->mnem, ".STRING") == 0 || strcmp(in->mnem, ".ASCII") == 0) {
@@ -892,17 +920,17 @@ static void assemble_instruction(assembler_t *as, int line,
         for (size_t i = 0; i < len; ++i) {
             bt_word_zero(&w);
             (void)bt_word_from_i64((int64_t)(unsigned char)str_buf[i], &w);
-            emit(as, line, pc + (long)i, &w);
+            emit(as, line, pc + (int64_t)i, &w);
         }
         if (strcmp(in->mnem, ".STRING") == 0) {
             bt_word_zero(&w);
-            emit(as, line, pc + (long)len, &w);
+            emit(as, line, pc + (int64_t)len, &w);
         }
     } else if (strcmp(in->mnem, "PUSH") == 0) {
         /* ADDI r7, #-1 ; STORE rx, [r7] */
         if (!need_operands(as, line, in, 1)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
-        encode_i4(&w, K3_OP_ADDI, 7, -1);
+        encode_imm(&w, K3_OP_ADDI, 7, -1);
         emit(as, line, pc, &w);
         w = encode(K3_OP_STORE, (int)a, 7, -1);
         emit(as, line, pc + 1, &w);
@@ -912,25 +940,25 @@ static void assemble_instruction(assembler_t *as, int line,
         if (!operand_register(as, line, in, 0, &a)) return;
         w = encode(K3_OP_LOAD, (int)a, 7, -1);
         emit(as, line, pc, &w);
-        encode_i4(&w, K3_OP_ADDI, 7, 1);
+        encode_imm(&w, K3_OP_ADDI, 7, 1);
         emit(as, line, pc + 1, &w);
     } else if (strcmp(in->mnem, "CLR") == 0) {
         /* LDI rx, #0 */
         if (!need_operands(as, line, in, 1)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
-        encode_i4(&w, K3_OP_LDI, (int)a, 0);
+        encode_imm(&w, K3_OP_LDI, (int)a, 0);
         emit(as, line, pc, &w);
     } else if (strcmp(in->mnem, "INC") == 0) {
         /* ADDI rx, #1 */
         if (!need_operands(as, line, in, 1)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
-        encode_i4(&w, K3_OP_ADDI, (int)a, 1);
+        encode_imm(&w, K3_OP_ADDI, (int)a, 1);
         emit(as, line, pc, &w);
     } else if (strcmp(in->mnem, "DEC") == 0) {
         /* ADDI rx, #-1 */
         if (!need_operands(as, line, in, 1)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
-        encode_i4(&w, K3_OP_ADDI, (int)a, -1);
+        encode_imm(&w, K3_OP_ADDI, (int)a, -1);
         emit(as, line, pc, &w);
     } else if (strcmp(in->mnem, "RET") == 0) {
         /* JMP r6 */
@@ -948,12 +976,17 @@ static void assemble_instruction(assembler_t *as, int line,
         emit(as, line, pc, &w);
     } else if (strcmp(in->mnem, "CALL") == 0) {
         if (!need_operands(as, line, in, 1)) return;
+        unsigned call_reg;
+        int words = parse_register(in->ops[0], &call_reg) ? 3 : 5;
+        if (!k3_address_range((k3_addr)pc, (uint64_t)words + 1)) {
+            report(as, line, "CALL return address exceeds logical namespace"); return;
+        }
         if (parse_register(in->ops[0], &a)) {
             /* LI r6, pc + 3 ; JMP rA */
             w = encode(K3_OP_LI, 6, -1, -1);
             emit(as, line, pc, &w);
             bt_word_zero(&w);
-            (void)bt_word_from_i64(pc + 3, &w);
+            (void)bt_word_from_i64(pc + 3 <= K3_WORD_MAX ? pc + 3 : pc + 3 - (int64_t)K3_ADDRESS_SPACE_WORDS, &w);
             emit(as, line, pc + 1, &w);
             w = encode(K3_OP_JMP, (int)a, -1, -1);
             emit(as, line, pc + 2, &w);
@@ -961,7 +994,7 @@ static void assemble_instruction(assembler_t *as, int line,
             /* LI r6, pc + 5 ; LI r5, target ; JMP r5 */
             int lbl = find_label(as, in->ops[0]);
             if (lbl >= 0) {
-                imm = as->labels[lbl].addr;
+                (void)k3_address_to_value((k3_addr)as->labels[lbl].addr, &imm);
             } else if (!parse_integer(as, in->ops[0], &imm)) {
                 char msg[128];
                 snprintf(msg, sizeof(msg), "unknown call target '%s'", in->ops[0]);
@@ -971,7 +1004,7 @@ static void assemble_instruction(assembler_t *as, int line,
             w = encode(K3_OP_LI, 6, -1, -1);
             emit(as, line, pc, &w);
             bt_word_zero(&w);
-            (void)bt_word_from_i64(pc + 5, &w);
+            (void)bt_word_from_i64(pc + 5 <= K3_WORD_MAX ? pc + 5 : pc + 5 - (int64_t)K3_ADDRESS_SPACE_WORDS, &w);
             emit(as, line, pc + 1, &w);
 
             w = encode(K3_OP_LI, 5, -1, -1);
@@ -992,12 +1025,12 @@ static void assemble_instruction(assembler_t *as, int line,
     }
 }
 
-static bool run_pass(assembler_t *as, const char *filepath, int pass, long *pc_out, int depth);
+static bool run_pass(assembler_t *as, const char *filepath, int pass, int64_t *pc_out, int depth);
 
-static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pass, long *pc_out, int depth)
+static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pass, int64_t *pc_out, int depth)
 {
     char line[1024];
-    long pc = *pc_out;
+    int64_t pc = *pc_out;
     int lineno = 0;
 
     while (fgets(line, sizeof(line), f) != NULL) {
@@ -1046,7 +1079,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
         /* Check for .EQU / .SET */
         if (strcmp(in.mnem, ".EQU") == 0 || strcmp(in.mnem, ".SET") == 0) {
             if (in.nops == 2) {
-                long val = 0;
+                int64_t val = 0;
                 if (parse_integer(as, in.ops[1], &val)) {
                     if (pass == 1) {
                         int eq = find_equ(as, in.ops[0]);
@@ -1104,9 +1137,14 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             continue;
         }
 
+        if (!k3_address_range((k3_addr)pc, (uint64_t)size) ||
+            (uint64_t)(pc - (int64_t)g_load_base) + (uint64_t)size > K3_MAX_WORDS) {
+            report(as, lineno, "image exceeds address range or assembler output capacity");
+            continue;
+        }
         if (pass == 2) {
             if (g_list_file != NULL && as->errors == 0 && in.mnem[0] != '\0') {
-                fprintf(g_list_file, "%04ld:            %s\n", pc, in.raw);
+                fprintf(g_list_file, "%04" PRId64 ":            %s\n", pc, in.raw);
             }
             assemble_instruction(as, lineno, &in, pc);
         }
@@ -1122,7 +1160,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
     return true;
 }
 
-static bool run_pass(assembler_t *as, const char *filepath, int pass, long *pc_out, int depth)
+static bool run_pass(assembler_t *as, const char *filepath, int pass, int64_t *pc_out, int depth)
 {
     FILE *f = fopen(filepath, "r");
     if (f == NULL) {
@@ -1138,7 +1176,7 @@ static bool run_pass(assembler_t *as, const char *filepath, int pass, long *pc_o
     return ok;
 }
 
-static void add_predefined_equ(assembler_t *as, const char *name, long val)
+static void add_predefined_equ(assembler_t *as, const char *name, int64_t val)
 {
     if (as->nequs < K3_MAX_EQUS) {
         safe_strcpy(as->equs[as->nequs].name, name, sizeof(as->equs[0].name));
@@ -1240,29 +1278,38 @@ int main(int argc, char **argv)
     const char *listing = NULL;
     bool binary_mode = false;
     assembler_t as;
-    long pc = 0;
+    int64_t pc = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-o") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "usage: %s [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+                fprintf(stderr, "usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                         argv[0]);
                 return 1;
             }
             output = argv[++i];
+        } else if (strcmp(argv[i], "--base") == 0 || strcmp(argv[i], "--entry") == 0) {
+            bool entry_option = strcmp(argv[i], "--entry") == 0;
+            if (i + 1 >= argc) return 1;
+            char *end; errno = 0;
+            const char *arg = argv[++i];
+            uint64_t value = strtoull(arg, &end, 10);
+            if (*arg == '-' || end == arg || *end || errno || value > K3_ADDRESS_MAX) return 1;
+            if (entry_option) { g_entry = value; g_entry_set = true; }
+            else g_load_base = value;
         } else if (strcmp(argv[i], "-b") == 0 || strcmp(argv[i], "--binary") == 0) {
             binary_mode = true;
         } else if (strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--list") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr,
-                        "usage: %s [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+                        "usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                         argv[0]);
                 return 1;
             }
             listing = argv[++i];
         } else if (strcmp(argv[i], "-h") == 0 ||
                    strcmp(argv[i], "--help") == 0) {
-            printf("usage: %s [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n", argv[0]);
+            printf("usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n", argv[0]);
             return 0;
         } else if (argv[i][0] == '-') {
             fprintf(stderr, "%s: unknown option '%s'\n", argv[0], argv[i]);
@@ -1272,14 +1319,14 @@ int main(int argc, char **argv)
         } else if (output == NULL) {
             output = argv[i];
         } else {
-            fprintf(stderr, "usage: %s [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+            fprintf(stderr, "usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                     argv[0]);
             return 1;
         }
     }
 
     if (input == NULL) {
-        fprintf(stderr, "usage: %s [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+        fprintf(stderr, "usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                 argv[0]);
         return 1;
     }
@@ -1291,14 +1338,14 @@ int main(int argc, char **argv)
         size_t len = strlen(input);
         if (len > 2 && strcmp(input + len - 2, ".s") == 0) {
             if (len - 2 + ext_len + 1 > sizeof(default_output)) {
-                fprintf(stderr, "%s: input path too long\n", argv[0]);
+                fprintf(stderr, "%s: input path too int64_t\n", argv[0]);
                 return 1;
             }
             memcpy(default_output, input, len - 2);
             memcpy(default_output + len - 2, ext, ext_len + 1);
         } else {
             if (len + ext_len + 1 > sizeof(default_output)) {
-                fprintf(stderr, "%s: input path too long\n", argv[0]);
+                fprintf(stderr, "%s: input path too int64_t\n", argv[0]);
                 return 1;
             }
             memcpy(default_output, input, len);
@@ -1315,7 +1362,7 @@ int main(int argc, char **argv)
     init_assembler(&as, input);
 
     /* Pass 1: collect labels and calculate layout */
-    pc = 0;
+    pc = (int64_t)g_load_base;
     if (!run_pass(&as, input, 1, &pc, 0) || as.errors > 0) {
         return 1;
     }
@@ -1329,7 +1376,7 @@ int main(int argc, char **argv)
         }
     }
 
-    pc = 0;
+    pc = (int64_t)g_load_base;
     as.nwords = 0;
     as.path = input;
     if (!run_pass(&as, input, 2, &pc, 0) || as.errors > 0) {
@@ -1343,15 +1390,8 @@ int main(int argc, char **argv)
         fclose(g_list_file);
     }
 
-    if (binary_mode) {
-        if (!k3_image_write_binary(output, as.words, (size_t)as.nwords, 0)) {
-            return 1;
-        }
-    } else {
-        if (!k3_image_write(output, as.words, (size_t)as.nwords)) {
-            return 1;
-        }
-    }
+    if (!k3_image_write_at(output, as.words, (size_t)as.nwords, g_load_base,
+                           g_entry_set ? g_entry : g_load_base, binary_mode)) return 1;
 
     return 0;
 }

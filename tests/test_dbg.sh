@@ -99,7 +99,7 @@ check memtest_compare "$out" 'r3 = 0'
 out=$(run overflow '' 'continue\nreg r0\nquit\n')
 check trap_status "$out" 'status=trapped'
 check trap_reason "$out" 'reason=overflow'
-check trap_r0 "$out" 'r0 = 9841'
+check trap_r0 "$out" 'r0 = 3812798742493'
 
 # Register, memory and pc changes.
 out=$(run counter '' 'set r0 5\nreg r0\nsetmem 20 -9841\nmem 20 1\nset pc 10\nregs\nquit\n')
@@ -115,7 +115,7 @@ check labels_ldi "$out" 'LDI r0, #3'
 check labels_branch "$out" 'BRNZ r0, -2'
 
 out=$(run overflow '' 'dis 0 4\nquit\n')
-check dis_li "$out" 'LI r0, #9841'
+check dis_li "$out" 'LI r0, #3812798742493'
 check dis_literal_skipped "$out" '0002: ADDI r0, #1'
 
 # The continue step limit leaves the VM runnable and reports the count.

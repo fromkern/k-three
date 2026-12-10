@@ -20,7 +20,7 @@ extern int k3_get_current_pid(void);
 extern uint64_t k3_get_jiffies(void);
 extern void k3_schedule(k3_vm *vm);
 extern void k3_exit_current_task(k3_vm *vm, int exit_code);
-extern int k3_create_task(const char *comm, uint16_t entry_pc, uint16_t stack_ptr);
+extern int k3_create_task(const char *comm, uint64_t entry_pc, uint64_t stack_ptr);
 
 struct new_utsname {
     char sysname[65];
@@ -49,7 +49,7 @@ struct linux_sysinfo {
 /*
  * sys_uname: returns system identification block.
  */
-static int64_t k3_sys_uname(k3_vm *vm, uint16_t uaddr)
+static int64_t k3_sys_uname(k3_vm *vm, uint64_t uaddr)
 {
     struct new_utsname uts;
     memset(&uts, 0, sizeof(uts));
@@ -57,7 +57,7 @@ static int64_t k3_sys_uname(k3_vm *vm, uint16_t uaddr)
     strncpy(uts.nodename, "k3-ternary", sizeof(uts.nodename) - 1);
     strncpy(uts.release, "0.1-k3", sizeof(uts.release) - 1);
     strncpy(uts.version, "#1 PREEMPT Sun Nov 1 2026", sizeof(uts.version) - 1);
-    strncpy(uts.machine, "k3-9trit", sizeof(uts.machine) - 1);
+    strncpy(uts.machine, "k3-27trit", sizeof(uts.machine) - 1);
     strncpy(uts.domainname, "(none)", sizeof(uts.domainname) - 1);
 
     /* Copy words to user address */
@@ -67,7 +67,7 @@ static int64_t k3_sys_uname(k3_vm *vm, uint16_t uaddr)
         bt_word w;
         int64_t val = (unsigned char)src[i * 2] | (((int64_t)(unsigned char)src[i * 2 + 1]) << 8);
         bt_word_from_i64(val, &w);
-        k3_vm_set_mem(vm, (uint16_t)(uaddr + i), &w);
+        k3_vm_set_mem(vm, (uint64_t)(uaddr + i), &w);
     }
     return 0;
 }
@@ -75,7 +75,7 @@ static int64_t k3_sys_uname(k3_vm *vm, uint16_t uaddr)
 /*
  * sys_sysinfo: returns system statistics.
  */
-static int64_t k3_sys_sysinfo(k3_vm *vm, uint16_t uaddr)
+static int64_t k3_sys_sysinfo(k3_vm *vm, uint64_t uaddr)
 {
     bt_word w;
     /* word 0: uptime */
@@ -166,24 +166,24 @@ int64_t k3_dispatch_linux_syscall(k3_vm *vm, int64_t nr, int64_t a0, int64_t a1,
             bt_word w_sec, w_usec;
             bt_word_from_i64(t / 1000, &w_sec);
             bt_word_from_i64((t % 1000) * 1000, &w_usec);
-            k3_vm_set_mem(vm, (uint16_t)a0, &w_sec);
-            k3_vm_set_mem(vm, (uint16_t)(a0 + 1), &w_usec);
+            k3_vm_set_mem(vm, (uint64_t)a0, &w_sec);
+            k3_vm_set_mem(vm, (uint64_t)(a0 + 1), &w_usec);
         }
         return 0;
     }
 
     case __NR_uname:
-        return k3_sys_uname(vm, (uint16_t)a0);
+        return k3_sys_uname(vm, (uint64_t)a0);
 
     case __NR_sysinfo:
-        return k3_sys_sysinfo(vm, (uint16_t)a0);
+        return k3_sys_sysinfo(vm, (uint64_t)a0);
 
     case __NR_write: {
         /* a0 = fd (1=stdout, 2=stderr), a1 = buf addr, a2 = len */
         if (a0 == 1 || a0 == 2) {
             for (int64_t i = 0; i < a2; ++i) {
                 bt_word w;
-                if (k3_vm_get_mem(vm, (uint16_t)(a1 + i), &w)) {
+                if (k3_vm_get_mem(vm, (uint64_t)(a1 + i), &w)) {
                     int64_t ch = 0;
                     bt_word_to_i64(&w, &ch);
                     putchar((int)(ch & 0xFF));
@@ -202,7 +202,7 @@ int64_t k3_dispatch_linux_syscall(k3_vm *vm, int64_t nr, int64_t a0, int64_t a1,
             if (ch != EOF) {
                 bt_word w;
                 bt_word_from_i64((int64_t)ch, &w);
-                k3_vm_set_mem(vm, (uint16_t)a1, &w);
+                k3_vm_set_mem(vm, (uint64_t)a1, &w);
                 return 1;
             }
             return 0;
@@ -213,7 +213,7 @@ int64_t k3_dispatch_linux_syscall(k3_vm *vm, int64_t nr, int64_t a0, int64_t a1,
     case __NR_clone:
     case __NR_fork: {
         /* Create a child task cloned from current task */
-        int child_pid = k3_create_task("forked_child", (uint16_t)a0, (uint16_t)a1);
+        int child_pid = k3_create_task("forked_child", (uint64_t)a0, (uint64_t)a1);
         return child_pid;
     }
 
@@ -243,7 +243,7 @@ int64_t k3_dispatch_linux_syscall(k3_vm *vm, int64_t nr, int64_t a0, int64_t a1,
         if (nr == __NR_getcpu && a0 > 0) {
             bt_word zero;
             bt_word_from_i64(0, &zero);
-            k3_vm_set_mem(vm, (uint16_t)a0, &zero);
+            k3_vm_set_mem(vm, (uint64_t)a0, &zero);
         }
         return 0;
     }
@@ -265,8 +265,8 @@ int64_t k3_dispatch_linux_syscall(k3_vm *vm, int64_t nr, int64_t a0, int64_t a1,
             bt_word w_sec, w_nsec;
             bt_word_from_i64(t / 1000, &w_sec);
             bt_word_from_i64((t % 1000) * 1000000, &w_nsec);
-            k3_vm_set_mem(vm, (uint16_t)a1, &w_sec);
-            k3_vm_set_mem(vm, (uint16_t)(a1 + 1), &w_nsec);
+            k3_vm_set_mem(vm, (uint64_t)a1, &w_sec);
+            k3_vm_set_mem(vm, (uint64_t)(a1 + 1), &w_nsec);
         }
         return 0;
     }
@@ -281,8 +281,8 @@ int64_t k3_dispatch_linux_syscall(k3_vm *vm, int64_t nr, int64_t a0, int64_t a1,
             bt_word w_sec, w_nsec;
             bt_word_from_i64(0, &w_sec);
             bt_word_from_i64(10000000, &w_nsec);
-            k3_vm_set_mem(vm, (uint16_t)a1, &w_sec);
-            k3_vm_set_mem(vm, (uint16_t)(a1 + 1), &w_nsec);
+            k3_vm_set_mem(vm, (uint64_t)a1, &w_sec);
+            k3_vm_set_mem(vm, (uint64_t)(a1 + 1), &w_nsec);
         }
         return 0;
     }
@@ -302,8 +302,8 @@ int64_t k3_dispatch_linux_syscall(k3_vm *vm, int64_t nr, int64_t a0, int64_t a1,
             bt_word rfd, wfd;
             bt_word_from_i64(3, &rfd);
             bt_word_from_i64(4, &wfd);
-            k3_vm_set_mem(vm, (uint16_t)a0, &rfd);
-            k3_vm_set_mem(vm, (uint16_t)(a0 + 1), &wfd);
+            k3_vm_set_mem(vm, (uint64_t)a0, &rfd);
+            k3_vm_set_mem(vm, (uint64_t)(a0 + 1), &wfd);
         }
         return 0;
     }

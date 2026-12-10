@@ -1,5 +1,5 @@
 /*
- * k3vm - command-line loader and runner for K-Three ISA v0 programs.
+ * k3vm - command-line loader and runner for K-Three ISA v1 programs.
  *
  * Input format is the k3asm/k3dis word-image format: whitespace-separated
  * signed decimal words, with ';', '#' and '//' comments.
@@ -70,25 +70,24 @@ static void dump_registers(const k3_vm *vm)
 
 static void dump_memory(const k3_vm *vm)
 {
-    for (size_t i = 0; i < K3_VM_MEMORY_WORDS; ++i) {
-        bt_word word;
-        int64_t value = 0;
-
-        (void)k3_vm_get_mem(vm, (uint16_t)i, &word);
-        (void)bt_word_to_i64(&word, &value);
-        if (value != 0) {
-            printf("mem[%zu] = %lld\n", i, (long long)value);
+    uint64_t cursor = 0; k3_addr base;
+    while (k3_memory_next_mapping(&vm->memory, vm->asid, &cursor, &base)) {
+        for (k3_addr i = 0; i < K3_PAGE_WORDS; ++i) {
+            bt_word word;
+            if (!k3_vm_get_mem(vm, base + i, &word)) continue;
+            int64_t value = bt_word_value(&word);
+            if (value) printf("mem[%llu] = %lld\n", (unsigned long long)(base + i), (long long)value);
         }
     }
 }
 
 static void trace_instruction(const k3_vm *vm)
 {
-    uint16_t pc = k3_vm_pc(vm);
+    k3_addr pc = k3_vm_pc(vm);
     char text[160];
 
     if (pc > K3_VM_MAX_ADDRESS) {
-        fprintf(stderr, "pc=%04u  <fetch fault>\n", (unsigned)pc);
+        fprintf(stderr, "pc=%04llu  <fetch fault>\n", (unsigned long long)pc);
         return;
     }
 
@@ -97,8 +96,13 @@ static void trace_instruction(const k3_vm *vm)
     if ((size_t)pc + 1 < K3_VM_MEMORY_WORDS) {
         available = 2;
     }
-    (void)k3_disasm_format(&vm->memory[pc], available, 0, text, sizeof(text));
-    fprintf(stderr, "pc=%04u  %s\n", (unsigned)pc, text);
+    bt_word words[2];
+    if (!k3_vm_get_mem(vm, pc, &words[0])) {
+        fprintf(stderr, "pc=%04llu  <fetch fault>\n", (unsigned long long)pc); return;
+    }
+    available = pc < K3_ADDRESS_MAX && k3_vm_get_mem(vm, pc + 1, &words[1]) ? 2 : 1;
+    (void)k3_disasm_format(words, available, 0, text, sizeof(text));
+    fprintf(stderr, "pc=%04llu  %s\n", (unsigned long long)pc, text);
 }
 
 static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace,
@@ -130,7 +134,7 @@ static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace,
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t] [-d] [-m] [-q] [--no-io] [-s max_steps] program.k3\n"
+            "usage: %s [-t] [-d] [-m] [-q] [--no-io] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
             "  -d, --dump       print registers after the program stops\n"
             "  -m, --memory     print non-zero memory after the program stops\n"
@@ -149,10 +153,12 @@ int main(int argc, char **argv)
     bool enable_io = true;
     unsigned long long max_steps = 1000000;
     const char *path = NULL;
-    bt_word words[K3_VM_MEMORY_WORDS];
+    bt_word words[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
     k3_vm vm;
     uint64_t executed = 0;
+    k3_addr stack_address = 0;
+    size_t memory_limit = K3_MEMORY_DEFAULT_LIMIT;
     k3_vm_status status;
 
     for (int i = 1; i < argc; ++i) {
@@ -167,6 +173,15 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "-q") == 0 ||
                    strcmp(argv[i], "--quiet") == 0) {
             quiet = true;
+        } else if (strcmp(argv[i], "--memory-limit") == 0 && i + 1 < argc) {
+            char *end; const char *arg = argv[++i];
+            unsigned long long value = strtoull(arg, &end, 10);
+            if (*arg == '-' || end == arg || *end || value > SIZE_MAX) return 1;
+            memory_limit = (size_t)value;
+        } else if (strcmp(argv[i], "--stack") == 0 && i + 1 < argc) {
+            char *end; const char *arg = argv[++i];
+            stack_address = strtoull(arg, &end, 10);
+            if (*arg == '-' || end == arg || *end || stack_address > K3_ADDRESS_MAX || !stack_address) return 1;
         } else if (strcmp(argv[i], "--no-io") == 0) {
             enable_io = false;
         } else if (strcmp(argv[i], "-s") == 0 ||
@@ -204,7 +219,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (!k3_image_read(path, words, K3_VM_MEMORY_WORDS, &count)) {
+    uint64_t entry_point = 0, load_base = 0;
+    if (!k3_image_read_info(path, words, K3_IMAGE_MAX_WORDS, &count, &load_base, &entry_point)) {
         return 1;
     }
     if (count == 0) {
@@ -224,11 +240,24 @@ int main(int argc, char **argv)
         .on_mmio_write = enable_io ? k3_io_mmio_write : NULL,
     };
     k3_vm_init(&vm, &callbacks);
-    if (!k3_vm_load(&vm, words, count, 0)) {
+    if (!k3_vm_set_memory_limit(&vm, memory_limit) ||
+        !k3_vm_load(&vm, words, count, load_base) || entry_point > K3_VM_MAX_ADDRESS ||
+        !k3_vm_set_pc(&vm, (k3_addr)entry_point)) {
         fprintf(stderr, "%s: failed to load program\n", path);
+        k3_vm_destroy(&vm);
         return 1;
     }
 
+    if (stack_address) {
+        k3_addr page = (stack_address - 1) / K3_PAGE_WORDS * K3_PAGE_WORDS;
+        k3_addr pa; k3_page_fault fault;
+        if (!k3_memory_translate(&vm.memory, vm.asid, page, K3_MEM_W, false, &pa, &fault) &&
+            !k3_vm_map_page(&vm, vm.asid, page, page, K3_MEM_R | K3_MEM_W | K3_MEM_USER)) {
+            k3_vm_destroy(&vm); return 1;
+        }
+        int64_t pointer; k3_address_to_value(stack_address, &pointer);
+        bt_word_set_value(&vm.regs[7], pointer);
+    }
     status = run_program(&vm, max_steps, trace, &executed);
 
     if (dump_regs) {
@@ -238,21 +267,26 @@ int main(int argc, char **argv)
         dump_memory(&vm);
     }
     if (!quiet) {
-        uint16_t pc = status == K3_VM_RUNNING ? k3_vm_pc(&vm)
+        k3_addr pc = status == K3_VM_RUNNING ? k3_vm_pc(&vm)
                                               : k3_vm_stop_pc(&vm);
 
-        printf("status=%s steps=%llu pc=%u",
+        printf("status=%s steps=%llu pc=%llu",
                status_name(status),
                (unsigned long long)k3_vm_instruction_count(&vm),
-               (unsigned)pc);
+               (unsigned long long)pc);
         if (status == K3_VM_TRAPPED) {
             printf(" reason=%s code=%d",
                    reason_name(k3_vm_trap_reason(&vm)),
                    (int)k3_vm_trap_code(&vm));
+            if (vm.trap_reason == K3_TRAP_MEMORY)
+                printf(" fault=%d address=%llu access=%u asid=%u", vm.fault.cause,
+                    (unsigned long long)vm.fault.address, vm.fault.access, vm.fault.asid);
         }
         printf("\n");
     }
 
+    k3_vm_destroy(&vm);
+    k3_syscall_reset();
     switch (status) {
     case K3_VM_HALTED:
         return 0;

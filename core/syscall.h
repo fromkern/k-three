@@ -8,13 +8,13 @@
 
 /*
  * Standard K-Three Syscall codes (0..39).
- * All codes fit in the 4-trit immediate [-40..+40] of TRAP #code.
+ * All codes fit in the 17-trit immediate field of TRAP #code.
  *
  * Calling convention:
  *   Arguments:   r0, r1, r2
  *   Return val:  r0 (and r1 for secondary/high-word returns)
  *   Scratch:     r0..r2 may be modified by return values
- *   Preserved:   r3..r7
+ *   Preserved:   r3..r7 except DATETIME (29), which returns r0..r5
  */
 
 /* Process & Control */
@@ -26,12 +26,12 @@
 #define K3_SYS_PUTNUM       3   /* Output integer in r0 as decimal */
 #define K3_SYS_PUTS         4   /* Output null-terminated string at address in r0 to stdout */
 #define K3_SYS_GETNUM       5   /* Read decimal integer from stdin into r0 */
-#define K3_SYS_PUTTRITS     6   /* Output 9-trit string for r0 (e.g. +0-0+0--) */
+#define K3_SYS_PUTTRITS     6   /* Output 27-trit string for r0 (e.g. +0-0+...) */
 #define K3_SYS_GETS         7   /* Read line from stdin into buf r0 (max len r1). Returns len in r0 (-1 on EOF) */
 #define K3_SYS_WRITE        8   /* Write r1 characters from buffer r0 to stdout. Returns written count in r0 */
 
 /* Randomness */
-#define K3_SYS_RANDOM       9   /* Pseudo-random 9-trit word into r0 [-9841..9841] */
+#define K3_SYS_RANDOM       9   /* Pseudo-random 27-trit word into r0 */
 #define K3_SYS_RANDOM_TRIT  10  /* Random single trit into r0 (-1, 0, +1) */
 
 /* File I/O (Virtual File Descriptors) */
@@ -43,7 +43,7 @@
 #define K3_SYS_REMOVE       16  /* Remove file at path r0. Returns 0 on success, -1 on error */
 
 /* Time & Timing */
-#define K3_SYS_TIME         17  /* Millisecond timestamp: r0 = low 9 trits, r1 = high 9 trits */
+#define K3_SYS_TIME         17  /* Millisecond timestamp: r0 = low tryte, r1 = high tryte */
 #define K3_SYS_SLEEP        18  /* Sleep for r0 milliseconds */
 
 /* Terminal & Screen Control (ANSI / TUI) */
@@ -53,13 +53,13 @@
 
 /* System Info & Diagnostics */
 #define K3_SYS_MEMSIZE      22  /* Total memory words (6561) into r0 */
-#define K3_SYS_INSN_COUNT   23  /* Instruction count executed: r0 = low 9 trits, r1 = high 9 trits */
+#define K3_SYS_INSN_COUNT   23  /* Instruction count executed: r0 = low tryte, r1 = high tryte */
 #define K3_SYS_PUTC_ERR     24  /* Output char in r0 to stderr */
 #define K3_SYS_PUTS_ERR     25  /* Output null-terminated string at address in r0 to stderr */
 
 /* Process Execution & Visuals */
 #define K3_SYS_EXEC         26  /* Execute program file at path r0. Returns child exit status in r0 */
-#define K3_SYS_PUTTRITS_COLOR 27/* Output 9-trit string for r0 with ANSI colors (+: green, -: red, 0: dim) */
+#define K3_SYS_PUTTRITS_COLOR 27/* Output 27-trit string for r0 with ANSI colors (+: green, -: red, 0: dim) */
 
 /* Host Hardware & System Info */
 #define K3_SYS_HOST_INFO    28  /* Write host string to buf r0 (max r1, sel r2: 0=OS, 1=Host, 2=Date, 3=All) */
@@ -78,8 +78,8 @@
 #define K3_SYS_FILE_SIZE    37  /* File size: r0 = path. Returns size in bytes in r0 (-1 on error) */
 #define K3_SYS_FILE_EXISTS  38  /* Check file existence: r0 = path. Returns 1 (exists) or 0 (not found) */
 
-/* Ternary MMU & Extended Memory Architecture (Gigabyte Space) */
-#define K3_SYS_BANK_SWITCH  39  /* Bank switching: r0 = slot (0..7), r1 = physical bank ID (0..6560). Returns old bank */
+/* Host-managed sparse memory banking (not an MMU) */
+#define K3_SYS_BANK_SWITCH  39  /* Bank switching: r0 = slot (0..7), r1 = bank ID (0..5755599). Returns old bank */
 
 #define K3_MAX_HOST_FDS     16
 

@@ -4,11 +4,15 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "isa.h"
 
 #define K3_USES_A 0x1u
 #define K3_USES_B 0x2u
 #define K3_USES_C 0x4u
+
+static bool translate(const k3_vm *vm, k3_addr address, unsigned access,
+                      bool ram_only, k3_addr *pa, k3_page_fault *fault);
 
 static int64_t word_value(const bt_word *w)
 {
@@ -24,9 +28,9 @@ static void set_word_value(bt_word *w, int64_t value)
 }
 
 /*
- * Decode an instruction's 4-trit immediate to a normal 9-trit word.
+ * Decode an instruction's 17-trit immediate to a 27-trit word.
  */
-static bt_word word_from_imm4(int32_t value)
+static bt_word word_from_immediate(int32_t value)
 {
     bt_word w;
 
@@ -35,16 +39,22 @@ static bt_word word_from_imm4(int32_t value)
 }
 
 static k3_vm_status set_trap(k3_vm *vm, k3_trap_reason reason,
-                             int32_t code, uint16_t stop_pc)
+                             int32_t code, k3_addr stop_pc)
 {
-    if (vm->trap_vector >= 0 && (size_t)vm->trap_vector <= K3_VM_MAX_ADDRESS) {
+    if (!vm->trap_context_valid && vm->trap_vector >= 0 &&
+        (size_t)vm->trap_vector <= (int64_t)K3_VM_MAX_ADDRESS) {
         vm->saved_pc = (reason == K3_TRAP_EXPLICIT) ? vm->pc : stop_pc;
         vm->saved_mode = vm->mode;
+        vm->saved_asid = vm->asid;
+        vm->asid = vm->trap_asid;
+        vm->saved_irq_enabled = vm->irq_enabled;
+        vm->irq_enabled = 0;
+        vm->trap_context_valid = true;
         vm->mode = K3_MODE_KERNEL;
         vm->trap_reason = reason;
         vm->trap_code = code;
         vm->stop_pc = stop_pc;
-        vm->pc = (uint16_t)vm->trap_vector;
+        vm->pc = (k3_addr)vm->trap_vector;
         return K3_VM_RUNNING;
     }
 
@@ -55,7 +65,7 @@ static k3_vm_status set_trap(k3_vm *vm, k3_trap_reason reason,
     return K3_VM_TRAPPED;
 }
 
-static k3_vm_status set_halt(k3_vm *vm, uint16_t stop_pc)
+static k3_vm_status set_halt(k3_vm *vm, k3_addr stop_pc)
 {
     vm->status = K3_VM_HALTED;
     vm->trap_reason = K3_TRAP_NONE;
@@ -85,6 +95,8 @@ static unsigned required_fields(unsigned opcode)
     case K3_OP_NEG:
     case K3_OP_LOAD:
     case K3_OP_STORE:
+    case K3_OP_LDT:
+    case K3_OP_STT:
         return K3_USES_A | K3_USES_B;
 
     case K3_OP_ADD:
@@ -154,7 +166,7 @@ static bool branch_taken(unsigned opcode, int64_t value)
 }
 
 static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
-                                        uint16_t pc)
+                                        k3_addr pc)
 {
     if (!bt_valid(ins->t, K3_TRITS)) {
         return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
@@ -200,7 +212,7 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
     }
 
     case K3_OP_ADDI: {
-        bt_word imm = word_from_imm4(in.imm);
+        bt_word imm = word_from_immediate(in.imm);
         bt_word result;
         if (bt_add(vm->regs[in.a].t, imm.t, K3_TRITS,
                    result.t, 0) == BT_OVERFLOW) {
@@ -221,7 +233,7 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
     }
 
     case K3_OP_SUBI: {
-        bt_word imm = word_from_imm4(in.imm);
+        bt_word imm = word_from_immediate(in.imm);
         bt_word result;
         if (bt_sub(vm->regs[in.a].t, imm.t, K3_TRITS,
                    result.t, 0) == BT_OVERFLOW) {
@@ -300,44 +312,54 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
         return K3_VM_RUNNING;
     }
 
-    case K3_OP_LOAD: {
-        int64_t address = word_value(&vm->regs[in.b]);
-        if (address < 0 || address > (int64_t)K3_VM_MAX_ADDRESS ||
-            (vm->mode == K3_MODE_USER &&
-             ((uint16_t)address < vm->user_base || (uint16_t)address > vm->user_limit))) {
+    case K3_OP_LOAD:
+    case K3_OP_STORE: {
+        k3_addr address;
+        if (!k3_address_from_value(word_value(&vm->regs[in.b]), &address))
             return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
-        }
-        if (vm->callbacks.on_mmio_read != NULL &&
-            vm->callbacks.on_mmio_read(vm->callbacks.user, vm, (uint16_t)address, &vm->regs[in.a])) {
-            return K3_VM_RUNNING;
-        }
-        vm->regs[in.a] = vm->memory[(size_t)address];
-        return K3_VM_RUNNING;
+        if (in.opcode == K3_OP_LOAD) {
+            bt_word value;
+            if (!k3_vm_read(vm, address, K3_MEM_R, &value))
+                return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
+            vm->regs[in.a] = value;
+        } else if (!k3_vm_write(vm, address, &vm->regs[in.a]))
+            return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
+        return vm->status;
     }
 
-    case K3_OP_STORE: {
-        int64_t address = word_value(&vm->regs[in.b]);
-        if (address < 0 || address > (int64_t)K3_VM_MAX_ADDRESS ||
-            (vm->mode == K3_MODE_USER &&
-             ((uint16_t)address < vm->user_base || (uint16_t)address > vm->user_limit))) {
+    case K3_OP_LDT:
+    case K3_OP_STT: {
+        k3_addr address;
+        if (in.imm < 0 || in.imm > 3)
+            return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
+        if (!k3_address_from_value(word_value(&vm->regs[in.b]), &address))
             return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
+        /* imm=0: legacy linear tryte pointer; imm=1..3: word pointer + slot. */
+        uint64_t tryte_address = in.imm == 0 ? address : address * 3 + (uint64_t)(in.imm - 1);
+        k3_addr word_address = tryte_address / 3;
+        if (in.opcode == K3_OP_LDT) {
+            bt_word value; k3_addr pa;
+            if (!translate(vm, word_address, K3_MEM_R, true, &pa, &vm->fault) ||
+                !k3_memory_read_physical(&vm->memory, pa, &value))
+                return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
+            set_word_value(&vm->regs[in.a], bt_word_tryte_value(&value, (unsigned)(tryte_address % 3)));
+        } else {
+            int64_t value = word_value(&vm->regs[in.a]);
+            if (!bt_tryte_value_valid(value)) return set_trap(vm, K3_TRAP_OVERFLOW, 0, pc);
+            if (!k3_vm_set_tryte(vm, tryte_address, (tryte_t)value))
+                return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
         }
-        if (vm->callbacks.on_mmio_write != NULL &&
-            vm->callbacks.on_mmio_write(vm->callbacks.user, vm, (uint16_t)address, &vm->regs[in.a])) {
-            return K3_VM_RUNNING;
-        }
-        vm->memory[(size_t)address] = vm->regs[in.a];
-        return K3_VM_RUNNING;
+        return vm->status;
     }
 
     case K3_OP_JMP: {
-        int64_t target = word_value(&vm->regs[in.a]);
-        if (target < 0 || target > (int64_t)K3_VM_MAX_ADDRESS ||
-            (vm->mode == K3_MODE_USER &&
-             ((uint16_t)target < vm->user_base || (uint16_t)target > vm->user_limit))) {
+        k3_addr target;
+        if (!k3_address_from_value(word_value(&vm->regs[in.a]), &target))
             return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
-        }
-        vm->pc = (uint16_t)target;
+        bt_word check;
+        if (!k3_vm_read(vm, target, K3_MEM_X, &check))
+            return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
+        vm->pc = target;
         return K3_VM_RUNNING;
     }
 
@@ -346,13 +368,17 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
     case K3_OP_BRN:
     case K3_OP_BRP:
         if (branch_taken(in.opcode, word_value(&vm->regs[in.a]))) {
-            int64_t target = (int64_t)pc + 1 + (int64_t)in.imm;
-            if (target < 0 || target > (int64_t)K3_VM_MAX_ADDRESS ||
-                (vm->mode == K3_MODE_USER &&
-                 ((uint16_t)target < vm->user_base || (uint16_t)target > vm->user_limit))) {
+            k3_addr target;
+            bt_word check;
+            if (!k3_address_add(pc, 1 + in.imm, &target)) {
+                vm->fault = (k3_page_fault){.address = K3_ADDRESS_SPACE_WORDS,
+                    .asid = vm->asid, .access = K3_MEM_X,
+                    .user = vm->mode == K3_MODE_USER, .cause = K3_FAULT_ADDRESS};
                 return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
             }
-            vm->pc = (uint16_t)target;
+            if (!k3_vm_read(vm, target, K3_MEM_X, &check))
+                return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
+            vm->pc = target;
         }
         return K3_VM_RUNNING;
 
@@ -362,36 +388,38 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
         }
         if (vm->callbacks.on_syscall != NULL &&
             vm->callbacks.on_syscall(vm->callbacks.user, vm, in.imm)) {
-            return K3_VM_RUNNING;
+            return vm->status;
         }
         return set_trap(vm, K3_TRAP_EXPLICIT, in.imm, pc);
 
     case K3_OP_LI: {
         bt_word literal;
-        if (vm->pc > K3_VM_MAX_ADDRESS) {
+        if (!k3_vm_read(vm, vm->pc, K3_MEM_X, &literal))
             return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
-        }
-        literal = vm->memory[vm->pc];
-        vm->pc = (uint16_t)(vm->pc + 1);
+        ++vm->pc;
         vm->regs[in.a] = literal;
         return K3_VM_RUNNING;
     }
 
     case K3_OP_CMPI: {
-        bt_word imm = word_from_imm4(in.imm);
+        bt_word imm = word_from_immediate(in.imm);
         set_word_value(&vm->regs[in.a],
                        bt_cmp(vm->regs[in.a].t, imm.t, K3_TRITS));
         return K3_VM_RUNNING;
     }
 
     case K3_OP_ERET: {
-        if (vm->mode != K3_MODE_KERNEL) {
+        if (vm->mode != K3_MODE_KERNEL || !vm->trap_context_valid) {
             return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
         }
+        vm->trap_context_valid = false;
         vm->pc = vm->saved_pc;
         vm->mode = vm->saved_mode;
+        vm->asid = vm->saved_asid;
         vm->active_irq = -1;
-        vm->irq_enabled = 1;
+        vm->irq_enabled = vm->saved_irq_enabled;
+        vm->trap_reason = K3_TRAP_NONE;
+        vm->trap_code = 0;
         return K3_VM_RUNNING;
     }
 
@@ -399,12 +427,11 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
         if (vm->mode != K3_MODE_KERNEL) {
             return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
         }
-        int64_t target = 0;
-        (void)bt_word_to_i64(&vm->regs[in.a], &target);
-        if (target < 0 || target > (int64_t)K3_VM_MAX_ADDRESS) {
+        k3_addr target;
+        if (!k3_address_from_value(word_value(&vm->regs[in.a]), &target))
             return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
-        }
-        vm->trap_vector = (int16_t)target;
+        vm->trap_vector = (int64_t)target;
+        vm->trap_asid = vm->asid;
         return K3_VM_RUNNING;
     }
 
@@ -413,204 +440,267 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
     }
 }
 
-void k3_vm_init(k3_vm *vm, const k3_vm_callbacks *callbacks)
+static const k3_device_range *device_at(const k3_vm *vm, k3_addr pa)
 {
-    for (size_t i = 0; i < K3_VM_REGISTER_COUNT; ++i) {
-        bt_word_zero(&vm->regs[i]);
-    }
-    for (size_t i = 0; i < K3_VM_MEMORY_WORDS; ++i) {
-        bt_word_zero(&vm->memory[i]);
-    }
+    for (size_t i = 0; i < vm->device_count; ++i)
+        if (pa >= vm->devices[i].base && pa - vm->devices[i].base < vm->devices[i].count)
+            return &vm->devices[i];
+    return NULL;
+}
 
-    vm->pc = 0;
-    vm->last_pc = 0;
-    vm->stop_pc = 0;
-    vm->instruction_count = 0;
-    vm->status = K3_VM_RUNNING;
-    vm->trap_reason = K3_TRAP_NONE;
-    vm->trap_code = 0;
-    vm->mode = K3_MODE_KERNEL;
-    vm->saved_mode = K3_MODE_KERNEL;
-    vm->saved_pc = 0;
-    vm->trap_vector = -1;
-    vm->irq_enabled = 1;
-    vm->irq_pending = 0;
-    vm->active_irq = -1;
-    vm->user_base = 0;
-    vm->user_limit = K3_VM_MAX_ADDRESS;
-    vm->ext_memory = NULL;
-    vm->ext_memory_words = 0;
-    vm->ext_pc = 0;
-
-    k3_vm_set_callbacks(vm, callbacks);
+static bool translate(const k3_vm *vm, k3_addr address, unsigned access,
+                        bool ram_only, k3_addr *pa, k3_page_fault *fault)
+{
+    k3_page_fault detail;
+    if (!k3_memory_translate(&vm->memory, vm->asid, address, access,
+                            vm->mode == K3_MODE_USER, pa, &detail)) {
+        if (fault) *fault = detail;
+        return false;
+    }
+    if (vm->mode == K3_MODE_USER && (address < vm->user_base || address > vm->user_limit)) {
+        detail.cause = K3_FAULT_PERMISSION;
+        if (fault) *fault = detail;
+        return false;
+    }
+    const k3_device_range *device = device_at(vm, *pa);
+    if (device && (ram_only || (device->flags & access) != access ||
+        (vm->mode == K3_MODE_USER && !(device->flags & K3_MEM_USER)))) {
+        detail.cause = K3_FAULT_DEVICE;
+        if (fault) *fault = detail;
+        return false;
+    }
+    return true;
 }
 
 void k3_vm_reset(k3_vm *vm)
 {
-    for (size_t i = 0; i < K3_VM_REGISTER_COUNT; ++i) {
-        bt_word_zero(&vm->regs[i]);
-    }
-
-    vm->pc = 0;
-    vm->last_pc = 0;
-    vm->stop_pc = 0;
+    for (size_t i = 0; i < K3_VM_REGISTER_COUNT; ++i) bt_word_zero(&vm->regs[i]);
+    vm->pc = vm->last_pc = vm->stop_pc = vm->saved_pc = 0;
     vm->instruction_count = 0;
-    vm->status = K3_VM_RUNNING;
-    vm->trap_reason = K3_TRAP_NONE;
-    vm->trap_code = 0;
-    vm->mode = K3_MODE_KERNEL;
-    vm->saved_mode = K3_MODE_KERNEL;
-    vm->saved_pc = 0;
-    vm->trap_vector = -1;
-    vm->irq_enabled = 1;
-    vm->irq_pending = 0;
-    vm->active_irq = -1;
-    vm->user_base = 0;
-    vm->user_limit = K3_VM_MAX_ADDRESS;
+    vm->status = K3_VM_RUNNING; vm->trap_reason = K3_TRAP_NONE; vm->trap_code = 0;
+    memset(&vm->fault, 0, sizeof(vm->fault));
+    vm->mode = vm->saved_mode = K3_MODE_KERNEL;
+    vm->asid = vm->saved_asid = vm->trap_asid = 0;
+    vm->trap_context_valid = false; vm->saved_irq_enabled = 1; vm->trap_vector = -1;
+    vm->irq_enabled = 1; vm->irq_pending = 0; vm->active_irq = -1;
+    vm->user_base = 0; vm->user_limit = K3_ADDRESS_MAX;
+}
+
+void k3_vm_init(k3_vm *vm, const k3_vm_callbacks *callbacks)
+{
+    memset(vm, 0, sizeof(*vm));
+    k3_memory_init(&vm->memory);
+    k3_vm_reset(vm);
+    k3_vm_set_callbacks(vm, callbacks);
+    bool ok = k3_memory_space(&vm->memory, 0);
+    for (k3_addr a = 0; ok && a < K3_VM_MEMORY_WORDS; a += K3_PAGE_WORDS)
+        ok = k3_memory_map(&vm->memory, 0, a, a, K3_MEM_RWX | K3_MEM_USER);
+    if (!ok) {
+        k3_memory_destroy(&vm->memory);
+        vm->status = K3_VM_TRAPPED; vm->trap_reason = K3_TRAP_MEMORY;
+        vm->fault.cause = K3_FAULT_LIMIT;
+    }
+}
+
+void k3_vm_destroy(k3_vm *vm)
+{
+    if (vm) { k3_memory_destroy(&vm->memory); memset(vm, 0, sizeof(*vm)); }
 }
 
 void k3_vm_set_callbacks(k3_vm *vm, const k3_vm_callbacks *callbacks)
 {
-    if (callbacks == NULL) {
-        vm->callbacks.user = NULL;
-        vm->callbacks.on_step = NULL;
-        vm->callbacks.on_stop = NULL;
-        vm->callbacks.on_syscall = NULL;
-        vm->callbacks.on_mmio_read = NULL;
-        vm->callbacks.on_mmio_write = NULL;
-    } else {
-        vm->callbacks = *callbacks;
-    }
+    if (callbacks) vm->callbacks = *callbacks;
+    else memset(&vm->callbacks, 0, sizeof(vm->callbacks));
+    if (vm->callbacks.on_mmio_read || vm->callbacks.on_mmio_write)
+        (void)k3_vm_add_device(vm, 6000, 130, K3_MEM_R | K3_MEM_W);
 }
 
-bool k3_vm_load(k3_vm *vm, const bt_word *words, size_t count, uint16_t base)
+bool k3_vm_add_device(k3_vm *vm, k3_addr base, k3_addr count, unsigned flags)
 {
-    if (words == NULL && count != 0) {
-        return false;
-    }
-    if ((size_t)base > K3_VM_MEMORY_WORDS ||
-        count > K3_VM_MEMORY_WORDS - (size_t)base) {
-        return false;
-    }
-
-    for (size_t i = 0; i < count; ++i) {
-        if (!bt_valid(words[i].t, K3_TRITS)) {
-            return false;
-        }
-    }
-
-    for (size_t i = 0; i < count; ++i) {
-        vm->memory[(size_t)base + i] = words[i];
-    }
+    if (!vm || vm->mode != K3_MODE_KERNEL || !count || !k3_address_range(base, count) ||
+        vm->device_count >= K3_VM_MAX_DEVICES || (flags & ~(unsigned)(K3_MEM_R | K3_MEM_W | K3_MEM_USER))) return false;
+    for (size_t i = 0; i < vm->device_count; ++i)
+        if (base < vm->devices[i].base + vm->devices[i].count && vm->devices[i].base < base + count) return false;
+    vm->devices[vm->device_count++] = (k3_device_range){base, count, flags};
     return true;
 }
 
 bool k3_vm_get_reg(const k3_vm *vm, uint8_t index, bt_word *out)
 {
-    if (out == NULL || index >= K3_VM_REGISTER_COUNT) {
-        return false;
-    }
-    *out = vm->regs[index];
-    return true;
+    if (!out || index >= K3_VM_REGISTER_COUNT) return false;
+    *out = vm->regs[index]; return true;
 }
 
 bool k3_vm_set_reg(k3_vm *vm, uint8_t index, const bt_word *value)
 {
-    if (value == NULL || index >= K3_VM_REGISTER_COUNT ||
-        !bt_valid(value->t, K3_TRITS)) {
-        return false;
-    }
-    vm->regs[index] = *value;
-    return true;
+    if (!value || index >= K3_VM_REGISTER_COUNT || !bt_valid(value->t, K3_TRITS)) return false;
+    vm->regs[index] = *value; return true;
 }
 
-bool k3_vm_get_mem(const k3_vm *vm, uint16_t address, bt_word *out)
+bool k3_vm_get_mem(const k3_vm *vm, k3_addr address, bt_word *out)
 {
-    if (out == NULL || address > K3_VM_MAX_ADDRESS) {
-        return false;
-    }
-    *out = vm->memory[address];
-    return true;
+    k3_addr pa; k3_page_fault fault;
+    return vm && out && translate(vm, address, K3_MEM_R, true, &pa, &fault) &&
+        k3_memory_read_physical(&vm->memory, pa, out);
 }
 
-bool k3_vm_set_mem(k3_vm *vm, uint16_t address, const bt_word *value)
+bool k3_vm_read(k3_vm *vm, k3_addr address, unsigned access, bt_word *out)
 {
-    if (value == NULL || address > K3_VM_MAX_ADDRESS ||
-        !bt_valid(value->t, K3_TRITS)) {
-        return false;
+    k3_addr pa;
+    if (!out || !translate(vm, address, access, false, &pa, &vm->fault)) return false;
+    if (device_at(vm, pa)) {
+        if (access != K3_MEM_X && vm->callbacks.on_mmio_read &&
+            vm->callbacks.on_mmio_read(vm->callbacks.user, vm, pa, out)) return true;
+        vm->fault = (k3_page_fault){.address = address, .physical = pa,
+            .asid = vm->asid, .access = access, .user = vm->mode == K3_MODE_USER,
+            .cause = K3_FAULT_DEVICE}; return false;
     }
-    vm->memory[address] = *value;
-    return true;
+    return k3_memory_read_physical(&vm->memory, pa, out);
 }
 
-bool k3_vm_enable_ext_memory(k3_vm *vm, size_t word_count)
+bool k3_vm_check(const k3_vm *vm, k3_addr base, size_t count, unsigned access)
 {
-    if (vm == NULL || word_count == 0) {
-        return false;
-    }
-    k3_vm_free_ext_memory(vm);
-    vm->ext_memory = (bt_word *)calloc(word_count, sizeof(bt_word));
-    if (vm->ext_memory == NULL) {
-        return false;
-    }
-    vm->ext_memory_words = word_count;
-    for (size_t i = 0; i < word_count; ++i) {
-        bt_word_zero(&vm->ext_memory[i]);
+    if (!vm || !k3_address_range(base, count)) return false;
+    for (size_t i = 0; i < count; ++i) {
+        k3_addr pa; k3_page_fault fault;
+        if (!translate(vm, base + i, access, true, &pa, &fault)) return false;
     }
     return true;
 }
 
-void k3_vm_free_ext_memory(k3_vm *vm)
+bool k3_vm_check_user(const k3_vm *vm, k3_addr base, size_t count, unsigned access)
 {
-    if (vm != NULL && vm->ext_memory != NULL) {
-        free(vm->ext_memory);
-        vm->ext_memory = NULL;
-        vm->ext_memory_words = 0;
+    if (!vm || !k3_address_range(base, count) || base < vm->user_base || base > vm->user_limit ||
+        count > vm->user_limit - base + 1) return false;
+    for (size_t i = 0; i < count; ++i) {
+        k3_addr pa; k3_page_fault fault;
+        if (!k3_memory_translate(&vm->memory, vm->asid, base + i, access, true, &pa, &fault) ||
+            device_at(vm, pa)) return false;
     }
+    return true;
 }
 
-bool k3_vm_get_ext_mem(const k3_vm *vm, uint32_t address, bt_word *out)
+bool k3_vm_set_mem(k3_vm *vm, k3_addr address, const bt_word *value)
 {
-    if (vm == NULL || out == NULL) {
+    k3_addr pa;
+    if (!vm || !value || !bt_valid(value->t, K3_TRITS) ||
+        !translate(vm, address, K3_MEM_W, true, &pa, &vm->fault)) return false;
+    if (!k3_memory_write(&vm->memory, vm->asid, address, value, 1, vm->mode == K3_MODE_USER)) {
+        vm->fault = (k3_page_fault){.address = address, .physical = pa,
+            .asid = vm->asid, .access = K3_MEM_W, .user = vm->mode == K3_MODE_USER,
+            .cause = K3_FAULT_LIMIT}; return false;
+    }
+    return true;
+}
+
+bool k3_vm_write(k3_vm *vm, k3_addr address, const bt_word *value)
+{
+    k3_addr pa;
+    if (!value || !bt_valid(value->t, K3_TRITS) ||
+        !translate(vm, address, K3_MEM_W, false, &pa, &vm->fault)) return false;
+    if (device_at(vm, pa)) {
+        if (vm->callbacks.on_mmio_write &&
+            vm->callbacks.on_mmio_write(vm->callbacks.user, vm, pa, value)) return true;
+        vm->fault = (k3_page_fault){.address = address, .physical = pa,
+            .asid = vm->asid, .access = K3_MEM_W, .user = vm->mode == K3_MODE_USER,
+            .cause = K3_FAULT_DEVICE}; return false;
+    }
+    return k3_vm_set_mem(vm, address, value);
+}
+
+static bool check_dma(k3_vm *vm, k3_addr base, size_t count, unsigned access)
+{
+    if (!k3_address_range(base, count)) {
+        vm->fault = (k3_page_fault){.address = base, .asid = vm->asid,
+            .access = access, .user = vm->mode == K3_MODE_USER, .cause = K3_FAULT_ADDRESS};
         return false;
     }
-    if (vm->ext_memory != NULL && (size_t)address < vm->ext_memory_words) {
-        *out = vm->ext_memory[address];
-        return true;
+    for (size_t i = 0; i < count; ++i) {
+        k3_addr pa;
+        if (!translate(vm, base + i, access, true, &pa, &vm->fault)) return false;
     }
-    if (address <= K3_VM_MAX_ADDRESS) {
-        *out = vm->memory[address];
-        return true;
-    }
-    return false;
+    return true;
 }
 
-bool k3_vm_set_ext_mem(k3_vm *vm, uint32_t address, const bt_word *value)
+bool k3_vm_dma_read(k3_vm *vm, k3_addr base, bt_word *words, size_t count)
 {
-    if (vm == NULL || value == NULL || !bt_valid(value->t, K3_TRITS)) {
+    if ((!words && count) || !check_dma(vm, base, count, K3_MEM_R)) return false;
+    for (size_t i = 0; i < count; ++i) k3_vm_get_mem(vm, base + i, &words[i]);
+    return true;
+}
+
+bool k3_vm_dma_write(k3_vm *vm, k3_addr base, const bt_word *words, size_t count)
+{
+    if ((!words && count) || !check_dma(vm, base, count, K3_MEM_W)) return false;
+    if (!k3_memory_write(&vm->memory, vm->asid, base, words, count, vm->mode == K3_MODE_USER)) {
+        vm->fault = (k3_page_fault){.address = base, .asid = vm->asid,
+            .access = K3_MEM_W, .user = vm->mode == K3_MODE_USER, .cause = K3_FAULT_LIMIT};
         return false;
     }
-    if (vm->ext_memory != NULL && (size_t)address < vm->ext_memory_words) {
-        vm->ext_memory[address] = *value;
-        return true;
-    }
-    if (address <= K3_VM_MAX_ADDRESS) {
-        vm->memory[address] = *value;
-        return true;
-    }
-    return false;
+    return true;
 }
 
-uint16_t k3_vm_pc(const k3_vm *vm)
+bool k3_vm_load(k3_vm *vm, const bt_word *words, size_t count, k3_addr base)
+{
+    if (!vm || vm->mode != K3_MODE_KERNEL || (!words && count) || !k3_address_range(base, count)) return false;
+    for (size_t i = 0; i < count; ++i) {
+        k3_addr pa; k3_page_fault fault;
+        if (!k3_memory_translate(&vm->memory, vm->asid, base + i, K3_MEM_W, false, &pa, &fault)) {
+            if (fault.cause != K3_FAULT_UNMAPPED) return false;
+            pa = base + i;
+        }
+        if (device_at(vm, pa)) return false;
+    }
+    return k3_memory_load(&vm->memory, vm->asid, base, words, count);
+}
+
+bool k3_vm_get_tryte(const k3_vm *vm, uint64_t address, tryte_t *out)
+{
+    bt_word word;
+    if (!out || address / 3 > K3_ADDRESS_MAX || !k3_vm_get_mem(vm, address / 3, &word)) return false;
+    *out = (tryte_t)bt_word_tryte_value(&word, (unsigned)(address % 3)); return true;
+}
+
+bool k3_vm_set_tryte(k3_vm *vm, uint64_t address, tryte_t value)
+{
+    k3_addr pa; bt_word word;
+    if (!bt_tryte_value_valid(value) ||
+        !translate(vm, address / 3, K3_MEM_W, true, &pa, &vm->fault) ||
+        !k3_memory_read_physical(&vm->memory, pa, &word)) return false;
+    bt_word_set_tryte_value(&word, (unsigned)(address % 3), value);
+    return k3_vm_set_mem(vm, address / 3, &word);
+}
+
+bool k3_vm_create_space(k3_vm *vm, uint32_t asid)
+{ return vm && asid != UINT32_MAX && vm->mode == K3_MODE_KERNEL && k3_memory_space(&vm->memory, asid); }
+bool k3_vm_switch_space(k3_vm *vm, uint32_t asid)
+{
+    if (!vm || asid == UINT32_MAX || vm->mode != K3_MODE_KERNEL || !k3_memory_has_space(&vm->memory, asid)) return false;
+    vm->asid = asid; return true;
+}
+bool k3_vm_drop_space(k3_vm *vm, uint32_t asid)
+{ return vm && vm->mode == K3_MODE_KERNEL && asid != 0 && asid != vm->asid &&
+    (!vm->trap_context_valid || asid != vm->saved_asid) && k3_memory_drop_space(&vm->memory, asid); }
+bool k3_vm_map_page(k3_vm *vm, uint32_t asid, k3_addr va, k3_addr pa, unsigned flags)
+{ return vm && vm->mode == K3_MODE_KERNEL && k3_memory_map(&vm->memory, asid, va, pa, flags); }
+bool k3_vm_unmap_page(k3_vm *vm, uint32_t asid, k3_addr va)
+{ return vm && vm->mode == K3_MODE_KERNEL && k3_memory_unmap(&vm->memory, asid, va); }
+bool k3_vm_protect_page(k3_vm *vm, uint32_t asid, k3_addr va, unsigned flags)
+{ return vm && vm->mode == K3_MODE_KERNEL && k3_memory_protect(&vm->memory, asid, va, flags); }
+bool k3_vm_set_memory_limit(k3_vm *vm, size_t bytes)
+{ return vm && vm->mode == K3_MODE_KERNEL && k3_memory_limit(&vm->memory, bytes); }
+size_t k3_vm_memory_words(const k3_vm *vm)
+{ return vm ? k3_memory_mapped_words(&vm->memory, vm->asid) : 0; }
+
+k3_addr k3_vm_pc(const k3_vm *vm)
 {
     return vm->pc;
 }
 
-bool k3_vm_set_pc(k3_vm *vm, uint16_t pc)
+bool k3_vm_set_pc(k3_vm *vm, k3_addr pc)
 {
-    if (pc > K3_VM_MAX_ADDRESS) {
-        return false;
-    }
+    k3_addr pa; k3_page_fault fault;
+    if (!translate(vm, pc, K3_MEM_X, true, &pa, &fault)) return false;
     vm->pc = pc;
     return true;
 }
@@ -630,12 +720,12 @@ int32_t k3_vm_trap_code(const k3_vm *vm)
     return vm->trap_code;
 }
 
-uint16_t k3_vm_stop_pc(const k3_vm *vm)
+k3_addr k3_vm_stop_pc(const k3_vm *vm)
 {
     return vm->stop_pc;
 }
 
-uint16_t k3_vm_last_pc(const k3_vm *vm)
+k3_addr k3_vm_last_pc(const k3_vm *vm)
 {
     return vm->last_pc;
 }
@@ -652,34 +742,36 @@ k3_vm_status k3_vm_step(k3_vm *vm)
     }
 
     /* Check for pending hardware interrupts if enabled and vector is set */
-    if (vm->irq_enabled && vm->irq_pending != 0 && vm->trap_vector >= 0) {
+    if (!vm->trap_context_valid && vm->irq_enabled && vm->irq_pending != 0 &&
+        vm->trap_vector >= 0 && vm->trap_vector <= (int64_t)K3_VM_MAX_ADDRESS) {
         for (uint8_t line = 0; line < 8; ++line) {
             if (vm->irq_pending & (1u << line)) {
                 vm->irq_pending &= (uint8_t)~(1u << line);
                 vm->saved_pc = vm->pc;
                 vm->saved_mode = vm->mode;
+                vm->saved_asid = vm->asid;
+                vm->asid = vm->trap_asid;
+                vm->trap_context_valid = true;
+                vm->saved_irq_enabled = vm->irq_enabled;
                 vm->mode = K3_MODE_KERNEL;
                 vm->active_irq = (int8_t)line;
                 vm->irq_enabled = 0;
-                vm->pc = (uint16_t)vm->trap_vector;
+                vm->pc = (k3_addr)vm->trap_vector;
                 break;
             }
         }
     }
 
-    if (vm->pc > K3_VM_MAX_ADDRESS ||
-        (vm->mode == K3_MODE_USER &&
-         (vm->pc < vm->user_base || vm->pc > vm->user_limit))) {
-        k3_vm_status status = set_trap(vm, K3_TRAP_MEMORY, 0, vm->pc);
-        notify_stop(vm);
+    k3_addr pc = vm->pc;
+    bt_word instruction;
+    if (!k3_vm_read(vm, pc, K3_MEM_X, &instruction)) {
+        k3_vm_status status = set_trap(vm, K3_TRAP_MEMORY, 0, pc);
+        if (status != K3_VM_RUNNING) notify_stop(vm);
         return status;
     }
 
-    uint16_t pc = vm->pc;
-    bt_word instruction = vm->memory[pc];
-
     vm->last_pc = pc;
-    vm->pc = (uint16_t)(pc + 1);
+    vm->pc = (k3_addr)(pc + 1);
     ++vm->instruction_count;
 
     k3_vm_status status = execute_instruction(vm, &instruction, pc);
@@ -713,12 +805,14 @@ k3_vm_status k3_vm_run(k3_vm *vm, uint64_t max_steps, uint64_t *executed)
     return vm->status;
 }
 
-void k3_vm_set_trap_vector(k3_vm *vm, int16_t addr)
+void k3_vm_set_trap_vector(k3_vm *vm, int64_t addr)
 {
-    if (vm != NULL) vm->trap_vector = addr;
+    if (vm && vm->mode == K3_MODE_KERNEL && addr >= -1 && addr <= (int64_t)K3_ADDRESS_MAX) {
+        vm->trap_vector = addr; vm->trap_asid = vm->asid;
+    }
 }
 
-int16_t k3_vm_get_trap_vector(const k3_vm *vm)
+int64_t k3_vm_get_trap_vector(const k3_vm *vm)
 {
     return vm ? vm->trap_vector : -1;
 }
@@ -733,7 +827,7 @@ k3_vm_mode k3_vm_get_mode(const k3_vm *vm)
     return vm ? vm->mode : K3_MODE_KERNEL;
 }
 
-uint16_t k3_vm_get_saved_pc(const k3_vm *vm)
+k3_addr k3_vm_get_saved_pc(const k3_vm *vm)
 {
     return vm ? vm->saved_pc : 0;
 }
@@ -774,15 +868,15 @@ int8_t k3_vm_active_irq(const k3_vm *vm)
     return vm != NULL ? vm->active_irq : -1;
 }
 
-void k3_vm_set_user_bounds(k3_vm *vm, uint16_t base, uint16_t limit)
+void k3_vm_set_user_bounds(k3_vm *vm, k3_addr base, k3_addr limit)
 {
-    if (vm != NULL) {
-        vm->user_base = base <= K3_VM_MAX_ADDRESS ? base : K3_VM_MAX_ADDRESS;
-        vm->user_limit = limit <= K3_VM_MAX_ADDRESS ? limit : K3_VM_MAX_ADDRESS;
+    if (vm != NULL && vm->mode == K3_MODE_KERNEL && base <= limit && limit <= K3_ADDRESS_MAX) {
+        vm->user_base = base;
+        vm->user_limit = limit;
     }
 }
 
-void k3_vm_get_user_bounds(const k3_vm *vm, uint16_t *base, uint16_t *limit)
+void k3_vm_get_user_bounds(const k3_vm *vm, k3_addr *base, k3_addr *limit)
 {
     if (base != NULL) *base = vm ? vm->user_base : 0;
     if (limit != NULL) *limit = vm ? vm->user_limit : K3_VM_MAX_ADDRESS;
