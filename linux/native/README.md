@@ -136,5 +136,33 @@ Supervisor image pages remain writable/executable, and completed ASID metadata
 is reclaimed when the VM is destroyed. The final handler halts rather than
 returning into the unmapped user image.
 
+## Native C preemption and isolated tasks
+
+```
+make native-scheduler
+build/k3vm --control --stack 2000000 -d build/native-scheduler/native-boot.k3b
+```
+
+`boot/scheduler.c` runs two instances of `boot/preempt_user.c` in ASIDs 1 and 2.
+They share immutable user code and have private data/stack frames at identical
+virtual addresses. Each first data read demand-faults; the guest handler assigns
+the task identity in a separate physical page. The user loops compute a sum and
+update private counters, invoking TRAP only to exit. A 20,000-fetched-instruction
+timer preempts them, and C saves/restores r0..r6, PC, SP and ASID through protected
+task records and ERET. Handler code pauses/acknowledges the timer and restarts it
+before returning, so handler execution does not continuously retrigger it.
+
+The test observes 10 timer preemptions and 10 pre-exit ASID transitions, both
+faulting loads retried once per task, both complete arithmetic results and full
+five-frame reclamation/coalescence. Success prints `T27S`, halts with r0=42 and
+reports the IRQ count in r1. The runner's attempted-instruction trace appends
+`asid=N mode=user|kernel`, making context transitions observable. Trace lines
+describe the next attempted instruction; an IRQ/fault may precede its completion.
+
+This is a single-core, two-task round-robin integration component, not the Linux
+scheduler, POSIX processes, wall-clock scheduling, SMP or a booted Linux kernel.
+It uses the same bounded reference RAM region and single hardware trap frame as
+the demand-page harness. Native common-code routines and MMIO helpers are shared.
+
 The new native port sources carry GPL-2.0-only notices. Existing licenses and
 the root repository's separate provenance review are unchanged.

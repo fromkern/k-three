@@ -1,17 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Native C prerequisite integration; this is not upstream Linux. */
-#include "../lib/page.c"
-#include "../lib/bitmap.c"
-#include "../lib/buddy.c"
-#include "../lib/string.c"
-#define CTL 531441
-#define USER_CODE 59049
-#define USER_STACK_PAGE 10206
-#define USER_STACK 10935
-#define USER_DATA 43046721
-#define KERNEL_STACK 2000000
-#define KERNEL_STACK_PAGE 1999647
-#define RAM_PFN 10460352960
+#include "common.h"
 
 int k3t_code_pfn=0;
 int k3t_stack_pfn=0;
@@ -20,21 +9,6 @@ int k3t_fault_count=0;
 int k3t_fault_saved_pc=0;
 int k3t_baseline_frames=0;
 
-int k3t_read(int index) { int *p=CTL+index; return *p; }
-int k3t_write(int index, int value) { int *p=CTL+index; *p=value; return 0; }
-int k3t_command(int command) {
-    k3t_write(0,command);
-    return k3t_read(5)==0;
-}
-int k3t_map(int asid, int va, int pa, int flags) {
-    k3t_write(1,asid); k3t_write(2,va);
-    k3t_write(3,pa); k3t_write(4,flags);
-    return k3t_command(1);
-}
-int k3t_unmap(int asid, int va) {
-    k3t_write(1,asid); k3t_write(2,va);
-    return k3t_command(2);
-}
 int k3t_kernel_boot(int *blob, int words, int image_start, int image_end) {
     if (sizeof(int)!=1 || words<=0 || words>729) return -10;
     if (k3t_buddy_init(RAM_PFN,5)==0 || k3t_buddy_validate()==0) return -11;

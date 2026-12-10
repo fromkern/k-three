@@ -10,7 +10,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[3]
 HERE=Path(__file__).resolve().parent
 
-def build(output, cc=None, assembler=None):
+def build(output, cc=None, assembler=None, scheduler=False):
     output=Path(output).resolve()
     output.mkdir(parents=True,exist_ok=True)
     cc=cc or os.environ.get('K3CC',str(ROOT/'build/k3cc'))
@@ -21,7 +21,7 @@ def build(output, cc=None, assembler=None):
         if library: command.append('--library')
         subprocess.run(command,check=True,timeout=30)
     user_asm=output/'user.s'
-    compile_c(HERE/'user.c',user_asm)
+    compile_c(HERE/('preempt_user.c' if scheduler else 'user.c'),user_asm)
     with user_asm.open('a') as stream:
         stream.write('''
 fn_k3t_user_trap:
@@ -45,7 +45,7 @@ user_write:
            if line.strip() and not line.lstrip().startswith((';','@'))]
     if not 0<len(words)<=729: raise ValueError('user image does not fit one protection page')
     kernel_asm=output/'kernel.s'
-    compile_c(HERE/'kernel.c',kernel_asm,True)
+    compile_c(HERE/('scheduler.c' if scheduler else 'kernel.c'),kernel_asm,True)
     entry=output/'entry.s'
     entry.write_text('''; SPDX-License-Identifier: GPL-2.0-only
 ; Native C prerequisite harness; NOT upstream Linux.
@@ -78,6 +78,7 @@ kernel_trap:
     load r4,[r1]
     li r1,g_k3t_baseline_frames
     load r5,[r1]
+'''+('    li r1,g_k3t_timer_switches\n    load r1,[r1]\n' if scheduler else '')+'''
     ldi r0,#42
     halt
 kernel_failed:
@@ -102,6 +103,7 @@ user_blob:
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,default=ROOT/'build/native-boot')
+    parser.add_argument('--scheduler',action='store_true',help='two timer-preempted native C tasks')
     args=parser.parse_args()
-    image,words=build(args.output)
+    image,words=build(args.output,scheduler=args.scheduler)
     print(f'{image} (separate native user image: {words} words)')

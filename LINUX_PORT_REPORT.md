@@ -272,3 +272,12 @@ guest oracle covers address zero, above-UINT32 storage, the signed pointer cut
 and the final architectural word. Copy direction uses logical address order;
 traversal avoids raw signed pointer arithmetic. Namespace-invalid spans reject
 before mutation; ordinary MMU faults still trap and do not promise atomic copy.
+
+The native C scheduler prerequisite runs two separately isolated instances of
+one native user image in ASIDs 1 and 2. Timer IRQs, rather than yield calls,
+switch all user registers/PC/SP/ASID through protected C records and ERET.
+The independent trace check observes 10 timer preemptions / 10 ASID transitions
+before the first exit, two demand-fault retries, both arithmetic/private-counter
+results, five-frame reclamation and complete buddy coalescence. Release and
+sanitizer runs halt with r0=42 after 569,188 guest instructions. This is bounded
+single-core round robin, not upstream Linux scheduling or a Linux kernel boot.

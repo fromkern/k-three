@@ -121,6 +121,12 @@ on the trusted supervisor stack. It prints `K3` and halts with r0=42. See the
 handler. `examples/timer_preempt.s` preempts an infinite user loop with five
 automatic instruction-timer IRQs; run either with `--control`. These firmware
 tests exercise kernel prerequisites and do not boot an upstream Linux kernel.
+
+The selected native T27 common-code work also has executable C page/address,
+packed-trit map, three-way buddy and checked word-memory components. `make
+native-boot` exercises C demand paging with high physical PFNs; `make
+native-scheduler` runs two isolated C tasks with timer preemption and complete
+frame reclamation. See [native components and limits](linux/native/README.md).
 `examples/process_switch.s` additionally switches two guest ASIDs with private
 data/stacks, preserving all registers through a software scheduler and ERET.
 

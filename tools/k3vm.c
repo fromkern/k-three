@@ -90,7 +90,8 @@ static void trace_instruction(const k3_vm *vm)
     char text[160];
 
     if (pc > K3_VM_MAX_ADDRESS) {
-        fprintf(stderr, "pc=%04llu  <fetch fault>\n", (unsigned long long)pc);
+        fprintf(stderr, "pc=%04llu  <fetch fault> ; asid=%u mode=%s\n",
+                (unsigned long long)pc, vm->asid, vm->mode == K3_MODE_USER ? "user" : "kernel");
         return;
     }
 
@@ -101,11 +102,14 @@ static void trace_instruction(const k3_vm *vm)
     }
     bt_word words[2];
     if (!k3_vm_get_mem(vm, pc, &words[0])) {
-        fprintf(stderr, "pc=%04llu  <fetch fault>\n", (unsigned long long)pc); return;
+        fprintf(stderr, "pc=%04llu  <fetch fault> ; asid=%u mode=%s\n",
+                (unsigned long long)pc, vm->asid, vm->mode == K3_MODE_USER ? "user" : "kernel");
+        return;
     }
     available = pc < K3_ADDRESS_MAX && k3_vm_get_mem(vm, pc + 1, &words[1]) ? 2 : 1;
     (void)k3_disasm_format(words, available, 0, text, sizeof(text));
-    fprintf(stderr, "pc=%04llu  %s\n", (unsigned long long)pc, text);
+    fprintf(stderr, "pc=%04llu  %s ; asid=%u mode=%s\n", (unsigned long long)pc, text,
+            vm->asid, vm->mode == K3_MODE_USER ? "user" : "kernel");
 }
 
 static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace,
