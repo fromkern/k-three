@@ -98,3 +98,19 @@ link through `tools/k3ld.py`. Generated branch/string labels and embedded helper
 remain local to each object. See [K3O v1](14-relocatable-objects.md) for the
 format, checked relocations and limits. This does not supply external global C
 declarations, static/weak visibility, ELF or a GNU C compiler.
+
+Named prototypes and definitions must agree on argument count. Calls are checked
+after parsing the whole unit, so definitions may follow their callers and mutual
+recursion still works. Functions supplied by assembly or another object need a
+named prototype. Empty parameter lists mean zero arguments in this subset;
+variadic/unprototyped C calls are unsupported. Duplicate definitions, conflicting
+counts, undeclared calls and a nonzero-argument startup main reject at compile
+time. This checks word-count calling conventions, not complete C type safety.
+The compiler allows at most 1,024 function names and 16,384 call records as host
+tool limits.
+
+Code generation is staged until parsing, call checks and runtime input reading
+succeed. Those failures preserve an existing output file and emit no partial
+assembly on stdout. Final destination I/O is checked and can still leave a
+partial file on an actual write failure; the k3native wrapper adds atomic file
+publication. These semantics do not promise transactional host filesystem I/O.

@@ -29,6 +29,7 @@
 #define MAX_VARS 256
 #define MAX_FUNCS 64
 #define MAX_IDENT 64
+#define MAX_FUNCTIONS 1024
 #define MAX_ARGS 5 /* r0, r1, r2, r4, r5 (r3 is reserved as frame pointer) */
 #define K3_MAX_WORDS 6561 /* base VM memory words (3^8); the window is extensible */
 #define MAX_STRINGS 256
@@ -114,11 +115,84 @@ static bool g_link_symbols;
 static const char *g_u32_runtime_path;
 static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
+static FILE *g_codegen_file;
 
-static void close_u32_runtime(void)
+typedef struct {
+    char name[MAX_IDENT];
+    int arity;
+    bool defined;
+} function_symbol;
+typedef struct {
+    char name[MAX_IDENT];
+    int arity, line;
+} function_call;
+static function_symbol g_functions[MAX_FUNCTIONS];
+static size_t g_function_count;
+static function_call g_calls[MAX_TOKENS];
+static size_t g_call_count;
+
+static void close_compiler_files(void)
 {
     if (g_u32_runtime_file) fclose(g_u32_runtime_file);
     g_u32_runtime_file = NULL;
+    if (g_codegen_file) fclose(g_codegen_file);
+    g_codegen_file = NULL;
+}
+
+static int find_function(const char *name)
+{
+    for (size_t i=0;i<g_function_count;i++)
+        if (strcmp(g_functions[i].name,name)==0) return (int)i;
+    return -1;
+}
+
+static void record_function(const char *name, int arity, bool defined, int line)
+{
+    int found=find_function(name);
+    if (found>=0) {
+        if (g_functions[found].arity!=arity || (defined && g_functions[found].defined)) {
+            fprintf(stderr,"k3cc:%d: error: conflicting declaration or duplicate definition of '%s'\n",line,name);
+            exit(1);
+        }
+        if (defined) g_functions[found].defined=true;
+        return;
+    }
+    if (g_function_count==MAX_FUNCTIONS) { fprintf(stderr,"k3cc:%d: error: too many functions\n",line); exit(1); }
+    function_symbol *function=&g_functions[g_function_count++];
+    snprintf(function->name,sizeof(function->name),"%s",name);
+    function->arity=arity; function->defined=defined;
+}
+
+static void record_call(const char *name, int arity, int line)
+{
+    if (g_call_count==MAX_TOKENS) { fprintf(stderr,"k3cc:%d: error: too many function calls\n",line); exit(1); }
+    function_call *call=&g_calls[g_call_count++];
+    snprintf(call->name,sizeof(call->name),"%s",name);
+    call->arity=arity; call->line=line;
+}
+
+static void validate_calls(void)
+{
+    for (size_t i=0;i<g_call_count;i++) {
+        function_call *call=&g_calls[i];
+        int function=find_function(call->name);
+        if (function<0) {
+            fprintf(stderr,"k3cc:%d: error: undeclared function '%s'\n",call->line,call->name);
+            exit(1);
+        }
+        if (g_functions[function].arity!=call->arity) {
+            fprintf(stderr,"k3cc:%d: error: '%s' expects %d argument%s, got %d\n",call->line,
+                    call->name,g_functions[function].arity,g_functions[function].arity==1?"":"s",call->arity);
+            exit(1);
+        }
+    }
+    if (!g_no_startup) {
+        int main_function=find_function("main");
+        if (main_function<0 || g_functions[main_function].arity!=0) {
+            fprintf(stderr,"k3cc: error: startup requires a declared zero-argument main\n");
+            exit(1);
+        }
+    }
 }
 
 static int u32_builtin(const char *name, const char **label)
@@ -987,6 +1061,7 @@ static void parse_primary(FILE *out)
                         tok->line, name, arg_count, MAX_ARGS);
                 exit(1);
             }
+            if (!runtime_label) record_call(name,arg_count,tok->line);
 
             /* Custom function: Pop arguments into argument registers in reverse.
              * Note: r3 is the frame pointer, so argument registers are: r0, r1, r2, r4, r5 */
@@ -2402,6 +2477,7 @@ static void parse_program(FILE *out)
             }
             expect_tok(TOK_RPAREN, "')' after parameters");
             if (match_tok(TOK_SEMI)) {
+                record_function(func_name,param_count,false,id->line);
                 if (g_link_symbols) fprintf(out, ".extern fn_%s\n", func_name);
                 g_local_count = 0; g_frame_words = 0;
                 continue;
@@ -2414,6 +2490,7 @@ static void parse_program(FILE *out)
                         id->line, func_name, param_count, MAX_ARGS);
                 exit(1);
             }
+            record_function(func_name,param_count,true,id->line);
 
             if (g_link_symbols) fprintf(out, ".global fn_%s\n", func_name);
             fprintf(out, "fn_%s:\n", func_name);
@@ -2745,40 +2822,49 @@ int main(int argc, char **argv)
     lex(src, basedir);
     free(src);
 
+    if (atexit(close_compiler_files) != 0) return 1;
     if (g_u32_runtime_path) {
         g_u32_runtime_file = fopen(g_u32_runtime_path, "rb");
         if (!g_u32_runtime_file) {
             fprintf(stderr, "cannot open u32 runtime: %s\n", g_u32_runtime_path);
             return 1;
         }
-        if (atexit(close_u32_runtime) != 0) {
-            close_u32_runtime();
-            return 1;
-        }
     }
 
-    FILE *fout = stdout;
-    if (out_path) {
-        fout = fopen(out_path, "w");
-        if (!fout) {
-            perror(out_path);
-            return 1;
-        }
-    }
-
-    parse_program(fout);
+    /* Stage all output until parsing, declaration/call checks and runtime
+     * reading succeed. Semantic failures must not truncate an existing file. */
+    g_codegen_file = tmpfile();
+    if (!g_codegen_file) { fprintf(stderr, "k3cc: cannot stage assembly output\n"); return 1; }
+    parse_program(g_codegen_file);
+    validate_calls();
     bool failed = false;
     if (g_uses_u32) {
         char chunk[4096]; size_t count;
-        fputs("\n; --- native unsigned-32 runtime ---\n", fout);
+        fputs("\n; --- native unsigned-32 runtime ---\n", g_codegen_file);
         while ((count = fread(chunk, 1, sizeof(chunk), g_u32_runtime_file)) != 0) {
-            if (fwrite(chunk, 1, count, fout) != count) { failed = true; break; }
+            if (fwrite(chunk, 1, count, g_codegen_file) != count) { failed = true; break; }
         }
         if (ferror(g_u32_runtime_file)) failed = true;
     }
-    if (ferror(fout)) failed = true;
-    if (out_path && fclose(fout) != 0) failed = true;
-    else if (!out_path && fflush(fout) != 0) failed = true;
+    if (g_u32_runtime_file) {
+        if (fclose(g_u32_runtime_file) != 0) failed = true;
+        g_u32_runtime_file = NULL;
+    }
+    if (ferror(g_codegen_file) || fflush(g_codegen_file) != 0 ||
+        fseek(g_codegen_file, 0, SEEK_SET) != 0) failed = true;
+    if (failed) { fprintf(stderr, "k3cc: staged output/runtime I/O failed\n"); return 1; }
+
+    FILE *fout = out_path ? fopen(out_path, "w") : stdout;
+    if (!fout) { perror(out_path); return 1; }
+    char chunk[4096]; size_t count;
+    while ((count = fread(chunk, 1, sizeof(chunk), g_codegen_file)) != 0) {
+        if (fwrite(chunk, 1, count, fout) != count) { failed = true; break; }
+    }
+    if (ferror(g_codegen_file)) failed = true;
+    if (fclose(g_codegen_file) != 0) failed = true;
+    g_codegen_file = NULL;
+    if (out_path) { if (fclose(fout) != 0) failed = true; }
+    else if (fflush(fout) != 0) failed = true;
     if (failed) fprintf(stderr, "k3cc: output/runtime I/O failed\n");
     return failed ? 1 : 0;
 }

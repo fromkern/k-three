@@ -968,5 +968,70 @@ out=$(timeout 20 "$K3VM" -d "$TMP/native-library.k3b")
 expect_reg native_library r0 42
 expect_reg native_library_stack r7 6560
 
+# Declarations agree across prototypes/forward definitions, including the
+# fifth stack argument. Empty parameter lists mean zero in this C subset.
+cat > "$TMP/call-signatures.c" <<'EOF'
+int sum5(int a,int b,int c,int d,int e);
+int sum5(int aa,int bb,int cc,int dd,int ee);
+int main(){return sum5(10,10,10,10,2);}
+int sum5(int a,int b,int c,int d,int e){return a+b+c+d+e;}
+EOF
+"$K3CC" "$TMP/call-signatures.c" -o "$TMP/call-signatures.s"
+"$K3ASM" "$TMP/call-signatures.s" -o "$TMP/call-signatures.k3b"
+out=$(timeout 20 "$K3VM" -d "$TMP/call-signatures.k3b")
+expect_reg call_signatures r0 42
+expect_reg call_signatures_stack r7 6560
+
+check_rejected_compile() {
+    reject_name=$1
+    reject_pattern=$2
+    printf '%s\n' "$3" > "$TMP/rejected-call.c"
+    printf 'preserved output\n' > "$TMP/protected.s"
+    if "$K3CC" "$TMP/rejected-call.c" -o "$TMP/protected.s" >"$TMP/rejected-call.out" 2>"$TMP/rejected-call.err"; then
+        bad "$reject_name" "expected compile-time rejection"
+    elif grep -Fq "$reject_pattern" "$TMP/rejected-call.err" && \
+         [ "$(cat "$TMP/protected.s")" = 'preserved output' ] && [ ! -s "$TMP/rejected-call.out" ]; then
+        ok
+    else
+        bad "$reject_name" "diagnostic, output preservation or stdout mismatch"
+    fi
+}
+check_rejected_compile forward_arity 'expects 2 arguments, got 1' \
+    'int main(){return f(1);} int f(int a,int b){return a+b;}'
+check_rejected_compile prototype_arity 'expects 1 argument, got 2' \
+    'int f(int a); int main(){return f(1,2);}'
+check_rejected_compile conflicting_prototypes 'conflicting declaration' \
+    'int f(int a); int f(int a,int b); int main(){return 0;}'
+check_rejected_compile duplicate_function 'duplicate definition' \
+    'int f(){return 1;} int f(){return 2;} int main(){return f();}'
+check_rejected_compile undeclared_function "undeclared function 'missing'" \
+    'int main(){return missing(1);}'
+check_rejected_compile unknown_builtin "undeclared function '__builtin_k3_u32_mullo'" \
+    'int main(){return __builtin_k3_u32_mullo(1,2);}'
+check_rejected_compile startup_arity 'startup requires a declared zero-argument main' \
+    'int main(int arg){return arg;}'
+check_rejected_compile missing_main 'startup requires a declared zero-argument main' \
+    'int library(){return 42;}'
+check_rejected_compile parse_output_preservation 'expected primary expression' \
+    'int main(){int value=; return value;}'
+
+mkdir -p "$TMP/unreadable-runtime-directory"
+printf 'int main(){return __builtin_k3_u32_add(1,2);}\n' > "$TMP/runtime-read-failure.c"
+printf 'preserved output\n' > "$TMP/protected.s"
+if "$K3CC" --u32-runtime "$TMP/unreadable-runtime-directory" "$TMP/runtime-read-failure.c" \
+   -o "$TMP/protected.s" >"$TMP/runtime-read.out" 2>"$TMP/runtime-read.err"; then
+    bad runtime_read_preservation "expected runtime read rejection"
+elif grep -Fq 'staged output/runtime I/O failed' "$TMP/runtime-read.err" && \
+     [ "$(cat "$TMP/protected.s")" = 'preserved output' ] && [ ! -s "$TMP/runtime-read.out" ]; then
+    ok
+else
+    bad runtime_read_preservation "runtime failure did not preserve output"
+fi
+
+"$K3CC" "$TMP/call-signatures.c" > "$TMP/compiler-stdout.s"
+"$K3ASM" "$TMP/compiler-stdout.s" -o "$TMP/compiler-stdout.k3b"
+out=$(timeout 20 "$K3VM" -d "$TMP/compiler-stdout.k3b")
+expect_reg compiler_stdout r0 42
+
 printf 'test_c: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

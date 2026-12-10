@@ -207,6 +207,8 @@ Shell groups at the earlier validation checkpoint: assembler 23, extended
 assembler 19, examples 14, debugger 38, Forth 4, compiler 69, full-width
 memory/firmware tools 18: **185 total**. Subsequent label-growth regressions add
 two extended assembler groups (21 there / 187 overall).
+The later function-declaration/output-preservation regressions raise compiler
+groups to 82 and the shell total to 200.
 The four Linux-tooling Python cases and independent arithmetic oracle
 (2,453 vectors / 29,436 comparisons) also passed in both configurations.
 The native unsigned-32 runtime separately passed 2,912 vectors across twelve
@@ -341,3 +343,14 @@ values, including actual high/cut/end buffers. The object suite now has ten
 cases, including a separately linked binary64 consumer/page/runtime component.
 Release and sanitizer configurations pass. GNU type legalization, signed binary64
 and native wider balanced integers remain unimplemented.
+
+The native compiler now records named function declarations/definitions and
+checks call arities after the complete unit, preserving forward definitions and
+recursion while rejecting conflicting prototypes, duplicate definitions,
+undeclared calls and an invalid startup-main signature. This is word-count
+validation, not complete C typing. Thirteen added shell groups bring compiler
+coverage to 82 / shell coverage to 200. A second confirmed bug let parse failure
+truncate the requested output; replaying the old compiler replaced a preserved
+file with partial assembly. Staged code generation now preserves output on
+syntax/semantic/runtime-read failure; actual final-output I/O errors remain
+reported and may leave a partial file.
