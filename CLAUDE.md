@@ -6,6 +6,11 @@ before changing architecture. `AGENTS.md` delegates to this file. Its original
 
 ## Current model
 
+The user's native ternary direction is a hard constraint. Preserve the 27-trit
+ISA/register model, full 3^27 word namespace, 729-word pages and native T27 ABI.
+Adapt Linux common code to that model. Explicit binary-format helpers do not
+authorize replacing it with a binary32 compatibility ABI or another CPU ISA.
+
 - Balanced trits -1, 0, +1; words/registers are 27 trits, range
   `[-3812798742493, +3812798742493]`. Trytes are nine trits, range `[-9841,9841]`.
 - Eight registers r0..r7. One 27-trit encoded instruction except two-word `LI`.

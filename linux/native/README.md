@@ -139,6 +139,20 @@ legalization and native wider balanced arithmetic remain separate work.
 
 ## Supervisor MMIO helpers
 
+`lib/atomic.c` provides local IRQ save/restore and word exchange, compare/exchange
+and addition for the single-executor reference VM. Addition wraps in the native
+balanced 27-trit domain modulo 3^27. Operations mask guest IRQs, preflight RAM
+permissions and reject physically aliased target/output words. They require
+initialized backing and stable mappings. They are not SMP/C11 atomics, fences,
+compiler `_Atomic` support or a substitute for hardware LR/SC.
+
+The local-atomic oracle checks 177 word vectors / 2,136 values across the native
+signed limits and pointer representation cut. A real supervisor timer stress
+retains every protected update under 601 IRQs. An intentionally unprotected
+read/delay/write control loses 384,000 increments, confirming the test exercises
+actual interrupt interference. These results establish only single-core local
+interrupt serialization, not a Linux memory model implementation.
+
 `lib/control.c` bounds register indices and checks device status after every
 staging write. A rejected ASID/flags value must not let a compound command reuse
 the old staging value. The 34-operation guest regression checks rejected

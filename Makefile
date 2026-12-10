@@ -71,7 +71,7 @@ DEBUG_FLAGS := -O0 -g3 -fsanitize=address,undefined \
 ASAN_ENV := ASAN_OPTIONS=detect_leaks=1 \
             UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 
-.PHONY: native-u64-test native-u64-debug native-uaccess-test native-uaccess-debug native-control-test native-control-debug objects-test objects-debug native-scheduler native-scheduler-test native-scheduler-debug native-string-test native-string-debug native-boot native-boot-test native-boot-debug native-buddy-test native-buddy-debug linux-tools-test u32-runtime-test u32-runtime-debug native-port-test native-port-debug native-bitmap-test native-bitmap-debug all tools examples test debug clean
+.PHONY: native-atomic-test native-atomic-debug native-u64-test native-u64-debug native-uaccess-test native-uaccess-debug native-control-test native-control-debug objects-test objects-debug native-scheduler native-scheduler-test native-scheduler-debug native-string-test native-string-debug native-boot native-boot-test native-boot-debug native-buddy-test native-buddy-debug linux-tools-test u32-runtime-test u32-runtime-debug native-port-test native-port-debug native-bitmap-test native-bitmap-debug all tools examples test debug clean
 
 all: $(LIB) $(TOOLS)
 
@@ -421,6 +421,12 @@ native-port-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 native-port-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
 	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_native_port.py
 
+native-atomic-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
+	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_native_atomic.py
+
+native-atomic-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
+	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_native_atomic.py
+
 native-u64-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_native_u64.py
 
@@ -481,7 +487,7 @@ native-bitmap-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 native-bitmap-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
 	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_native_bitmap.py
 
-test: native-u64-test native-uaccess-test native-control-test objects-test native-scheduler-test native-string-test native-boot-test native-buddy-test native-bitmap-test native-port-test u32-runtime-test linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
+test: native-atomic-test native-u64-test native-uaccess-test native-control-test objects-test native-scheduler-test native-string-test native-boot-test native-buddy-test native-bitmap-test native-port-test u32-runtime-test linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
 	K3MATH=$(abspath $(BUILD)/math_probe) python3 tests/test_math_reference.py
 	./$(TEST_TERNARY)
 	./$(TEST_VM)
@@ -510,7 +516,7 @@ test: native-u64-test native-uaccess-test native-control-test objects-test nativ
 # Keep CPU-heavy sanitizer oracles within their individual wall-clock bounds.
 .NOTPARALLEL: debug
 
-debug: native-u64-debug native-uaccess-debug native-control-debug objects-debug native-scheduler-debug native-string-debug native-boot-debug native-buddy-debug native-bitmap-debug native-port-debug u32-runtime-debug linux-tools-test $(BUILD)/test_control_debug memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
+debug: native-atomic-debug native-u64-debug native-uaccess-debug native-control-debug objects-debug native-scheduler-debug native-string-debug native-boot-debug native-buddy-debug native-bitmap-debug native-port-debug u32-runtime-debug linux-tools-test $(BUILD)/test_control_debug memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
 	$(ASAN_ENV) K3MATH=$(abspath $(BUILD)/math_probe_debug) python3 tests/test_math_reference.py
 	$(ASAN_ENV) ./$(TEST_TERNARY_DEBUG)
 	$(ASAN_ENV) ./$(TEST_VM_DEBUG)
