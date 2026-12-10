@@ -33,14 +33,25 @@ the previous independent token-pattern assignment handlers.
   one-element fields and multidimensional arrays. Offsets and strides use actual
   logical word extents. Incomplete by-value objects reject.
 - Pointer/array/struct/callback typedefs and checked supported function signatures.
-  Function-pointer fields, arrays, casts, address-taking and indirect calls use
+  Pointers to fixed-size arrays and function-pointer fields, arrays, casts,
+  address-taking and indirect calls use
   full T27 code addresses, including argument words 5..16 on the stack. The old first-five ABI is preserved.
 - Typed pointer arithmetic and logical pointer ordering across the signed address
   encoding cut. Subscripts, stores and increments evaluate an lvalue address once.
-- External typed globals and static pointer/callback array initializers. Object,
-  function and string addresses use full-width ABS27 relocations, with private
-  callback targets remaining local to their object. Static address expressions
-  requiring a nonzero addend are not yet supported.
+- External typed globals and static pointer/callback initializers. Object,
+  function, string and subobject addresses use full-width ABS27 relocations,
+  including checked signed word addends. Field/subscript addresses, constant
+  pointer stepping and selected constant conditionals retain actual type strides.
+  Private callback targets remain local to their object. Relocation arithmetic
+  applies to logical addresses before encoding; namespace overflow rejects.
+- Typed struct/nested array initializers, `.field` and `[constant]` designators,
+  chained designators, brace elision, scalar braces, trailing commas and empty
+  brace initialization. Continuation follows the designated subobject. Missing
+  members are zero-filled, and later initializers replace earlier subobjects.
+  Local scalar elements accept runtime expressions with normal conversions;
+  static elements require numeric or supported pointer constants. Character
+  arrays accept native string literals, with an omitted terminator only when
+  the array exactly fits the literal's code units without the terminator.
 - Native signed-word enums, sequential or constant-expression enumerators,
   and enum constants in array bounds and switch cases. Duplicate names/cases,
   incomplete objects and out-of-range enumerators reject. Enumerator visibility
@@ -64,10 +75,12 @@ pointer conversions. Explicit casts can remove qualifiers, as in C.
 
 This is not a complete ISO C or GNU C compiler. Multiword integers, GNU
 statement expressions, attributes and operand-constrained inline asm,
-variadic calls, VLA, designated/struct/nested aggregate initializers and complete recursive C
-declarators are not implemented. Non-int return types require an earlier
+variadic calls, VLA, inferred array bounds, GNU range designators and complete
+recursive C declarators are not implemented. Non-int return types require an earlier
 function declaration. Calls support at most sixteen scalar arguments; aggregate
-passing/returns and static local storage are unsupported. Typedef shadowing and
+passing/returns, aggregate copying and static local storage are unsupported.
+Overridden local initializer expressions currently execute in source order;
+the profile does not promise that discarded initializers are unevaluated. Typedef shadowing and
 some valid deep qualifier conversions are rejected conservatively.
 
 Pointer arithmetic does not check object bounds. Stack/frame adjustment still

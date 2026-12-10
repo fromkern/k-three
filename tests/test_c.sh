@@ -358,9 +358,9 @@ else
 fi
 
 cat << 'EOF' > "$TMP/arrinit_bad2.c"
+int x = 1;
+int a[2] = {x, 2};
 int main() {
-    int x = 1;
-    int a[2] = {x, 2};
     return a[0];
 }
 EOF

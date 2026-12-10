@@ -32,7 +32,12 @@ PROBES=[
  ('cast_expression','int main(){return (int)42;}',42,'include/linux/pfn.h'),
  ('typeof_expression','int main(){int a=42;typeof(a) b=a;return b;}',42,'include/linux/container_of.h'),
  ('statement_expression','int main(){return ({int a=42;a;});}',42,'include/linux/container_of.h'),
+ ('omitted_conditional','int main(){int n=41;int value=n++ ?:99;return value+(n==42);}',42,'lib/math/lcm.c'),
+ ('native_constant_shift','enum{PAGE=1<<6};int main(){return PAGE;}',729,'include/linux/pfn.h'),
  ('designated_initializer','int values[2]={[1]=42};int main(){return values[1];}',42,'lib/errname.c'),
+ ('static_member_address','struct S{int a;int b;};struct S value;int *p=&value.b;int main(){*p=42;return value.b;}',42,'include/linux/list.h'),
+ ('pointer_to_array','int rows[2][3];int (*p)[3]=&rows[1];int main(){p[0][2]=42;return rows[1][2];}',42,'include/linux/types.h'),
+ ('nested_designated_initializer','struct S{int row[3];};struct S values[2]={[1].row[2]=42};int main(){return values[1].row[2];}',42,'lib/errname.c'),
  ('aggregate_layout','struct S{int a;int b[2];};int main(){return sizeof(struct S);}',3,'include/linux/types.h'),
 ]
 

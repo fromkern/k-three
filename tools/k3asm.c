@@ -73,7 +73,7 @@ typedef struct relocation {
 
 typedef struct instr {
     char mnem[16];
-    char ops[K3_MAX_OPERANDS][64];
+    char ops[K3_MAX_OPERANDS][128];
     int nops;
     char raw[1024];
     char include_path[1024];
@@ -602,16 +602,38 @@ static bool fits_i27(int64_t v)
 static bool resolve_address(assembler_t *as, int line, const char *name,
                             int64_t literal_pc, int64_t *value)
 {
-    int label = find_label(as, name);
-    if (label >= 0) {
-        if (!add_relocation(as, line, literal_pc, "ABS27", name, 0)) return false;
-        return k3_address_to_value((k3_addr)as->labels[label].addr, value);
-    }
+    /* Keep numeric literals distinct from symbol addresses. An ABS27 addend
+     * is a signed word displacement, applied to the logical address before
+     * encoding, never to its balanced register representation. */
     if (parse_integer(as, name, value)) return true;
-    int declaration = find_declaration(as, name);
+    char symbol[64];
+    int64_t addend = 0;
+    const char *sign = strpbrk(name, "+-");
+    if (sign) {
+        size_t length = (size_t)(sign - name);
+        if (!length || length >= sizeof(symbol)) return false;
+        memcpy(symbol, name, length); symbol[length] = '\0';
+        if (!object_symbol_valid(symbol) || !isdigit((unsigned char)sign[1])) return false;
+        char *end;
+        errno = 0;
+        addend = strtoll(sign, &end, 10);
+        if (errno || *end || !fits_i27(addend)) return false;
+    } else {
+        if (strlen(name) >= sizeof(symbol)) return false;
+        safe_strcpy(symbol, name, sizeof(symbol));
+    }
+    int label = find_label(as, symbol);
+    if (label >= 0) {
+        if (!add_relocation(as, line, literal_pc, "ABS27", symbol, addend)) return false;
+        if (g_object_mode) { *value = 0; return true; }
+        k3_addr address;
+        return k3_address_add((k3_addr)as->labels[label].addr, addend, &address) &&
+               k3_address_to_value(address, value);
+    }
+    int declaration = find_declaration(as, symbol);
     if (g_object_mode && declaration >= 0 && as->declarations[declaration].external) {
         *value = 0;
-        return add_relocation(as, line, literal_pc, "ABS27", name, 0);
+        return add_relocation(as, line, literal_pc, "ABS27", symbol, addend);
     }
     return false;
 }
@@ -687,7 +709,7 @@ static bool need_operands(assembler_t *as, int line,
                           const instr_t *in, int count)
 {
     if (in->nops != count) {
-        char msg[128];
+        char msg[192];
         snprintf(msg, sizeof(msg),
                  "%s expects %d operand%s, got %d",
                  in->mnem, count, count == 1 ? "" : "s", in->nops);
@@ -701,7 +723,7 @@ static bool operand_register(assembler_t *as, int line,
                              const instr_t *in, int index, unsigned *out)
 {
     if (!parse_register(in->ops[index], out)) {
-        char msg[128];
+        char msg[192];
         snprintf(msg, sizeof(msg), "invalid register '%s'",
                  in->ops[index]);
         report(as, line, msg);
@@ -714,14 +736,14 @@ static bool operand_imm(assembler_t *as, int line,
                        const instr_t *in, int index, int64_t *out)
 {
     if (!parse_integer(as, in->ops[index], out)) {
-        char msg[128];
+        char msg[192];
         snprintf(msg, sizeof(msg), "invalid immediate '%s'",
                  in->ops[index]);
         report(as, line, msg);
         return false;
     }
     if (!fits_imm(*out)) {
-        char msg[128];
+        char msg[192];
         snprintf(msg, sizeof(msg),
                  "immediate %" PRId64 " does not fit in 17 trits (-64570081..64570081)", *out);
         report(as, line, msg);
@@ -745,7 +767,7 @@ static bool operand_branch(assembler_t *as, int line,
                 *out = 0;
                 return add_relocation(as, line, pc, "REL17", in->ops[index], 0);
             }
-            char msg[128];
+            char msg[192];
             snprintf(msg, sizeof(msg), "unknown label '%s'",
                      in->ops[index]);
             report(as, line, msg);
@@ -857,7 +879,7 @@ static void assemble_instruction(assembler_t *as, int line,
         if (!operand_register(as, line, in, 0, &a)) return;
         if (!operand_imm(as, line, in, 1, &imm)) return;
         if (imm < 0 || imm > K3_TRITS - 1) {
-            char msg[128];
+            char msg[192];
             snprintf(msg, sizeof(msg), "shift amount %" PRId64 " must be 0..%d", imm, K3_TRITS - 1);
             report(as, line, msg);
             return;
@@ -900,7 +922,7 @@ static void assemble_instruction(assembler_t *as, int line,
             emit(as, line, pc, &w);
         } else {
             if (!resolve_address(as, line, in->ops[0], pc + 1, &imm)) {
-                char msg[128];
+                char msg[192];
                 snprintf(msg, sizeof(msg), "unknown jmp target '%s'", in->ops[0]);
                 report(as, line, msg);
                 return;
@@ -931,7 +953,7 @@ static void assemble_instruction(assembler_t *as, int line,
     } else if (strcmp(in->mnem, "TRAP") == 0) {
         if (!need_operands(as, line, in, 1)) return;
         if (!parse_integer(as, in->ops[0], &imm)) {
-            char msg[128];
+            char msg[192];
             snprintf(msg, sizeof(msg), "invalid trap code '%s'", in->ops[0]);
             report(as, line, msg);
             return;
@@ -949,13 +971,13 @@ static void assemble_instruction(assembler_t *as, int line,
         if (!need_operands(as, line, in, 2)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
         if (!resolve_address(as, line, in->ops[1], pc + 1, &imm)) {
-            char msg[128];
+            char msg[192];
             snprintf(msg, sizeof(msg), "invalid literal '%s'", in->ops[1]);
             report(as, line, msg);
             return;
         }
         if (!fits_i27(imm)) {
-            char msg[128];
+            char msg[192];
             snprintf(msg, sizeof(msg),
                      "literal %" PRId64 " does not fit in 27 trits (-3812798742493..3812798742493)", imm);
             report(as, line, msg);
@@ -985,7 +1007,7 @@ static void assemble_instruction(assembler_t *as, int line,
         if (!need_operands(as, line, in, 1)) return;
         if (!parse_integer(as, in->ops[0], &imm)) {
             if (!resolve_address(as, line, in->ops[0], pc, &imm)) {
-                char msg[128];
+                char msg[192];
                 snprintf(msg, sizeof(msg), "invalid word '%s'", in->ops[0]);
                 report(as, line, msg);
                 return;
@@ -1096,7 +1118,7 @@ static void assemble_instruction(assembler_t *as, int line,
             /* LI r6, pc + 5 ; LI r5, target ; JMP r5 */
             if (!add_relocation(as, line, pc + 1, "BASE27", "", pc + 5)) return;
             if (!resolve_address(as, line, in->ops[0], pc + 3, &imm)) {
-                char msg[128];
+                char msg[192];
                 snprintf(msg, sizeof(msg), "unknown call target '%s'", in->ops[0]);
                 report(as, line, msg);
                 return;
@@ -1119,7 +1141,7 @@ static void assemble_instruction(assembler_t *as, int line,
     } else if (strcmp(in->mnem, ".EQU") == 0 || strcmp(in->mnem, ".SET") == 0) {
         /* Handled in pass loop */
     } else {
-        char msg[128];
+        char msg[192];
         snprintf(msg, sizeof(msg), "unknown mnemonic '%s'", in->mnem);
         report(as, line, msg);
     }
@@ -1301,7 +1323,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
         int size = instruction_size(as, &in);
         if (size < 0) {
             if (pass == 1) {
-                char msg[128];
+                char msg[192];
                 snprintf(msg, sizeof(msg), "unknown mnemonic '%s'", in.mnem);
                 report(as, lineno, msg);
             }

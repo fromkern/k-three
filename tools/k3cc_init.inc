@@ -1,0 +1,142 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+/* Typed object initialization. The cursor retains the whole subobject path so
+ * .field[index] = value continues at the following subobject, including when
+ * the source elides inner braces. All offsets are native logical word units. */
+#define MAX_INIT_DEPTH 64
+typedef struct { FILE *out; int local; size_t start; bool static_storage; } initializer_target;
+static bool aggregate_type(int type)
+{
+    return g_types[type].kind==TY_ARRAY || g_types[type].kind==TY_STRUCT;
+}
+static int initializer_children(int type)
+{
+    if(g_types[type].kind==TY_ARRAY) return g_types[type].count;
+    if(g_types[type].kind==TY_STRUCT) return g_structs[g_types[type].base].field_count;
+    type_error("initializer designator requires an aggregate");return 0;
+}
+static int initializer_child(int type,int index,int *offset)
+{
+    if(index<0 || index>=initializer_children(type)) type_error("initializer designator outside object");
+    if(g_types[type].kind==TY_ARRAY) {
+        int child=g_types[type].base;
+        *offset=index*type_words(child);return child;
+    }
+    field_def *field=&g_structs[g_types[type].base].fields[index];
+    *offset=field->offset;return field->type;
+}
+static int initializer_path_type(int root,const int *path,int depth,int *offset)
+{
+    int type=root;*offset=0;
+    for(int i=0;i<depth;i++) {
+        int part;type=initializer_child(type,path[i],&part);*offset+=part;
+    }
+    return type;
+}
+static void advance_initializer_path(int root,int *path,int *depth)
+{
+    while(*depth) {
+        int unused,parent=initializer_path_type(root,path,*depth-1,&unused);
+        if(++path[*depth-1]<initializer_children(parent)) return;
+        --*depth;
+    }
+}
+static void store_initializer_constant(initializer_target *target,int offset,int64_t value)
+{
+    if(target->static_storage) {
+        size_t slot=target->start+(size_t)offset;
+        g_init_pool[slot]=value;g_init_references[slot][0]='\0';
+    } else {
+        fprintf(target->out,"    li r0, #%lld\n",(long long)value);
+        emit_local_store(target->out,target->local,offset);
+    }
+}
+static void clear_initializer_object(initializer_target *target,int type,int offset)
+{
+    int words=type_words(type);
+    for(int i=0;i<words;i++) store_initializer_constant(target,offset+i,0);
+}
+static bool character_array(int type)
+{
+    if(g_types[type].kind!=TY_ARRAY) return false;
+    enum type_kind element=g_types[g_types[type].base].kind;
+    return element==TY_CHAR || element==TY_UCHAR;
+}
+static void parse_string_initializer(initializer_target *target,int type,int offset)
+{
+    g_node_count=0;
+    int node=parse_postfix_node();
+    if(g_nodes[node].kind!=EX_STRING) type_error("character array requires a string literal");
+    int string=(int)g_nodes[node].value,length=g_string_lengths[string],count=g_types[type].count;
+    if(length>count) type_error("string initializer exceeds character array");
+    clear_initializer_object(target,type,offset);
+    for(int i=0;i<length;i++)
+        store_initializer_constant(target,offset+i,convert_constant(g_string_values[string][i],g_types[type].base));
+}
+static void parse_object_initializer(initializer_target *target,int type,int offset,int nesting)
+{
+    if(nesting>=MAX_INIT_DEPTH) type_error("object initializer is too deeply nested");
+    if(!aggregate_type(type)) {
+        if(match_tok(TOK_LBRACE)) {
+            if(cur_tok()->type==TOK_RBRACE) store_initializer_constant(target,offset,0);
+            else { parse_object_initializer(target,type,offset,nesting+1);(void)match_tok(TOK_COMMA); }
+            expect_tok(TOK_RBRACE,"'}' after scalar initializer");return;
+        }
+        if(target->static_storage) {
+            size_t slot=target->start+(size_t)offset;
+            g_init_pool[slot]=0;g_init_references[slot][0]='\0';
+            if(type_is_pointer(type)) parse_pointer_initializer(type,&g_init_pool[slot],g_init_references[slot]);
+            else g_init_pool[slot]=convert_constant(parse_const_int("static initializer element"),type);
+        } else {
+            parse_initializer_value(target->out,type);emit_local_store(target->out,target->local,offset);
+        }
+        return;
+    }
+    if(character_array(type) && cur_tok()->type==TOK_STR) {
+        parse_string_initializer(target,type,offset);return;
+    }
+    expect_tok(TOK_LBRACE,"brace-enclosed aggregate initializer");
+    clear_initializer_object(target,type,offset);
+    if(character_array(type) && cur_tok()->type==TOK_STR) {
+        parse_string_initializer(target,type,offset);(void)match_tok(TOK_COMMA);
+        expect_tok(TOK_RBRACE,"'}' after character array initializer");return;
+    }
+    int path[MAX_INIT_DEPTH]={0},depth=1;
+    while(cur_tok()->type!=TOK_RBRACE) {
+        bool designated=cur_tok()->type==TOK_DOT || cur_tok()->type==TOK_LBRACKET;
+        if(designated) {
+            depth=0;int current=type;
+            do {
+                if(depth==MAX_INIT_DEPTH) type_error("initializer designator is too deeply nested");
+                int index;
+                if(match_tok(TOK_DOT)) {
+                    if(g_types[current].kind!=TY_STRUCT) type_error("field designator requires a struct");
+                    token *name=cur_tok();expect_tok(TOK_IDENT,"initializer field name");
+                    index=find_field(g_types[current].base,name->text);
+                    if(index<0) type_error("unknown initializer field");
+                } else {
+                    expect_tok(TOK_LBRACKET,"'[' in array designator");
+                    if(g_types[current].kind!=TY_ARRAY) type_error("index designator requires an array");
+                    int index_type;int64_t number=parse_integer_constant_expression("array designator",&index_type);
+                    if(number<0 || number>=g_types[current].count) type_error("array designator outside object");
+                    index=(int)number;expect_tok(TOK_RBRACKET,"']' after array designator");
+                }
+                path[depth++]=index;int unused;current=initializer_child(current,index,&unused);
+            } while(cur_tok()->type==TOK_DOT || cur_tok()->type==TOK_LBRACKET);
+            expect_tok(TOK_ASSIGN,"'=' after initializer designator");
+        }
+        if(!depth) type_error("too many aggregate initializers");
+        int part,child=initializer_path_type(type,path,depth,&part);
+        /* An explicit brace or character string consumes its complete object.
+         * Otherwise brace elision initializes the first scalar descendant. */
+        while(aggregate_type(child) && cur_tok()->type!=TOK_LBRACE &&
+              !(character_array(child) && cur_tok()->type==TOK_STR)) {
+            if(depth==MAX_INIT_DEPTH) type_error("initializer path is too deeply nested");
+            path[depth++]=0;child=initializer_path_type(type,path,depth,&part);
+        }
+        parse_object_initializer(target,child,offset+part,nesting+1);
+        advance_initializer_path(type,path,&depth);
+        if(!match_tok(TOK_COMMA)) break;
+    }
+    expect_tok(TOK_RBRACE,"'}' after aggregate initializer");
+}
+#undef MAX_INIT_DEPTH

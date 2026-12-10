@@ -271,6 +271,127 @@ int main(){
         self.run_tool([CC,'--link-symbols','--stack','2000000',str(source),'-o',str(assembly)])
         self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
         self.execute([obj])
+    def test_static_subobject_addresses_across_units_and_encoding_cut(self):
+        sources={
+          'consumer':'''struct Pair{int left;int right;};
+extern int values[6];extern int *middle;extern int *end;extern int *negative;
+extern int matrix[2][3];extern int (*row)[3];extern int *cell;
+extern struct Pair pairs[2];extern struct Pair *pair;extern int *member;
+extern const char *suffix;extern int *choices[3];
+int main(void){
+ if(middle!=&values[2] || end-values!=6 || negative!=&values[1])return -1;
+ if(*middle!=20 || negative[0]!=10 || end[-1]!=50)return -2;
+ if(row!=&matrix[1] || row[0][2]!=42 || cell!=&matrix[1][2])return -3;
+ pair->right=42;if(member!=&pairs[1].right || *member!=42)return -4;
+ if(choices[0]!=&values[4] || choices[1]!=&values[1] || choices[2]!=0)return -5;
+ if(suffix[0]!=52 || suffix[1]!=50 || suffix[2]!=0)return -6;
+ return *cell;}
+''',
+          'provider':'''struct Pair{int left;int right;};
+int values[6]={0,10,20,30,40,50};int *middle=2+values;
+int *end=&values[6];int *negative=(values+4)-3;
+int matrix[2][3];int (*row)[3]=&matrix[1];int *cell=&matrix[1][2];
+struct Pair pairs[2];struct Pair *pair=pairs+1;int *member=&pairs[1].right;
+const char *suffix="prefix42"+6;
+int *choices[3]={1 ? values+4 : values+2,values+1,0};
+int configure(void){*cell=42;return 0;}
+'''}
+        # Invoke the provider's real store before checking zero-initialized data.
+        sources['consumer']=sources['consumer'].replace('int main(void){',
+            'int configure(void);int main(void){configure();')
+        objects=[]
+        for name,text in sources.items():
+            source=self.path/(name+'.c');source.write_text(text)
+            assembly=source.with_suffix('.s');obj=source.with_suffix('.k3o')
+            command=[CC,'--link-symbols','--stack','2000000',str(source),'-o',str(assembly)]
+            if name=='provider':command.append('--no-startup')
+            self.run_tool(command);self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
+            objects.append(obj)
+        provider=json.loads(objects[1].read_text())
+        offset=next(x['offset'] for x in provider['symbols'] if x['name']=='g_values')
+        consumer_words=len(json.loads(objects[0].read_text())['words'])
+        for base in (2**32+3,MAX-2-consumer_words-offset):
+            with self.subTest(base=base):self.execute(objects,base)
+        relocations=provider['relocations']
+        self.assertTrue(any(r['symbol']=='g_pairs' and r['addend']==3 for r in relocations))
+        self.assertTrue(any(r['symbol']=='g_matrix' and r['addend']==5 for r in relocations))
+    def test_abs27_addends_against_logical_address_oracle(self):
+        name='a'*63
+        source='.global _start\n_start: li r7,#2000000\n li r0,#42\n halt\n'
+        source+=name+': .word 0\n'
+        deltas=[-MAX,-729,-1,0,1,729,MAX]
+        source+=''.join(f'.word {name}{delta:+d}\n' for delta in deltas)
+        obj=self.assemble('addends',source)
+        data=json.loads(obj.read_text())
+        offset=next(x['offset'] for x in data['symbols'] if x['name']==name)
+        self.assertEqual([r['addend'] for r in data['relocations']],deltas)
+        for base in (MAX-offset,MAX+1-offset):
+            valid=[r for r in data['relocations'] if 0<=base+offset+r['addend']<R]
+            if len(valid)!=len(data['relocations']):
+                with self.assertRaisesRegex(ValueError,'namespace'):ld.link([data],base,'_start')
+            candidate=copy.deepcopy(data);candidate['relocations']=valid
+            words,entry,metadata=ld.link([candidate],base,'_start')
+            for record in valid:
+                address=base+offset+record['addend']
+                self.assertEqual(words[record['offset']],address if address<=MAX else address-R)
+        # Full object links at the unique center where both extreme addends fit.
+        self.execute([obj],MAX-offset)
+        assembly=self.path/'addends.s';image=self.path/'absolute.k3b'
+        self.run_tool([ASM,'--base',str(MAX-offset),'-b',str(assembly),'-o',str(image)])
+        absolute=image.read_bytes()
+        linked=self.path/'comparison.k3b'
+        self.run_tool(LINK+['--base',str(MAX-offset),'-o',str(linked),str(obj)])
+        self.assertEqual(absolute,linked.read_bytes())
+    def test_external_addends_and_negative_object_placeholders(self):
+        entry=self.assemble('caller','''.global _start
+.extern answer
+.extern data
+_start: li r7,#2000000
+ li r1,data-1
+ load r0,[r1]
+ call answer+1
+ halt
+local: .word local-1
+''')
+        provider=self.assemble('callee','''.global answer
+.global data
+answer: halt
+ addi r0,#1
+ ret
+.word 41
+data: .word 0
+''')
+        for base in (1000000,MAX-10):self.execute([entry,provider],base)
+        # A local symbol at offset zero with -1 is valid in a relocatable object;
+        # reject it only if its assigned final logical address underflows.
+        negative=self.assemble('negative','.global _start\n_start: li r7,#2000000\n li r0,#42\n halt\n.word _start-1\n')
+        self.execute([negative],1000000)
+        output=self.path/'preserved.k3b';output.write_bytes(b'preserved')
+        self.run_tool(LINK+['-o',str(output),str(negative)],False)
+        self.assertEqual(output.read_bytes(),b'preserved')
+    def test_invalid_static_address_expressions_preserve_output(self):
+        invalid=[
+          'int a[2];int n=1;int *p=a+n;',
+          'int a;int *q=&a;int *p=q;',
+          'int a[2];int *p=(int *)(unsigned char)&a[1];',
+          f'int a[2];int *p=a+{R-1}UL;',
+          f'int a[2][3];int (*p)[3]=a+{MAX};',
+          f'int *p=(int *)-1+1;',
+          'int *p=(int *)0-1;',
+          'int a[2];int *p=(int *)(a-a);',
+        ]
+        for text in invalid:
+            with self.subTest(source=text):
+                source=self.path/'invalid.c';output=self.path/'preserved.s'
+                source.write_text(text+'int main(void){return 0;}');output.write_text('preserved')
+                result=self.run_tool([CC,str(source),'-o',str(output)],False)
+                self.assertIn('error:',result.stderr)
+                self.assertEqual(output.read_text(),'preserved')
+        for suffix in ('++1','+-1','-+1','+1junk','+3812798742494','+999999999999999999999999'):
+            source=self.path/'invalid.s';output=self.path/'preserved.k3o'
+            source.write_text('.extern target\n.word target'+suffix+'\n');output.write_text('preserved')
+            self.run_tool([ASM,'-r',str(source),'-o',str(output)],False)
+            self.assertEqual(output.read_text(),'preserved')
     def test_assembler_rejections_preserve_existing_object(self):
         bad_sources=['.global missing\n halt\n','.extern bad-name\n halt\n',
                      '.align 2\n halt\n','li r0,missing\n','call missing\n',

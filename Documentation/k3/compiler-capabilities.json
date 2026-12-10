@@ -320,10 +320,48 @@
       "upstream_reference": "lib/errname.c",
       "source": "int values[2]={[1]=42};int main(){return values[1];}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected primary expression\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 84\nr2 = 83\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=50 pc=7\n"
+    },
+    {
+      "feature": "static_member_address",
+      "upstream_reference": "include/linux/list.h",
+      "source": "struct S{int a;int b;};struct S value;int *p=&value.b;int main(){*p=42;return value.b;}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 84\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=48 pc=7\n"
+    },
+    {
+      "feature": "pointer_to_array",
+      "upstream_reference": "include/linux/types.h",
+      "source": "int rows[2][3];int (*p)[3]=&rows[1];int main(){p[0][2]=42;return rows[1][2];}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 181\nr2 = 179\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=181 pc=7\n"
+    },
+    {
+      "feature": "nested_designated_initializer",
+      "upstream_reference": "lib/errname.c",
+      "source": "struct S{int row[3];};struct S values[2]={[1].row[2]=42};int main(){return values[1].row[2];}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 117\nr2 = 115\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=92 pc=7\n"
     },
     {
       "feature": "aggregate_layout",

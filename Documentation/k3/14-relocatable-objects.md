@@ -28,6 +28,14 @@ pointer representation. REL17 rewrites trits 10..26 only and must fit the signed
 17-trit branch range. Local relative branches need no relocation. CALL return
 literals need BASE27 even for register-indirect calls. Numeric literals stay
 absolute constants. LI/JMP/CALL symbolic literals and `.word symbol` use ABS27.
+These operands accept `symbol+N` and `symbol-N`, without spaces, where N is a
+decimal signed-word magnitude. The symbol retains its 63-character limit.
+The assembler records addends even when a local symbol at relative base zero
+would underflow; the linker checks the assigned final logical address. Absolute
+assembly checks the final address immediately. Addends do not wrap at either
+namespace edge. The balanced encoding cut is not an address-space edge.
+Relative branch source syntax still accepts a bare label or numeric displacement;
+hand-authored K3O REL17 records may carry checked addends.
 
 The linker lays objects out in input order, inserts zero padding to each object's
 alignment and rejects namespace/image-capacity overflow, duplicate exports,
@@ -47,8 +55,8 @@ and prototypes, and gives normal startup the exported `_start` label. Combine it
 with `--no-startup` for library units. Generated branch/string labels and embedded
 division/runtime helpers stay local, so their repeated names do not collide.
 `tools/k3native.py --link-symbols --library` exposes the same path with header
-preprocessing. Weak visibility and external global-variable declarations
-are not implemented by this subset.
+preprocessing. Typed external global-variable declarations and nested static
+pointer/callback initializers are supported. Weak visibility is not implemented.
 
 ```
 build/k3cc --link-symbols --stack 2000000 main.c -o main.s
@@ -61,8 +69,8 @@ build/k3vm --stack 2000000 -d program.k3b
 
 The linker validates JSON fields, native word ranges, local/exported symbols,
 relocation types/sites and resource bounds. It delegates final packed image
-serialization to k3asm. Eleven regression cases include a separately linked binary64 protocol component, separately compiled C at
-four address bases, private repeated helpers, fifth arguments, indirect CALL
+serialization to k3asm. Regression cases include a separately linked binary64
+protocol component, separately compiled C at four address bases, private repeated helpers, fifth arguments, indirect CALL
 return relocation, pointer data, external branches, ternary alignment, malformed
 metadata, output preservation and namespace/branch-range overflow.
 

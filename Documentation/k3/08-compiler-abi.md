@@ -113,10 +113,12 @@ kept outside the repository and is not the target compiler.
 `--no-startup --link-symbols` emits a library unit. Assemble with `k3asm -r` and
 link through `tools/k3ld.py`. Generated branch/string labels and embedded helpers
 remain local to each object. See [K3O v1](14-relocatable-objects.md) for the
-format, checked relocations and limits. External typed global declarations and scalar/pointer/flat pointer-array
-initializers are supported, including references to private functions and global
-objects. References use existing full-width ABS27 relocations. Nonzero static
-address addends, weak visibility, ELF and a GNU C compiler remain unsupported.
+format, checked relocations and limits. External typed global declarations,
+nested struct/array initializers and field/index designators are supported.
+Static pointers include private functions, global subobjects, strings and
+constant typed stepping. References use full-width ABS27 relocations with checked
+signed word addends. Weak visibility, ELF and a complete GNU C compiler remain
+unsupported.
 
 Named prototypes and definitions must agree on supported return/parameter types
 and argument count. Top-level parameter qualifiers do not change the signature. Calls are checked

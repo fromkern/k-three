@@ -445,6 +445,12 @@ native-control-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 native-control-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
 	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_native_control.py
 
+initializers-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
+	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_initializers.py
+
+initializers-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
+	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_initializers.py
+
 consteval-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_consteval.py
 
@@ -505,7 +511,7 @@ native-bitmap-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 native-bitmap-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
 	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_native_bitmap.py
 
-test: consteval-test unsigned-test types-test native-atomic-test native-u64-test native-uaccess-test native-control-test objects-test native-scheduler-test native-string-test native-boot-test native-buddy-test native-bitmap-test native-port-test u32-runtime-test linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
+test: initializers-test consteval-test unsigned-test types-test native-atomic-test native-u64-test native-uaccess-test native-control-test objects-test native-scheduler-test native-string-test native-boot-test native-buddy-test native-bitmap-test native-port-test u32-runtime-test linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
 	K3MATH=$(abspath $(BUILD)/math_probe) python3 tests/test_math_reference.py
 	./$(TEST_TERNARY)
 	./$(TEST_VM)
@@ -534,7 +540,7 @@ test: consteval-test unsigned-test types-test native-atomic-test native-u64-test
 # Keep CPU-heavy sanitizer oracles within their individual wall-clock bounds.
 .NOTPARALLEL: debug
 
-debug: consteval-debug unsigned-debug types-debug native-atomic-debug native-u64-debug native-uaccess-debug native-control-debug objects-debug native-scheduler-debug native-string-debug native-boot-debug native-buddy-debug native-bitmap-debug native-port-debug u32-runtime-debug linux-tools-test $(BUILD)/test_control_debug memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
+debug: initializers-debug consteval-debug unsigned-debug types-debug native-atomic-debug native-u64-debug native-uaccess-debug native-control-debug objects-debug native-scheduler-debug native-string-debug native-boot-debug native-buddy-debug native-bitmap-debug native-port-debug u32-runtime-debug linux-tools-test $(BUILD)/test_control_debug memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
 	$(ASAN_ENV) K3MATH=$(abspath $(BUILD)/math_probe_debug) python3 tests/test_math_reference.py
 	$(ASAN_ENV) ./$(TEST_TERNARY_DEBUG)
 	$(ASAN_ENV) ./$(TEST_VM_DEBUG)
@@ -603,4 +609,4 @@ upstream-lcm-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 upstream-components-test: upstream-memcat-test upstream-argv-test upstream-lcm-test
 
 .PHONY: unsigned-test unsigned-debug
-.PHONY: consteval-test consteval-debug upstream-lcm-test
+.PHONY: initializers-test initializers-debug consteval-test consteval-debug upstream-lcm-test

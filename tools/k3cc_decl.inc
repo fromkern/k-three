@@ -17,9 +17,40 @@ static int64_t convert_constant(int64_t value,int type)
     }
     return value;
 }
+static void constant_pointer_node(int n,int64_t *value,char *reference);
+static void add_static_displacement(int64_t *value,const char *reference,int64_t delta)
+{
+    const int64_t limit=INT64_C(3812798742493),range=INT64_C(7625597484987);
+    if(reference[0]) {
+        if(delta>limit || delta< -limit || *value+delta>limit || *value+delta< -limit)
+            type_error("static address addend exceeds native signed word range");
+        *value+=delta;
+    } else {
+        int64_t address=*value<0 ? range+*value : *value;
+        if(delta< -address || delta>=range-address)
+            type_error("static address exceeds native logical namespace");
+        address+=delta;*value=address>limit ? address-range : address;
+    }
+}
+static void constant_object_address(int n,int64_t *value,char *reference)
+{
+    expression *e=&g_nodes[n];
+    if(e->kind==EX_VARIABLE && !e->local) {
+        snprintf(reference,MAX_IDENT+16,"g_%s",g_globals[e->reference]);return;
+    }
+    if(e->kind==EX_FUNCTION) { snprintf(reference,MAX_IDENT+16,"fn_%s",e->name);return; }
+    if(e->kind==EX_STRING) { snprintf(reference,MAX_IDENT+16,"__str_%lld",(long long)e->value);return; }
+    if(e->kind==EX_DEREFERENCE) { constant_pointer_node(e->left,value,reference);return; }
+    if(e->kind==EX_MEMBER) {
+        constant_object_address(e->left,value,reference);
+        add_static_displacement(value,reference,e->value);return;
+    }
+    type_error("initializer does not name a static object address");
+}
 static void constant_pointer_node(int n,int64_t *value,char *reference)
 {
     expression *e=&g_nodes[n];
+    if(type_is_integer(value_type(n)) && evaluate_constant(n,value)) return;
     if(e->kind==EX_NUMBER) { *value=e->value;return; }
     if(e->kind==EX_CAST) {
         constant_pointer_node(e->left,value,reference);
@@ -29,26 +60,34 @@ static void constant_pointer_node(int n,int64_t *value,char *reference)
         if(!reference[0]) *value=convert_constant(*value,e->type);
         return;
     }
-    if(e->kind==EX_UNARY && (e->op==TOK_MINUS || e->op==TOK_PLUS)) {
-        constant_pointer_node(e->left,value,reference);
-        if(reference[0]) type_error("unsupported static address arithmetic");
-        if(e->op==TOK_MINUS) *value=-*value;
+    if(e->kind==EX_CONDITIONAL) {
+        int64_t condition;
+        if(!evaluate_constant(e->left,&condition)) type_error("nonconstant static pointer condition");
+        constant_pointer_node(condition ? (e->omitted_middle ? e->left : e->right) : e->third,value,reference);
         return;
     }
-    if(e->kind==EX_ADDRESS) {
-        expression *target=&g_nodes[e->left];
-        if(target->kind==EX_VARIABLE && !target->local) {
-            snprintf(reference,MAX_IDENT+16,"g_%s",g_globals[target->reference]);return;
-        }
-        if(target->kind==EX_FUNCTION) {
-            snprintf(reference,MAX_IDENT+16,"fn_%s",target->name);return;
-        }
-        type_error("unsupported static address initializer");
+    if(e->kind==EX_BINARY && (e->op==TOK_PLUS || e->op==TOK_MINUS)) {
+        int pointer=e->left,index=e->right;
+        if(!type_is_pointer(value_type(pointer))) { pointer=e->right;index=e->left; }
+        if(!type_is_pointer(value_type(pointer)) || !type_is_integer(value_type(index)))
+            type_error("static address arithmetic requires one pointer and one constant index");
+        int64_t delta;
+        if(!evaluate_constant(index,&delta)) type_error("static address index is not constant");
+        if(type_is_unsigned_word(value_type(index)) && delta<0)
+            type_error("static address index exceeds native signed word range");
+        int stride=type_words(g_types[value_type(pointer)].base);
+        const int64_t limit=INT64_C(3812798742493);
+        if(delta>limit/stride || delta< -limit/stride)
+            type_error("static address stride exceeds native signed word range");
+        delta*=stride;
+        if(e->op==TOK_MINUS) delta=-delta;
+        constant_pointer_node(pointer,value,reference);
+        add_static_displacement(value,reference,delta);return;
     }
-    if(e->kind==EX_FUNCTION) { snprintf(reference,MAX_IDENT+16,"fn_%s",e->name);return; }
-    if(e->kind==EX_STRING) { snprintf(reference,MAX_IDENT+16,"__str_%lld",(long long)e->value);return; }
-    if(e->kind==EX_VARIABLE && !e->local && g_types[e->type].kind==TY_ARRAY) {
-        snprintf(reference,MAX_IDENT+16,"g_%s",g_globals[e->reference]);return;
+    if(e->kind==EX_ADDRESS) { constant_object_address(e->left,value,reference);return; }
+    if(e->kind==EX_FUNCTION || e->kind==EX_STRING ||
+       (g_types[e->type].kind==TY_ARRAY && is_lvalue(n))) {
+        constant_object_address(n,value,reference);return;
     }
     type_error("initializer is not a supported static pointer constant");
 }
@@ -64,6 +103,7 @@ static void emit_local_store(FILE *out,int local,int offset)
     if(offset) { fprintf(out,"    li r0, #%d\n",offset);gen_index_addr(out); }
     fprintf(out,"    pop r0\n    store r0, [r1]\n");
 }
+#include "k3cc_init.inc"
 static void parse_typedef_declaration(void)
 {
     expect_tok(TOK_TYPEDEF,"typedef");int base=parse_type_specifier();
@@ -97,23 +137,8 @@ static void parse_declaration(FILE *out)
         if(words==1) fprintf(out,"    ldi r0, #0\n    push r0\n");
         else fprintf(out,"    li r1, #%d\n    sub r7, r7, r1\n",words);
         if(match_tok(TOK_ASSIGN)) {
-            if(g_types[type].kind==TY_ARRAY) {
-                int element=g_types[type].base;
-                if(type_words(element)!=1) type_error("nested aggregate initializers are unsupported");
-                expect_tok(TOK_LBRACE,"brace-enclosed array initializer");
-                int count=0;
-                if(cur_tok()->type!=TOK_RBRACE) do {
-                    if(count==words) type_error("too many array initializers");
-                    int64_t value=convert_constant(parse_const_int("array initializer element"),element);
-                    fprintf(out,"    li r0, #%lld\n",(long long)value);
-                    emit_local_store(out,index,count++);
-                    if(cur_tok()->type==TOK_RBRACE) break;
-                } while(match_tok(TOK_COMMA));
-                expect_tok(TOK_RBRACE,"'}' after array initializer");
-                while(count<words) { fprintf(out,"    ldi r0, #0\n");emit_local_store(out,index,count++); }
-            } else {
-                parse_initializer_value(out,type);emit_local_store(out,index,0);
-            }
+            initializer_target target={.out=out,.local=index};
+            parse_object_initializer(&target,type,0,0);
         } else if(g_types[type].kind==TY_STRUCT) {
             for(int w=0;w<words;w++) { fprintf(out,"    ldi r0, #0\n");emit_local_store(out,index,w); }
         }
@@ -144,26 +169,20 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
     }
     g_global_external[index]=false;
     if(!match_tok(TOK_ASSIGN)) return;
-    if(g_types[type].kind==TY_ARRAY) {
-        if(type_words(g_types[type].base)!=1) type_error("nested aggregate initializers are unsupported");
-        expect_tok(TOK_LBRACE,"brace-enclosed array initializer");
-        int count=0;g_global_init_start[index]=g_init_pool_used;
-        if(cur_tok()->type!=TOK_RBRACE) do {
-            if(count==words) type_error("too many initializers for global array");
-            if(g_init_pool_used==K3_MAX_WORDS) type_error("too many global initializer words");
-            int element=g_types[type].base;
-            int64_t value=0;
-            if(type_is_pointer(element)) parse_pointer_initializer(element,&value,g_init_references[g_init_pool_used]);
-            else value=convert_constant(parse_const_int("array initializer element"),element);
-            g_init_pool[g_init_pool_used++]=value;count++;
-            if(cur_tok()->type==TOK_RBRACE) break;
-        } while(match_tok(TOK_COMMA));
-        expect_tok(TOK_RBRACE,"'}' after array initializer");g_global_init_counts[index]=count;
-    } else if(type_is_pointer(type)) {
-        parse_pointer_initializer(type,&g_global_values[index],g_global_references[index]);
+    if(aggregate_type(type)) {
+        if((size_t)words>K3_MAX_WORDS-g_init_pool_used) type_error("too many static initializer words");
+        size_t start=g_init_pool_used;
+        g_global_init_start[index]=start;g_init_pool_used+=(size_t)words;
+        g_global_init_counts[index]=words;
+        initializer_target target={.start=start,.static_storage=true};
+        parse_object_initializer(&target,type,0,0);
     } else {
-        if(g_types[type].kind==TY_STRUCT) type_error("aggregate initializers are unsupported");
-        g_global_values[index]=convert_constant(parse_const_int("global initializer"),type);
+        /* Scalar braces share the typed initializer grammar and range checks. */
+        if(g_init_pool_used==K3_MAX_WORDS) type_error("too many static initializer words");
+        initializer_target target={.start=g_init_pool_used++,.static_storage=true};
+        parse_object_initializer(&target,type,0,0);
+        g_global_values[index]=g_init_pool[target.start];
+        snprintf(g_global_references[index],MAX_IDENT+16,"%s",g_init_references[target.start]);
     }
 }
 static void parse_external_declaration(FILE *out)

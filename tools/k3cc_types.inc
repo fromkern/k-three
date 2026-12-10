@@ -235,7 +235,8 @@ static int parse_declarator_head(int base,token **name,bool abstract)
         else if(!abstract) type_error("function pointer requires an identifier");
         int shape=parse_array_declarator(1);
         expect_tok(TOK_RPAREN,"')' after function pointer declarator");
-        base=function_type_suffix(base);
+        if(cur_tok()->type==TOK_LBRACKET) base=parse_array_declarator(base);
+        else base=function_type_suffix(base);
         for(int i=0;i<depth;i++) base=qualify_type(pointer_type(base),qualifiers[i]);
         return replace_array_element(shape,base);
     }

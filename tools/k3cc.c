@@ -1326,8 +1326,8 @@ static void parse_program(FILE *out)
             if (g_global_external[g]) continue;
             if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
             if (g_global_references[g][0]) {
-                fprintf(out,"g_%s: .word %s\n",g_globals[g],g_global_references[g]);
-            } else if (g_global_is_array[g] || g_global_sizes[g] > 1) {
+                fprintf(out,"g_%s: .word %s%+lld\n",g_globals[g],g_global_references[g],(long long)g_global_values[g]);
+            } else if (g_global_is_array[g] || g_global_sizes[g] > 1 || g_global_init_counts[g] > 0) {
                 int n = g_global_init_counts[g];
                 if (n == 0) {
                     fprintf(out, "g_%s: .space %d\n",
@@ -1336,7 +1336,7 @@ static void parse_program(FILE *out)
                     fprintf(out, "g_%s:\n", g_globals[g]);
                     for (int i = 0; i < n; ++i) {
                         size_t offset=g_global_init_start[g]+(size_t)i;
-                        if(g_init_references[offset][0]) fprintf(out,"    .word %s\n",g_init_references[offset]);
+                        if(g_init_references[offset][0]) fprintf(out,"    .word %s%+lld\n",g_init_references[offset],(long long)g_init_pool[offset]);
                         else fprintf(out,"    .word %lld\n",(long long)g_init_pool[offset]);
                     }
                     if (n < g_global_sizes[g]) {
