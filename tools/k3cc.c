@@ -248,6 +248,7 @@ static char g_globals[MAX_VARS][MAX_IDENT];
 static int64_t g_global_values[MAX_VARS];
 static int g_global_sizes[MAX_VARS];
 static bool g_global_is_array[MAX_VARS];
+static bool g_global_internal[MAX_VARS];
 static size_t g_global_count = 0;
 
 /* Constant array initializers for globals are collected while parsing and
@@ -2140,6 +2141,10 @@ static void parse_switch(FILE *out)
 
 static void parse_statement(FILE *out)
 {
+    if (cur_tok()->type==TOK_STATIC) {
+        fprintf(stderr,"k3cc:%d: error: static local storage is not implemented\n",cur_tok()->line);
+        exit(1);
+    }
     if (match_tok(TOK_SWITCH)) {
         parse_switch(out);
     } else if (match_tok(TOK_IF)) {
@@ -2537,14 +2542,11 @@ static void parse_program(FILE *out)
             fprintf(out, "\n");
         } else {
             /* Global variable: collect, emit data after all code */
-            if (internal_function) {
-                fprintf(stderr,"k3cc:%d: error: static data storage is not implemented\n",id->line);
-                exit(1);
-            }
             if (g_global_count >= MAX_VARS) {
                 fprintf(stderr, "k3cc: error: too many global variables\n");
                 exit(1);
             }
+            g_global_internal[g_global_count]=internal_function;
             if (find_global(id->text) >= 0) {
                 fprintf(stderr,
                         "k3cc:%d: error: global '%s' already declared\n",
@@ -2728,7 +2730,7 @@ static void parse_program(FILE *out)
     if (g_global_count > 0) {
         fprintf(out, "; --- global variables ---\n");
         for (size_t g = 0; g < g_global_count; ++g) {
-            if (g_link_symbols) fprintf(out, ".global g_%s\n", g_globals[g]);
+            if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
             if (g_global_str_refs[g] >= 0) {
                 fprintf(out, "g_%s: .word __str_%d\n",
                         g_globals[g], g_global_str_refs[g]);

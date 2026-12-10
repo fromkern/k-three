@@ -47,7 +47,7 @@ and prototypes, and gives normal startup the exported `_start` label. Combine it
 with `--no-startup` for library units. Generated branch/string labels and embedded
 division/runtime helpers stay local, so their repeated names do not collide.
 `tools/k3native.py --link-symbols --library` exposes the same path with header
-preprocessing. Static-data/weak visibility and external global-variable declarations
+preprocessing. Weak visibility and external global-variable declarations
 are not implemented by this subset.
 
 ```
@@ -79,3 +79,7 @@ and executable regression checks without pretending to be a complete linker.
 Static C functions are local object symbols. The object regression suite links
 two units containing identically named private helpers and verifies both their
 execution and absence from the export table.
+
+Static word globals/arrays and word-pointer data are local object symbols too;
+regressions include duplicate private data names and relocated string pointers.
+Static local storage is not yet implemented.

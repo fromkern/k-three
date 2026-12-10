@@ -1057,8 +1057,17 @@ check_rejected_compile static_after_external 'conflicting declaration' \
     'int f();static int f(){return 42;}int main(){return f();}'
 check_rejected_compile missing_static_definition "static function 'f' has no definition" \
     'static int f();int main(){return f();}'
-check_rejected_compile unsupported_static_data 'static data storage is not implemented' \
-    'static int value=42;int main(){return value;}'
+cat > "$TMP/static-global.c" <<'EOF'
+static int value=42;
+int main(){return value;}
+EOF
+"$K3CC" "$TMP/static-global.c" -o "$TMP/static-global.s"
+"$K3ASM" "$TMP/static-global.s" -o "$TMP/static-global.k3b"
+out=$(timeout 20 "$K3VM" -d "$TMP/static-global.k3b")
+expect_reg static_global r0 42
+expect_reg static_global_stack r7 6560
+check_rejected_compile unsupported_static_local 'static local storage is not implemented' \
+    'int main(){static int value=42;return value;}'
 
 printf 'test_c: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

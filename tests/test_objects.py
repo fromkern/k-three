@@ -147,8 +147,8 @@ answer: ldi r0,#42
     def test_static_helpers_remain_private_between_c_units(self):
         sources={
           'main':'int left();int right();int main(){return left()+right();}',
-          'left':'static int helper(){return 20;}int left(){return helper();}',
-          'right':'static int helper();int helper(){return 22;}int right(){return helper();}'}
+          'left':'static int value[1]={20};static int *text="L";static int helper(){if(text[0]!=76)return -1;return value[0];}int left(){return helper();}',
+          'right':'static int value=22;static int *text="R";static int helper();int helper(){if(text[0]!=82)return -1;return value;}int right(){return helper();}'}
         objects=[]
         for name,text in sources.items():
             source=self.path/(name+'.c'); source.write_text(text)
@@ -159,9 +159,14 @@ answer: ldi r0,#42
             objects.append(obj)
         metadata=self.execute(objects)
         self.assertNotIn('fn_helper',metadata['exports'])
+        self.assertNotIn('g_value',metadata['exports'])
+        self.assertNotIn('g_text',metadata['exports'])
         for obj in objects[1:]:
             helper=next(s for s in json.loads(obj.read_text())['symbols'] if s['name']=='fn_helper')
             self.assertFalse(helper['global'])
+            for name in ('g_value','g_text'):
+                symbol=next(s for s in json.loads(obj.read_text())['symbols'] if s['name']==name)
+                self.assertFalse(symbol['global'])
     def test_assembler_rejections_preserve_existing_object(self):
         bad_sources=['.global missing\n halt\n','.extern bad-name\n halt\n',
                      '.align 2\n halt\n','li r0,missing\n','call missing\n',
