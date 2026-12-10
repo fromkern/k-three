@@ -3,6 +3,7 @@
 #include "../lib/page.c"
 #include "../lib/bitmap.c"
 #include "../lib/buddy.c"
+#include "../lib/string.c"
 #define CTL 531441
 #define USER_CODE 59049
 #define USER_STACK_PAGE 10206
@@ -44,9 +45,8 @@ int k3t_kernel_boot(int *blob, int words, int image_start, int image_end) {
     k3t_write(1,1);
     if (k3t_command(4)==0) return -14;
     if (k3t_map(0,USER_CODE,code_pa,3)==0 || k3t_map(1,USER_CODE,code_pa,13)==0) return -15;
-    int *destination=USER_CODE;
     int i;
-    for (i=0;i<words;i++) destination[i]=blob[i];
+    if (k3t_memmove(USER_CODE,blob,words)==0) return -16;
     if (k3t_unmap(0,USER_CODE)==0 || k3t_map(1,USER_STACK_PAGE,stack_pa,11)==0) return -16;
     k3t_write(1,0); k3t_write(2,KERNEL_STACK_PAGE); k3t_write(4,3);
     if (k3t_command(3)==0) return -17;

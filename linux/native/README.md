@@ -82,6 +82,29 @@ and 73 tree/bin/page-accounting audits. It includes a region near the top of the
 27-trit physical namespace, full exhaustion and complete three-way coalescence.
 Release and sanitizer builds pass, with balanced guest stacks.
 
+## Word memory and bounded strings
+
+`lib/string.c` provides word-native fill/move/compare and bounded string length.
+Counts describe native words; fill stores a complete balanced word and compare
+orders complete signed word values. These are explicit `k3t_*` interfaces,
+not silently substituted binary `memcpy` or unsigned-octet `memcmp` semantics.
+The copy operation handles overlap in either direction. It compares addresses
+in logical namespace order, and checked traversal crosses the signed pointer
+representation cut without overflowing native integer ADD.
+
+Negative counts and spans crossing the namespace end are rejected before any
+mutation; rejected output arguments retain their values. A zero count performs
+no data access. Explicit data address zero is valid. Callers still provide mapped
+storage: a permission or unmapped fault can interrupt an otherwise valid span,
+so these routines are not atomic user-copy/fault-recovery interfaces or MMIO APIs.
+The bounded-length operation validates its whole advertised span first.
+
+The independent oracle exercises 288 cases / 10,656 values in actual guest RAM
+at zero, above UINT32_MAX, across the signed representation cut and at the final
+architectural word. It covers both overlapping directions, native value limits,
+zero counts and rejected spans. The native boot loader uses the same move routine
+to install its separately linked user image.
+
 ## Native C user-mode integration
 
 ```

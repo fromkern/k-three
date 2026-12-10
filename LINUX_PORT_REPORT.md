@@ -261,6 +261,14 @@ recovers its first data LOAD fault using a guest C handler and the native buddy,
 and verifies the same faulting PC executes twice. Three physical PFNs beginning
 at 10460352960 exceed UINT32_MAX and map near the top of the namespace. Exit
 removes all three last aliases, restores backed-frame accounting and fully
-coalesces the allocator. The validated result halts with r0=42 after 106,129 guest
+coalesces the allocator. With the checked native word copy routine, the validated
+result halts with r0=42 after 194,769 guest
 instructions. Missing control hardware is rejected. This is not `start_kernel`,
 a Linux syscall implementation or an upstream Linux boot.
+
+The native memory/string adaptation adds checked word fill, overlapping move,
+whole-word comparison and bounded string length. Its 288-case / 10,656-value
+guest oracle covers address zero, above-UINT32 storage, the signed pointer cut
+and the final architectural word. Copy direction uses logical address order;
+traversal avoids raw signed pointer arithmetic. Namespace-invalid spans reject
+before mutation; ordinary MMU faults still trap and do not promise atomic copy.
