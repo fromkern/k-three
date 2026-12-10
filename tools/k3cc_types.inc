@@ -1,0 +1,292 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+/* Native word types. No host size, address width or binary integer ABI leaks
+ * into this table. Qualifiers belong to each declarator level, not its name. */
+#define MAX_TYPES 4096
+#define MAX_ALIASES 256
+#define T_CONST 1u
+#define T_VOLATILE 2u
+
+enum type_kind { TY_INVALID, TY_WORD, TY_CHAR, TY_UCHAR, TY_BOOL, TY_VOID, TY_POINTER, TY_ARRAY, TY_FUNCTION, TY_STRUCT };
+typedef struct { enum type_kind kind; int base, count; unsigned qualifiers; } native_type;
+static native_type g_types[MAX_TYPES] = {{TY_INVALID,0,0,0},{TY_WORD,0,0,0},{TY_VOID,0,0,0},
+    {TY_CHAR,0,0,0},{TY_UCHAR,0,0,0},{TY_BOOL,0,0,0}};
+static int g_type_count=6;
+typedef struct { char name[MAX_IDENT]; int type; } type_alias;
+static type_alias g_aliases[MAX_ALIASES];
+typedef struct { int result,count,parameters[MAX_ARGS]; } native_signature;
+static native_signature g_signatures[MAX_FUNCTIONS];
+static int g_signature_count;
+static int g_alias_count;
+static int g_current_return_type=1;
+static int g_last_expression_type=1;
+
+static void type_error(const char *message)
+{
+    fprintf(stderr,"k3cc:%d: error: %s\n",cur_tok()->line,message);
+    exit(1);
+}
+static int intern_type(enum type_kind kind,int base,int count,unsigned qualifiers)
+{
+    for(int i=1;i<g_type_count;i++)
+        if(g_types[i].kind==kind && g_types[i].base==base && g_types[i].count==count &&
+           g_types[i].qualifiers==qualifiers) return i;
+    if(g_type_count==MAX_TYPES) type_error("native type table exhausted");
+    g_types[g_type_count]=(native_type){kind,base,count,qualifiers};
+    return g_type_count++;
+}
+static int qualify_type(int type,unsigned qualifiers)
+{
+    native_type t=g_types[type];
+    if(t.kind==TY_ARRAY) return intern_type(TY_ARRAY,qualify_type(t.base,qualifiers),t.count,t.qualifiers);
+    return intern_type(t.kind,t.base,t.count,t.qualifiers|qualifiers);
+}
+static int unqualified_type(int type)
+{
+    native_type t=g_types[type];
+    return intern_type(t.kind,t.base,t.count,0);
+}
+static int pointer_type(int base) { return intern_type(TY_POINTER,base,0,0); }
+static bool type_is_integer(int type)
+{
+    enum type_kind k=g_types[type].kind;
+    return k==TY_WORD || k==TY_CHAR || k==TY_UCHAR || k==TY_BOOL;
+}
+static bool type_is_pointer(int type) { return g_types[type].kind==TY_POINTER; }
+static int decay_type(int type)
+{
+    if(g_types[type].kind==TY_ARRAY) return pointer_type(g_types[type].base);
+    if(g_types[type].kind==TY_FUNCTION) return pointer_type(type);
+    return unqualified_type(type);
+}
+static int type_words(int type)
+{
+    native_type t=g_types[type];
+    if(type_is_integer(type) || t.kind==TY_POINTER) return 1;
+    if(t.kind==TY_STRUCT) {
+        if(!g_structs[t.base].complete) type_error("incomplete struct has no object size");
+        return g_structs[t.base].total_size;
+    }
+    if(t.kind==TY_ARRAY) {
+        int size=type_words(t.base);
+        if(t.count<=0 || size>K3_MAX_WORDS/t.count) type_error("array exceeds compiler capacity");
+        return size*t.count;
+    }
+    type_error("sizeof incomplete type or invalid object type");
+    return 0;
+}
+static bool type_signature_equal(int first,int second)
+{
+    first=unqualified_type(first);second=unqualified_type(second);
+    return first==second;
+}
+static bool type_assignable(int destination,int source)
+{
+    destination=decay_type(destination);source=decay_type(source);
+    native_type d=g_types[destination],s=g_types[source];
+    if(d.kind==TY_VOID || s.kind==TY_VOID) return d.kind==s.kind;
+    if(d.kind==TY_STRUCT || s.kind==TY_STRUCT) return false;
+    if(type_is_integer(destination) && type_is_integer(source)) return true;
+    /* Preserve the existing explicit word-address profile's implicit native
+     * word/pointer interchange. This is not ISO C integer/pointer typing. */
+    if((type_is_integer(destination) && s.kind==TY_POINTER) || (d.kind==TY_POINTER && type_is_integer(source))) return true;
+    if(d.kind!=TY_POINTER || s.kind!=TY_POINTER) return false;
+    native_type db=g_types[d.base],sb=g_types[s.base];
+    if((sb.qualifiers & ~db.qualifiers)!=0) return false;
+    if(db.kind==TY_VOID || sb.kind==TY_VOID) return true;
+    /* Historical native word views may inspect a struct's contiguous cells.
+     * Preserve qualification checks above and do not generalize this to T**. */
+    if((db.kind==TY_WORD && (sb.kind==TY_STRUCT || type_is_integer(s.base))) ||
+       (sb.kind==TY_WORD && (db.kind==TY_STRUCT || type_is_integer(d.base)))) return true;
+    /* Only the immediate referent may gain qualifiers. Allowing T** to become
+     * const T** would let a caller overwrite a pointer to immutable storage. */
+    return unqualified_type(d.base)==unqualified_type(s.base);
+}
+static int find_alias(const char *name)
+{
+    for(int i=0;i<g_alias_count;i++) if(strcmp(g_aliases[i].name,name)==0) return i;
+    return -1;
+}
+static bool is_type_start(void)
+{
+    token_type k=cur_tok()->type;
+    return k==TOK_CHAR || k==TOK_UNSIGNED || k==TOK_SIGNED || k==TOK_LONG || k==TOK_BOOL || k==TOK_INT || k==TOK_VOID || k==TOK_STRUCT || k==TOK_CONST || k==TOK_VOLATILE ||
+           (k==TOK_IDENT && find_alias(cur_tok()->text)>=0);
+}
+static unsigned parse_qualifiers(void)
+{
+    unsigned q=0;
+    while(cur_tok()->type==TOK_CONST || cur_tok()->type==TOK_VOLATILE) {
+        q|=cur_tok()->type==TOK_CONST ? T_CONST : T_VOLATILE;
+        advance_tok();
+    }
+    return q;
+}
+static int function_type(int result,int count,const int *parameters)
+{
+    int signature=-1;
+    for(int i=0;i<g_signature_count;i++) {
+        native_signature *candidate=&g_signatures[i];
+        if(candidate->result!=unqualified_type(result) || candidate->count!=count) continue;
+        bool same=true;
+        for(int a=0;a<count;a++) if(candidate->parameters[a]!=unqualified_type(parameters[a])) same=false;
+        if(same) { signature=i;break; }
+    }
+    if(signature<0) {
+        if(g_signature_count==MAX_FUNCTIONS) type_error("too many function signatures");
+        signature=g_signature_count++;
+        g_signatures[signature]=(native_signature){.result=unqualified_type(result),.count=count};
+        for(int a=0;a<count;a++) g_signatures[signature].parameters[a]=unqualified_type(parameters[a]);
+    }
+    return intern_type(TY_FUNCTION,signature,0,0);
+}
+static int declared_function_type(int index)
+{
+    function_symbol *f=&g_functions[index];
+    return function_type(f->result_type,f->arity,f->parameter_types);
+}
+static int parse_type_specifier(void);
+static int parse_pointer_declarator(int type)
+{
+    int depth=0;
+    while(match_tok(TOK_STAR)) {
+        if(++depth>32) type_error("pointer declarator is too deep");
+        type=qualify_type(pointer_type(type),parse_qualifiers());
+    }
+    return type;
+}
+static int parse_array_declarator(int type)
+{
+    int counts[16],depth=0;
+    while(match_tok(TOK_LBRACKET)) {
+        if(depth==16) type_error("array declarator is too deep");
+        token *bound=cur_tok();expect_tok(TOK_NUM,"positive constant array size");
+        if(bound->val<=0 || bound->val>K3_MAX_WORDS) type_error("array size must be a positive constant within compiler capacity");
+        counts[depth++]=(int)bound->val;
+        expect_tok(TOK_RBRACKET,"']' after array size");
+    }
+    while(depth) type=intern_type(TY_ARRAY,type,counts[--depth],0);
+    return type;
+}
+static int parse_declarator_head(int base,token **name,bool abstract);
+static int function_type_suffix(int result)
+{
+    if(!type_is_integer(result) && g_types[result].kind!=TY_POINTER && g_types[result].kind!=TY_VOID)
+        type_error("function result must be a scalar, pointer or void");
+    expect_tok(TOK_LPAREN,"'(' in function pointer type");
+    int parameters[MAX_ARGS],count=0;
+    if(cur_tok()->type==TOK_VOID && g_tokens[g_token_pos+1].type==TOK_RPAREN) advance_tok();
+    else if(cur_tok()->type!=TOK_RPAREN) do {
+        if(count==MAX_ARGS) type_error("function pointer parameter capacity exceeded");
+        token *unused=NULL;
+        int type=parse_declarator_head(parse_type_specifier(),&unused,true);
+        type=parse_array_declarator(type);
+        if(g_types[type].kind==TY_ARRAY) type=pointer_type(g_types[type].base);
+        if(g_types[type].kind==TY_VOID || g_types[type].kind==TY_STRUCT)
+            type_error("function pointer parameter requires a scalar or pointer");
+        parameters[count++]=type;
+    } while(match_tok(TOK_COMMA));
+    expect_tok(TOK_RPAREN,"')' after function pointer parameters");
+    return function_type(result,count,parameters);
+}
+static int replace_array_element(int shape,int type)
+{
+    if(g_types[shape].kind!=TY_ARRAY) return type;
+    return intern_type(TY_ARRAY,replace_array_element(g_types[shape].base,type),g_types[shape].count,g_types[shape].qualifiers);
+}
+static int parse_declarator_head(int base,token **name,bool abstract)
+{
+    base=parse_pointer_declarator(base);
+    if(match_tok(TOK_LPAREN)) {
+        unsigned qualifiers[32];int depth=0;
+        while(match_tok(TOK_STAR)) {
+            if(depth==32) type_error("function pointer declarator is too deep");
+            qualifiers[depth++]=parse_qualifiers();
+        }
+        if(!depth) type_error("unsupported parenthesized declarator");
+        if(cur_tok()->type==TOK_IDENT) { *name=cur_tok();advance_tok(); }
+        else if(!abstract) type_error("function pointer requires an identifier");
+        int shape=parse_array_declarator(1);
+        expect_tok(TOK_RPAREN,"')' after function pointer declarator");
+        base=function_type_suffix(base);
+        for(int i=0;i<depth;i++) base=qualify_type(pointer_type(base),qualifiers[i]);
+        return replace_array_element(shape,base);
+    }
+    if(cur_tok()->type==TOK_IDENT) { *name=cur_tok();advance_tok(); }
+    else if(!abstract) type_error("identifier in declaration");
+    return base;
+}
+static int parse_type_specifier(void)
+{
+    unsigned qualifiers=parse_qualifiers();
+    int type=0;
+    if(match_tok(TOK_UNSIGNED)) {
+        if(!match_tok(TOK_CHAR)) type_error("native unsigned word semantics are not implemented; unsigned cannot alias signed int");
+        type=4;
+    } else if(match_tok(TOK_SIGNED)) {
+        if(match_tok(TOK_CHAR)) type=3;
+        else {
+            bool wide=match_tok(TOK_LONG);
+            if(cur_tok()->type==TOK_LONG) type_error("multiword long long ABI is not implemented");
+            (void)match_tok(TOK_INT);type=wide ? intern_type(TY_WORD,0,1,0) : 1;
+        }
+    } else if(match_tok(TOK_LONG)) {
+        if(cur_tok()->type==TOK_LONG) type_error("multiword long long ABI is not implemented");
+        (void)match_tok(TOK_INT);type=intern_type(TY_WORD,0,1,0);
+    } else if(match_tok(TOK_CHAR)) type=3;
+    else if(match_tok(TOK_BOOL)) type=5;
+    else if(match_tok(TOK_INT)) type=1;
+    else if(match_tok(TOK_VOID)) type=2;
+    else if(match_tok(TOK_STRUCT)) {
+        token *tag=cur_tok();expect_tok(TOK_IDENT,"struct tag");
+        int si=find_struct(tag->text);
+        if(si<0) {
+            if(g_struct_count==MAX_STRUCTS) type_error("too many struct definitions");
+            si=g_struct_count++;
+            snprintf(g_structs[si].name,MAX_IDENT,"%s",tag->text);
+        }
+        type=intern_type(TY_STRUCT,si,0,0);
+        if(match_tok(TOK_LBRACE)) {
+            if(g_structs[si].complete) type_error("duplicate struct definition");
+            while(cur_tok()->type!=TOK_RBRACE) {
+                if(cur_tok()->type==TOK_EOF) type_error("unterminated struct definition");
+                int base=parse_type_specifier();
+                do {
+                    token *name=NULL;
+                    int member=parse_declarator_head(base,&name,false);
+                    member=parse_array_declarator(member);
+                    if(find_field(si,name->text)>=0) type_error("duplicate struct field");
+                    struct_def *structure=&g_structs[si];
+                    if(structure->field_count==MAX_FIELDS) type_error("too many struct fields");
+                    int words=type_words(member);
+                    if(words>K3_MAX_WORDS-structure->total_size) type_error("struct exceeds compiler capacity");
+                    field_def *field=&structure->fields[structure->field_count++];
+                    snprintf(field->name,MAX_IDENT,"%s",name->text);
+                    field->type=member;field->size=words;field->offset=structure->total_size;
+                    structure->total_size+=words;
+                } while(match_tok(TOK_COMMA));
+                expect_tok(TOK_SEMI,"';' after field declaration");
+            }
+            expect_tok(TOK_RBRACE,"'}' after struct definition");
+            if(g_structs[si].field_count==0) type_error("empty structs are unsupported");
+            g_structs[si].complete=true;
+        }
+    } else if(cur_tok()->type==TOK_IDENT && find_alias(cur_tok()->text)>=0) {
+        type=g_aliases[find_alias(cur_tok()->text)].type;
+        advance_tok();
+    } else type_error("type specifier (int, void, struct or declared typedef)");
+    qualifiers|=parse_qualifiers();
+    return qualify_type(type,qualifiers);
+}
+static void add_alias(const char *name,int type)
+{
+    if(find_local(name)>=0 || find_global(name)>=0 || find_function(name)>=0)
+        type_error("typedef conflicts with an ordinary identifier");
+    int old=find_alias(name);
+    if(old>=0) {
+        if(g_aliases[old].type!=type) type_error("conflicting typedef");
+        return;
+    }
+    if(g_alias_count==MAX_ALIASES) type_error("too many typedefs");
+    snprintf(g_aliases[g_alias_count].name,MAX_IDENT,"%s",name);
+    g_aliases[g_alias_count++].type=type;
+}

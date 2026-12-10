@@ -51,7 +51,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = -3812798742493\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=57 pc=7\n"
+      "execution_output": "r0 = -3812798742493\nr1 = 1\nr2 = 3812798742493\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=67 pc=7\n"
     },
     {
       "feature": "index_negative_cut",
@@ -63,7 +63,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 3812798742493\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=57 pc=7\n"
+      "execution_output": "r0 = 3812798742493\nr1 = 1\nr2 = -3812798742493\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=67 pc=7\n"
     },
     {
       "feature": "unsigned_int",
@@ -71,7 +71,7 @@
       "source": "unsigned int main(){return 42;}",
       "expected_native_result": 42,
       "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected type 'int'\n",
+      "diagnostic": "k3cc:1: error: native unsigned word semantics are not implemented; unsigned cannot alias signed int\n",
       "reference_verified_present": true,
       "status": "frontend_rejected"
     },
@@ -81,7 +81,7 @@
       "source": "unsigned long main(){return 42;}",
       "expected_native_result": 42,
       "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected type 'int'\n",
+      "diagnostic": "k3cc:1: error: native unsigned word semantics are not implemented; unsigned cannot alias signed int\n",
       "reference_verified_present": true,
       "status": "frontend_rejected"
     },
@@ -90,20 +90,24 @@
       "upstream_reference": "lib/argv_split.c",
       "source": "int main(){char value=42;return value;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: undeclared variable 'char'\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=250 pc=7\n"
     },
     {
       "feature": "const_objects",
       "upstream_reference": "lib/argv_split.c",
       "source": "int main(){const int value=42;return value;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: unsupported keyword 'const'; native type semantics are not implemented\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=24 pc=7\n"
     },
     {
       "feature": "enum_objects",
@@ -144,40 +148,84 @@
       "upstream_reference": "include/linux/compiler_types.h",
       "source": "int main(){volatile int value=42;return value;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: undeclared variable 'volatile'\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=24 pc=7\n"
     },
     {
       "feature": "void_function",
       "upstream_reference": "lib/argv_split.c",
       "source": "void value(){} int main(){value();return 42;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected type 'int'\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=23 pc=7\n"
     },
     {
       "feature": "pointer_to_pointer",
       "upstream_reference": "lib/argv_split.c",
       "source": "int main(){int value=42;int *p=&value;int **q=&p;return **q;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected identifier in variable declaration\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 3\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=54 pc=7\n"
     },
     {
       "feature": "pointer_member",
       "upstream_reference": "init/main.c",
       "source": "struct S{int value;};int main(){struct S s;struct S *p=&s;p->value=42;return p->value;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected variable name after struct tag\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 2\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=49 pc=7\n"
+    },
+    {
+      "feature": "function_pointer",
+      "upstream_reference": "include/linux/bsearch.h",
+      "source": "typedef int (*F)(int);int add(int n){return n+1;}int main(){F f=add;return f(41);}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=65 pc=7\n"
+    },
+    {
+      "feature": "native_character_wrap",
+      "upstream_reference": "lib/argv_split.c",
+      "source": "int main(){unsigned char c=-1;return c;}",
+      "expected_native_result": 19682,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 19682\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=238 pc=7\n"
+    },
+    {
+      "feature": "native_boolean",
+      "upstream_reference": "include/linux/types.h",
+      "source": "int main(){_Bool value=-42;return value;}",
+      "expected_native_result": 1,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 1\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 41\nr6 = 7\nr7 = 6560\nstatus=halted steps=33 pc=7\n"
     },
     {
       "feature": "cast_expression",

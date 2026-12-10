@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Execute native typed lvalues and reject qualifier/void/signature misuse."""
+from pathlib import Path
+import os
+import random
+import subprocess
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+CC=os.environ.get('K3CC',str(ROOT/'build/k3cc'))
+ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'))
+VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
+
+class NativeTypes(unittest.TestCase):
+    def setUp(self):
+        self.directory=tempfile.TemporaryDirectory(prefix='k3-types-')
+        self.path=Path(self.directory.name)
+    def tearDown(self): self.directory.cleanup()
+    def run_tool(self,command):
+        return subprocess.run(command,capture_output=True,text=True,timeout=30,check=False)
+    def execute(self,source,result=42,base=10000):
+        c=self.path/'unit.c';assembly=self.path/'unit.s';image=self.path/'unit.k3b'
+        c.write_text(source)
+        for command in ([CC,str(c),'-o',str(assembly)],
+                        [ASM,'--base',str(base),str(assembly),'-o',str(image)]):
+            completed=self.run_tool(command)
+            self.assertEqual(completed.returncode,0,(command,completed.stderr))
+        completed=self.run_tool([VM,'-d','-s','2000000',str(image)])
+        self.assertEqual(completed.returncode,0,completed.stdout+completed.stderr)
+        self.assertIn(f'r0 = {result}\n',completed.stdout)
+        self.assertIn('r7 = 6560\n',completed.stdout)
+        self.assertIn('status=halted',completed.stdout)
+    def test_void_and_multilevel_pointer_calls(self):
+        self.execute('''typedef int *P;typedef P *PP;
+int state;
+void set(PP p,int value){**p=value;return;}
+void **identity(void **p){return p;}
+void tick(void){state++;}
+int main(void){int value=40;P p=&value;PP q=&p;
+ set(q,41);void *v=p;void **vv=&v;
+ if(identity(vv)!=vv)return -1;
+ tick();(void)tick();
+ if(sizeof(void **)!=1 || sizeof(PP)!=1)return -2;
+ return **q+state-1;}
+''')
+    def test_struct_pointer_chains_and_single_element_fields(self):
+        self.execute('''struct Node{int value;int cells[1];struct Node *next;};
+int read(const struct Node *p){return p->next->value+p->cells[0];}
+int main(void){struct Node a,b;struct Node *p=&a;
+ a.value=1;b.value=20;a.next=&b;p->cells[0]=22;
+ if(sizeof(a)!=3 || sizeof(p->cells)!=1)return -1;
+ p->next->value+=1;p->cells[0]--;
+ return read(p);}
+''')
+    def test_arrays_and_unevaluated_sizeof(self):
+        self.execute('''typedef int Row[3];
+int main(void){Row rows[2];int n=1;int *p=&rows[0][0];
+ rows[1][2]=40;
+ if(sizeof(rows)!=6 || sizeof(rows[0])!=3 || sizeof(*p)!=1)return -1;
+ if(sizeof(n++)!=1 || n!=1)return -2;
+ return rows[1][2]+sizeof(rows[1][2])+n;}
+''')
+    def test_qualifiers_at_each_pointer_level(self):
+        self.execute('''typedef int *P;
+int main(void){int n=40;const P fixed=&n;*fixed=41;
+ const int *read=fixed;const int *const both=read;
+ volatile int marker=1;
+ if(sizeof(both)!=1)return -1;
+ if(read-fixed!=0 || fixed-read!=0)return -2;
+ return *both+marker;}
+''')
+    def test_logical_pointer_order_and_native_steps(self):
+        self.execute('''int main(void){int *p=(int *)3812798742493;
+ int *q=p+1;
+ if(q<=p || p>=q || q-p!=1 || p-q!=-1)return -1;
+ if((int)q!=-3812798742493)return -2;
+ if((int)p++!=3812798742493 || p!=q)return -3;
+ --p;p+=1;p-=1;
+ if(p!=q-1 || 1+p!=q)return -4;
+ return 42;}
+''')
+    def test_struct_pointer_steps_use_object_word_size(self):
+        self.execute('''struct Entry{int a;int b[2];};
+int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
+ p++;p->a=40;(p+1)->b[1]=2;
+ if(p-entries!=1 || &entries[2]-p!=1)return -1;
+ return entries[1].a+entries[2].b[1];}
+''')
+    def test_const_void_and_signature_rejections_preserve_output(self):
+        cases={
+          'const_scalar':'int main(){const int x=1;x=2;return x;}',
+          'const_pointer_target':'int main(){int x=1;const int *p=&x;*p=2;return x;}',
+          'const_array':'int main(){const int x[1]={1};x[0]++;return x[0];}',
+          'const_array_typedef':'typedef int A[1];int main(){const A x={1};x[0]=2;return x[0];}',
+          'const_pointer_object':'int main(){int x=1;int *const p=&x;p++;return x;}',
+          'const_struct_member':'struct S{int x;};int main(){struct S s;const struct S *p=&s;p->x=2;return 0;}',
+          'qualifier_drop':'int main(){const int x=1;const int *p=&x;int *q=p;return *q;}',
+          'deep_qualification':'int main(){int *p=0;const int **q=&p;return 0;}',
+          'void_object':'int main(){void x;return 0;}',
+          'void_deref':'int main(){void *p=0;return *p;}',
+          'void_value':'void f(void){}int main(){return f();}',
+          'void_condition':'void f(void){}int main(){if(f())return 1;return 0;}',
+          'void_switch':'void f(void){}int main(){switch(f()){default:return 1;}return 0;}',
+          'void_return':'void f(void){return 1;}int main(){f();return 0;}',
+          'missing_return':'int f(void){return;}int main(){return f();}',
+          'void_arithmetic':'int main(){void *p=0;p++;return 0;}',
+          'unevaluated_void_arithmetic':'int main(){void *p=0;return sizeof(++p);}',
+          'pointer_compound_pointer':'int main(){int *p=0;p-=p;return 0;}',
+          'signature_result':'int *f(void);int f(void){return 1;}int main(){return 0;}',
+          'signature_argument':'int f(int *p);int f(int **p){return 0;}int main(){return 0;}',
+          'call_qualification':'int f(int *p){return *p;}int main(){const int x=1;return f(&x);}',
+          'pointer_plus_pointer':'int main(){int *p=0;return (int)(p+p);}',
+          'callback_arguments':'typedef int (*F)(int);int main(){F f=0;return f();}',
+          'callback_signature':'typedef int (*F)(int);int wrong(int *p){return *p;}int main(){F f=wrong;return 0;}',
+          'callback_string_initializer':'typedef int (*F)(int);F bad="not code";int main(){return 0;}',
+          'global_qualification':'const int value=42;int *bad=&value;int main(){return 0;}',
+          'function_assignment':'int f(void){return 1;}int main(){*(&f)=1;return 0;}',
+          'array_return_type':'typedef int A[2];A bad(void){return 0;}int main(){return 0;}',
+          'typedef_namespace':'int value;typedef int value;int main(){return 0;}',
+        }
+        for name,source in cases.items():
+            with self.subTest(case=name):
+                c=self.path/'bad.c';assembly=self.path/'protected.s'
+                c.write_text(source);assembly.write_text('preserved output\n')
+                completed=self.run_tool([CC,str(c),'-o',str(assembly)])
+                self.assertNotEqual(completed.returncode,0,(name,completed.stdout))
+                self.assertIn('error:',completed.stderr)
+                self.assertEqual(assembly.read_text(),'preserved output\n')
+                self.assertEqual(completed.stdout,'')
+    def test_function_pointers_callbacks_and_fifth_stack_argument(self):
+        source='''typedef int (*Unary)(int);
+typedef int (*Five)(int,int,int,int,int);
+struct Ops{Unary transform;};
+int plus(int x){return x+1;}
+int add5(int a,int b,int c,int d,int e){return a+b+c+d+e;}
+int apply(Unary fn,int value){return fn(value);}
+int main(void){Unary f=&plus;Unary table[2];Five five=add5;struct Ops ops;
+ table[0]=plus;table[1]=f;ops.transform=f;
+ if(apply(f,40)!=41 || (*f)(40)!=41)return -1;
+ if(table[0](40)!=41 || ops.transform(40)!=41)return -2;
+ if(five(plus(0),2,3,4,32)!=42)return -3;
+ if(sizeof(int (*)(int))!=1)return -4;
+ return ((int (*)(int))f)(41);
+}
+'''
+        for base in (10000,(3**27-1)//2-100):
+            with self.subTest(base=base): self.execute(source,base=base)
+    def test_extended_stack_arguments_direct_indirect_and_recursive(self):
+        for count in (6,8,16):
+            parameters=','.join(f'int a{i}' for i in range(count))
+            signature=','.join('int' for _ in range(count))
+            expression='+'.join(f'{i+1}*a{i}' for i in range(count))
+            recursion=','.join(['a0-1']+[f'a{i}' for i in range(1,count)])
+            arguments=','.join(f'mark({i+1})' for i in range(count))
+            expected=sum((i+1)**2 for i in range(count))
+            order=0
+            for i in range(count):order=order*3+i+1
+            source=f'''typedef int (*F)({signature});
+int order;
+int mark(int n){{order=order*3+n;return n;}}
+int combine({parameters}){{
+ if(a0>0 && a1==0)return combine({recursion})+1;
+ return {expression};
+}}
+int main(void){{F f=combine;
+ if(combine({arguments})!={expected} || order!={order})return -1;
+ order=0;
+ if(f({arguments})!={expected} || order!={order})return -2;
+ return 42;
+}}
+'''
+            # Separate recursion case changes the second argument to select
+            # the recursive path while preserving all later stack arguments.
+            recursive_values=['2','0']+[str(i+1) for i in range(2,count)]
+            recursive_expected=sum((i+1)**2 for i in range(2,count))+2
+            source=source.replace('return 42;',f'if(f({",".join(recursive_values)})!={recursive_expected})return -3;return 42;')
+            for base in (10000,(3**27-1)//2-80):
+                with self.subTest(count=count,base=base):self.execute(source,base=base)
+    def test_character_and_boolean_stack_arguments(self):
+        self.execute('''typedef int (*F)(int,int,int,int,char,unsigned char,_Bool,int);
+int values(int a,int b,int c,int d,char fifth,unsigned char sixth,_Bool seventh,int eighth){
+ if(a!=1 || b!=2 || c!=3 || d!=4 || fifth!=-9841 || sixth!=19682 || seventh!=1)return -1;
+ return eighth;
+}
+int main(void){F f=values;return f(1,2,3,4,9842,-1,-10,42);}
+''')
+    def test_static_pointer_and_callback_array_initializers(self):
+        self.execute('''typedef int (*Operation)(int);
+static int plus(int n){return n+1;}
+static int minus(int n){return n-1;}
+int values[2]={20,22};int *view=values;
+static Operation operations[2]={plus,&minus};
+const char *names[2]={"left","right"};
+int main(void){
+ if(names[0][0]!=108 || names[1][0]!=114 || view!=values)return -1;
+ return operations[0](view[0])+operations[1](view[1]);}
+''',base=(3**27-1)//2-100)
+    def test_division_remainder_sign_at_negative_code_addresses(self):
+        source='''int main(void){
+ if(109/9!=12 || 109%9!=1)return -1;
+ if((-109)/9!=-12 || (-109)%9!=-1)return -2;
+ if(109/(-9)!=-12 || 109%(-9)!=1)return -3;
+ if((-109)/(-9)!=12 || (-109)%(-9)!=-1)return -4;
+ char c=108;unsigned char u=-1;
+ if(c!=108 || u!=19682)return -5;
+ return 42;}
+'''
+        for base in (10000,(3**27-1)//2+1000):
+            with self.subTest(base=base):self.execute(source,base=base)
+    def test_full_range_division_against_integer_oracle(self):
+        maximum=(3**27-1)//2
+        pairs=[(109,9),(-109,9),(109,-9),(-109,-9),(maximum,1),
+               (-maximum,1),(maximum,-maximum),(42,0),(0,0)]
+        generator=random.Random(27)
+        pairs += [(generator.randint(-maximum,maximum),generator.randint(-maximum,maximum))
+                  for _ in range(48)]
+        quotients=[];remainders=[]
+        for a,b in pairs:
+            q=0 if b==0 else (abs(a)//abs(b))*(-1 if (a<0)!=(b<0) else 1)
+            quotients.append(q);remainders.append(0 if b==0 else a-q*b)
+        columns={'a':[a for a,b in pairs],'b':[b for a,b in pairs],
+                 'q':quotients,'r':remainders}
+        source='\n'.join(f'int {name}[{len(pairs)}]={{{",".join(map(str,values))}}};'
+                         for name,values in columns.items())+'''
+int main(void){int i=0;while(i<'''+str(len(pairs))+'''){
+ if(a[i]/b[i]!=q[i] || a[i]%b[i]!=r[i])return i+100;i++;}
+ return 42;}
+'''
+        for base in (10000,maximum+1000):
+            with self.subTest(base=base):self.execute(source,base=base)
+    def test_native_character_and_boolean_conversions(self):
+        values=[0,1,-1,9841,9842,-9841,-9842,19682,19683,-19683,
+                3812798742493,-3812798742493]
+        generator=random.Random(9)
+        values += [generator.randint(-3812798742493,3812798742493) for _ in range(48)]
+        unsigned=[x%19683 for x in values]
+        signed=[x if x<=9841 else x-19683 for x in unsigned]
+        columns={'inputs':values,'signed_values':signed,'unsigned_values':unsigned}
+        source='\n'.join(f'int {name}[{len(values)}]={{{",".join(map(str,data))}}};'
+                         for name,data in columns.items())+'''
+char lower=-9842;unsigned char upper=-1;
+char returned(int n){return n;}
+int received(char n){return n;}
+_Bool truth(int n){return n;}
+int main(void){int i=0;
+ if(lower!=9841 || upper!=19682)return -1;
+ while(i<'''+str(len(values))+'''){
+  char c=inputs[i];unsigned char u=inputs[i];
+  if((int)c!=signed_values[i] || (int)u!=unsigned_values[i])return -2;
+  if((int)(char)inputs[i]!=signed_values[i])return -3;
+  if(returned(inputs[i])!=signed_values[i] || received(inputs[i])!=signed_values[i])return -4;
+  if(truth(inputs[i])!=(inputs[i]!=0))return -5;
+  i++;
+ }
+ char c=9841;
+ if(c++!=9841 || c!=-9841)return -6;
+ unsigned char u=19682;
+ if(++u!=0 || --u!=19682)return -7;
+ _Bool b=-1;if(b!=1)return -8;
+ if(sizeof(char)!=1 || sizeof(unsigned char)!=1 || sizeof(_Bool)!=1)return -9;
+ return 42;
+}
+'''
+        self.execute(source)
+    def test_native_string_code_units_and_escapes(self):
+        self.execute(r'''int main(void){
+ const char *text="a" "b\x63\0\f\v";
+ if(sizeof("a" "b\x63\0\f\v")!=7)return -1;
+ if(text[0]!=97 || text[2]!=99 || text[3]!=0)return -2;
+ if(text[4]!=12 || text[5]!=11)return -3;
+ if('\377'!=255 || '\x4ce2'!=-1)return -4;
+ unsigned char *unit=(unsigned char *)"\x4ce2";
+ if(unit[0]!=19682 || unit[1]!=0)return -5;
+ if('\a'!=7 || '\b'!=8)return -6;
+ return 42;
+}
+''')
+    def test_native_long_and_extern_object_definitions(self):
+        self.execute('''int value=40;extern int value;
+signed long add(long int n){return n+2;}
+int main(void){long x=value;
+ if(sizeof(long)!=1 || sizeof(signed long)!=1)return -1;
+ return add(x);}
+''')
+    def test_sizeof_function_call_does_not_execute_it(self):
+        self.execute('''int calls;
+int *address(void){calls++;return 0;}
+int main(void){if(sizeof(address())!=1 || calls!=0)return -1;return 42;}
+''')
+    def test_capacity_and_lexical_failures_preserve_output(self):
+        cases=[('int main(){return 42;}'+('; '*17000),'token capacity exceeded'),
+               ('int main(){int x=0;return '+('x='*150)+'0;}','too deeply nested'),
+               ('int '+('a'*80)+';int main(){return 0;}','identifier exceeds'),
+               ('int main(){return 0;} /* unfinished','unterminated block comment'),
+               (r'''int main(){return '\x4ce3';}''','nine-trit character range'),
+               ('#define BAD 1U\nint main(){return BAD;}','requires preprocessing'),
+               ("#define BAD '",'invalid character macro'),
+               ('#define BAD 1+2\nint main(){return BAD;}','requires preprocessing')]
+        for source,message in cases:
+            with self.subTest(message=message):
+                c=self.path/'invalid.c';out=self.path/'protected.s'
+                c.write_text(source);out.write_text('preserved')
+                completed=self.run_tool([CC,str(c),'-o',str(out)])
+                self.assertNotEqual(completed.returncode,0)
+                self.assertIn(message,completed.stderr)
+                self.assertEqual(out.read_text(),'preserved')
+
+if __name__=='__main__': unittest.main(verbosity=2)

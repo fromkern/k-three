@@ -54,10 +54,10 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 | RTL and FPGA | Planned; no verified implementation in this repository |
 
 The C subset is not ISO C or GNU C. Its `sizeof` and alignment units are logical
-words, matching its storage model. Native unsigned/wide types, qualifiers and
-other language features remain incomplete. Pointer typing is incomplete; array
-indexing and global field addresses handle the signed pointer-encoding boundary.
-General pointer expressions still need type-aware arithmetic. Binary32/binary64 helpers serve explicit
+words, matching its storage model. Qualified pointers, struct members, callbacks
+and typed pointer arithmetic are implemented. Characters use nine-trit values in
+one-word storage. Native unsigned words, wide types, enum and GNU language
+features remain incomplete. See [native types](Documentation/k3/15-native-types.md). Binary32/binary64 helpers serve explicit
 interoperability formats; they do not replace the native T27 ABI. Read the
 [compiler ABI](Documentation/k3/08-compiler-abi.md) before relying on it.
 
@@ -117,7 +117,10 @@ build/k3vm --control --stack 2000000 -d build/native-scheduler/native-boot.k3b
 ```
 
 These programs exercise real guest MMU/trap/timer behavior and native C
-components. They do not execute upstream `start_kernel()`. The [native Linux ABI](Documentation/k3/13-native-linux-abi.md) documents the
+components. Two complete, unmodified upstream library files (`memcat_p.c` and
+`argv_split.c`) also execute with an explicitly isolated native component ABI and
+real bounded allocators. Those tests do not compile upstream headers or execute
+`start_kernel()`. The [native Linux ABI](Documentation/k3/13-native-linux-abi.md) documents the
 selected architecture and current compiler limitations.
 
 An FPGA implementation would emulate ternary operations with binary FPGA

@@ -218,6 +218,30 @@ int main(){
                 self.execute([obj],MAX-1-offset)
                 helper=next(s for s in metadata['symbols'] if s['name']=='__k3_index_addr')
                 self.assertFalse(helper['global'])
+    def test_typed_external_globals_and_private_callback_targets(self):
+        sources={
+          'consumer':'''extern int value;extern const int constant;extern int *word_pointer;
+extern int (*operation)(int);int configure(void);
+int main(void){if(word_pointer!=&value || operation(*word_pointer)!=41)return -2;
+ if(configure()!=1)return -1;return operation(value)+constant;}
+''',
+          'provider':'''static int plus(int n);
+int value=40;const int constant=1;int *word_pointer=&value;int (*operation)(int)=plus;
+static int plus(int n){return n+1;}
+int configure(void){operation=plus;return 1;}
+'''}
+        objects=[]
+        for name,text in sources.items():
+            source=self.path/(name+'.c');source.write_text(text)
+            assembly=source.with_suffix('.s');obj=source.with_suffix('.k3o')
+            command=[CC,'--link-symbols','--stack','2000000',str(source),'-o',str(assembly)]
+            if name=='provider':command.append('--no-startup')
+            self.run_tool(command);self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
+            objects.append(obj)
+        for base in (2**32+3,MAX-100):
+            with self.subTest(base=base):
+                metadata=self.execute(objects,base)
+                self.assertNotIn('fn_plus',metadata['exports'])
     def test_index_address_full_range_against_integer_oracle(self):
         encode=lambda address: address if address<=MAX else address-R
         pairs=[(MAX,1),(MAX+1,-1),(0,MAX),(R-1,-MAX),

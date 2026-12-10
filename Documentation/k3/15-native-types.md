@@ -1,0 +1,86 @@
+<!-- SPDX-License-Identifier: EUPL-1.2 -->
+# Native compiler types and upstream components
+
+The compiler now parses typed expression trees before emitting assembly. Variable,
+field, typedef and function records retain their types. Lvalues use one address
+path for reads, writes, increments, member chains and address-of. This replaces
+the previous independent token-pattern assignment handlers.
+
+## Implemented profile
+
+- `int` and signed `long`: native 27-trit balanced values, one word each. Long is
+  a distinct declaration type, with the same range and storage as int.
+- Plain/signed `char`: nine-trit balanced values `[-9841,9841]`; `unsigned char`:
+  natural ternary values `[0,19682]`. Both occupy one logical word. Conversion
+  reduces modulo `3^9`; signed results use the balanced representation. Character
+  loads, stores, casts, parameters and returns obey these conversions.
+- `_Bool`: zero or one, stored in one word. All nonzero scalar inputs convert to
+  one. Integer promotions use the native int range.
+- `void` functions, `(void)` parameter lists and discards; pointers to void and
+  pointers to pointers. Void objects, dereferences and pointer stepping reject.
+- `const` and `volatile` at each pointer/declaration level. Const writes and
+  implicit referent-qualifier removal reject, including struct and array members.
+  Volatile accesses remain actual word loads/stores; qualifiers are not memory
+  barriers, atomics, or runtime permission enforcement.
+- Struct pointers, recursive pointer fields, chained `.` / `->`, arrays including
+  one-element fields and multidimensional arrays. Offsets and strides use actual
+  logical word extents. Incomplete by-value objects reject.
+- Pointer/array/struct/callback typedefs and checked supported function signatures.
+  Function-pointer fields, arrays, casts, address-taking and indirect calls use
+  full T27 code addresses, including argument words 5..16 on the stack. The old first-five ABI is preserved.
+- Typed pointer arithmetic and logical pointer ordering across the signed address
+  encoding cut. Subscripts, stores and increments evaluate an lvalue address once.
+- External typed globals and static pointer/callback array initializers. Object,
+  function and string addresses use full-width ABS27 relocations, with private
+  callback targets remaining local to their object. Static address expressions
+  requiring a nonzero addend are not yet supported.
+- Unevaluated expression `sizeof`, word alignment and field offsets. Native
+  character literals/strings support simple, octal and hexadecimal escapes bounded
+  by the nine-trit code-unit domain. Adjacent literals concatenate. String data is
+  emitted as native words, avoiding the assembler's host-byte string buffer.
+
+The existing profile still permits implicit native word/address interchange and
+word views of contiguous objects. This extension is preserved for MMIO and native
+port components; it is not ISO C type safety. Qualifier checks apply to ordinary
+pointer conversions. Explicit casts can remove qualifiers, as in C.
+
+## Limits
+
+This is not a complete ISO C or GNU C compiler. Native unsigned int/long,
+multiword integers, enum, GNU typeof/statement expressions/attributes/inline asm,
+variadic calls, VLA, designated/struct/nested aggregate initializers and complete recursive C
+declarators are not implemented. Non-int return types require an earlier
+function declaration. Calls support at most sixteen scalar arguments; aggregate
+passing/returns and static local storage are unsupported. Typedef shadowing and
+some valid deep qualifier conversions are rejected conservatively.
+
+Pointer arithmetic does not check object bounds. Stack/frame adjustment still
+uses signed arithmetic, so a stack spanning the encoding cut is unsupported.
+Compilation rejects token, identifier, expression-depth and storage limits rather
+than silently truncating source. Ordinary strings are native code units; binary
+file/network strings still need explicit external encoding boundaries.
+
+The word storage units and nine-trit value domains must not be presented as the
+binary C byte model expected by existing Linux headers. General Linux adaptations
+and the remaining compiler features must be completed before a real kernel build.
+
+## Actual upstream source execution
+
+With the pinned source from `linux/upstream.json` available:
+
+```sh
+make upstream-components-test LINUX_SOURCE=/path/to/linux-6.18.67
+```
+
+Tests verify exact source SHA-256 values and compile the complete, unmodified
+`lib/memcat_p.c` and `lib/argv_split.c` through the native compiler, K3O assembler
+and linker. Each executes at two placements, one putting real allocations across
+the pointer encoding cut. Cases cover array merging, empty inputs, whitespace,
+optional argument counts, release and both allocation failure paths.
+
+Dependencies are supplied by explicitly isolated component headers and real
+bounded native arena/first-fit allocation and string helpers. They do not supply
+Linux slab, module exports, upstream headers or Kbuild. Results in
+`build/upstream-memcat/result.json` and `build/upstream-argv/result.json` record
+that scope. These tests establish reuse of real source algorithms, not a kernel
+build, boot log, `start_kernel()` or native userspace.

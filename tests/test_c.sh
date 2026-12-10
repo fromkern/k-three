@@ -727,7 +727,11 @@ int main() {
     return k3_leds_get(); // 30
 }
 EOF
-build libc_test
+# The library contains fixed heap/MMIO addresses. Keep executable words away
+# from that data rather than relying on a particular generated code size.
+"$K3CC" "$TMP/libc_test.c" -o "$TMP/libc_test.s"
+"$K3ASM" --base 10000 "$TMP/libc_test.s" -o "$TMP/libc_test.k3"
+out=$(timeout 20 "$K3VM" -d -s 2000000 "$TMP/libc_test.k3" </dev/null)
 expect_reg test_libc_test r0 30
 
 # Test 41: first-class string pointers (global, local, puts(var), char index)
@@ -750,7 +754,7 @@ expect_reg test_str_first_class r0 162
 
 # Test 42: the examples/c_hardware.c showcase compiles and runs
 "$K3CC" "$ROOT/examples/c_hardware.c" -o "$TMP/c_hardware.s"
-"$K3ASM" "$TMP/c_hardware.s" -o "$TMP/c_hardware.k3"
+"$K3ASM" --base 10000 "$TMP/c_hardware.s" -o "$TMP/c_hardware.k3"
 out=$("$K3VM" -d "$TMP/c_hardware.k3")
 if printf '%s\n' "$out" | grep -Fq 'K-Three Bare-Metal C Hardware Showcase' && \
    printf '%s\n' "$out" | grep -Fq 'Disk DMA transfer: OK' && \
@@ -1049,7 +1053,7 @@ out=$(timeout 20 "$K3VM" -d "$TMP/native-casts.k3b")
 expect_reg native_word_casts r0 42
 expect_reg native_cast_stack r7 6560
 
-check_rejected_compile const_is_not_int "unsupported keyword 'const'" \
+check_rejected_compile const_requires_type "type specifier" \
     'int main(){const value=42;return value;}'
 check_rejected_compile enum_is_not_int "unsupported keyword 'enum'" \
     'int main(){enum value=42;return value;}'

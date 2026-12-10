@@ -1,0 +1,552 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+/* Parse first, then emit. Lvalue addresses and value types survive postfix
+ * chains, so stores, sizeof, qualifiers and pointer stepping share one model. */
+enum expression_kind { EX_NUMBER,EX_STRING,EX_VARIABLE,EX_FUNCTION,EX_CALL,EX_INDIRECT_CALL,EX_DEREFERENCE,
+    EX_ADDRESS,EX_MEMBER,EX_CAST,EX_UNARY,EX_BINARY,EX_ASSIGN,EX_INCREMENT,EX_CONDITIONAL };
+typedef struct expression {
+    enum expression_kind kind;
+    token_type op;
+    int type,line,left,right,third,reference,argc,height;
+    int arguments[MAX_ARGS];
+    int64_t value;
+    bool local,postfix;
+    char name[MAX_IDENT];
+} expression;
+static expression g_nodes[MAX_TOKENS];
+static int g_node_count,g_expression_depth;
+static int parse_assignment_node(void);
+static int parse_comma_node(void);
+static void emit_value(FILE *out,int node);
+static void emit_address(FILE *out,int node);
+
+static int new_expression(enum expression_kind kind,int type,int left,int right)
+{
+    if(g_node_count==MAX_TOKENS) type_error("expression node capacity exceeded");
+    int height=1;
+    if(left>=0) height=g_nodes[left].height+1;
+    if(right>=0 && g_nodes[right].height>=height) height=g_nodes[right].height+1;
+    if(height>256) type_error("expression is too deeply nested");
+    int n=g_node_count++;
+    g_nodes[n]=(expression){.kind=kind,.type=type,.line=cur_tok()->line,.left=left,.right=right,
+                            .third=-1,.reference=-1,.height=height};
+    return n;
+}
+static int value_type(int node) { return decay_type(g_nodes[node].type); }
+static bool is_lvalue(int n)
+{
+    enum expression_kind k=g_nodes[n].kind;
+    return k==EX_VARIABLE || k==EX_DEREFERENCE || k==EX_MEMBER;
+}
+static void require_value(int n)
+{
+    enum type_kind k=g_types[value_type(n)].kind;
+    if(!type_is_integer(value_type(n)) && k!=TY_POINTER) type_error("scalar value required (void or aggregate value used)");
+}
+static void require_writable(int n)
+{
+    native_type t=g_types[g_nodes[n].type];
+    if(!is_lvalue(n) || (!type_is_integer(g_nodes[n].type) && t.kind!=TY_POINTER))
+        type_error("assignment requires a scalar lvalue");
+    if(t.qualifiers&T_CONST) type_error("assignment to const-qualified object");
+}
+static void require_incrementable(int n)
+{
+    require_writable(n);
+    int type=value_type(n);
+    if(type_is_pointer(type)) (void)type_words(g_types[type].base);
+}
+static int number_node(int64_t value)
+{
+    int n=new_expression(EX_NUMBER,1,-1,-1);g_nodes[n].value=value;return n;
+}
+static int binary_node(token_type op,int left,int right)
+{
+    require_value(left);require_value(right);
+    int a=value_type(left),b=value_type(right),type=1;
+    bool ap=type_is_pointer(a),bp=type_is_pointer(b);
+    if(op==TOK_PLUS || op==TOK_MINUS) {
+        if(ap && bp) {
+            if(op==TOK_PLUS || unqualified_type(g_types[a].base)!=unqualified_type(g_types[b].base))
+                type_error("invalid pointer arithmetic");
+            (void)type_words(g_types[a].base);
+        } else if(ap || bp) {
+            if(bp && op==TOK_MINUS) type_error("integer minus pointer is invalid");
+            type=ap ? a : b;
+            (void)type_words(g_types[type].base);
+        }
+    } else if(op!=TOK_EQ && op!=TOK_NEQ && op!=TOK_LT && op!=TOK_LE && op!=TOK_GT &&
+              op!=TOK_GE && op!=TOK_ANDAND && op!=TOK_OROR && op!=TOK_COMMA && (ap || bp))
+        type_error("integer operator applied to pointer");
+    if(op==TOK_COMMA) type=b;
+    int n=new_expression(EX_BINARY,type,left,right);g_nodes[n].op=op;return n;
+}
+static int parse_unary_node(void);
+static int parse_postfix_node(void)
+{
+    int n=-1;
+    token *tok=cur_tok();
+    if(match_tok(TOK_NUM)) n=number_node(tok->val);
+    else if(match_tok(TOK_STR)) {
+        int index=(int)tok->val;
+        while(cur_tok()->type==TOK_STR) {
+            int next=(int)cur_tok()->val;advance_tok();
+            if(g_string_lengths[index]>MAX_STR-1-g_string_lengths[next]) type_error("concatenated string literal too long");
+            for(int c=0;c<g_string_lengths[next];c++)
+                g_string_values[index][g_string_lengths[index]++]=g_string_values[next][c];
+        }
+        n=new_expression(EX_STRING,intern_type(TY_ARRAY,3,g_string_lengths[index]+1,0),-1,-1);
+        g_nodes[n].value=index;
+    } else if(match_tok(TOK_IDENT)) {
+        char name[MAX_IDENT];snprintf(name,MAX_IDENT,"%s",tok->text);
+        if(cur_tok()->type==TOK_LPAREN && find_local(name)<0 && find_global(name)<0) {
+            advance_tok();
+            if(strcmp(name,"__builtin_offsetof")==0) {
+                int si;
+                if(cur_tok()->type==TOK_STRUCT) {
+                    int type=parse_type_specifier();
+                    si=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1;
+                } else {
+                    token *tag=cur_tok();expect_tok(TOK_IDENT,"offsetof struct tag");
+                    si=find_struct(tag->text);
+                }
+                expect_tok(TOK_COMMA,"',' after offsetof type");
+                token *field=cur_tok();expect_tok(TOK_IDENT,"offsetof field");
+                int fi=si<0 ? -1 : find_field(si,field->text);
+                if(fi<0) type_error("unknown offsetof type/field");
+                expect_tok(TOK_RPAREN,"')' after offsetof");
+                return number_node(g_structs[si].fields[fi].offset);
+            }
+            n=new_expression(EX_CALL,1,-1,-1);
+            snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
+            if(cur_tok()->type!=TOK_RPAREN) do {
+                if(g_nodes[n].argc==MAX_ARGS) type_error("call argument capacity exceeded");
+                int arg=parse_assignment_node();require_value(arg);
+                g_nodes[n].arguments[g_nodes[n].argc++]=arg;
+            } while(match_tok(TOK_COMMA));
+            expect_tok(TOK_RPAREN,"')' after function arguments");
+            int f=find_function(name);
+            if(strcmp(name,"print")==0 || strcmp(name,"putc")==0 || strcmp(name,"puts")==0 || strcmp(name,"halt")==0) {
+                int count=strcmp(name,"halt")==0 ? 0 : 1;
+                if(g_nodes[n].argc!=count) type_error("builtin argument count mismatch");
+                if(strcmp(name,"puts")==0 && !type_is_pointer(value_type(g_nodes[n].arguments[0])))
+                    type_error("puts() expects a string literal or pointer");
+                g_nodes[n].type=2;
+            } else {
+                const char *label=NULL;
+                int arity=u32_builtin(name,&label);
+                if(arity>=0) {
+                    if(!g_u32_runtime_path) type_error("u32 builtin requires --u32-runtime PATH");
+                    if(g_nodes[n].argc!=arity) {
+                        fprintf(stderr,"k3cc:%d: error: %s expects %d arguments\n",tok->line,name,arity);
+                        exit(1);
+                    }
+                } else {
+                    int arguments[MAX_ARGS];
+                    for(int i=0;i<g_nodes[n].argc;i++) arguments[i]=value_type(g_nodes[n].arguments[i]);
+                    record_call(name,g_nodes[n].argc,arguments,f<0,tok->line);
+                    g_nodes[n].type=f<0 ? 1 : g_functions[f].result_type;
+                }
+            }
+        } else {
+            int local=find_local(name),global=find_global(name);
+            if(local<0 && global<0) {
+                int f=find_function(name);
+                if(f<0) { fprintf(stderr,"k3cc:%d: error: undeclared variable '%s'\n",tok->line,name);exit(1); }
+                n=new_expression(EX_FUNCTION,declared_function_type(f),-1,-1);
+                snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
+            } else {
+                int type=local>=0 ? g_locals[local].type : g_global_types[global];
+                n=new_expression(EX_VARIABLE,type,-1,-1);
+                g_nodes[n].local=local>=0;g_nodes[n].reference=local>=0 ? local : global;
+            }
+        }
+    } else if(match_tok(TOK_LPAREN)) {
+        n=parse_comma_node();expect_tok(TOK_RPAREN,"')' after expression");
+    } else type_error("expected primary expression");
+
+    for(;;) {
+        if(match_tok(TOK_LPAREN)) {
+            int pointer=value_type(n);
+            if(!type_is_pointer(pointer) || g_types[g_types[pointer].base].kind!=TY_FUNCTION)
+                type_error("called expression is not a function pointer");
+            native_signature *signature=&g_signatures[g_types[g_types[pointer].base].base];
+            int call=new_expression(EX_INDIRECT_CALL,signature->result,n,-1);
+            if(cur_tok()->type!=TOK_RPAREN) do {
+                if(g_nodes[call].argc==MAX_ARGS) type_error("indirect call argument capacity exceeded");
+                int argument=parse_assignment_node();require_value(argument);
+                int index=g_nodes[call].argc++;
+                if(index>=signature->count || !type_assignable(signature->parameters[index],value_type(argument)))
+                    type_error("incompatible function pointer argument");
+                g_nodes[call].arguments[index]=argument;
+            } while(match_tok(TOK_COMMA));
+            expect_tok(TOK_RPAREN,"')' after indirect call arguments");
+            if(g_nodes[call].argc!=signature->count) type_error("function pointer argument count mismatch");
+            n=call;
+        } else if(match_tok(TOK_LBRACKET)) {
+            int index=parse_comma_node();expect_tok(TOK_RBRACKET,"']' after array index");
+            if(!type_is_integer(value_type(index))) type_error("array index must be a native integer");
+            int base=value_type(n);
+            if(!type_is_pointer(base)) {
+                /* Legacy native scalar addresses are retained at this boundary. */
+                if(!type_is_integer(base)) type_error("indexing requires a pointer");
+                int cast=new_expression(EX_CAST,pointer_type(1),n,-1);n=cast;base=pointer_type(1);
+            }
+            int sum=binary_node(TOK_PLUS,n,index);
+            n=new_expression(EX_DEREFERENCE,g_types[base].base,sum,-1);
+        } else if(cur_tok()->type==TOK_DOT || cur_tok()->type==TOK_ARROW) {
+            bool arrow=match_tok(TOK_ARROW);
+            if(!arrow) advance_tok();
+            int base=arrow ? value_type(n) : g_nodes[n].type;
+            if(arrow) {
+                if(!type_is_pointer(base)) type_error("'->' requires a struct pointer");
+                base=g_types[base].base;
+                n=new_expression(EX_DEREFERENCE,base,n,-1);
+            }
+            if(g_types[base].kind!=TY_STRUCT) type_error("member access requires a struct object");
+            token *name=cur_tok();expect_tok(TOK_IDENT,"member name");
+            int si=g_types[base].base,fi=find_field(si,name->text);
+            if(fi<0) type_error("unknown struct field");
+            field_def *field=&g_structs[si].fields[fi];
+            int type=field->type;
+            if(g_types[base].qualifiers) {
+                if(g_types[type].kind==TY_ARRAY) {
+                    native_type t=g_types[type];
+                    type=intern_type(TY_ARRAY,qualify_type(t.base,g_types[base].qualifiers),t.count,t.qualifiers);
+                } else type=qualify_type(type,g_types[base].qualifiers);
+            }
+            int member=new_expression(EX_MEMBER,type,n,-1);
+            g_nodes[member].value=field->offset;n=member;
+        } else if(cur_tok()->type==TOK_INC || cur_tok()->type==TOK_DEC) {
+            token_type op=cur_tok()->type;advance_tok();require_incrementable(n);
+            int next=new_expression(EX_INCREMENT,value_type(n),n,-1);
+            g_nodes[next].op=op;g_nodes[next].postfix=true;n=next;
+        } else break;
+    }
+    return n;
+}
+static int parse_unary_node(void)
+{
+    if(++g_expression_depth>128) type_error("expression is too deeply nested");
+    token_type op=cur_tok()->type;
+    int n;
+    if(op==TOK_SIZEOF || op==TOK_ALIGNOF) {
+        advance_tok();int type;
+        if(match_tok(TOK_LPAREN)) {
+            if(cur_tok()->type==TOK_IDENT && strcmp(cur_tok()->text,"char")==0 && g_tokens[g_token_pos+1].type==TOK_RPAREN) {
+                advance_tok();type=1; /* Historical storage query, not char typing. */
+            } else if(is_type_start()) {
+                token *unused=NULL;
+                type=parse_declarator_head(parse_type_specifier(),&unused,true);
+                if(unused) type_error("identifier in sizeof type");
+                type=parse_array_declarator(type);
+            } else {
+                if(cur_tok()->type==TOK_IDENT && g_tokens[g_token_pos+1].type!=TOK_LPAREN &&
+                   find_local(cur_tok()->text)<0 && find_global(cur_tok()->text)<0 && find_function(cur_tok()->text)<0)
+                    type_error("unknown sizeof type/object");
+                type=g_nodes[parse_comma_node()].type;
+            }
+            expect_tok(TOK_RPAREN,"')' after sizeof operand");
+        } else type=g_nodes[parse_unary_node()].type;
+        int words=type_words(type);
+        n=number_node(op==TOK_ALIGNOF ? 1 : words);
+    } else if(op==TOK_AMP || op==TOK_STAR || op==TOK_PLUS || op==TOK_MINUS || op==TOK_NOT || op==TOK_INC || op==TOK_DEC) {
+        advance_tok();int child=parse_unary_node();
+        if(op==TOK_AMP) {
+            if(!is_lvalue(child) && g_nodes[child].kind!=EX_STRING && g_nodes[child].kind!=EX_FUNCTION) type_error("address-of requires an lvalue");
+            n=new_expression(EX_ADDRESS,pointer_type(g_nodes[child].type),child,-1);
+        } else if(op==TOK_STAR) {
+            int type=value_type(child);
+            if(!type_is_pointer(type)) {
+                if(!type_is_integer(type)) type_error("dereference requires a pointer");
+                type=pointer_type(1);
+            }
+            if(g_types[g_types[type].base].kind==TY_VOID) type_error("cannot dereference void pointer");
+            n=new_expression(EX_DEREFERENCE,g_types[type].base,child,-1);
+        } else if(op==TOK_INC || op==TOK_DEC) {
+            require_incrementable(child);n=new_expression(EX_INCREMENT,value_type(child),child,-1);g_nodes[n].op=op;
+        } else {
+            require_value(child);
+            if(op!=TOK_NOT && type_is_pointer(value_type(child))) type_error("integer unary operator applied to pointer");
+            n=new_expression(EX_UNARY,1,child,-1);g_nodes[n].op=op;
+        }
+    } else if(op==TOK_LPAREN) {
+        size_t saved=g_token_pos;advance_tok();
+        if(is_type_start()) {
+            token *unused=NULL;
+            int type=parse_declarator_head(parse_type_specifier(),&unused,true);
+            if(unused) type_error("identifier in cast type");
+            expect_tok(TOK_RPAREN,"')' after native cast");
+            int child=parse_unary_node();
+            if(g_types[type].kind==TY_STRUCT || g_types[type].kind==TY_ARRAY) type_error("aggregate cast is unsupported");
+            if(g_types[type].kind!=TY_VOID) require_value(child);
+            n=new_expression(EX_CAST,type,child,-1);
+        } else { g_token_pos=saved;n=parse_postfix_node(); }
+    } else n=parse_postfix_node();
+    g_expression_depth--;return n;
+}
+static int operator_precedence(token_type op)
+{
+    switch(op) {
+    case TOK_OROR:return 1;case TOK_ANDAND:return 2;
+    case TOK_EQ:case TOK_NEQ:return 3;
+    case TOK_LT:case TOK_LE:case TOK_GT:case TOK_GE:return 4;
+    case TOK_SHL:case TOK_SHR:return 5;
+    case TOK_PLUS:case TOK_MINUS:return 6;
+    case TOK_STAR:case TOK_SLASH:case TOK_PERCENT:return 7;
+    default:return 0;
+    }
+}
+static int parse_binary_node(int minimum)
+{
+    int left=parse_unary_node();
+    for(;;) {
+        token_type op=cur_tok()->type;int precedence=operator_precedence(op);
+        if(precedence<minimum) return left;
+        advance_tok();int right=parse_binary_node(precedence+1);
+        left=binary_node(op,left,right);
+    }
+}
+static int parse_assignment_node(void)
+{
+    if(++g_expression_depth>128) type_error("expression is too deeply nested");
+    int left=parse_binary_node(1);
+    if(match_tok(TOK_QUESTION)) {
+        require_value(left);int yes=parse_comma_node();expect_tok(TOK_COLON,"':' in conditional expression");
+        int no=parse_assignment_node(),type=value_type(yes);
+        if(type_is_integer(type) && type_is_integer(value_type(no))) type=1;
+        else if(type_is_integer(type) && type_is_pointer(value_type(no))) type=value_type(no);
+        if(!type_assignable(type,value_type(no))) {
+            if(!type_assignable(value_type(no),type)) type_error("incompatible conditional operands");
+            type=value_type(no);
+        }
+        int n=new_expression(EX_CONDITIONAL,type,left,yes);g_nodes[n].third=no;left=n;
+    }
+    token_type op=cur_tok()->type;
+    if(op==TOK_ASSIGN || op==TOK_PLUSEQ || op==TOK_MINUSEQ || op==TOK_STAREQ || op==TOK_SLASHEQ || op==TOK_PERCENTEQ) {
+        advance_tok();require_writable(left);int right=parse_assignment_node();
+        if(!type_assignable(g_nodes[left].type,value_type(right))) type_error("incompatible assignment");
+        if(op!=TOK_ASSIGN) {
+            if(type_is_pointer(value_type(left)) && !type_is_integer(value_type(right)))
+                type_error("pointer compound assignment requires an integer offset");
+            token_type binary=op==TOK_PLUSEQ ? TOK_PLUS : op==TOK_MINUSEQ ? TOK_MINUS : op==TOK_STAREQ ? TOK_STAR : op==TOK_SLASHEQ ? TOK_SLASH : TOK_PERCENT;
+            (void)binary_node(binary,left,right);
+        }
+        int n=new_expression(EX_ASSIGN,value_type(left),left,right);g_nodes[n].op=op;left=n;
+    }
+    g_expression_depth--;return left;
+}
+static int parse_comma_node(void)
+{
+    int n=parse_assignment_node();
+    while(match_tok(TOK_COMMA)) {
+        int right=parse_assignment_node();n=new_expression(EX_BINARY,value_type(right),n,right);g_nodes[n].op=TOK_COMMA;
+    }
+    return n;
+}
+static void emit_division(FILE *out,bool remainder)
+{
+    g_uses_divmod=true;
+    fprintf(out,"    push r6\n    push r3\n    call __k3_divmod\n    pop r3\n    pop r6\n");
+    if(remainder) fprintf(out,"    mov r0, r1\n");
+}
+static void emit_conversion(FILE *out,int type)
+{
+    enum type_kind kind=g_types[type].kind;
+    if(kind==TY_BOOL) {
+        int zero=++g_label_counter,done=++g_label_counter;
+        fprintf(out,"    brz r0, .L%d\n    ldi r0, #1\n    jmp .L%d\n.L%d:\n    ldi r0, #0\n.L%d:\n",zero,done,zero,done);
+    } else if(kind==TY_CHAR || kind==TY_UCHAR) {
+        g_uses_char_conversion=true;g_uses_divmod=true;
+        fprintf(out,"    push r2\n    push r5\n    push r6\n    ldi r2, #%d\n",kind==TY_UCHAR ? 1 : 0);
+        fprintf(out,"    call __k3_char_convert\n    pop r6\n    pop r5\n    pop r2\n");
+    }
+}
+/* Operands are r0=left and r1=right. */
+static void emit_binary_value(FILE *out,token_type op,int left_type,int right_type)
+{
+    bool ap=type_is_pointer(left_type),bp=type_is_pointer(right_type);
+    if((op==TOK_PLUS || op==TOK_MINUS) && (ap || bp)) {
+        int pointer=ap ? left_type : right_type;
+        int size=type_words(g_types[pointer].base);
+        if(ap) fprintf(out,"    mov r2, r0\n    mov r0, r1\n    mov r1, r2\n");
+        if(op==TOK_MINUS) fprintf(out,"    neg r0, r0\n");
+        if(!(ap && bp) && size!=1) fprintf(out,"    li r2, #%d\n    mul r0, r0, r2\n",size);
+        gen_index_addr(out);fprintf(out,"    mov r0, r1\n");
+        if(ap && bp && size!=1) { fprintf(out,"    li r1, #%d\n",size);emit_division(out,false); }
+    } else if(op==TOK_PLUS) fprintf(out,"    add r0, r0, r1\n");
+    else if(op==TOK_MINUS) fprintf(out,"    sub r0, r0, r1\n");
+    else if(op==TOK_STAR) fprintf(out,"    mul r0, r0, r1\n");
+    else if(op==TOK_SLASH || op==TOK_PERCENT) emit_division(out,op==TOK_PERCENT);
+    else if(op==TOK_SHL || op==TOK_SHR) fprintf(out,"    %s r0, r0, r1\n",op==TOK_SHL ? "shl" : "shr");
+    else {
+        fprintf(out,"    cmp r2, r0, r1\n");
+        if((ap || bp) && op!=TOK_EQ && op!=TOK_NEQ) {
+            int negative=++g_label_counter,done=++g_label_counter;
+            fprintf(out,"    brn r0, .L%d\n    brp r1, .L%d\n    brz r1, .L%d\n    ldi r2, #-1\n    jmp .L%d\n",negative,done,done,done);
+            fprintf(out,".L%d:\n    brn r1, .L%d\n    ldi r2, #1\n.L%d:\n",negative,done,done);
+        }
+        int yes=++g_label_counter,done=++g_label_counter;
+        if(op==TOK_EQ || op==TOK_LE || op==TOK_GE) fprintf(out,"    brz r2, .L%d\n",yes);
+        if(op==TOK_NEQ) fprintf(out,"    brnz r2, .L%d\n",yes);
+        if(op==TOK_LT || op==TOK_LE) fprintf(out,"    brn r2, .L%d\n",yes);
+        if(op==TOK_GT || op==TOK_GE) fprintf(out,"    brp r2, .L%d\n",yes);
+        fprintf(out,"    ldi r0, #0\n    jmp .L%d\n.L%d:\n    ldi r0, #1\n.L%d:\n",done,yes,done);
+    }
+}
+static void emit_address(FILE *out,int n)
+{
+    expression *e=&g_nodes[n];
+    if(e->kind==EX_VARIABLE) {
+        if(e->local) gen_local_addr(out,e->reference);
+        else fprintf(out,"    li r1, g_%s\n",g_globals[e->reference]);
+    } else if(e->kind==EX_STRING) fprintf(out,"    li r1, __str_%lld\n",(long long)e->value);
+    else if(e->kind==EX_FUNCTION) fprintf(out,"    li r1, fn_%s\n",e->name);
+    else if(e->kind==EX_DEREFERENCE) { emit_value(out,e->left);fprintf(out,"    mov r1, r0\n"); }
+    else if(e->kind==EX_MEMBER) {
+        emit_address(out,e->left);
+        if(e->value) { fprintf(out,"    li r0, #%lld\n",(long long)e->value);gen_index_addr(out); }
+    } else type_error("expression has no lvalue address");
+}
+/* Arguments were evaluated left-to-right onto the stack. For a larger
+ * call, reverse that block, then pop the register arguments. The remaining
+ * ascending argument words start at callee entry+2, preserving the old ABI. */
+static void emit_stack_arguments(FILE *out,int count)
+{
+    for(int i=0;i<count/2;i++) {
+        fprintf(out,"    li r0, #%d\n    add r0, r7, r0\n",i);
+        fprintf(out,"    li r1, #%d\n    add r1, r7, r1\n",count-1-i);
+        fprintf(out,"    load r2, [r0]\n    load r4, [r1]\n    store r4, [r0]\n    store r2, [r1]\n");
+    }
+    fprintf(out,"    pop r0\n    pop r1\n    pop r2\n    pop r4\n");
+}
+static void emit_call_value(FILE *out,expression *e)
+{
+    for(int i=0;i<e->argc;i++) {
+        emit_value(out,e->arguments[i]);
+        int f=find_function(e->name);
+        if(f>=0 && i<g_functions[f].arity) emit_conversion(out,g_functions[f].parameter_types[i]);
+        fprintf(out,"    push r0\n");
+    }
+    if(strcmp(e->name,"print")==0 || strcmp(e->name,"putc")==0 || strcmp(e->name,"puts")==0) {
+        fprintf(out,"    pop r0\n    trap #%d\n",strcmp(e->name,"print")==0 ? 3 : strcmp(e->name,"puts")==0 ? 4 : 1);
+        if(strcmp(e->name,"print")==0) fprintf(out,"    ldi r0, #10\n    trap #1\n");
+        return;
+    }
+    if(strcmp(e->name,"halt")==0) { fprintf(out,"    halt\n");return; }
+    const char *label=NULL;
+    if(u32_builtin(e->name,&label)>=0) g_uses_u32=true;
+    static const int registers[5]={0,1,2,4,5};
+    if(e->argc>5) emit_stack_arguments(out,e->argc);
+    else {
+        for(int i=e->argc-1;i>=0;i--) fprintf(out,"    pop r%d\n",registers[i]);
+        if(e->argc==5) fprintf(out,"    push r5\n");
+    }
+    fprintf(out,"    push r6\n    push r3\n");
+    if(label) fprintf(out,"    call %s\n",label);
+    else {
+        if(g_link_symbols) fprintf(out,"    .extern fn_%s\n",e->name);
+        fprintf(out,"    call fn_%s\n",e->name);
+    }
+    fprintf(out,"    pop r3\n    pop r6\n");
+    if(e->argc>=5) fprintf(out,"    addi r7, #%d\n",e->argc-4);
+}
+static void emit_value(FILE *out,int n)
+{
+    expression *e=&g_nodes[n];
+    switch(e->kind) {
+    case EX_NUMBER:fprintf(out,"    li r0, #%lld\n",(long long)e->value);break;
+    case EX_STRING:case EX_FUNCTION:emit_address(out,n);fprintf(out,"    mov r0, r1\n");break;
+    case EX_VARIABLE:case EX_DEREFERENCE:case EX_MEMBER:
+        emit_address(out,n);
+        if(g_types[e->type].kind==TY_ARRAY || g_types[e->type].kind==TY_FUNCTION) fprintf(out,"    mov r0, r1\n");
+        else {
+            if(g_types[e->type].kind==TY_STRUCT) type_error("aggregate values require an address; by-value structs are unsupported");
+            fprintf(out,"    load r0, [r1]\n");emit_conversion(out,e->type);
+        }
+        break;
+    case EX_ADDRESS:emit_address(out,e->left);fprintf(out,"    mov r0, r1\n");break;
+    case EX_CAST:emit_value(out,e->left);emit_conversion(out,e->type);break;
+    case EX_CALL:emit_call_value(out,e);break;
+    case EX_INDIRECT_CALL: {
+        native_signature *signature=&g_signatures[g_types[g_types[value_type(e->left)].base].base];
+        fprintf(out,"    push r6\n");emit_value(out,e->left);fprintf(out,"    push r0\n");
+        for(int i=0;i<e->argc;i++) {
+            emit_value(out,e->arguments[i]);emit_conversion(out,signature->parameters[i]);fprintf(out,"    push r0\n");
+        }
+        static const int registers[5]={0,1,2,4,5};
+        if(e->argc>5) {
+            emit_stack_arguments(out,e->argc);
+            fprintf(out,"    li r5, #%d\n    add r5, r7, r5\n    load r5, [r5]\n",e->argc-4);
+        } else {
+            for(int i=e->argc-1;i>=0;i--) fprintf(out,"    pop r%d\n",registers[i]);
+            if(e->argc==5) fprintf(out,"    mov r6, r5\n");
+            fprintf(out,"    pop r5\n");
+            if(e->argc==5) fprintf(out,"    push r6\n");
+        }
+        fprintf(out,"    push r6\n    push r3\n    call r5\n    pop r3\n    pop r6\n");
+        if(e->argc>=5) fprintf(out,"    addi r7, #%d\n",e->argc-4);
+        if(e->argc>5) fprintf(out,"    pop r5\n"); /* saved target */
+        fprintf(out,"    pop r6\n");break;
+    }
+    case EX_UNARY:
+        emit_value(out,e->left);
+        if(e->op==TOK_MINUS) fprintf(out,"    neg r0, r0\n");
+        if(e->op==TOK_NOT) {
+            int yes=++g_label_counter,done=++g_label_counter;
+            fprintf(out,"    brz r0, .L%d\n    ldi r0, #0\n    jmp .L%d\n.L%d:\n    ldi r0, #1\n.L%d:\n",yes,done,yes,done);
+        }
+        break;
+    case EX_INCREMENT:
+        emit_address(out,e->left);fprintf(out,"    push r1\n    load r0, [r1]\n");
+        if(e->postfix) fprintf(out,"    push r0\n");
+        if(type_is_pointer(e->type)) {
+            int step=type_words(g_types[e->type].base)*(e->op==TOK_INC ? 1 : -1);
+            fprintf(out,"    mov r1, r0\n    li r0, #%d\n",step);gen_index_addr(out);fprintf(out,"    mov r0, r1\n");
+        } else fprintf(out,"    addi r0, #%d\n",e->op==TOK_INC ? 1 : -1);
+        emit_conversion(out,e->type);
+        if(e->postfix) fprintf(out,"    mov r2, r0\n    pop r0\n    pop r1\n    store r2, [r1]\n");
+        else fprintf(out,"    pop r1\n    store r0, [r1]\n");
+        break;
+    case EX_ASSIGN:
+        emit_address(out,e->left);fprintf(out,"    push r1\n");
+        if(e->op!=TOK_ASSIGN) fprintf(out,"    load r0, [r1]\n    push r0\n");
+        emit_value(out,e->right);
+        if(e->op!=TOK_ASSIGN) {
+            fprintf(out,"    mov r1, r0\n    pop r0\n");
+            token_type op=e->op==TOK_PLUSEQ ? TOK_PLUS : e->op==TOK_MINUSEQ ? TOK_MINUS : e->op==TOK_STAREQ ? TOK_STAR : e->op==TOK_SLASHEQ ? TOK_SLASH : TOK_PERCENT;
+            emit_binary_value(out,op,value_type(e->left),value_type(e->right));
+        }
+        emit_conversion(out,e->type);
+        fprintf(out,"    pop r1\n    store r0, [r1]\n");break;
+    case EX_CONDITIONAL: {
+        int no=++g_label_counter,done=++g_label_counter;
+        emit_value(out,e->left);emit_cond_jump(out,"brnz",no);emit_value(out,e->right);
+        fprintf(out,"    jmp .L%d\n.L%d:\n",done,no);emit_value(out,e->third);fprintf(out,".L%d:\n",done);break;
+    }
+    case EX_BINARY:
+        emit_value(out,e->left);
+        if(e->op==TOK_COMMA) { emit_value(out,e->right);break; }
+        if(e->op==TOK_ANDAND || e->op==TOK_OROR) {
+            int shortcut=++g_label_counter,done=++g_label_counter;
+            const char *inverse=e->op==TOK_ANDAND ? "brnz" : "brz";
+            emit_cond_jump(out,inverse,shortcut);emit_value(out,e->right);emit_cond_jump(out,inverse,shortcut);
+            fprintf(out,"    ldi r0, #%d\n    jmp .L%d\n.L%d:\n    ldi r0, #%d\n.L%d:\n",e->op==TOK_ANDAND ? 1 : 0,done,shortcut,e->op==TOK_ANDAND ? 0 : 1,done);
+        } else {
+            fprintf(out,"    push r0\n");emit_value(out,e->right);fprintf(out,"    mov r1, r0\n    pop r0\n");
+            emit_binary_value(out,e->op,value_type(e->left),value_type(e->right));
+        }
+        break;
+    }
+}
+static int parse_expression_value(FILE *out)
+{
+    g_node_count=0;int n=parse_comma_node();
+    g_last_expression_type=value_type(n);emit_value(out,n);return g_last_expression_type;
+}
+static void parse_expression(FILE *out) { (void)parse_expression_value(out); }
+static int parse_initializer_value(FILE *out,int destination)
+{
+    g_node_count=0;int n=parse_assignment_node();
+    if(!type_assignable(destination,value_type(n))) type_error("incompatible initializer");
+    emit_value(out,n);emit_conversion(out,destination);return n;
+}

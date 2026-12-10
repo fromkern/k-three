@@ -36,17 +36,23 @@ Compiler numeric markers are `__K3_C_ABI_VERSION__=1`, `__K3_WORD_UNITS__=1`,
 `__K3_WORD_TRITS__=27`, `__K3_TRYTE_TRITS__=9`, and
 `__K3_WORD_MAX__=3812798742493`. These describe this experimental profile and
 are not ISO C/GNU C conformance claims. Scalar `typedef int name` aliases and
-named function prototypes are supported; aliases cannot be shadowed and
-aggregate/pointer typedefs remain unsupported. `--no-startup` emits a library
+named function prototypes are supported, including pointer/array/struct/callback
+aliases. Aliases cannot be shadowed. `--no-startup` emits a library
 translation unit without an implicit main/stack initialization for assembly
 kernel entry code to call.
 
-Complete character declarations/conversions, native unsigned/wide types,
-type qualifiers, function-pointer typing, aggregate calling conventions and
-full constant-expression/GNU C semantics are still missing. In particular,
-a sizeof(char) storage query does not establish complete 9-trit character
-typing or a standard binary CHAR_BIT model. These details must be completed
-explicitly; they must not be inferred from a host compiler's predefined macros.
+Native character declarations/conversions, _Bool, qualifiers, struct pointers
+and callback types are now implemented in the word storage profile. Plain/signed
+char values range from -9841 to 9841; unsigned char ranges from 0 to 19682.
+Conversions reduce modulo 3^9, with balanced encoding for signed char. Each
+ordinary character still occupies one logical word. Signed long has the native
+27-trit range and one-word storage. These are native choices, not an 8-bit-byte
+or binary32 ABI and not a conforming ISO C CHAR_BIT/data model.
+
+Native unsigned int/long, multiword long long, enum, aggregate calling conventions
+and full constant-expression/GNU C semantics are still missing. Unsupported
+unsigned words reject rather than alias signed int. Host predefined types are
+not evidence of target semantics. See [native types](15-native-types.md).
 
 ## Required generic Linux adaptations
 

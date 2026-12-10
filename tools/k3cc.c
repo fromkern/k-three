@@ -7,9 +7,9 @@
  *   - Types: int (27-trit balanced ternary word [-3812798742493..+3812798742493])
  *     Object sizes are word units: sizeof(int), sizeof(char), sizeof(pointer)=1.
  *     Packed nine-trit trytes are separate from ordinary scalar storage.
- *     Complete character typing/narrowing remains unsupported.
+ *     Character values use nine trits; ordinary scalar storage stays one word.
  *   - Variables: global variables and local variables
- *   - Functions: arguments, return values, recursion (r0/r1/r2/r4 + stack argument five, r6=link, r7=stack)
+ *   - Functions: arguments, return values, recursion (r0/r1/r2/r4 + stack arguments 5..16, r6=link, r7=stack)
  *   - Control flow: if / else, while, for, return
  *   - Expressions: +, -, *, <, >, ==, !=, <=, >=, =, variable access, integer literals
  *   - Builtins: print(x), putc(c), halt() via K-Three syscalls
@@ -30,15 +30,17 @@
 #define MAX_FUNCS 64
 #define MAX_IDENT 64
 #define MAX_FUNCTIONS 1024
-#define MAX_ARGS 5 /* r0, r1, r2, r4, r5 (r3 is reserved as frame pointer) */
+#define MAX_ARGS 16 /* r0/r1/r2/r4, followed by native stack words */
 #define K3_MAX_WORDS 6561 /* aggregate/initializer resource cap, not an address limit */
 #define MAX_STRINGS 256
-#define MAX_STR 1024 /* matches k3asm's quoted-string buffer */
+#define MAX_STR 1024 /* native character units, including the terminator */
 #define MAX_SWITCH_CASES 128
 
 typedef enum {
     TOK_EOF = 0,
     TOK_INT,
+    TOK_VOID, TOK_CONST, TOK_VOLATILE, TOK_EXTERN, TOK_ARROW,
+    TOK_CHAR, TOK_UNSIGNED, TOK_SIGNED, TOK_LONG, TOK_BOOL,
     TOK_STATIC,
     TOK_IDENT,
     TOK_NUM,
@@ -112,6 +114,7 @@ static int g_label_counter = 0;
 static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
 static bool g_uses_index_addr;
+static bool g_uses_char_conversion;
 static bool g_no_startup;
 static bool g_link_symbols;
 static const char *g_u32_runtime_path;
@@ -124,10 +127,13 @@ typedef struct {
     int arity;
     bool defined;
     bool internal;
+    int result_type, parameter_types[MAX_ARGS];
 } function_symbol;
 typedef struct {
     char name[MAX_IDENT];
     int arity, line;
+    int argument_types[MAX_ARGS];
+    bool result_was_unknown;
 } function_call;
 static function_symbol g_functions[MAX_FUNCTIONS];
 static size_t g_function_count;
@@ -149,30 +155,38 @@ static int find_function(const char *name)
     return -1;
 }
 
-static void record_function(const char *name, int arity, bool defined, bool internal, int line)
+static bool type_assignable(int destination, int source);
+static bool type_signature_equal(int first, int second);
+static void record_function(const char *name, int arity, bool defined, bool internal,
+                            int result_type, const int *parameters, int line)
 {
     int found=find_function(name);
     if (found>=0) {
-        if (g_functions[found].arity!=arity || (defined && g_functions[found].defined) ||
-            (internal && !g_functions[found].internal)) {
+        function_symbol *f=&g_functions[found];
+        bool conflict=f->arity!=arity || !type_signature_equal(f->result_type,result_type);
+        for (int i=0;i<arity && !conflict;i++)
+            conflict=!type_signature_equal(f->parameter_types[i],parameters[i]);
+        if (conflict || (defined && f->defined) || (internal && !f->internal)) {
             fprintf(stderr,"k3cc:%d: error: conflicting declaration or duplicate definition of '%s'\n",line,name);
             exit(1);
         }
-        if (defined) g_functions[found].defined=true;
+        if (defined) f->defined=true;
         return;
     }
     if (g_function_count==MAX_FUNCTIONS) { fprintf(stderr,"k3cc:%d: error: too many functions\n",line); exit(1); }
-    function_symbol *function=&g_functions[g_function_count++];
-    snprintf(function->name,sizeof(function->name),"%s",name);
-    function->arity=arity; function->defined=defined; function->internal=internal;
+    function_symbol *f=&g_functions[g_function_count++];
+    snprintf(f->name,sizeof(f->name),"%s",name);
+    f->arity=arity;f->defined=defined;f->internal=internal;f->result_type=result_type;
+    for (int i=0;i<arity;i++) f->parameter_types[i]=parameters[i];
 }
 
-static void record_call(const char *name, int arity, int line)
+static void record_call(const char *name, int arity, const int *arguments, bool unknown, int line)
 {
     if (g_call_count==MAX_TOKENS) { fprintf(stderr,"k3cc:%d: error: too many function calls\n",line); exit(1); }
     function_call *call=&g_calls[g_call_count++];
     snprintf(call->name,sizeof(call->name),"%s",name);
-    call->arity=arity; call->line=line;
+    call->arity=arity;call->line=line;call->result_was_unknown=unknown;
+    for (int i=0;i<arity;i++) call->argument_types[i]=arguments[i];
 }
 
 static void validate_calls(void)
@@ -193,6 +207,18 @@ static void validate_calls(void)
                     call->name,g_functions[function].arity,g_functions[function].arity==1?"":"s",call->arity);
             exit(1);
         }
+        function_symbol *f=&g_functions[function];
+        if (call->result_was_unknown && f->result_type!=1) {
+            fprintf(stderr,"k3cc:%d: error: non-word return type requires an earlier declaration of '%s'\n",call->line,call->name);
+            exit(1);
+        }
+        for (int a=0;a<call->arity;a++) {
+            if (!type_assignable(f->parameter_types[a],call->argument_types[a])) {
+                fprintf(stderr,"k3cc:%d: error: incompatible argument %d to '%s'\n",call->line,a+1,call->name);
+                exit(1);
+            }
+        }
+
     }
     if (!g_no_startup) {
         int main_function=find_function("main");
@@ -239,6 +265,7 @@ typedef struct {
     int size;       /* Storage words; array identity is independent of size. */
     bool is_array;
     int struct_idx; /* -1 for non-struct, >=0 index into g_structs */
+    int type;
 } var_symbol;
 
 static var_symbol g_locals[MAX_VARS];
@@ -248,6 +275,8 @@ static size_t g_frame_words = 0; /* number of live frame words */
 static char g_globals[MAX_VARS][MAX_IDENT];
 static int64_t g_global_values[MAX_VARS];
 static int g_global_sizes[MAX_VARS];
+static int g_global_types[MAX_VARS];
+static bool g_global_external[MAX_VARS];
 static bool g_global_is_array[MAX_VARS];
 static bool g_global_internal[MAX_VARS];
 static size_t g_global_count = 0;
@@ -260,7 +289,8 @@ static size_t g_init_pool_used = 0;
 static size_t g_global_init_start[MAX_VARS];
 static int g_global_init_counts[MAX_VARS];
 static int g_global_struct_idx[MAX_VARS]; /* -1 unless a struct instance */
-static int g_global_str_refs[MAX_VARS];   /* -1 unless initialized with string literal */
+static char g_global_references[MAX_VARS][MAX_IDENT+16];
+static char g_init_references[K3_MAX_WORDS][MAX_IDENT+16];
 
 /* ── Struct type table ─────────────────────────────────────────────────────
  * Supports: struct Foo { int a; int b[4]; };
@@ -274,6 +304,7 @@ typedef struct {
     char name[MAX_IDENT];       /* field name */
     int  offset;                /* word offset from struct base */
     int  size;                  /* 1 for scalar, N for array */
+    int  type;
 } field_def;
 
 typedef struct {
@@ -281,6 +312,7 @@ typedef struct {
     field_def fields[MAX_FIELDS];
     int       field_count;
     int       total_size;       /* sum of all field sizes */
+    bool      complete;
 } struct_def;
 
 static struct_def g_structs[MAX_STRUCTS];
@@ -304,7 +336,8 @@ static int find_field(int si, const char *name)
 
 /* String literals keep their raw source text (escapes included); k3asm
  * decodes them for `.string` directives. */
-static char g_strings[MAX_STRINGS][MAX_STR];
+static int64_t g_string_values[MAX_STRINGS][MAX_STR];
+static int g_string_lengths[MAX_STRINGS];
 static int g_string_count = 0;
 
 static void loop_push(int break_label, int continue_label)
@@ -350,54 +383,43 @@ static void gen_index_addr(FILE *out)
     fprintf(out, "    pop r6\n    pop r5\n");
 }
 
-/* Emit the address of `name[index]` into r1.  The index expression is
- * parsed by the caller into r0.  No bounds checking is performed. */
-static void gen_array_addr(FILE *out, const char *name, int loc)
+/* Decode one backslash escape from a character or string literal. */
+static int decode_code_unit(const char **cursor,int line)
 {
-    if (loc >= 0) {
-        int offset = -(g_locals[loc].index + g_locals[loc].size);
-        fprintf(out, "    li r1, #%d\n", offset);
-        fprintf(out, "    add r1, r3, r1\n");
-    } else {
-        fprintf(out, "    li r1, g_%s\n", name);
-    }
-    gen_index_addr(out);
-}
-
-/* Emit the base address of a struct field into r1.
- * `loc >= 0` addresses a local; otherwise `gname` names a global symbol
- * (emitted as `g_<gname>`).  `foff` is the field's word offset within the
- * struct.  For globals with a non-zero offset r0 is clobbered, so callers
- * must compute the base before parsing an array index. */
-static void gen_field_addr(FILE *out, const char *gname, int loc, int foff)
-{
-    if (loc >= 0) {
-        int offset = -(g_locals[loc].index + g_locals[loc].size) + foff;
-        fprintf(out, "    li r1, #%d\n", offset);
-        fprintf(out, "    add r1, r3, r1\n");
-    } else {
-        fprintf(out, "    li r1, g_%s\n", gname);
-        if (foff > 0) {
-            fprintf(out, "    li r0, #%d\n", foff);
-            gen_index_addr(out);
+    const char *p=*cursor;
+    int value=(unsigned char)*p++;
+    if(value=='\\') {
+        char escape=*p++;
+        switch(escape) {
+        case 'a':value=7;break;case 'b':value=8;break;
+        case 'f':value=12;break;case 'v':value=11;break;
+        case 'n':value=10;break;case 't':value=9;break;case 'r':value=13;break;
+        case 'e':value=27;break;
+        case '\\':value='\\';break;case '\'':value='\'';break;
+        case '"':value='"';break;case '?':value='?';break;
+        case 'x': {
+            value=0;int digits=0;
+            while(isxdigit((unsigned char)*p)) {
+                int digit=isdigit((unsigned char)*p) ? *p-'0' : tolower((unsigned char)*p)-'a'+10;
+                if(value>(19682-digit)/16) {
+                    fprintf(stderr,"k3cc:%d: error: escape outside native nine-trit character range\n",line);exit(1);
+                }
+                value=value*16+digit;p++;digits++;
+            }
+            if(!digits) { fprintf(stderr,"k3cc:%d: error: hex escape requires digits\n",line);exit(1); }
+            break;
+        }
+        default:
+            if(escape>='0' && escape<='7') {
+                value=escape-'0';
+                for(int i=1;i<3 && *p>='0' && *p<='7';i++) value=value*8+*p++-'0';
+            } else {
+                fprintf(stderr,"k3cc:%d: error: unsupported character escape\n",line);exit(1);
+            }
         }
     }
-}
-
-/* Decode one backslash escape from a character or string literal. */
-static int decode_escape_char(char c)
-{
-    switch (c) {
-    case 'n': return '\n';
-    case 't': return '\t';
-    case 'r': return '\r';
-    case '0': return '\0';
-    case 'e': return 27;
-    case '\\': return '\\';
-    case '"': return '"';
-    case '\'': return '\'';
-    default: return (unsigned char)c;
-    }
+    *cursor=p;
+    return value>9841 ? value-19683 : value;
 }
 
 #define MAX_MACROS 256
@@ -442,7 +464,8 @@ static void lex_internal(const char *src, const char *basedir, int depth)
                 if (*p == '\n') line++;
                 p++;
             }
-            if (*p) p += 2;
+            if (!*p) { fprintf(stderr,"k3cc:%d: error: unterminated block comment\n",line);exit(1); }
+            p += 2;
             continue;
         }
 
@@ -518,12 +541,18 @@ static void lex_internal(const char *src, const char *basedir, int depth)
                         int64_t mval = 0;
                         if (*p == '\'') {
                             p++;
-                            mval = (unsigned char)*p++;
-                            if (*p == '\'') p++;
+                            if (!*p || *p=='\n' || *p=='\'') {
+                                fprintf(stderr,"k3cc:%d: error: invalid character macro\n",line);exit(1);
+                            }
+                            mval = decode_code_unit(&p,line);
+                            if (*p != '\'') {
+                                fprintf(stderr,"k3cc:%d: error: invalid character macro\n",line);exit(1);
+                            }
+                            p++;
                         } else {
                             char *end = NULL;
                             errno = 0;
-                            mval = strtoll(p, &end, 10);
+                            mval = strtoll(p, &end, 0);
                             if (errno == ERANGE || mval < INT64_C(-3812798742493) ||
                                 mval > INT64_C(3812798742493)) {
                                 fprintf(stderr, "k3cc: error: macro outside 27-trit range\n");
@@ -531,12 +560,17 @@ static void lex_internal(const char *src, const char *basedir, int depth)
                             }
                             p = end;
                         }
-                        if (g_macro_count < MAX_MACROS) {
-                            int existing = find_macro(mname);
-                            int idx = (existing >= 0) ? existing : g_macro_count++;
-                            snprintf(g_macros[idx].name, sizeof(g_macros[idx].name), "%s", mname);
-                            g_macros[idx].val = mval;
+                        while (*p==' ' || *p=='\t' || *p=='\r') p++;
+                        if (*p && *p!='\n' && !(p[0]=='/' && (p[1]=='/' || p[1]=='*'))) {
+                            fprintf(stderr,"k3cc:%d: error: complex or suffixed macro requires preprocessing; no implicit native type alias\n",line);exit(1);
                         }
+                        int existing = find_macro(mname);
+                        if (existing<0 && g_macro_count==MAX_MACROS) {
+                            fprintf(stderr,"k3cc:%d: error: macro capacity exceeded\n",line);exit(1);
+                        }
+                        int idx = (existing >= 0) ? existing : g_macro_count++;
+                        snprintf(g_macros[idx].name, sizeof(g_macros[idx].name), "%s", mname);
+                        g_macros[idx].val = mval;
                     }
                 }
             }
@@ -556,36 +590,20 @@ static void lex_internal(const char *src, const char *basedir, int depth)
                 exit(1);
             }
             int idx = g_string_count;
-            size_t n = 0;
+            int n = 0;
             p++;
             while (*p && *p != '"') {
-                if (*p == '\n') line++;
-                if (*p == '\\' && *(p + 1) != '\0') {
-                    if (n + 2 >= MAX_STR) {
-                        fprintf(stderr, "k3cc:%d: error: string literal too "
-                                        "long (maximum %d bytes)\n",
-                                line, MAX_STR - 1);
-                        exit(1);
-                    }
-                    g_strings[idx][n++] = *p++;
-                    g_strings[idx][n++] = *p++;
-                    continue;
+                if(*p=='\\' && p[1]=='\n') { p+=2;line++;continue; }
+                if(*p=='\n') {
+                    fprintf(stderr,"k3cc:%d: error: newline in string literal\n",line);exit(1);
                 }
-                if (n + 1 >= MAX_STR) {
-                    fprintf(stderr, "k3cc:%d: error: string literal too long "
-                                    "(maximum %d bytes)\n",
-                            line, MAX_STR - 1);
-                    exit(1);
+                if(n==MAX_STR-1) {
+                    fprintf(stderr,"k3cc:%d: error: string literal too long (maximum %d characters)\n",line,MAX_STR-1);exit(1);
                 }
-                g_strings[idx][n++] = *p++;
+                g_string_values[idx][n++]=decode_code_unit(&p,line);
             }
-            if (*p != '"') {
-                fprintf(stderr, "k3cc:%d: error: unterminated string literal\n",
-                        line);
-                exit(1);
-            }
-            p++;
-            g_strings[idx][n] = '\0';
+            if(*p!='"') { fprintf(stderr,"k3cc:%d: error: unterminated string literal\n",line);exit(1); }
+            p++;g_string_lengths[idx]=n;
             tok->type = TOK_STR;
             tok->val = idx;
             g_string_count++;
@@ -594,17 +612,10 @@ static void lex_internal(const char *src, const char *basedir, int depth)
 
         if (*p == '\'') {
             p++;
-            int c;
-            if (*p == '\\' && *(p + 1) != '\0') {
-                p++;
-                c = decode_escape_char(*p++);
-            } else if (*p == '\'' || *p == '\0') {
-                fprintf(stderr, "k3cc:%d: error: empty or unterminated "
-                                "character literal\n", line);
-                exit(1);
-            } else {
-                c = (unsigned char)*p++;
+            if(*p=='\'' || *p=='\0' || *p=='\n') {
+                fprintf(stderr,"k3cc:%d: error: empty or unterminated character literal\n",line);exit(1);
             }
+            int c=decode_code_unit(&p,line);
             if (*p != '\'') {
                 fprintf(stderr,
                         "k3cc:%d: error: unterminated character literal\n",
@@ -621,12 +632,16 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             char *end;
             tok->type = TOK_NUM;
             errno = 0;
-            tok->val = strtoll(p, &end, 10);
+            tok->val = strtoll(p, &end, 0);
             if (errno == ERANGE || tok->val > INT64_C(3812798742493)) {
                 fprintf(stderr, "k3cc:%d: error: integer outside 27-trit range\n", line);
                 exit(1);
             }
             p = end;
+            if (isalnum((unsigned char)*p) || *p=='_') {
+                fprintf(stderr,"k3cc:%d: error: unsupported or invalid integer literal suffix\n",line);
+                exit(1);
+            }
             continue;
         }
 
@@ -636,6 +651,10 @@ static void lex_internal(const char *src, const char *basedir, int depth)
                 tok->text[i++] = *p++;
             }
             tok->text[i] = '\0';
+            if (isalnum((unsigned char)*p) || *p=='_') {
+                fprintf(stderr,"k3cc:%d: error: identifier exceeds compiler capacity\n",line);
+                exit(1);
+            }
 
             int mi = find_macro(tok->text);
             if (mi >= 0) {
@@ -646,7 +665,16 @@ static void lex_internal(const char *src, const char *basedir, int depth)
 
             if (strcmp(tok->text, "int") == 0) tok->type = TOK_INT;
             else if (strcmp(tok->text, "static") == 0) tok->type = TOK_STATIC;
-            else if (strcmp(tok->text, "const") == 0 || strcmp(tok->text, "enum") == 0) {
+            else if (strcmp(tok->text, "char") == 0) tok->type = TOK_CHAR;
+            else if (strcmp(tok->text, "unsigned") == 0) tok->type = TOK_UNSIGNED;
+            else if (strcmp(tok->text, "signed") == 0) tok->type = TOK_SIGNED;
+            else if (strcmp(tok->text, "long") == 0) tok->type = TOK_LONG;
+            else if (strcmp(tok->text, "_Bool") == 0) tok->type = TOK_BOOL;
+            else if (strcmp(tok->text, "void") == 0) tok->type = TOK_VOID;
+            else if (strcmp(tok->text, "const") == 0) tok->type = TOK_CONST;
+            else if (strcmp(tok->text, "volatile") == 0) tok->type = TOK_VOLATILE;
+            else if (strcmp(tok->text, "extern") == 0) tok->type = TOK_EXTERN;
+            else if (strcmp(tok->text, "enum") == 0) {
                 fprintf(stderr, "k3cc:%d: error: unsupported keyword '%s'; native type semantics are not implemented\n", line, tok->text);
                 exit(1);
             }
@@ -669,6 +697,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             continue;
         }
 
+        if (*p == '-' && *(p + 1) == '>') { tok->type = TOK_ARROW; p += 2; continue; }
         if (*p == '=' && *(p + 1) == '=') { tok->type = TOK_EQ; p += 2; continue; }
         if (*p == '!' && *(p + 1) == '=') { tok->type = TOK_NEQ; p += 2; continue; }
         if (*p == '<' && *(p + 1) == '<') { tok->type = TOK_SHL; p += 2; continue; }
@@ -711,6 +740,10 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             fprintf(stderr, "k3cc:%d: error: unexpected character '%c'\n", line, *p);
             exit(1);
         }
+    }
+    if (*p) {
+        fprintf(stderr,"k3cc:%d: error: token capacity exceeded; source was not compiled\n",line);
+        exit(1);
     }
 }
 
@@ -783,1219 +816,15 @@ static int find_global(const char *name)
     return -1;
 }
 
-static bool is_global(const char *name)
+#include "k3cc_types.inc"
+#include "k3cc_expr.inc"
+#include "k3cc_decl.inc"
+
+static void parse_condition(FILE *out)
 {
-    return find_global(name) >= 0;
-}
-
-/* Parse a scalar or array-element lvalue, leaving its current value in r0 and
- * its address in r1.  Used by prefix ++/-- and postfix ++/--. */
-static void parse_lvalue_load(FILE *out)
-{
-    token *id = cur_tok();
-    expect_tok(TOK_IDENT, "variable after ++/--");
-
-    char name[MAX_IDENT];
-    strncpy(name, id->text, sizeof(name) - 1);
-    name[sizeof(name) - 1] = '\0';
-
-    int loc = find_local(name);
-    if (match_tok(TOK_LBRACKET)) {
-        int gl = find_global(name);
-        if (loc < 0 && gl < 0) {
-            fprintf(stderr, "k3cc:%d: error: undeclared array '%s'\n",
-                    id->line, name);
-            exit(1);
-        }
-        if ((loc >= 0 && !g_locals[loc].is_array) ||
-            (loc < 0 && !g_global_is_array[gl])) {
-            /* Pointer indexing: ptr[index] */
-            parse_expression(out); /* index in r0 */
-            expect_tok(TOK_RBRACKET, "']' after array index");
-            fprintf(out, "    push r0\n"); /* save index */
-            if (loc >= 0) {
-                gen_local_addr(out, loc);
-            } else {
-                fprintf(out, "    li r1, g_%s\n", name);
-            }
-            fprintf(out, "    load r1, [r1]\n"); /* r1 = pointer base */
-            fprintf(out, "    pop r0\n"); /* r0 = index */
-            gen_index_addr(out);
-            fprintf(out, "    load r0, [r1]\n");
-        } else {
-            parse_expression(out);
-            expect_tok(TOK_RBRACKET, "']' after array index");
-            gen_array_addr(out, name, loc);
-            fprintf(out, "    load r0, [r1]\n");
-        }
-    } else if (loc >= 0) {
-        gen_local_addr(out, loc);
-        fprintf(out, "    load r0, [r1]\n");
-    } else if (is_global(name)) {
-        fprintf(out, "    li r1, g_%s\n", name);
-        fprintf(out, "    load r0, [r1]\n");
-    } else {
-        fprintf(stderr, "k3cc:%d: error: undeclared variable '%s'\n",
-                id->line, name);
-        exit(1);
-    }
-}
-
-/* Native T27 object sizes and alignments are logical words, matching actual
- * scalar/array/struct allocation. Packed nine-trit trytes are an explicit API. */
-static int parse_sizeof_words(void)
-{
-    bool paren = match_tok(TOK_LPAREN), pointer = false, object = false;
-    int words = 1, structure = -1, element_words = 1;
-    bool incomplete = false;
-    if (cur_tok()->type == TOK_STR) {
-        token *literal = cur_tok(); advance_tok();
-        const char *text = g_strings[literal->val];
-        words = 1;
-        while (*text) { if (*text++ == '\\' && *text) ++text; ++words; }
-        object = true;
-    } else if (match_tok(TOK_STRUCT)) {
-        token *tag = cur_tok(); expect_tok(TOK_IDENT, "struct tag in sizeof");
-        structure = find_struct(tag->text); incomplete = structure < 0;
-        if (structure >= 0) words = g_structs[structure].total_size;
-    } else if (cur_tok()->type == TOK_INT) {
-        advance_tok();
-    } else if (cur_tok()->type == TOK_IDENT) {
-        token *id = cur_tok(); advance_tok();
-        int local = find_local(id->text), global = find_global(id->text);
-        if (local >= 0) { object = true; words = g_locals[local].size; structure = g_locals[local].struct_idx; }
-        else if (global >= 0) { object = true; words = g_global_sizes[global]; structure = g_global_struct_idx[global]; }
-        else if (strcmp(id->text, "char") == 0) words = 1;
-        else if (strcmp(id->text, "void") == 0) incomplete = true;
-        else {
-            fprintf(stderr, "k3cc:%d: error: unknown sizeof type/object '%s'\n", id->line, id->text); exit(1);
-        }
-        if (structure >= 0) element_words = g_structs[structure].total_size;
-        if (match_tok(TOK_DOT)) {
-            token *field = cur_tok(); expect_tok(TOK_IDENT, "sizeof field");
-            int fi = structure < 0 ? -1 : find_field(structure, field->text);
-            if (fi < 0) { fprintf(stderr, "k3cc:%d: error: unknown sizeof field\n", field->line); exit(1); }
-            words = g_structs[structure].fields[fi].size;
-            element_words = 1;
-        }
-    } else {
-        fprintf(stderr, "k3cc:%d: error: sizeof requires a supported type or named object\n", cur_tok()->line); exit(1);
-    }
-    while (match_tok(TOK_STAR)) pointer = true;
-    if (pointer && object) { fprintf(stderr, "k3cc:%d: error: pointer declarator after sizeof object\n", cur_tok()->line); exit(1); }
-    if (pointer) { words = 1; incomplete = false; }
-    if (incomplete) { fprintf(stderr, "k3cc:%d: error: sizeof incomplete type\n", cur_tok()->line); exit(1); }
-    while (match_tok(TOK_LBRACKET)) {
-        token *count = cur_tok(); expect_tok(TOK_NUM, "constant sizeof array bound");
-        if (object) {
-            words = element_words;
-        } else if (count->val <= 0 || count->val > K3_MAX_WORDS || words > K3_MAX_WORDS / count->val) {
-            fprintf(stderr, "k3cc:%d: error: sizeof array exceeds compiler capacity\n", count->line); exit(1);
-        } else words *= (int)count->val;
-        expect_tok(TOK_RBRACKET, "']' after sizeof array bound");
-    }
-    if (paren) expect_tok(TOK_RPAREN, "')' after sizeof operand");
-    return words;
-}
-
-/* Primary Expression: numbers, identifiers, function calls, parens */
-static void parse_primary(FILE *out)
-{
-    token *tok = cur_tok();
-
-    if (match_tok(TOK_MINUS)) {
-        parse_primary(out);
-        fprintf(out, "    neg r0, r0\n");
-    } else if (match_tok(TOK_PLUS)) {
-        parse_primary(out);
-    } else if (match_tok(TOK_NOT)) {
-        parse_primary(out);
-        int lbl_false = ++g_label_counter;
-        int lbl_end = ++g_label_counter;
-        fprintf(out, "    brz r0, .L%d\n", lbl_false);
-        fprintf(out, "    ldi r0, #0\n");
-        fprintf(out, "    jmp .L%d\n", lbl_end);
-        fprintf(out, ".L%d:\n", lbl_false);
-        fprintf(out, "    ldi r0, #1\n");
-        fprintf(out, ".L%d:\n", lbl_end);
-    } else if (match_tok(TOK_STAR)) {
-        parse_primary(out);
-        fprintf(out, "    mov r1, r0\n");
-        fprintf(out, "    load r0, [r1]\n");
-    } else if (match_tok(TOK_AMP)) {
-        /* Address-of: &var or &arr[index] */
-        token *id = cur_tok();
-        expect_tok(TOK_IDENT, "variable after '&'");
-        char name[MAX_IDENT];
-        strncpy(name, id->text, sizeof(name) - 1);
-        name[sizeof(name) - 1] = '\0';
-
-        int loc = find_local(name);
-        if (match_tok(TOK_DOT)) {
-            int global = find_global(name);
-            int si = loc >= 0 ? g_locals[loc].struct_idx : global >= 0 ? g_global_struct_idx[global] : -1;
-            token *field = cur_tok(); expect_tok(TOK_IDENT, "field in address-of");
-            int fi = si < 0 ? -1 : find_field(si, field->text);
-            if (fi < 0) { fprintf(stderr, "k3cc:%d: error: unknown address-of field\n", field->line); exit(1); }
-            gen_field_addr(out, name, loc, g_structs[si].fields[fi].offset);
-            if (match_tok(TOK_LBRACKET)) {
-                fprintf(out, "    push r1\n"); parse_expression(out);
-                expect_tok(TOK_RBRACKET, "']' in address-of field");
-                fprintf(out, "    pop r1\n");
-                gen_index_addr(out);
-            }
-            fprintf(out, "    mov r0, r1\n");
-        } else if (match_tok(TOK_LBRACKET)) {
-            parse_expression(out);
-            expect_tok(TOK_RBRACKET, "']' after array index");
-            int global = find_global(name);
-            bool array = loc >= 0 ? g_locals[loc].is_array : global >= 0 && g_global_is_array[global];
-            if (array) gen_array_addr(out, name, loc);
-            else {
-                if (loc < 0 && global < 0) { fprintf(stderr, "k3cc:%d: error: unknown address-of object\n", id->line); exit(1); }
-                fprintf(out, "    push r0\n");
-                if (loc >= 0) gen_local_addr(out, loc); else fprintf(out, "    li r1, g_%s\n", name);
-                fprintf(out, "    load r1, [r1]\n    pop r0\n");
-                gen_index_addr(out);
-            }
-            fprintf(out, "    mov r0, r1\n");
-        } else if (loc >= 0) {
-            gen_local_addr(out, loc);
-            fprintf(out, "    mov r0, r1\n");
-        } else if (is_global(name)) {
-            fprintf(out, "    li r0, g_%s\n", name);
-        } else {
-            fprintf(stderr, "k3cc:%d: error: undeclared variable '%s' in '&'\n", id->line, name); exit(1);
-        }
-    } else if (match_tok(TOK_SIZEOF)) {
-        fprintf(out, "    li r0, #%d\n", parse_sizeof_words());
-    } else if (match_tok(TOK_ALIGNOF)) {
-        (void)parse_sizeof_words();
-        fprintf(out, "    li r0, #1\n");
-    } else if (match_tok(TOK_INC)) {
-        parse_lvalue_load(out);
-        fprintf(out, "    addi r0, #1\n");
-        fprintf(out, "    store r0, [r1]\n");
-    } else if (match_tok(TOK_DEC)) {
-        parse_lvalue_load(out);
-        fprintf(out, "    addi r0, #-1\n");
-        fprintf(out, "    store r0, [r1]\n");
-    } else if (match_tok(TOK_NUM)) {
-        fprintf(out, "    li r0, #%lld\n", (long long)tok->val);
-    } else if (cur_tok()->type == TOK_STR) {
-        token *s = cur_tok();
-        advance_tok();
-        fprintf(out, "    li r0, __str_%lld\n", (long long)s->val);
-    } else if (tok->type == TOK_IDENT) {
-        char name[MAX_IDENT];
-        strncpy(name, tok->text, sizeof(name) - 1);
-        name[sizeof(name) - 1] = '\0';
-        advance_tok();
-
-        /* Function Call */
-        if (match_tok(TOK_LPAREN)) {
-            if (strcmp(name, "__builtin_offsetof") == 0) {
-                (void)match_tok(TOK_STRUCT);
-                token *tag = cur_tok(); expect_tok(TOK_IDENT, "offsetof struct tag");
-                int si = find_struct(tag->text);
-                expect_tok(TOK_COMMA, "',' after offsetof type");
-                token *field = cur_tok(); expect_tok(TOK_IDENT, "offsetof field");
-                int fi = si < 0 ? -1 : find_field(si, field->text);
-                if (fi < 0) { fprintf(stderr, "k3cc:%d: error: unknown offsetof type/field\n", tag->line); exit(1); }
-                expect_tok(TOK_RPAREN, "')' after offsetof");
-                fprintf(out, "    li r0, #%d\n", g_structs[si].fields[fi].offset);
-                return;
-            }
-            /* puts() outputs null-terminated string at address r0 */
-            if (strcmp(name, "puts") == 0) {
-                if (cur_tok()->type == TOK_NUM) {
-                    fprintf(stderr,
-                            "k3cc:%d: error: puts() expects a string literal or pointer\n",
-                            cur_tok()->line);
-                    exit(1);
-                }
-                parse_expression(out);
-                expect_tok(TOK_RPAREN, "')' after puts() argument");
-                fprintf(out, "    trap #4\n");      /* SYS_PUTS */
-                return;
-            }
-            int arg_count = 0;
-            if (cur_tok()->type != TOK_RPAREN) {
-                while (1) {
-                    parse_expression(out);
-                    /* Push argument onto stack */
-                    fprintf(out, "    push r0\n");
-                    arg_count++;
-                    if (!match_tok(TOK_COMMA)) break;
-                }
-            }
-            expect_tok(TOK_RPAREN, "')' after function arguments");
-
-            /* Builtin helpers */
-            if (strcmp(name, "print") == 0) {
-                if (arg_count != 1) {
-                    fprintf(stderr,
-                            "k3cc:%d: error: print() expects 1 argument\n",
-                            tok->line);
-                    exit(1);
-                }
-                fprintf(out, "    pop r0\n");
-                fprintf(out, "    trap #3\n");      /* SYS_PUTNUM */
-                fprintf(out, "    ldi r0, #10\n");  /* '\n' */
-                fprintf(out, "    trap #1\n");      /* SYS_PUTC */
-                return;
-            } else if (strcmp(name, "putc") == 0) {
-                if (arg_count != 1) {
-                    fprintf(stderr,
-                            "k3cc:%d: error: putc() expects 1 argument\n",
-                            tok->line);
-                    exit(1);
-                }
-                fprintf(out, "    pop r0\n");
-                fprintf(out, "    trap #1\n");      /* SYS_PUTC */
-                return;
-            } else if (strcmp(name, "halt") == 0) {
-                if (arg_count != 0) {
-                    fprintf(stderr,
-                            "k3cc:%d: error: halt() expects no arguments\n",
-                            tok->line);
-                    exit(1);
-                }
-                fprintf(out, "    halt\n");
-                return;
-            }
-
-            const char *runtime_label = NULL;
-            int builtin_arity = u32_builtin(name, &runtime_label);
-            if (builtin_arity >= 0) {
-                if (!g_u32_runtime_path) {
-                    fprintf(stderr, "k3cc:%d: error: %s requires --u32-runtime PATH\n", tok->line, name);
-                    exit(1);
-                }
-                if (arg_count != builtin_arity) {
-                    fprintf(stderr, "k3cc:%d: error: %s expects %d arguments\n", tok->line, name, builtin_arity);
-                    exit(1);
-                }
-                g_uses_u32 = true;
-            }
-
-            if (arg_count > MAX_ARGS) {
-                fprintf(stderr,
-                        "k3cc:%d: error: call to '%s' has %d arguments "
-                        "(maximum %d)\n",
-                        tok->line, name, arg_count, MAX_ARGS);
-                exit(1);
-            }
-            if (!runtime_label) record_call(name,arg_count,tok->line);
-
-            /* Custom function: Pop arguments into argument registers in reverse.
-             * Note: r3 is the frame pointer, so argument registers are: r0, r1, r2, r4, r5 */
-            static const int arg_regs[MAX_ARGS] = {0, 1, 2, 4, 5};
-            for (int a = arg_count - 1; a >= 0; --a) {
-                fprintf(out, "    pop r%d\n", arg_regs[a]);
-            }
-            /* CALL uses r5 for the target. Pass argument five on the stack. */
-            if (arg_count == 5) fprintf(out, "    push r5\n");
-            fprintf(out, "    push r6\n");
-            fprintf(out, "    push r3\n");
-            if (g_link_symbols && !runtime_label) fprintf(out, "    .extern fn_%s\n", name);
-            if (runtime_label) fprintf(out, "    call %s\n", runtime_label);
-            else fprintf(out, "    call fn_%s\n", name);
-            fprintf(out, "    pop r3\n");
-            fprintf(out, "    pop r6\n");
-            if (arg_count == 5) fprintf(out, "    addi r7, #1\n");
-        } else {
-            /* Variable or array element read */
-            int loc = find_local(name);
-            if (match_tok(TOK_LBRACKET)) {
-                int gl = find_global(name);
-                if (loc < 0 && gl < 0) {
-                    fprintf(stderr,
-                            "k3cc:%d: error: undeclared array '%s'\n",
-                            tok->line, name);
-                    exit(1);
-                }
-                if ((loc >= 0 && !g_locals[loc].is_array) ||
-                    (loc < 0 && !g_global_is_array[gl])) {
-                    /* Pointer indexing: ptr[index] */
-                    parse_expression(out); /* index in r0 */
-                    expect_tok(TOK_RBRACKET, "']' after array index");
-                    fprintf(out, "    push r0\n"); /* save index */
-                    if (loc >= 0) {
-                        gen_local_addr(out, loc);
-                    } else {
-                        fprintf(out, "    li r1, g_%s\n", name);
-                    }
-                    fprintf(out, "    load r1, [r1]\n"); /* r1 = pointer base */
-                    fprintf(out, "    pop r0\n"); /* r0 = index */
-                    gen_index_addr(out);
-                    fprintf(out, "    load r0, [r1]\n");
-                } else {
-                    parse_expression(out);
-                    expect_tok(TOK_RBRACKET, "']' after array index");
-                    gen_array_addr(out, name, loc);
-                    fprintf(out, "    load r0, [r1]\n");
-                }
-            } else if (loc >= 0) {
-                if (g_locals[loc].is_array) {
-                    /* Array decay uses the base, independent of the previous r0. */
-                    fprintf(out, "    ldi r0, #0\n");
-                    gen_array_addr(out, name, loc);
-                    fprintf(out, "    mov r0, r1\n");
-                } else {
-                    gen_local_addr(out, loc);
-                    fprintf(out, "    load r0, [r1]\n");
-                }
-            } else if (is_global(name)) {
-                int gl = find_global(name);
-                if (gl >= 0 && g_global_is_array[gl]) {
-                    /* Global array decays to pointer */
-                    fprintf(out, "    li r0, g_%s\n", name);
-                } else {
-                    fprintf(out, "    li r1, g_%s\n", name);
-                    fprintf(out, "    load r0, [r1]\n");
-                }
-            } else {
-                fprintf(stderr, "k3cc:%d: error: undeclared variable '%s'\n", tok->line, name);
-                exit(1);
-            }
-
-            /* Postfix ++/--: the value of the expression is the old value. */
-            if (match_tok(TOK_INC)) {
-                fprintf(out, "    push r0\n");
-                fprintf(out, "    addi r0, #1\n");
-                fprintf(out, "    store r0, [r1]\n");
-                fprintf(out, "    pop r0\n");
-            } else if (match_tok(TOK_DEC)) {
-                fprintf(out, "    push r0\n");
-                fprintf(out, "    addi r0, #-1\n");
-                fprintf(out, "    store r0, [r1]\n");
-                fprintf(out, "    pop r0\n");
-            } else if (cur_tok()->type == TOK_DOT) {
-                /* Member access: var.field  →  r0 = value at (base + offset) */
-                advance_tok(); /* consume '.' */
-                token *fname = cur_tok();
-                expect_tok(TOK_IDENT, "field name after '.'");
-
-                /* Look up struct_idx from the variable (local or global) */
-                int v_loc = find_local(name);
-                int v_gl  = (v_loc >= 0) ? -1 : find_global(name);
-                int v_si;
-                if (v_loc >= 0) {
-                    v_si = g_locals[v_loc].struct_idx;
-                } else if (v_gl >= 0) {
-                    v_si = g_global_struct_idx[v_gl];
-                } else {
-                    v_si = -1;
-                }
-                if (v_si < 0) {
-                    fprintf(stderr, "k3cc:%d: error: '%s' is not a struct\n",
-                            fname->line, name);
-                    exit(1);
-                }
-                int fi = find_field(v_si, fname->text);
-                if (fi < 0) {
-                    fprintf(stderr, "k3cc:%d: error: struct '%s' has no field '%s'\n",
-                            fname->line, g_structs[v_si].name, fname->text);
-                    exit(1);
-                }
-                int foff = g_structs[v_si].fields[fi].offset;
-                int fsize = g_structs[v_si].fields[fi].size;
-
-                if (cur_tok()->type == TOK_LBRACKET) {
-                    /* Array field: var.field[index] */
-                    if (fsize <= 1) {
-                        fprintf(stderr, "k3cc:%d: error: field '%s' is not an "
-                                        "array\n", fname->line, fname->text);
-                        exit(1);
-                    }
-                    gen_field_addr(out, name, v_loc, foff);
-                    fprintf(out, "    push r1\n");       /* save base */
-                    advance_tok(); /* '[' */
-                    parse_expression(out); /* index into r0 */
-                    expect_tok(TOK_RBRACKET, "']' after field index");
-                    fprintf(out, "    pop r1\n");
-                    gen_index_addr(out);
-                    fprintf(out, "    load r0, [r1]\n");
-                } else {
-                    gen_field_addr(out, name, v_loc, foff);
-                    fprintf(out, "    load r0, [r1]\n");
-                }
-            }
-        }
-    } else if (match_tok(TOK_LPAREN)) {
-        if (match_tok(TOK_INT)) {
-            /* Native int and word-pointer representations are one identical
-             * T27 cell. This is a word cast, not binary narrowing/legalization. */
-            while (match_tok(TOK_STAR)) { /* word pointer representation */ }
-            expect_tok(TOK_RPAREN, "')' after native word cast");
-            parse_primary(out);
-        } else {
-            parse_expression(out);
-            expect_tok(TOK_RPAREN, "')'");
-        }
-    } else {
-        fprintf(stderr, "k3cc:%d: error: expected primary expression\n", tok->line);
-        exit(1);
-    }
-}
-
-/* Multiplicative: *, /, % */
-static void parse_multiplicative(FILE *out)
-{
-    parse_primary(out);
-    while (cur_tok()->type == TOK_STAR || cur_tok()->type == TOK_SLASH ||
-           cur_tok()->type == TOK_PERCENT) {
-        token_type op = cur_tok()->type;
-        advance_tok();
-        fprintf(out, "    push r0\n");
-        parse_primary(out);
-        fprintf(out, "    mov r1, r0\n");
-        fprintf(out, "    pop r0\n");
-        if (op == TOK_STAR) {
-            fprintf(out, "    mul r0, r0, r1\n");
-        } else {
-            /* r0 = lhs, r1 = rhs; helper returns quotient in r0 and
-             * remainder in r1. */
-            g_uses_divmod = true;
-            fprintf(out, "    push r6\n");
-            fprintf(out, "    push r3\n");
-            fprintf(out, "    call __k3_divmod\n");
-            fprintf(out, "    pop r3\n");
-            fprintf(out, "    pop r6\n");
-            if (op == TOK_PERCENT) {
-                fprintf(out, "    mov r0, r1\n");
-            }
-        }
-    }
-}
-
-/* Additive: +, - */
-static void parse_additive(FILE *out)
-{
-    parse_multiplicative(out);
-    while (cur_tok()->type == TOK_PLUS || cur_tok()->type == TOK_MINUS) {
-        token_type op = cur_tok()->type;
-        advance_tok();
-        fprintf(out, "    push r0\n");
-        parse_multiplicative(out);
-        fprintf(out, "    mov r1, r0\n");
-        fprintf(out, "    pop r0\n");
-        if (op == TOK_PLUS) {
-            fprintf(out, "    add r0, r0, r1\n");
-        } else {
-            fprintf(out, "    sub r0, r0, r1\n");
-        }
-    }
-}
-
-/* Shift: <<, >> */
-static void parse_shift(FILE *out)
-{
-    parse_additive(out);
-    while (cur_tok()->type == TOK_SHL || cur_tok()->type == TOK_SHR) {
-        token_type op = cur_tok()->type;
-        advance_tok();
-        fprintf(out, "    push r0\n");
-        parse_additive(out);
-        fprintf(out, "    mov r1, r0\n");
-        fprintf(out, "    pop r0\n");
-        if (op == TOK_SHL) {
-            fprintf(out, "    shl r0, r0, r1\n");
-        } else {
-            fprintf(out, "    shr r0, r0, r1\n");
-        }
-    }
-}
-
-/* Relational: ==, !=, <, >, <=, >= */
-static void parse_relational(FILE *out)
-{
-    parse_shift(out);
-    token_type op = cur_tok()->type;
-    if (op == TOK_EQ || op == TOK_NEQ || op == TOK_LT || op == TOK_GT ||
-        op == TOK_LE || op == TOK_GE) {
-        advance_tok();
-        fprintf(out, "    push r0\n");
-        parse_shift(out);
-        fprintf(out, "    mov r1, r0\n"); /* r1 = rhs */
-        fprintf(out, "    pop r0\n");      /* r0 = lhs */
-        fprintf(out, "    cmp r2, r0, r1\n"); /* r2 = -1 (lt), 0 (eq), 1 (gt) */
-
-        int lbl_true = ++g_label_counter;
-        int lbl_done = ++g_label_counter;
-
-        if (op == TOK_EQ) {
-            fprintf(out, "    brz r2, .L%d\n", lbl_true);
-        } else if (op == TOK_NEQ) {
-            fprintf(out, "    brnz r2, .L%d\n", lbl_true);
-        } else if (op == TOK_LT) {
-            fprintf(out, "    brn r2, .L%d\n", lbl_true);
-        } else if (op == TOK_GT) {
-            fprintf(out, "    brp r2, .L%d\n", lbl_true);
-        } else if (op == TOK_LE) {
-            fprintf(out, "    brn r2, .L%d\n", lbl_true);
-            fprintf(out, "    brz r2, .L%d\n", lbl_true);
-        } else if (op == TOK_GE) {
-            fprintf(out, "    brp r2, .L%d\n", lbl_true);
-            fprintf(out, "    brz r2, .L%d\n", lbl_true);
-        }
-        fprintf(out, "    ldi r0, #0\n");
-        fprintf(out, "    jmp .L%d\n", lbl_done);
-        fprintf(out, ".L%d:\n", lbl_true);
-        fprintf(out, "    ldi r0, #1\n");
-        fprintf(out, ".L%d:\n", lbl_done);
-    }
-}
-
-/* Logical AND: short-circuit, yields 0 or 1. */
-static void parse_logical_and(FILE *out)
-{
-    parse_relational(out);
-    while (match_tok(TOK_ANDAND)) {
-        int lbl_false = ++g_label_counter;
-        int lbl_end = ++g_label_counter;
-        emit_cond_jump(out, "brnz", lbl_false);
-        parse_relational(out);
-        emit_cond_jump(out, "brnz", lbl_false);
-        fprintf(out, "    ldi r0, #1\n");
-        fprintf(out, "    jmp .L%d\n", lbl_end);
-        fprintf(out, ".L%d:\n", lbl_false);
-        fprintf(out, "    ldi r0, #0\n");
-        fprintf(out, ".L%d:\n", lbl_end);
-    }
-}
-
-/* Logical OR: short-circuit, yields 0 or 1. */
-static void parse_logical_or(FILE *out)
-{
-    parse_logical_and(out);
-    while (match_tok(TOK_OROR)) {
-        int lbl_true = ++g_label_counter;
-        int lbl_end = ++g_label_counter;
-        emit_cond_jump(out, "brz", lbl_true);
-        parse_logical_and(out);
-        emit_cond_jump(out, "brz", lbl_true);
-        fprintf(out, "    ldi r0, #0\n");
-        fprintf(out, "    jmp .L%d\n", lbl_end);
-        fprintf(out, ".L%d:\n", lbl_true);
-        fprintf(out, "    ldi r0, #1\n");
-        fprintf(out, ".L%d:\n", lbl_end);
-    }
-}
-
-/* Conditional (ternary): cond ? then : else.  Both arms leave r0 set. */
-static void parse_conditional(FILE *out)
-{
-    parse_logical_or(out);
-    if (match_tok(TOK_QUESTION)) {
-        int lbl_else = ++g_label_counter;
-        int lbl_end = ++g_label_counter;
-        emit_cond_jump(out, "brnz", lbl_else); /* if cond == 0 goto else */
-        parse_expression(out);
-        expect_tok(TOK_COLON, "':' in conditional expression");
-        fprintf(out, "    jmp .L%d\n", lbl_end);
-        fprintf(out, ".L%d:\n", lbl_else);
-        parse_expression(out);
-        fprintf(out, ".L%d:\n", lbl_end);
-    }
-}
-
-static bool is_compound_op(token_type t)
-{
-    return t == TOK_PLUSEQ || t == TOK_MINUSEQ || t == TOK_STAREQ ||
-           t == TOK_SLASHEQ || t == TOK_PERCENTEQ;
-}
-
-/* Emit `r0 = r0 <op> r1` for a compound assignment operator. */
-static void emit_compound_op(FILE *out, token_type op)
-{
-    if (op == TOK_PLUSEQ) {
-        fprintf(out, "    add r0, r0, r1\n");
-    } else if (op == TOK_MINUSEQ) {
-        fprintf(out, "    sub r0, r0, r1\n");
-    } else if (op == TOK_STAREQ) {
-        fprintf(out, "    mul r0, r0, r1\n");
-    } else {
-        g_uses_divmod = true;
-        fprintf(out, "    push r6\n");
-        fprintf(out, "    push r3\n");
-        fprintf(out, "    call __k3_divmod\n");
-        fprintf(out, "    pop r3\n");
-        fprintf(out, "    pop r6\n");
-        if (op == TOK_PERCENTEQ) {
-            fprintf(out, "    mov r0, r1\n");
-        }
-    }
-}
-
-/* If the cursor is `IDENT [ ... ] op` where op is `=` or a compound
- * assignment, return that operator; otherwise return TOK_EOF. */
-static token_type array_assign_op(void)
-{
-    if (cur_tok()->type != TOK_IDENT ||
-        g_tokens[g_token_pos + 1].type != TOK_LBRACKET) {
-        return TOK_EOF;
-    }
-    size_t i = g_token_pos + 2;
-    int depth = 1;
-    while (g_tokens[i].type != TOK_EOF) {
-        if (g_tokens[i].type == TOK_LBRACKET) {
-            depth++;
-        } else if (g_tokens[i].type == TOK_RBRACKET) {
-            depth--;
-            if (depth == 0) break;
-        }
-        i++;
-    }
-    if (g_tokens[i].type != TOK_RBRACKET) {
-        return TOK_EOF;
-    }
-    token_type op = g_tokens[i + 1].type;
-    if (op == TOK_ASSIGN || is_compound_op(op)) {
-        return op;
-    }
-    return TOK_EOF;
-}
-
-/* Detect `*IDENT op` or `*( ... ) op` where op is `=` or a compound op.
- * Returns the operator token or TOK_EOF.  The cursor is left unchanged. */
-static token_type deref_assign_op(void)
-{
-    if (cur_tok()->type != TOK_STAR) {
-        return TOK_EOF;
-    }
-    /* Case 1: *IDENT op */
-    if (g_tokens[g_token_pos + 1].type == TOK_IDENT) {
-        token_type op = g_tokens[g_token_pos + 2].type;
-        if (op == TOK_ASSIGN || is_compound_op(op)) {
-            return op;
-        }
-    }
-    /* Case 2: *( ... ) op */
-    if (g_tokens[g_token_pos + 1].type == TOK_LPAREN) {
-        size_t i = g_token_pos + 2;
-        int depth = 1;
-        while (i < g_token_count && g_tokens[i].type != TOK_EOF) {
-            if (g_tokens[i].type == TOK_LPAREN) depth++;
-            else if (g_tokens[i].type == TOK_RPAREN) {
-                depth--;
-                if (depth == 0) break;
-            }
-            i++;
-        }
-        if (i < g_token_count && g_tokens[i].type == TOK_RPAREN) {
-            token_type op = g_tokens[i + 1].type;
-            if (op == TOK_ASSIGN || is_compound_op(op)) {
-                return op;
-            }
-        }
-    }
-    return TOK_EOF;
-}
-
-/* Detect `IDENT . IDENT [ ... ] op` where op is `=` or a compound op.
- * Returns the operator token or TOK_EOF.  The cursor is left unchanged. */
-static token_type member_array_assign_op(void)
-{
-    if (g_tokens[g_token_pos].type != TOK_IDENT) return TOK_EOF;
-    if (g_tokens[g_token_pos + 1].type != TOK_DOT) return TOK_EOF;
-    if (g_tokens[g_token_pos + 2].type != TOK_IDENT) return TOK_EOF;
-    if (g_tokens[g_token_pos + 3].type != TOK_LBRACKET) return TOK_EOF;
-
-    size_t i = g_token_pos + 3;
-    int depth = 0;
-    while (i < g_token_count) {
-        if (g_tokens[i].type == TOK_LBRACKET) {
-            depth++;
-        } else if (g_tokens[i].type == TOK_RBRACKET) {
-            depth--;
-            if (depth == 0) break;
-        }
-        i++;
-    }
-    if (g_tokens[i].type != TOK_RBRACKET) return TOK_EOF;
-    token_type op = g_tokens[i + 1].type;
-    if (op == TOK_ASSIGN || is_compound_op(op)) return op;
-    return TOK_EOF;
-}
-
-/* Assignment and Full Expression */
-static void parse_expression(FILE *out)
-{
-    /* Pointer assignment: *ptr = expr or *(ptr + offset) = expr */
-    token_type dop = deref_assign_op();
-    if (dop != TOK_EOF) {
-        advance_tok(); /* consume '*' */
-
-        if (cur_tok()->type == TOK_LPAREN) {
-            advance_tok(); /* '(' */
-            parse_expression(out); /* target pointer address in r0 */
-            expect_tok(TOK_RPAREN, "')' after pointer expression");
-        } else {
-            token *id = cur_tok();
-            char name[MAX_IDENT];
-            strncpy(name, id->text, sizeof(name) - 1);
-            name[sizeof(name) - 1] = '\0';
-            advance_tok(); /* ident */
-
-            int loc = find_local(name);
-            if (loc >= 0) {
-                gen_local_addr(out, loc);
-                fprintf(out, "    load r0, [r1]\n");
-            } else if (is_global(name)) {
-                fprintf(out, "    li r1, g_%s\n", name);
-                fprintf(out, "    load r0, [r1]\n");
-            } else {
-                fprintf(stderr, "k3cc:%d: error: undeclared pointer '%s'\n", id->line, name);
-                exit(1);
-            }
-        }
-
-        fprintf(out, "    mov r1, r0\n");
-        fprintf(out, "    push r1\n"); /* save target address */
-
-        if (dop != TOK_ASSIGN) {
-            fprintf(out, "    load r0, [r1]\n");
-            fprintf(out, "    push r0\n"); /* save lhs value */
-        }
-
-        expect_tok(dop, "assignment operator after pointer dereference");
-        parse_expression(out); /* RHS value in r0 */
-
-        if (dop != TOK_ASSIGN) {
-            fprintf(out, "    mov r1, r0\n");
-            fprintf(out, "    pop r0\n");
-            emit_compound_op(out, dop);
-        }
-
-        fprintf(out, "    pop r1\n"); /* recover target address */
-        fprintf(out, "    store r0, [r1]\n");
-        return;
-    }
-
-    /* Member array assignment: var.field[index] = expr */
-    if (member_array_assign_op() != TOK_EOF) {
-        char vname[MAX_IDENT];
-        strncpy(vname, cur_tok()->text, MAX_IDENT - 1);
-        vname[MAX_IDENT - 1] = '\0';
-        int v_loc = find_local(vname);
-        int v_gl  = (v_loc >= 0) ? -1 : find_global(vname);
-        int v_si  = (v_loc >= 0) ? g_locals[v_loc].struct_idx
-                                 : (v_gl >= 0 ? g_global_struct_idx[v_gl] : -1);
-        if (v_si < 0) {
-            fprintf(stderr, "k3cc:%d: error: '%s' is not a struct\n",
-                    cur_tok()->line, vname);
-            exit(1);
-        }
-
-        advance_tok(); /* var name */
-        advance_tok(); /* '.' */
-        token *fname = cur_tok();
-        advance_tok(); /* field name */
-        advance_tok(); /* '[' */
-
-        int fi = find_field(v_si, fname->text);
-        if (fi < 0) {
-            fprintf(stderr, "k3cc:%d: error: struct '%s' has no field '%s'\n",
-                    fname->line, g_structs[v_si].name, fname->text);
-            exit(1);
-        }
-        int foff = g_structs[v_si].fields[fi].offset;
-
-        gen_field_addr(out, vname, v_loc, foff);
-        fprintf(out, "    push r1\n");   /* save field base */
-        parse_expression(out); /* index into r0 */
-        expect_tok(TOK_RBRACKET, "']' after field index");
-        /* element address in r1 = base + index */
-        fprintf(out, "    pop r1\n");
-        gen_index_addr(out);
-        fprintf(out, "    push r1\n");   /* save element address */
-
-        token_type op = cur_tok()->type;
-        if (op != TOK_ASSIGN) {
-            fprintf(out, "    load r0, [r1]\n");
-            fprintf(out, "    push r0\n");
-        }
-        expect_tok(op, "assignment operator after field subscript");
-        parse_expression(out); /* value in r0 */
-        if (op != TOK_ASSIGN) {
-            fprintf(out, "    mov r1, r0\n");
-            fprintf(out, "    pop r0\n");
-            emit_compound_op(out, op);
-        }
-        fprintf(out, "    pop r1\n");
-        fprintf(out, "    store r0, [r1]\n");
-        return;
-    }
-
-    /* Member assignment: var.field = expr */
-    if (cur_tok()->type == TOK_IDENT &&
-        g_tokens[g_token_pos + 1].type == TOK_DOT) {
-
-        char vname[MAX_IDENT];
-        strncpy(vname, cur_tok()->text, MAX_IDENT - 1);
-        vname[MAX_IDENT - 1] = '\0';
-        int v_loc = find_local(vname);
-        int v_gl  = (v_loc >= 0) ? -1 : find_global(vname);
-        int v_si  = (v_loc >= 0) ? g_locals[v_loc].struct_idx
-                                 : (v_gl >= 0 ? g_global_struct_idx[v_gl] : -1);
-
-        /* Only intercept if this really is a struct member store */
-        if (v_si >= 0 &&
-            g_tokens[g_token_pos + 2].type == TOK_IDENT &&
-            (g_tokens[g_token_pos + 3].type == TOK_ASSIGN ||
-             is_compound_op(g_tokens[g_token_pos + 3].type))) {
-
-            advance_tok(); /* var name */
-            advance_tok(); /* '.' */
-
-            token *fname = cur_tok();
-            advance_tok(); /* field name */
-
-            token_type op = cur_tok()->type;
-            advance_tok(); /* '=' or compound op */
-
-            int fi = find_field(v_si, fname->text);
-            if (fi < 0) {
-                fprintf(stderr, "k3cc:%d: error: struct '%s' has no field '%s'\n",
-                        fname->line, g_structs[v_si].name, fname->text);
-                exit(1);
-            }
-            int foff = g_structs[v_si].fields[fi].offset;
-
-            /* Compute the field address first (globals may clobber r0),
-             * then stash it so the RHS can use r0 freely. */
-            gen_field_addr(out, vname, v_loc, foff);
-            fprintf(out, "    push r1\n");           /* save field address */
-
-            if (op != TOK_ASSIGN) {
-                /* Load current value for compound ops */
-                fprintf(out, "    load r0, [r1]\n");
-                fprintf(out, "    push r0\n");       /* save lhs value */
-            }
-
-            parse_expression(out); /* RHS in r0 */
-
-            if (op != TOK_ASSIGN) {
-                fprintf(out, "    mov r1, r0\n");
-                fprintf(out, "    pop r0\n");
-                emit_compound_op(out, op);
-            }
-
-            fprintf(out, "    pop r1\n");            /* recover field address */
-            fprintf(out, "    store r0, [r1]\n");
-            return;
-        }
-    }
-
-    if (cur_tok()->type == TOK_IDENT) {
-        token_type op = g_tokens[g_token_pos + 1].type;
-        if (op == TOK_ASSIGN || is_compound_op(op)) {
-            char name[MAX_IDENT];
-            strncpy(name, cur_tok()->text, sizeof(name) - 1);
-            name[sizeof(name) - 1] = '\0';
-            advance_tok(); /* ident */
-            advance_tok(); /* assignment operator */
-
-            int loc = find_local(name);
-            if (loc < 0 && !is_global(name)) {
-                fprintf(stderr,
-                        "k3cc: error: assignment to undeclared variable '%s'\n",
-                        name);
-                exit(1);
-            }
-
-            if (op != TOK_ASSIGN) {
-                /* Load the current value as the left operand. */
-                if (loc >= 0) {
-                    gen_local_addr(out, loc);
-                } else {
-                    fprintf(out, "    li r1, g_%s\n", name);
-                }
-                fprintf(out, "    load r0, [r1]\n");
-                fprintf(out, "    push r0\n");
-            }
-
-            parse_expression(out); /* right-hand side in r0 */
-
-            if (op != TOK_ASSIGN) {
-                fprintf(out, "    mov r1, r0\n");
-                fprintf(out, "    pop r0\n");
-                emit_compound_op(out, op);
-            }
-
-            if (loc >= 0) {
-                gen_local_addr(out, loc);
-            } else {
-                fprintf(out, "    li r1, g_%s\n", name);
-            }
-            fprintf(out, "    store r0, [r1]\n");
-            return;
-        }
-    }
-
-    token_type arr_op = array_assign_op();
-    if (arr_op != TOK_EOF) {
-        char name[MAX_IDENT];
-        strncpy(name, cur_tok()->text, sizeof(name) - 1);
-        name[sizeof(name) - 1] = '\0';
-        advance_tok(); /* ident */
-        advance_tok(); /* [ */
-
-        int loc = find_local(name);
-        int gl = find_global(name);
-        if (loc < 0 && gl < 0) {
-            fprintf(stderr, "k3cc: error: assignment to undeclared array '%s'\n",
-                    name);
-            exit(1);
-        }
-        if ((loc >= 0 && !g_locals[loc].is_array) ||
-            (loc < 0 && !g_global_is_array[gl])) {
-            /* Pointer indexing assignment: ptr[index] = expr */
-            parse_expression(out); /* index in r0 */
-            expect_tok(TOK_RBRACKET, "']' after array index");
-            fprintf(out, "    push r0\n"); /* save index */
-            if (loc >= 0) {
-                gen_local_addr(out, loc);
-            } else {
-                fprintf(out, "    li r1, g_%s\n", name);
-            }
-            fprintf(out, "    load r1, [r1]\n"); /* r1 = pointer base */
-            fprintf(out, "    pop r0\n"); /* r0 = index */
-            gen_index_addr(out);
-            fprintf(out, "    push r1\n"); /* save element address */
-        } else {
-            parse_expression(out); /* index in r0 */
-            expect_tok(TOK_RBRACKET, "']' after array index");
-            gen_array_addr(out, name, loc);
-            fprintf(out, "    push r1\n");   /* save element address */
-        }
-        if (arr_op != TOK_ASSIGN) {
-            fprintf(out, "    load r0, [r1]\n");
-            fprintf(out, "    push r0\n");
-        }
-        expect_tok(arr_op, "assignment operator after array subscript");
-        parse_expression(out);           /* value in r0 */
-        if (arr_op != TOK_ASSIGN) {
-            fprintf(out, "    mov r1, r0\n");
-            fprintf(out, "    pop r0\n");
-            emit_compound_op(out, arr_op);
-        }
-        fprintf(out, "    pop r1\n");
-        fprintf(out, "    store r0, [r1]\n");
-        return;
-    }
-
-    /* Comma operator support */
-    if (cur_tok()->type == TOK_COMMA) {
-        advance_tok(); /* consume comma */
-        parse_expression(out); /* evaluate right-hand side; r0 has its value */
-    }
-    parse_conditional(out);
-}
-
-/* Statements */
-static void parse_statement(FILE *out);
-
-/* Parse an optionally signed decimal constant used in an initializer.  The
- * value must fit the 27-trit word range so that `li` can encode it. */
-static int64_t parse_const_int(const char *what)
-{
-    int64_t sign = 1;
-    if (match_tok(TOK_MINUS)) {
-        sign = -1;
-    } else {
-        (void)match_tok(TOK_PLUS);
-    }
-    token *v = cur_tok();
-    if (v->type != TOK_NUM) {
-        fprintf(stderr, "k3cc:%d: error: %s must be a constant integer\n",
-                v->line, what);
-        exit(1);
-    }
-    expect_tok(TOK_NUM, what);
-    int64_t value = sign * v->val;
-    if (value < INT64_C(-3812798742493) || value > INT64_C(3812798742493)) {
-        fprintf(stderr, "k3cc:%d: error: %s value %lld does not fit in a "
-                        "27-trit word [-3812798742493..3812798742493]\n",
-                v->line, what, (long long)value);
-        exit(1);
-    }
-    return value;
-}
-
-/* Parse `{ v0, v1, ... }` for a local array of `size` words and emit the
- * stores.  Elements after the last supplied value are zero-filled, matching
- * C semantics for partially initialized aggregates. */
-static void emit_local_array_init(FILE *out, const char *name, int size)
-{
-    int loc = find_local(name);
-    int base = -(g_locals[loc].index + g_locals[loc].size);
-
-    if (!match_tok(TOK_LBRACE)) {
-        fprintf(stderr,
-                "k3cc:%d: error: array initializer must be a brace-enclosed "
-                "list\n",
-                cur_tok()->line);
-        exit(1);
-    }
-
-    int count = 0;
-    if (cur_tok()->type != TOK_RBRACE) {
-        while (1) {
-            int64_t value = parse_const_int("array initializer element");
-            if (count >= size) {
-                fprintf(stderr,
-                        "k3cc:%d: error: too many initializers for '%s' "
-                        "(size %d)\n",
-                        cur_tok()->line, name, size);
-                exit(1);
-            }
-            fprintf(out, "    li r0, #%lld\n", (long long)value);
-            fprintf(out, "    li r1, #%d\n", base + count);
-            fprintf(out, "    add r1, r3, r1\n");
-            fprintf(out, "    store r0, [r1]\n");
-            count++;
-            if (!match_tok(TOK_COMMA)) break;
-        }
-    }
-    expect_tok(TOK_RBRACE, "'}' after array initializer");
-
-    for (int i = count; i < size; ++i) {
-        fprintf(out, "    ldi r0, #0\n");
-        fprintf(out, "    li r1, #%d\n", base + i);
-        fprintf(out, "    add r1, r3, r1\n");
-        fprintf(out, "    store r0, [r1]\n");
-    }
-}
-
-/* Local variable declaration: int name [N] [= expr] ; (the 'int' token is
- * already consumed).  Scalars emit one zero word on the stack; arrays reserve
- * N words.  Symbols are registered so later references resolve through the
- * frame pointer. */
-static void parse_declaration(FILE *out)
-{
-    /* struct Foo varname; or struct Foo varname[N]; */
-    if (cur_tok()->type == TOK_IDENT) {
-        int si = find_struct(cur_tok()->text);
-        if (si >= 0) {
-            advance_tok(); /* consume struct tag */
-            token *svar = cur_tok();
-            expect_tok(TOK_IDENT, "variable name after struct tag");
-
-            int arr_count = 1;  /* number of struct instances (1 = single) */
-            if (match_tok(TOK_LBRACKET)) {
-                token *cn = cur_tok();
-                if (cn->type != TOK_NUM || cn->val <= 0) {
-                    fprintf(stderr, "k3cc:%d: error: struct array size must be "
-                                    "a positive constant\n", cn->line);
-                    exit(1);
-                }
-                arr_count = (int)cn->val;
-                advance_tok();
-                expect_tok(TOK_RBRACKET, "']' after struct array size");
-            }
-
-            int total = g_structs[si].total_size * arr_count;
-
-            if (find_local(svar->text) >= 0) {
-                fprintf(stderr, "k3cc:%d: error: variable '%s' already declared\n",
-                        svar->line, svar->text);
-                exit(1);
-            }
-            if (g_local_count >= MAX_VARS) {
-                fprintf(stderr, "k3cc: error: too many local variables\n");
-                exit(1);
-            }
-            strncpy(g_locals[g_local_count].name, svar->text, MAX_IDENT - 1);
-            g_locals[g_local_count].name[MAX_IDENT - 1] = '\0';
-            g_locals[g_local_count].is_global = false;
-            g_locals[g_local_count].index = (int)g_frame_words;
-            g_locals[g_local_count].size = total;
-            g_locals[g_local_count].is_array = false;
-            g_locals[g_local_count].struct_idx = si;
-            g_local_count++;
-            g_frame_words += (size_t)total;
-
-            /* Reserve total words, zero-initialised */
-            fprintf(out, "    li r1, #%d\n", total);
-            fprintf(out, "    sub r7, r7, r1\n");
-            /* zero-fill */
-            for (int w = 0; w < total; ++w) {
-                int off = -(g_locals[g_local_count - 1].index + w + 1);
-                fprintf(out, "    ldi r0, #0\n");
-                fprintf(out, "    li r1, #%d\n", off);
-                fprintf(out, "    add r1, r3, r1\n");
-                fprintf(out, "    store r0, [r1]\n");
-            }
-            expect_tok(TOK_SEMI, "';' after struct variable declaration");
-            return;
-        }
-    }
-
-    match_tok(TOK_STAR); /* allow pointer declaration: int *p; */
-    token *id = cur_tok();
-    expect_tok(TOK_IDENT, "identifier in variable declaration");
-
-    if (g_local_count >= MAX_VARS) {
-        fprintf(stderr, "k3cc: error: too many local variables\n");
-        exit(1);
-    }
-
-    int size = 1;
-    bool is_array = false;
-    if (match_tok(TOK_LBRACKET)) {
-        is_array = true;
-        token *n = cur_tok();
-        if (n->type != TOK_NUM || n->val <= 0 || n->val > K3_MAX_WORDS) {
-            fprintf(stderr,
-                    "k3cc:%d: error: array size must be a positive constant "
-                    "no larger than %d\n",
-                    n->line, K3_MAX_WORDS);
-            exit(1);
-        }
-        expect_tok(TOK_NUM, "array size");
-        size = (int)n->val;
-        expect_tok(TOK_RBRACKET, "']' after array size");
-    }
-
-    if (find_local(id->text) >= 0) {
-        fprintf(stderr, "k3cc:%d: error: variable '%s' already declared\n",
-                id->line, id->text);
-        exit(1);
-    }
-
-    strncpy(g_locals[g_local_count].name, id->text, MAX_IDENT - 1);
-    g_locals[g_local_count].name[MAX_IDENT - 1] = '\0';
-    g_locals[g_local_count].is_global = false;
-    g_locals[g_local_count].index = (int)g_frame_words;
-    g_locals[g_local_count].size = size;
-    g_locals[g_local_count].is_array = is_array;
-    g_locals[g_local_count].struct_idx = -1;
-    g_local_count++;
-    g_frame_words += (size_t)size;
-
-    if (!is_array) {
-        /* Allocate one word on the stack and zero it. */
-        fprintf(out, "    ldi r0, #0\n");
-        fprintf(out, "    push r0\n");
-
-        if (match_tok(TOK_ASSIGN)) {
-            parse_expression(out);
-            int loc = find_local(id->text);
-            gen_local_addr(out, loc);
-            fprintf(out, "    store r0, [r1]\n");
-        }
-    } else {
-        /* Reserve `size` words; the base is the lowest of them. */
-        fprintf(out, "    li r1, #%d\n", size);
-        fprintf(out, "    sub r7, r7, r1\n");
-        if (match_tok(TOK_ASSIGN)) {
-            emit_local_array_init(out, id->text, size);
-        }
-    }
-    expect_tok(TOK_SEMI, "';' after variable declaration");
+    parse_expression(out);
+    if(!type_is_integer(g_last_expression_type) && !type_is_pointer(g_last_expression_type))
+        type_error("condition requires a scalar value");
 }
 
 /* Pop `count` frame words off the stack. */
@@ -2113,6 +942,7 @@ static void parse_switch(FILE *out)
 
     expect_tok(TOK_LPAREN, "'(' after switch");
     parse_expression(out);
+    if (!type_is_integer(g_last_expression_type)) type_error("switch requires a native integer value");
     expect_tok(TOK_RPAREN, "')' after switch expression");
     expect_tok(TOK_LBRACE, "'{' after switch");
 
@@ -2166,7 +996,7 @@ static void parse_statement(FILE *out)
         int lbl_end = ++g_label_counter;
 
         expect_tok(TOK_LPAREN, "'(' after if");
-        parse_expression(out);
+        parse_condition(out);
         expect_tok(TOK_RPAREN, "')' after if condition");
 
         emit_cond_jump(out, "brnz", lbl_else);
@@ -2193,7 +1023,7 @@ static void parse_statement(FILE *out)
         fprintf(out, ".L%d:\n", lbl_cond);
         expect_tok(TOK_WHILE, "'while' after do body");
         expect_tok(TOK_LPAREN, "'(' after do-while");
-        parse_expression(out);
+        parse_condition(out);
         expect_tok(TOK_RPAREN, "')' after do-while condition");
         expect_tok(TOK_SEMI, "';' after do-while");
         emit_cond_jump(out, "brz", lbl_body); /* repeat while r0 != 0 */
@@ -2204,7 +1034,7 @@ static void parse_statement(FILE *out)
 
         fprintf(out, ".L%d:\n", lbl_loop);
         expect_tok(TOK_LPAREN, "'(' after while");
-        parse_expression(out);
+        parse_condition(out);
         expect_tok(TOK_RPAREN, "')' after while condition");
 
         emit_cond_jump(out, "brnz", lbl_end);
@@ -2220,8 +1050,7 @@ static void parse_statement(FILE *out)
         expect_tok(TOK_LPAREN, "'(' after for");
 
         /* Initializer: declaration, expression or empty */
-        if (cur_tok()->type == TOK_INT || cur_tok()->type == TOK_ENUM || cur_tok()->type == TOK_STRUCT) {
-            advance_tok();
+        if (is_type_start()) {
             parse_declaration(out);
         } else {
             if (cur_tok()->type != TOK_SEMI) {
@@ -2234,7 +1063,7 @@ static void parse_statement(FILE *out)
 
         /* Condition: expression or empty (always true) */
         if (cur_tok()->type != TOK_SEMI) {
-            parse_expression(out);
+            parse_condition(out);
         } else {
             fprintf(out, "    ldi r0, #1\n");
         }
@@ -2301,11 +1130,16 @@ static void parse_statement(FILE *out)
     } else if (match_tok(TOK_RETURN)) {
         if (cur_tok()->type != TOK_SEMI) {
             parse_expression(out);
-        }
+            if (!type_assignable(g_current_return_type,g_last_expression_type))
+                type_error("incompatible return value");
+            emit_conversion(out,g_current_return_type);
+        } else if (g_types[g_current_return_type].kind!=TY_VOID) type_error("non-void return requires a value");
         expect_tok(TOK_SEMI, "';' after return");
         emit_function_return(out);
-    } else if (match_tok(TOK_INT) || match_tok(TOK_ENUM) || match_tok(TOK_STRUCT)) {
+    } else if (is_type_start() || cur_tok()->type==TOK_TYPEDEF) {
         parse_declaration(out);
+    } else if (match_tok(TOK_SEMI)) {
+        /* Empty loop bodies and statements have no effect. */
     } else if (cur_tok()->type == TOK_LBRACE) {
         parse_block(out);
     } else {
@@ -2319,6 +1153,7 @@ static void parse_block(FILE *out)
 {
     size_t saved_locals = g_local_count;
     size_t saved_words = g_frame_words;
+    int saved_aliases = g_alias_count;
 
     expect_tok(TOK_LBRACE, "'{' to start block");
     while (cur_tok()->type != TOK_RBRACE && cur_tok()->type != TOK_EOF) {
@@ -2330,15 +1165,12 @@ static void parse_block(FILE *out)
     emit_frame_pop(out, g_frame_words - saved_words);
     g_local_count = saved_locals;
     g_frame_words = saved_words;
+    g_alias_count = saved_aliases;
 }
 
 /* Parse Functions and Globals */
 static void parse_program(FILE *out)
 {
-    for (int i = 0; i < MAX_VARS; ++i) {
-        g_global_str_refs[i] = -1;
-    }
-
     /* Entry point jump to main */
     fprintf(out, "; Generated by k3cc (K-Three C Compiler)\n");
     fprintf(out, "; Native C ABI t27-word-v1: object sizes and alignments are word units.\n");
@@ -2349,302 +1181,7 @@ static void parse_program(FILE *out)
         fprintf(out, "    halt\n\n");
     }
 
-    while (cur_tok()->type != TOK_EOF) {
-        if (match_tok(TOK_TYPEDEF)) {
-            expect_tok(TOK_INT, "native word type in typedef");
-            token *alias = cur_tok(); expect_tok(TOK_IDENT, "word typedef name");
-            expect_tok(TOK_SEMI, "';' after word typedef");
-            /* This profile reserves scalar aliases for the rest of the TU.
-             * Pointer/aggregate typedefs and typedef shadowing are unsupported. */
-            for (size_t t = g_token_pos; t < g_token_count; ++t)
-                if (g_tokens[t].type == TOK_IDENT && strcmp(g_tokens[t].text, alias->text) == 0) g_tokens[t].type = TOK_INT;
-            continue;
-        }
-
-        /* ── struct definition: struct Foo { int a; int b[4]; }; ──
-         * ── or global instance: struct Foo var; ── */
-        if (match_tok(TOK_STRUCT)) {
-            token *sname = cur_tok();
-            expect_tok(TOK_IDENT, "struct name");
-
-            /* Global instance of an existing struct type */
-            if (cur_tok()->type != TOK_LBRACE) {
-                int esi = find_struct(sname->text);
-                if (esi < 0) {
-                    fprintf(stderr, "k3cc:%d: error: unknown struct '%s' "
-                                    "(definition must appear first)\n",
-                            sname->line, sname->text);
-                    exit(1);
-                }
-                token *gvar = cur_tok();
-                expect_tok(TOK_IDENT, "global struct variable name");
-
-                int arr_count = 1;
-                if (match_tok(TOK_LBRACKET)) {
-                    token *cn = cur_tok();
-                    if (cn->type != TOK_NUM || cn->val <= 0 ||
-                        cn->val > K3_MAX_WORDS) {
-                        fprintf(stderr, "k3cc:%d: error: struct array size must "
-                                        "be a positive constant\n", cn->line);
-                        exit(1);
-                    }
-                    arr_count = (int)cn->val;
-                    advance_tok();
-                    expect_tok(TOK_RBRACKET, "']' after struct array size");
-                }
-                int total = g_structs[esi].total_size * arr_count;
-
-                if (find_global(gvar->text) >= 0) {
-                    fprintf(stderr, "k3cc:%d: error: global '%s' already "
-                                    "declared\n", gvar->line, gvar->text);
-                    exit(1);
-                }
-                if (g_global_count >= MAX_VARS) {
-                    fprintf(stderr, "k3cc: error: too many global variables\n");
-                    exit(1);
-                }
-                strncpy(g_globals[g_global_count], gvar->text, MAX_IDENT - 1);
-                g_globals[g_global_count][MAX_IDENT - 1] = '\0';
-                g_global_values[g_global_count]  = 0;
-                g_global_sizes[g_global_count]   = total;
-                g_global_is_array[g_global_count] = false;
-                g_global_init_start[g_global_count]  = 0;
-                g_global_init_counts[g_global_count] = 0;
-                g_global_struct_idx[g_global_count]  = esi;
-                g_global_str_refs[g_global_count]    = -1;
-                g_global_count++;
-
-                expect_tok(TOK_SEMI, "';' after global struct variable");
-                continue;
-            }
-
-            if (g_struct_count >= MAX_STRUCTS) {
-                fprintf(stderr, "k3cc: error: too many struct definitions\n");
-                exit(1);
-            }
-            int si = g_struct_count++;
-            strncpy(g_structs[si].name, sname->text, MAX_IDENT - 1);
-            g_structs[si].name[MAX_IDENT - 1] = '\0';
-            g_structs[si].field_count = 0;
-            g_structs[si].total_size  = 0;
-
-            expect_tok(TOK_LBRACE, "'{' after struct name");
-
-            while (cur_tok()->type != TOK_RBRACE &&
-                   cur_tok()->type != TOK_EOF) {
-                /* Only int fields for now */
-                expect_tok(TOK_INT, "field type 'int'");
-                token *fname = cur_tok();
-                expect_tok(TOK_IDENT, "field name");
-
-                int fsize = 1;
-                if (match_tok(TOK_LBRACKET)) {
-                    token *fn = cur_tok();
-                    if (fn->type != TOK_NUM || fn->val <= 0 ||
-                        fn->val > K3_MAX_WORDS) {
-                        fprintf(stderr,
-                                "k3cc:%d: error: field array size must be "
-                                "a positive constant\n", fn->line);
-                        exit(1);
-                    }
-                    fsize = (int)fn->val;
-                    advance_tok(); /* consume size */
-                    expect_tok(TOK_RBRACKET, "']' after field array size");
-                }
-
-                if (g_structs[si].field_count >= MAX_FIELDS) {
-                    fprintf(stderr, "k3cc: error: too many fields in struct '%s'\n",
-                            g_structs[si].name);
-                    exit(1);
-                }
-                int fi = g_structs[si].field_count++;
-                strncpy(g_structs[si].fields[fi].name, fname->text, MAX_IDENT - 1);
-                g_structs[si].fields[fi].name[MAX_IDENT - 1] = '\0';
-                g_structs[si].fields[fi].offset = g_structs[si].total_size;
-                g_structs[si].fields[fi].size   = fsize;
-                g_structs[si].total_size += fsize;
-
-                expect_tok(TOK_SEMI, "';' after field declaration");
-            }
-            expect_tok(TOK_RBRACE, "'}' after struct body");
-            expect_tok(TOK_SEMI, "';' after struct definition");
-            continue; /* next top-level item */
-        }
-
-        bool internal_function=match_tok(TOK_STATIC);
-        expect_tok(TOK_INT, "type 'int'");
-        match_tok(TOK_STAR); /* allow int *func or int *global */
-        token *id = cur_tok();
-        expect_tok(TOK_IDENT, "identifier");
-
-        if (match_tok(TOK_LPAREN)) {
-            /* Function declaration */
-            char func_name[MAX_IDENT];
-            strncpy(func_name, id->text, sizeof(func_name) - 1);
-            func_name[sizeof(func_name) - 1] = '\0';
-
-            g_local_count = 0;
-            g_frame_words = 0;
-
-            /* Parse parameter list */
-            int param_count = 0;
-            if (cur_tok()->type != TOK_RPAREN) {
-                while (1) {
-                    expect_tok(TOK_INT, "type 'int' for parameter");
-                    match_tok(TOK_STAR); /* allow int *param */
-                    token *pid = cur_tok();
-                    expect_tok(TOK_IDENT, "parameter name");
-
-                    if (param_count >= MAX_ARGS) {
-                        fprintf(stderr, "k3cc:%d: error: maximum %d parameters\n", pid->line, MAX_ARGS);
-                        exit(1);
-                    }
-                    strncpy(g_locals[g_local_count].name, pid->text, MAX_IDENT - 1);
-                    g_locals[g_local_count].name[MAX_IDENT - 1] = '\0';
-                    g_locals[g_local_count].is_global = false;
-                    g_locals[g_local_count].index = (int)g_frame_words;
-                    g_locals[g_local_count].size = 1;
-                    g_locals[g_local_count].is_array = false;
-                    g_locals[g_local_count].struct_idx = -1;
-                    g_local_count++;
-                    g_frame_words++;
-                    param_count++;
-
-                    if (!match_tok(TOK_COMMA)) break;
-                }
-            }
-            expect_tok(TOK_RPAREN, "')' after parameters");
-            if (match_tok(TOK_SEMI)) {
-                record_function(func_name,param_count,false,internal_function,id->line);
-                if (g_link_symbols) fprintf(out, ".extern fn_%s\n", func_name);
-                g_local_count = 0; g_frame_words = 0;
-                continue;
-            }
-
-            if (param_count > MAX_ARGS) {
-                fprintf(stderr,
-                        "k3cc:%d: error: function '%s' has %d parameters "
-                        "(maximum %d)\n",
-                        id->line, func_name, param_count, MAX_ARGS);
-                exit(1);
-            }
-            record_function(func_name,param_count,true,internal_function,id->line);
-
-            if (g_link_symbols && !g_functions[find_function(func_name)].internal)
-                fprintf(out, ".global fn_%s\n", func_name);
-            fprintf(out, "fn_%s:\n", func_name);
-
-            if (param_count == 5) {
-                fprintf(out, "    mov r5, r7\n    addi r5, #2\n    load r5, [r5]\n");
-            }
-
-            /* Push parameters from argument registers (r0, r1, r2, r4, r5) to stack */
-            static const int arg_regs[MAX_ARGS] = {0, 1, 2, 4, 5};
-            for (int p = 0; p < param_count; ++p) {
-                fprintf(out, "    push r%d\n", arg_regs[p]);
-            }
-
-            /* Establish the frame pointer r3 = r7 + param_count, i.e. one
-             * word above the first frame word. */
-            fprintf(out, "    li r1, #%d\n", param_count);
-            fprintf(out, "    add r3, r7, r1\n");
-
-            parse_block(out);
-
-            /* Default return */
-            emit_function_return(out);
-            fprintf(out, "\n");
-        } else {
-            /* Global variable: collect, emit data after all code */
-            if (g_global_count >= MAX_VARS) {
-                fprintf(stderr, "k3cc: error: too many global variables\n");
-                exit(1);
-            }
-            g_global_internal[g_global_count]=internal_function;
-            if (find_global(id->text) >= 0) {
-                fprintf(stderr,
-                        "k3cc:%d: error: global '%s' already declared\n",
-                        id->line, id->text);
-                exit(1);
-            }
-            strncpy(g_globals[g_global_count], id->text, MAX_IDENT - 1);
-            g_globals[g_global_count][MAX_IDENT - 1] = '\0';
-
-            int size = 1;
-            bool is_array = false;
-            if (match_tok(TOK_LBRACKET)) {
-                is_array = true;
-                token *n = cur_tok();
-                if (n->type != TOK_NUM || n->val <= 0 ||
-                    n->val > K3_MAX_WORDS) {
-                    fprintf(stderr,
-                            "k3cc:%d: error: array size must be a positive "
-                            "constant no larger than %d\n",
-                            n->line, K3_MAX_WORDS);
-                    exit(1);
-                }
-                expect_tok(TOK_NUM, "array size");
-                size = (int)n->val;
-                expect_tok(TOK_RBRACKET, "']' after array size");
-            }
-
-            int64_t init_val = 0;
-            int init_str_ref = -1;
-            int init_count = 0;
-            size_t init_start = 0;
-            if (match_tok(TOK_ASSIGN)) {
-                if (cur_tok()->type == TOK_STR) {
-                    token *stok = cur_tok();
-                    init_str_ref = (int)stok->val;
-                    advance_tok();
-                } else if (!is_array) {
-                    init_val = parse_const_int("global initializer");
-                } else {
-                    if (!match_tok(TOK_LBRACE)) {
-                        fprintf(stderr,
-                                "k3cc:%d: error: array initializer must be a "
-                                "brace-enclosed list\n",
-                                cur_tok()->line);
-                        exit(1);
-                    }
-                    init_start = g_init_pool_used;
-                    if (cur_tok()->type != TOK_RBRACE) {
-                        while (1) {
-                            int64_t value =
-                                parse_const_int("array initializer element");
-                            if (init_count >= size) {
-                                fprintf(stderr,
-                                        "k3cc:%d: error: too many "
-                                        "initializers for '%s' (size %d)\n",
-                                        cur_tok()->line, id->text, size);
-                                exit(1);
-                            }
-                            if (g_init_pool_used >= K3_MAX_WORDS) {
-                                fprintf(stderr,
-                                        "k3cc: error: too many global "
-                                        "initializer words\n");
-                                exit(1);
-                            }
-                            g_init_pool[g_init_pool_used++] = value;
-                            init_count++;
-                            if (!match_tok(TOK_COMMA)) break;
-                        }
-                    }
-                    expect_tok(TOK_RBRACE, "'}' after array initializer");
-                }
-            }
-            g_global_values[g_global_count] = init_val;
-            g_global_sizes[g_global_count] = size;
-            g_global_is_array[g_global_count] = is_array;
-            g_global_init_start[g_global_count] = init_start;
-            g_global_init_counts[g_global_count] = init_count;
-            g_global_struct_idx[g_global_count] = -1;
-            g_global_str_refs[g_global_count] = init_str_ref;
-            g_global_count++;
-
-            expect_tok(TOK_SEMI, "';' after global variable");
-        }
-    }
+    while (cur_tok()->type != TOK_EOF) parse_external_declaration(out);
 
     /* Signed division/modulo helper, emitted only when used.
      *
@@ -2724,19 +1261,36 @@ static void parse_program(FILE *out)
         fprintf(out, "    mov r0, r3\n");
         fprintf(out, "    pop r1\n");
         fprintf(out, "    pop r5\n");
+        /* Absolute JMP expands through r5. Keep sign(a) in r3 after the
+         * quotient is moved out, including when code addresses encode <0. */
+        fprintf(out, "    mov r3, r5\n");
         fprintf(out, "    mul r2, r5, r1\n");
         fprintf(out, "    brn r2, .Ldiv_negq\n");
         fprintf(out, "    jmp .Ldiv_qdone\n");
         fprintf(out, ".Ldiv_negq:\n");
         fprintf(out, "    neg r0, r0\n");
         fprintf(out, ".Ldiv_qdone:\n");
-        fprintf(out, "    brn r5, .Ldiv_negrem\n");
+        fprintf(out, "    brn r3, .Ldiv_negrem\n");
         fprintf(out, "    jmp .Ldiv_remdone\n");
         fprintf(out, ".Ldiv_negrem:\n");
         fprintf(out, "    neg r4, r4\n");
         fprintf(out, ".Ldiv_remdone:\n");
         fprintf(out, "    mov r1, r4\n");
         fprintf(out, "    ret\n\n");
+    }
+
+    if (g_uses_char_conversion) {
+        fprintf(out,
+            "\n__k3_char_convert:\n"
+            "    push r1\n    push r2\n    push r3\n    push r4\n    push r5\n    push r6\n"
+            "    push r2\n    li r1, #19683\n    call __k3_divmod\n    mov r0, r1\n    pop r2\n"
+            "    brnz r2, .Lchar_unsigned\n"
+            "    li r1, #9841\n    cmp r3, r0, r1\n    brp r3, .Lchar_high\n"
+            "    neg r1, r1\n    cmp r3, r0, r1\n    brn r3, .Lchar_low\n    jmp .Lchar_done\n"
+            ".Lchar_high:\n    li r1, #19683\n    sub r0, r0, r1\n    jmp .Lchar_done\n"
+            ".Lchar_low:\n    li r1, #19683\n    add r0, r0, r1\n    jmp .Lchar_done\n"
+            ".Lchar_unsigned:\n    brn r0, .Lchar_low\n"
+            ".Lchar_done:\n    pop r6\n    pop r5\n    pop r4\n    pop r3\n    pop r2\n    pop r1\n    ret\n");
     }
 
     /* Address formation is modulo 3^27; this does not change signed integer
@@ -2781,10 +1335,10 @@ static void parse_program(FILE *out)
     if (g_global_count > 0) {
         fprintf(out, "; --- global variables ---\n");
         for (size_t g = 0; g < g_global_count; ++g) {
+            if (g_global_external[g]) continue;
             if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
-            if (g_global_str_refs[g] >= 0) {
-                fprintf(out, "g_%s: .word __str_%d\n",
-                        g_globals[g], g_global_str_refs[g]);
+            if (g_global_references[g][0]) {
+                fprintf(out,"g_%s: .word %s\n",g_globals[g],g_global_references[g]);
             } else if (g_global_is_array[g] || g_global_sizes[g] > 1) {
                 int n = g_global_init_counts[g];
                 if (n == 0) {
@@ -2793,9 +1347,9 @@ static void parse_program(FILE *out)
                 } else {
                     fprintf(out, "g_%s:\n", g_globals[g]);
                     for (int i = 0; i < n; ++i) {
-                        fprintf(out, "    .word %lld\n",
-                                (long long)g_init_pool[g_global_init_start[g] +
-                                                      (size_t)i]);
+                        size_t offset=g_global_init_start[g]+(size_t)i;
+                        if(g_init_references[offset][0]) fprintf(out,"    .word %s\n",g_init_references[offset]);
+                        else fprintf(out,"    .word %lld\n",(long long)g_init_pool[offset]);
                     }
                     if (n < g_global_sizes[g]) {
                         fprintf(out, "    .space %d\n",
@@ -2815,7 +1369,9 @@ static void parse_program(FILE *out)
         fprintf(out, "; --- string literals ---\n");
         for (int i = 0; i < g_string_count; ++i) {
             fprintf(out, "__str_%d:\n", i);
-            fprintf(out, "    .string \"%s\"\n", g_strings[i]);
+            for(int c=0;c<g_string_lengths[i];c++)
+                fprintf(out,"    .word %lld\n",(long long)g_string_values[i][c]);
+            fprintf(out,"    .word 0\n");
         }
         fprintf(out, "\n");
     }

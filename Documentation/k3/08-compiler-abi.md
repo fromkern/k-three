@@ -8,7 +8,7 @@ recursion, loops, switches and arithmetic. It is not a conforming C frontend.
 | Register/location | Role |
 |---|---|
 | r0, r1, r2, r4 | Arguments 1..4 on entry |
-| Caller stack slot | Argument 5; at callee entry `[r7+2]` |
+| Caller stack words | Arguments 5..16; at callee entry `[r7+2]` through `[r7+13]` |
 | r0 | Function result |
 | r3 | Frame pointer, saved/restored by the caller |
 | r5 | CALL/JMP target scratch; not a reliable argument register |
@@ -18,8 +18,11 @@ recursion, loops, switches and arithmetic. It is not a conforming C frontend.
 Arguments are evaluated and pushed, then popped into staging registers
 r0/r1/r2/r4/r5. If present, argument five is pushed again before saving r6/r3
 and issuing CALL. The callee loads it into r5 before pushing its parameters.
-The caller removes the extra argument slot after restoring r3/r6. This is
-necessary because assembler CALL overwrites r5 with its destination.
+For 6..16 arguments, the caller reverses the evaluated argument block, pops the
+first four into registers and leaves arguments 5 onward in ascending stack
+slots. The callee copies each stack word into its frame. The caller removes
+those words after restoring r3/r6. The first five argument locations are
+unchanged; r5 is scratch because assembler CALL uses it for the destination.
 
 The callee pushes parameters and sets `r3 = r7 + parameter_count`.
 Frame word ordinal k is at `r3-(k+1)`. An N-word local array with symbol index
@@ -35,14 +38,15 @@ to nearest and therefore have different semantics. Compiler-generated long
 conditionals still use an inverted branch over a JMP; this remains valid with
 17-trit branch immediates.
 
-Array bounds, stack/code collisions, complete typing, function arity checking,
-aggregate semantics and standard C preprocessing are unfinished. Scalar indices
-are accepted as pointer-like values. Object sizes now use logical word units:
+Array bounds, stack/code collisions, complete GNU C typing, aggregate calling
+conventions and standard C preprocessing remain unfinished. Supported function
+signatures now check return and parameter types as well as arity. Native scalar
+word addresses are still accepted at the legacy integer/pointer boundary. Object sizes now use logical word units:
 sizeof(int/char/pointer)=1; arrays and supported structs report their actual
 word extents. _Alignof is one word and __builtin_offsetof uses field word offsets.
 This changes the old inconsistent tryte-count sizeof results; see the
-[native T27 profile](13-native-linux-abi.md). Character typing/conversions and
-full standard-C typing remain incomplete.
+[native T27 profile](13-native-linux-abi.md). Nine-trit character conversions and qualified pointer declarators are implemented;
+full standard-C/GNU typing remains incomplete. See [native types](15-native-types.md).
 Host syscall preservation rules differ from function calls. POSIX userspace C
 sketches cannot be assumed to compile with this toolchain.
 
@@ -57,9 +61,14 @@ helper. Valid objects can straddle the signed encoding boundary in either
 direction. The helper preserves all registers except the address result r1,
 including r5/r6 across CALL, and balances its stack use. It is not exported from
 K3O objects. This does not add bounds checks or authorize out-of-object access.
-General `p + n`, pointer increment and frame-offset expressions still lack
-complete pointer typing and must not be assumed to use this address operation.
-Full standard-C function-pointer types remain unsupported.
+Typed `p + n`, `n + p`, `p - n`, pointer differences and increments use this
+operation and the pointed-to object's word extent. Pointer ordering follows
+logical addresses across the cut. Frame-offset and stack adjustment instructions
+still use signed arithmetic; a stack spanning the encoding cut is not supported.
+Function pointers use native full-width code addresses. Callback typedefs,
+function-pointer fields/arrays and indirect calls with up to sixteen arguments are
+tested. General recursive C declarators and all aggregate calling conventions
+are not implemented.
 
 ## Explicit unsigned-32 runtime builtins
 
@@ -90,7 +99,8 @@ arity, source-size and output I/O failures. Source input must be seekable and
 cannot contain embedded NUL bytes. These checks prevent silent truncation and
 failed writes from being reported as a successful compile.
 
-Scalar `typedef int name` aliases and named function declarations are supported.
+Native scalar, pointer, array, struct and callback typedefs and named function
+declarations are supported. Typedef shadowing remains unsupported.
 `--no-startup` emits functions/data without the implicit main/stack setup, for
 assembly kernel entry code. The selected Linux direction preserves the native
 ternary ABI and adapts generic code; the binary32 GNU frontend experiment was
@@ -103,16 +113,21 @@ kept outside the repository and is not the target compiler.
 `--no-startup --link-symbols` emits a library unit. Assemble with `k3asm -r` and
 link through `tools/k3ld.py`. Generated branch/string labels and embedded helpers
 remain local to each object. See [K3O v1](14-relocatable-objects.md) for the
-format, checked relocations and limits. This does not supply external global C
-declarations, weak visibility, ELF or a GNU C compiler.
+format, checked relocations and limits. External typed global declarations and scalar/pointer/flat pointer-array
+initializers are supported, including references to private functions and global
+objects. References use existing full-width ABS27 relocations. Nonzero static
+address addends, weak visibility, ELF and a GNU C compiler remain unsupported.
 
-Named prototypes and definitions must agree on argument count. Calls are checked
+Named prototypes and definitions must agree on supported return/parameter types
+and argument count. Top-level parameter qualifiers do not change the signature. Calls are checked
 after parsing the whole unit, so definitions may follow their callers and mutual
 recursion still works. Functions supplied by assembly or another object need a
 named prototype. Empty parameter lists mean zero arguments in this subset;
 variadic/unprototyped C calls are unsupported. Duplicate definitions, conflicting
 counts, undeclared calls and a nonzero-argument startup main reject at compile
-time. This checks word-count calling conventions, not complete C type safety.
+time. This checks the supported native type model and word calling conventions; legacy
+word/address interchange is an intentional extension, not complete C type safety.
+Non-int-returning functions need an earlier declaration before use.
 The compiler allows at most 1,024 function names and 16,384 call records as host
 tool limits.
 
@@ -131,6 +146,6 @@ Static functions retain translation-unit linkage in K3O, including a definition
 following an earlier static prototype. Repeated private helper names resolve
 independently across objects. Conflicting linkage and called-but-undefined static
 functions reject. Static word globals, arrays and word-pointer/string data also remain private
-in their object. Static local storage and static struct declarations remain
-unsupported. Unsupported
-const/enum keywords now reject explicitly instead of being tokenized as int.
+in their object. Static struct objects retain private linkage too. Static local storage remains
+unsupported. Const/volatile qualifiers are represented at each declarator level;
+enum remains explicitly rejected until its semantics are implemented.
