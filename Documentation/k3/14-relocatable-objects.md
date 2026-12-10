@@ -61,7 +61,7 @@ build/k3vm --stack 2000000 -d program.k3b
 
 The linker validates JSON fields, native word ranges, local/exported symbols,
 relocation types/sites and resource bounds. It delegates final packed image
-serialization to k3asm. Nine regression cases include separately compiled C at
+serialization to k3asm. Ten regression cases include a separately linked binary64 protocol component, separately compiled C at
 four address bases, private repeated helpers, fifth arguments, indirect CALL
 return relocation, pointer data, external branches, ternary alignment, malformed
 metadata, output preservation and namespace/branch-range overflow.

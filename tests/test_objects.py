@@ -97,6 +97,31 @@ answer: ldi r0,#42
 .same: .word 456
 ''')
         self.execute([entry,pointer,answer],MAX-10)
+    def test_separately_linked_binary64_protocol_component(self):
+        consumer=self.path/'protocol.c'
+        consumer.write_text('''#include <k3/u64.h>
+int record[8]={42,0,0,0,0,0,0,128};
+int main(){
+ int value[2]; int encoded[8];
+ if(k3t_u64_load_octets(record,0,value)==0) return -1;
+ if(value[0]!=42 || value[1]!=2147483648) return -2;
+ if(k3t_u64_store_octets(value[0],value[1],encoded,1)==0) return -3;
+ if(encoded[0]!=128 || encoded[7]!=42) return -4;
+ if(k3t_u64_sub(value[0],value[1],0,2147483648,value)==0 || value[1]!=0) return -5;
+ return value[0];
+}
+''')
+        objects=[]
+        for index,source in enumerate([consumer,ROOT/'linux/native/lib/page.c',ROOT/'linux/native/lib/u64.c']):
+            assembly=self.path/f'protocol-{index}.s'; obj=assembly.with_suffix('.k3o')
+            command=[sys.executable,str(ROOT/'tools/k3native.py'),str(source),'--compiler',CC,
+                     '--link-symbols','--stack','2000000','-o',str(assembly)]
+            if index: command.append('--library')
+            if index==2: command+=['--u32-runtime',str(ROOT/'runtime/u32.s')]
+            self.run_tool(command)
+            self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
+            objects.append(obj)
+        self.execute(objects)
     def test_external_relative_branch_and_alignment(self):
         entry=self.assemble('entry','''.global _start
 .extern answer

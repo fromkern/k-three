@@ -67,6 +67,8 @@ explicitly; they must not be inferred from a host compiler's predefined macros.
   serialization and software operations. The tested unsigned-32 runtime helps
   with those formats; it does not change native int into a 32-bit C type. A
   native word cannot represent all binary u64 values by a simple typedef.
+  The explicit two-limb `linux/native/lib/u64.c` component now supplies tested
+  binary64 arithmetic and octet codecs without changing this native C profile.
 - Kernel type/layout assertions, varargs, atomics, inline assembly, compiler
   builtins, object/link formats and libc/UAPI interfaces require a native
   specification and implementation. No host sizeof/bit-width value is accepted

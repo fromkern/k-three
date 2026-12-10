@@ -106,6 +106,37 @@ architectural word. It covers both overlapping directions, native value limits,
 zero counts and rejected spans. The native boot loader uses the same move routine
 to install its separately linked user image.
 
+## Explicit binary64 protocol fields
+
+`lib/u64.c` represents a binary unsigned-64 value as two native cells
+`[low32, high32]`, each 0..4294967295. It provides wrapping add/subtract/multiply,
+binary AND/OR/XOR/NOT, logical shifts, unsigned comparison, quotient/remainder
+and little/big-endian octet codecs. These are explicit calls on limb values,
+not native unsigned C typedefs, binary native shifts or a GNU ABI. The native
+word/storage ABI remains T27. Compile this component with `--u32-runtime
+runtime/u32.s` and link its page/address dependency.
+
+The multiply splits low limbs into 16-bit pieces and normalizes a 33-bit cross
+sum before invoking u32 helpers. Division aligns a binary denominator before
+subtracting downwards; no intermediate represents an overflowing native product
+or a 65-bit integer in one word. Arithmetic wraps modulo 2^64; shifts outside
+0..63 return zero; division by zero follows the u32 helper policy q=0,r=input.
+
+Codecs consume/produce **eight native octet cells**, each 0..255. They do not
+reinterpret a native word or packed tryte as a binary byte. Invalid limbs,
+endianness, input octets or namespace spans reject before output mutation.
+Metadata output pointers must be nonnull; explicit codec data address zero is
+valid. Normal mapped RAM is required: MMU/allocation faults may still interrupt
+accesses. Checked traversal supports the signed pointer cut and namespace end.
+
+The independent Python binary-integer/bytes oracle passes 240 vectors, four
+namespace and three null-output rejections and an address-zero round trip:
+11,783 value comparisons in total. It covers carry/borrow, full products, division, binary shift
+boundaries, bad octets and native limit values. A separate object regression
+links the protocol consumer, page helpers and binary64 component with its local
+u32 runtime. Release and sanitizer runs pass. Signed binary64, GNU type
+legalization and native wider balanced arithmetic remain separate work.
+
 ## Supervisor MMIO helpers
 
 `lib/control.c` bounds register indices and checks device status after every

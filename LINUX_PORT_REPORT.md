@@ -164,7 +164,8 @@ runtime/output I/O failures are now checked rather than silently accepted.
 3. **Native compiler and object tools.** GNU C frontend, integer legalization,
    register allocation, calling convention, intrinsics, inline assembly,
    relocation/linking, debug/object formats and full compiler-runtime integration
-   are missing. Native unsigned-32 helpers now exist; signed/wider legalization
+   are missing. Explicit unsigned-32 and two-limb binary64 helpers now exist;
+   signed/native-wider legalization
    and a frontend/backend ABI integration remain necessary.
    Ternary SHL/SHR multiply/divide by three; they do not implement binary shifts.
    The current image format v3 is a VM executable container, not ELF.
@@ -329,3 +330,14 @@ failures, with alias cleanup and backing-frame accounting. Both configurations
 pass. The separately linked native C firmware now exercises a user-copy round
 trip inside its real trap handler. This is not exception-table recovery or SMP
 pinning: backing-allocation/mapping-change faults during transfer may still trap.
+
+Binary64 protocol support now uses explicit [low32, high32] native cells rather
+than a false unsigned-long-long typedef. Native C routines provide wrapping
+arithmetic/multiply, bit operations, shifts, comparison, quotient/remainder and
+eight-octet-cell little/big-endian codecs through the tested u32 runtime. A
+33-bit multiply cross sum is normalized before u32 calls. The independent Python
+oracle passes 240 vectors and boundary/rejection checks, 11,783 total returned
+values, including actual high/cut/end buffers. The object suite now has ten
+cases, including a separately linked binary64 consumer/page/runtime component.
+Release and sanitizer configurations pass. GNU type legalization, signed binary64
+and native wider balanced integers remain unimplemented.
