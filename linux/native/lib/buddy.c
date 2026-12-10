@@ -14,6 +14,9 @@ k3_word k3t_buddy_available=0;
 k3_word k3t_buddy_audit_bins[6];
 k3_word k3t_buddy_audit_free=0;
 k3_word k3t_buddy_audit_used=0;
+/* With no intervening free, the next lowest eligible block cannot precede
+ * the last allocation at that order. Free invalidates all six lower bounds. */
+k3_word k3t_buddy_hints[6];
 
 k3_word k3t_buddy_span(k3_word order) {
     if (order < 0 || order > 5) return 0;
@@ -36,7 +39,7 @@ k3_word k3t_buddy_init(k3_word base_pfn, k3_word order) {
     if (k3t_buddy_active != 0 && k3t_buddy_node(0) != 0) return 0;
     k3_word i;
     for (i=0; i<14; i++) k3t_buddy_map[i]=0;
-    for (i=0; i<6; i++) k3t_buddy_bins[i]=0;
+    for (i=0; i<6; i++) { k3t_buddy_bins[i]=0; k3t_buddy_hints[i]=0; }
     k3t_buddy_base=base_pfn;
     k3t_buddy_order=order;
     k3t_buddy_pages=pages;
@@ -47,6 +50,7 @@ k3_word k3t_buddy_init(k3_word base_pfn, k3_word order) {
 }
 
 k3_word k3t_buddy_take(k3_word node, k3_word level, k3_word offset, k3_word wanted) {
+    if (offset < k3t_buddy_hints[wanted] && offset+k3t_buddy_span(level) <= k3t_buddy_hints[wanted]) return -1;
     k3_word state=k3t_buddy_node(node);
     if (state == -1 || level < wanted) return -1;
     if (level == wanted) {
@@ -83,6 +87,7 @@ k3_word k3t_buddy_alloc(k3_word order, k3_word *out_pfn) {
     k3_word offset=k3t_buddy_take(0,k3t_buddy_order,0,order);
     if (offset < 0) return 0;
     k3t_buddy_available-=k3t_buddy_span(order);
+    k3t_buddy_hints[order]=offset+k3t_buddy_span(order);
     *out_pfn=k3t_buddy_base+offset;
     return 1;
 }
@@ -108,6 +113,8 @@ k3_word k3t_buddy_free(k3_word pfn, k3_word order) {
         level--;
     }
     if (beginning != offset || k3t_buddy_node(node) != -1) return 0;
+    k3_word i;
+    for (i=0; i<6; i++) k3t_buddy_hints[i]=0;
     k3t_buddy_mark(node,0);
     k3t_buddy_bins[level]+=1;
     k3t_buddy_available+=span;

@@ -70,11 +70,12 @@ convention and stack balance. Release and sanitizer configurations pass.
 `lib/buddy.c` allocates blocks of 3^order pages and merges only when all three
 siblings are free. Its checked reference region is at most 243 pages (order 5),
 with a packed 364-node tree in 14 words. Free-bin counters, state and validation
-scratch bring total static metadata to 33 words. This is a bounded single-region
+scratch plus six monotone allocation hints bring total static metadata to 39 words. This is a bounded single-region
 component, not a complete Linux zone allocator. Callers serialize mutations and
 provide actual RAM; mapping, page clearing and RAM discovery are separate.
 
-Allocation chooses the lowest eligible PFN. Invalid frees, double frees, wrong
+Allocation chooses the lowest eligible PFN. Per-order lower bounds skip already
+exhausted prefixes until the next successful free, which invalidates all hints. Invalid frees, double frees, wrong
 orders, exhaustion and reinitialization while allocations are live preserve the
 allocator state. PFN zero is valid; allocation returns a separate success flag.
 The independent Python free-bin model checks 1,151 transitions / 4,604 results
