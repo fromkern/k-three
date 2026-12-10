@@ -32,6 +32,8 @@ fn_k3t_user_trap:
     brz r2,user_exit
     subi r2,#1
     brz r2,user_write
+    subi r2,#1
+    brz r2,user_buffer
     trap #99
     ret
 user_exit:
@@ -39,6 +41,9 @@ user_exit:
     ret
 user_write:
     trap #1
+    ret
+user_buffer:
+    trap #2
     ret
 ''')
     user_image=output/'user.k3'
@@ -110,7 +115,7 @@ user_blob:
             subprocess.run([assembler,'-r',str(source),'-o',str(obj)],check=True,timeout=20)
             objects.append(obj)
         assemble_object(entry); assemble_object(kernel_asm)
-        for name in ('page','bitmap','buddy','string','control'):
+        for name in ('page','bitmap','buddy','string','control','uaccess'):
             assembly=output/(name+'.s')
             compile_c(HERE.parent/'lib'/(name+'.c'),assembly,True)
             assemble_object(assembly)

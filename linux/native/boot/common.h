@@ -7,12 +7,14 @@
 #include <k3/buddy.h>
 #include <k3/string.h>
 #include <k3/control.h>
+#include <k3/uaccess.h>
 #else
 #include "../lib/page.c"
 #include "../lib/bitmap.c"
 #include "../lib/buddy.c"
 #include "../lib/string.c"
 #include "../lib/control.c"
+#include "../lib/uaccess.c"
 #endif
 #define CTL K3_NATIVE_CONTROL_BASE
 #define USER_CODE 59049

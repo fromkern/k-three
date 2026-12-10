@@ -6,6 +6,8 @@ int main() {
     if (*page != 0) return k3t_user_trap(99,-1);
     *page=123;
     if (*page != 123) return k3t_user_trap(99,-2);
+    if (k3t_user_trap(2,456)!=17 || *page!=456) return k3t_user_trap(99,-3);
+    *page=123;
     k3t_user_trap(1,84);
     k3t_user_trap(1,50);
     k3t_user_trap(1,55);

@@ -57,6 +57,13 @@ int k3t_dispatch(int *frame) {
     }
     if (reason!=5) return -35;
     int code=k3t_read(9);
+    if (code==2) {
+        int received=0;
+        if (frame[6]!=456 || k3t_copy_from_user(&received,1,USER_DATA,1)!=0 || received!=123) return -43;
+        if (k3t_copy_to_user(1,USER_DATA,&frame[6],1)!=0) return -44;
+        frame[6]=17;
+        return 0;
+    }
     if (code==1) {
         int *uart=6000;
         *uart=frame[6];

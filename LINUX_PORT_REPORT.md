@@ -193,14 +193,14 @@ errors or leak reports. Test summaries:
 | ternary | 938,340 |
 | VM | 14,212 |
 | memory | 271 (12 explicit cases) |
-| supervisor control | 198 |
+| supervisor control | 285 |
 | ISA | 137 |
 | packed words | 140,257 |
 | syscalls | 175 |
 | images | 127 |
 | I/O | 150 |
 | Linux host simulation | 138 |
-| Total | 1,094,005 |
+| Total | 1,094,092 |
 
 Shell groups at the earlier validation checkpoint: assembler 23, extended
 assembler 19, examples 14, debugger 38, Forth 4, compiler 69, full-width
@@ -264,7 +264,7 @@ and verifies the same faulting PC executes twice. Three physical PFNs beginning
 at 10460352960 exceed UINT32_MAX and map near the top of the namespace. Exit
 removes all three last aliases, restores backed-frame accounting and fully
 coalesces the allocator. With the checked native word copy routine, the validated
-result halts with r0=42 after 206,556 guest
+result halts with r0=42 after 266,505 guest
 instructions. Missing control hardware is rejected. This is not `start_kernel`,
 a Linux syscall implementation or an upstream Linux boot.
 
@@ -281,7 +281,7 @@ switch all user registers/PC/SP/ASID through protected C records and ERET.
 The independent trace check observes 10 timer preemptions / 10 ASID transitions
 before the first exit, two demand-fault retries, both arithmetic/private-counter
 results, five-frame reclamation and complete buddy coalescence. Release and
-sanitizer runs halt with r0=42 after 594,191 guest instructions. This is bounded
+sanitizer runs halt with r0=42 after 601,101 guest instructions. This is bounded
 single-core round robin, not upstream Linux scheduling or a Linux kernel boot.
 
 Separate native compilation now uses K3O v1 relocatable word objects and
@@ -319,3 +319,13 @@ Physical devices reject through any alias; queries preserve PA on failure and
 do not allocate backing, switch ASID or overwrite active trap/fault state.
 The expanded host control suite passes 285 checks; the native C staging/query
 regression passes 68 value comparisons in release and sanitizer configurations.
+
+The native word uaccess reference preflights complete kernel/user ranges through
+RAM-only translation queries, then copies page portions through a reserved,
+privileged temporary alias. Its independent oracle passes 242 cases / 16,423
+values, including cross-page/cut/end addresses, zero addresses, permission and
+ASID rejection, two MMIO holes, occupied windows and two map-metadata quota
+failures, with alias cleanup and backing-frame accounting. Both configurations
+pass. The separately linked native C firmware now exercises a user-copy round
+trip inside its real trap handler. This is not exception-table recovery or SMP
+pinning: backing-allocation/mapping-change faults during transfer may still trap.

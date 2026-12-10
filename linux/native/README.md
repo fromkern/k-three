@@ -106,7 +106,7 @@ architectural word. It covers both overlapping directions, native value limits,
 zero counts and rejected spans. The native boot loader uses the same move routine
 to install its separately linked user image.
 
-## Native C user-mode integration
+## Supervisor MMIO helpers
 
 `lib/control.c` bounds register indices and checks device status after every
 staging write. A rejected ASID/flags value must not let a compound command reuse
@@ -123,17 +123,48 @@ does not allocate backing, switch ASID or overwrite the active trap/fault record
 The host supervisor suite includes these cases; the native helper regression
 now checks 68 returned values across staging and translation scenarios.
 
+## Native word user copies
+
+`lib/uaccess.c` implements explicit word-count `k3t_copy_from_user` /
+`k3t_copy_to_user` for a serialized ASID-0 supervisor. It preflights complete
+kernel/user spans and every word's permissions/device exclusion, then uses a
+reserved temporary supervisor alias at 129140163 to move one page portion at a
+time. Checking only page endpoints would miss a device occupying the middle of
+a page. User copy addresses include zero, the signed representation cut and the
+last architectural word. The temporary alias is removed after each portion;
+an already occupied window is preserved and rejected.
+
+The return value is the uncopied word count (zero on completion), or -1 for a
+negative count/internal cleanup failure. Namespace/permission/device rejection
+happens before mutation. Mapping-metadata quota failure returns the uncopied
+count. Callers reserve the unmapped window, serialize the MMU/staging registers
+against interrupts, and provide physically nonoverlapping buffers. There is no
+SMP translation pinning or exception-table recovery: backing-allocation faults
+or mapping changes can still trap during transfer. This is a checked reference
+copy component, not a complete Linux uaccess implementation.
+
+The independent model checks 242 cases / 16,423 returned values, including both
+directions, cross-page/cut/end spans, R/W/USER rejection, missing ASIDs/pages,
+occupied windows, full-word values, alias cleanup/backing accounting, two device
+holes whose endpoints are RAM, and two mapping-quota failures. Release and
+sanitizer configurations pass. Heavy sanitizer oracles run serially under the
+`debug` target so their individual wall-clock limits measure the test itself.
+
+## Native C user-mode integration
+
 ```
 make native-boot
 build/k3vm --control --stack 2000000 -d build/native-boot/native-boot.k3b
 ```
 
 `boot/kernel.c` combines these actual C components with the guest MMU control
-interface. Kernel, page, bitmap, buddy, memory and control C sources compile as
+interface. Kernel, page, bitmap, buddy, memory, control and user-copy C sources compile as
 separate K3O objects and link with checked native relocations. A separately
 linked native C user image enters ASID 1 with protected
 code and stack. Its first data LOAD faults; the C handler allocates/maps a zero
 page and ERET retries that same instruction. The user stores/verifies 123 and
+performs a private test trap-2 user-copy round trip (123 read by the kernel,
+456 written back, return value 17) before restoring its data value. It then
 prints `T27` through explicit traps handled by the guest kernel. No host syscall
 callback resolves the fault.
 

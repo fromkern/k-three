@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory(prefix='k3-native-boot-') as directory:
     assert regs[5]>0,regs
     visits=len(re.findall(r'\bpc='+str(regs[2])+r'\b',result.stderr))
     assert visits==2,('faulting instruction must be retried exactly once',visits,result.stderr[-2000:])
+    assert len(re.findall(r'TRAP #2 ; asid=1 mode=user',result.stderr))==1,'missing native user-copy round trip'
     assert 'status=halted' in result.stdout,result.stdout
     # The successful HALT is reached only after C checks frame reclamation,
     # a fully coalesced buddy, one recovered fault and native sizeof(int)==1.
@@ -34,4 +35,4 @@ with tempfile.TemporaryDirectory(prefix='k3-native-boot-') as directory:
                            capture_output=True,text=True,timeout=30,check=False)
     assert missing.returncode!=0 and 'r0 = 42\n' not in missing.stdout,missing.stdout
     steps=int(re.search(r'status=halted steps=(\d+)',result.stdout).group(1))
-print(f'test_native_boot: native C user fault/retry, high physical PFNs, 3-frame reclamation, three-way coalescence, missing-device rejection; {steps} guest instructions, 0 failures')
+print(f'test_native_boot: native C user fault/retry, user-copy round trip, high physical PFNs, 3-frame reclamation, three-way coalescence, missing-device rejection; {steps} guest instructions, 0 failures')
