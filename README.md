@@ -117,6 +117,10 @@ This **firmware demonstration is not Linux**. The guest maps user memory,
 protects kernel text and stack, enters user mode and handles console/exit traps
 on the trusted supervisor stack. It prints `K3` and halts with r0=42. See the
 [control protocol](Documentation/k3/12-supervisor-control.md).
+`examples/demand_page.s` recovers from an unmapped user LOAD through a guest
+handler. `examples/timer_preempt.s` preempts an infinite user loop with five
+automatic instruction-timer IRQs; run either with `--control`. These firmware
+tests exercise kernel prerequisites and do not boot an upstream Linux kernel.
 
 The assembler resolves high labels and return addresses to full-word pointers;
 `LI r0, #@4294967296` explicitly encodes an unsigned logical address. Ordinary
@@ -136,7 +140,7 @@ images overlapping them must be relocated, such as `c_os.c` at base 10000.
 | Arithmetic, VM and ISA tools | Implemented reference software, with regression tests |
 | `k3cc` | Experimental C subset; word pointers, arrays, strings and simple structs |
 | `k3forth` | Experimental compiler/REPL emitting assembly and running the VM |
-| MMIO | Simulated UART, timer registers, PRNG, LEDs, IRQs, RAM disk and text VRAM |
+| MMIO | Simulated UART, per-VM periodic instruction timer, PRNG, LEDs, IRQs, RAM disk and text VRAM |
 | K3-OS | Assembly monitor plus host terminal UI/syscall services |
 | Linux work | Preliminary architecture scaffolding, host simulations and assembly demos |
 | RTL and FPGA prototype | Planned; no verified implementation in this repository |

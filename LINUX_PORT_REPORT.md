@@ -98,13 +98,23 @@ IRQ entry reports reason 6 and its line number; explicit traps report reason 5.
 `examples/supervisor_boot.s` runs actual K3 instructions to map a user page,
 protect kernel code and stack, enter user mode, print `K3` through kernel UART
 handling, and exit with register 42. This is a firmware bring-up test, **not Linux**.
-Release and ASan/UBSan/leak suites passed: 1,093,901 C checks across ten suites,
-156 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
+Release and ASan/UBSan/leak suites passed: 1,093,982 C checks across ten suites,
+157 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
 See the supervisor-control specification for the checkpoint's exact scope.
 `examples/demand_page.s` also handles a real unmapped user LOAD by mapping a
 zero page to a distinct physical address, then retries the faulting instruction
 with ERET and verifies the subsequent data write/read. No host page-fault handler
 supplies that mapping.
+
+The per-VM MMIO instruction timer now produces periodic IRQ 0 without host
+callbacks or explicit guest trigger commands. `examples/timer_preempt.s`
+preempts an infinite user loop, preserves its registers through the supervisor
+handler and stops after five IRQs with verified user progress. The reference
+clock counts fetched K3 instructions, including handler instructions; it is
+not milliseconds, a calibrated wall-clock timer or an upstream clockevent driver.
+The 6006/6007 semantics and compatibility changes are documented in
+[peripherals](Documentation/k3/04-mmio-peripherals.md). Reset clears timer state,
+and separate VMs cannot alter each other's interval/countdown.
 
 ## Required decisions and engineering work
 

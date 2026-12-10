@@ -504,6 +504,7 @@ void k3_vm_reset(k3_vm *vm)
     bt_word_zero(&vm->saved_user_stack);
     vm->saved_irq_enabled = 1; vm->trap_vector = -1;
     vm->irq_enabled = 1; vm->irq_pending = 0; vm->active_irq = -1;
+    vm->timer = (k3_instruction_timer){0};
     vm->user_base = 0; vm->user_limit = K3_ADDRESS_MAX;
 }
 
@@ -808,6 +809,17 @@ k3_vm_status k3_vm_step(k3_vm *vm)
     ++vm->instruction_count;
 
     k3_vm_status status = execute_instruction(vm, &instruction, pc);
+
+    /* Tick after the fetched instruction, including the enabling STORE and
+     * handler instructions. Unfetched page faults consume no timer tick. IRQ
+     * delivery happens at the next step boundary and pending ticks coalesce. */
+    if (status == K3_VM_RUNNING && vm->timer.enabled && vm->timer.interval) {
+        if (vm->timer.remaining > 0) --vm->timer.remaining;
+        if (vm->timer.remaining == 0) {
+            k3_vm_raise_irq(vm, 0);
+            vm->timer.remaining = vm->timer.interval;
+        }
+    }
 
     notify_step(vm);
     if (status != K3_VM_RUNNING) {

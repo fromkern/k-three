@@ -43,10 +43,17 @@ typedef struct k3_control_state {
     bool stack_switch;
 } k3_control_state;
 
+/* Deterministic reference clock: counts fetched instruction attempts, not ms. */
+typedef struct k3_instruction_timer {
+    uint64_t interval, remaining;
+    bool enabled;
+} k3_instruction_timer;
+
 struct k3_vm {
     bt_word regs[K3_VM_REGISTER_COUNT];
     k3_memory memory;
     k3_control_state control;
+    k3_instruction_timer timer;
     k3_addr pc, last_pc, stop_pc;
     uint64_t instruction_count;
     k3_vm_status status;

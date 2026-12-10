@@ -25,8 +25,6 @@ static mmio_device_entry s_devices[K3_MMIO_MAX_DEVICES];
 static size_t s_device_count = 0;
 
 static int64_t s_leds = 0;
-static int64_t s_timer_interval = 0;
-static int64_t s_timer_ctrl = 0;
 static int64_t s_uart_ctrl = 0;
 static struct timespec s_boot_time;
 static bool s_time_initialized = false;
@@ -139,11 +137,11 @@ static bool standard_peripheral_read(k3_vm *vm, k3_addr address, bt_word *out)
     }
 
     case K3_MMIO_TIMER_INT:
-        val = s_timer_interval;
+        val = (int64_t)vm->timer.interval;
         break;
 
     case K3_MMIO_TIMER_CTRL:
-        val = s_timer_ctrl | ((vm && (vm->irq_pending & 1)) ? 8 : 0);
+        val = (vm->timer.enabled ? 1 : 0) | ((vm->irq_pending & 1) ? 8 : 0);
         break;
 
     case K3_MMIO_SYS_IRQ_CTRL: {
@@ -271,19 +269,18 @@ static bool standard_peripheral_write(k3_vm *vm, k3_addr address, const bt_word 
         return true;
 
     case K3_MMIO_TIMER_INT:
-        s_timer_interval = val;
+        if (!vm || val < 0) return false;
+        vm->timer.interval = vm->timer.remaining = (uint64_t)val;
+        if (!val) vm->timer.enabled = false;
         return true;
 
     case K3_MMIO_TIMER_CTRL:
-        s_timer_ctrl = val;
-        if (vm != NULL) {
-            if (val & 2) {
-                k3_vm_clear_irq(vm, 0);
-            }
-            if (val & 4) {
-                k3_vm_raise_irq(vm, 0);
-            }
-        }
+        if (!vm || val < 0 || (val & ~INT64_C(7)) ||
+            ((val & 1) && !vm->timer.interval)) return false;
+        if ((val & 1) && !vm->timer.enabled) vm->timer.remaining = vm->timer.interval;
+        vm->timer.enabled = (val & 1) != 0;
+        if (val & 2) k3_vm_clear_irq(vm, 0);
+        if (val & 4) k3_vm_raise_irq(vm, 0);
         return true;
 
     case K3_MMIO_SYS_IRQ_CTRL:
@@ -405,8 +402,6 @@ void k3_io_init(void)
 {
     s_device_count = 0;
     s_leds = 0;
-    s_timer_interval = 0;
-    s_timer_ctrl = 0;
     s_uart_ctrl = 0;
     s_disk_sector = 0;
     s_disk_dma_addr = 0;

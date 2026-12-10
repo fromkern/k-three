@@ -380,6 +380,83 @@ static void test_hardware_interrupts(void)
     k3_vm_destroy(&vm);
 }
 
+static bool timer_write(k3_vm *vm, k3_addr address, int64_t value)
+{
+    bt_word word;
+    bt_word_set_value(&word, value);
+    return k3_vm_write(vm, address, &word);
+}
+
+static int64_t timer_read(k3_vm *vm, k3_addr address)
+{
+    bt_word word;
+    CHECK(k3_vm_read(vm, address, K3_MEM_R, &word));
+    return bt_word_value(&word);
+}
+
+static void test_instruction_timer(void)
+{
+    k3_vm vm, other;
+    k3_vm_init(&vm, NULL);
+    k3_vm_init(&other, NULL);
+    k3_io_init();
+    k3_io_attach(&vm);
+    k3_io_attach(&other);
+    bt_word nop = encode_none(OP_NOP);
+    for (k3_addr pc = 0; pc < 32; ++pc) CHECK(k3_vm_set_mem(&vm, pc, &nop));
+    encode_eret(&vm, 31);
+    k3_vm_set_trap_vector(&vm, 30);
+    CHECK(!timer_write(&vm, K3_MMIO_TIMER_CTRL, 1));
+    CHECK(!vm.timer.enabled && vm.timer.interval == 0);
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_INT, 3));
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_CTRL, 1));
+    CHECK(timer_read(&vm, K3_MMIO_TIMER_INT) == 3);
+    CHECK(timer_read(&other, K3_MMIO_TIMER_INT) == 0);
+    CHECK(!other.timer.enabled);
+    for (int i = 0; i < 2; ++i) {
+        CHECK(k3_vm_step(&vm) == K3_VM_RUNNING);
+        CHECK(vm.irq_pending == 0 && !vm.trap_context_valid);
+    }
+    CHECK(k3_vm_step(&vm) == K3_VM_RUNNING);
+    CHECK(vm.pc == 3 && vm.irq_pending == 1);
+    CHECK(timer_read(&vm, K3_MMIO_TIMER_CTRL) == 9);
+    CHECK(k3_vm_step(&vm) == K3_VM_RUNNING);
+    CHECK(vm.pc == 31 && vm.active_irq == 0 && vm.saved_pc == 3);
+    CHECK(vm.trap_reason == K3_TRAP_INTERRUPT && vm.trap_code == 0);
+    CHECK(k3_vm_step(&vm) == K3_VM_RUNNING);
+    CHECK(vm.pc == 3 && !vm.trap_context_valid && vm.irq_enabled);
+    CHECK(k3_vm_step(&vm) == K3_VM_RUNNING);
+    CHECK(vm.pc == 4 && vm.irq_pending == 1);
+    k3_vm_enable_irq(&vm, false);
+    CHECK(k3_vm_run(&vm, 10, NULL) == K3_VM_RUNNING);
+    CHECK(vm.pc == 14 && vm.irq_pending == 1 && !vm.trap_context_valid);
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_CTRL, 2)); /* disable + acknowledge */
+    CHECK(!vm.timer.enabled && vm.irq_pending == 0);
+    CHECK(timer_read(&vm, K3_MMIO_TIMER_CTRL) == 0); /* command bits not latched */
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_CTRL, 4));
+    CHECK(vm.irq_pending == 1 && !vm.timer.enabled);
+    CHECK(!timer_write(&vm, K3_MMIO_TIMER_INT, -1));
+    CHECK(vm.timer.interval == 3 && vm.irq_pending == 1);
+    CHECK(!timer_write(&vm, K3_MMIO_TIMER_CTRL, 10)); /* read-only pending bit */
+    CHECK(vm.irq_pending == 1);
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_CTRL, 2));
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_INT, K3_WORD_MAX));
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_CTRL, 1));
+    CHECK(k3_vm_step(&vm) == K3_VM_RUNNING);
+    CHECK(vm.timer.remaining == (uint64_t)K3_WORD_MAX - 1);
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_INT, 0));
+    CHECK(!vm.timer.enabled && vm.timer.remaining == 0);
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_INT, 1));
+    CHECK(timer_write(&vm, K3_MMIO_TIMER_CTRL, 1));
+    CHECK(k3_vm_run(&vm, 5, NULL) == K3_VM_RUNNING);
+    CHECK(vm.irq_pending == 1 && vm.pc == 20);
+    k3_vm_reset(&vm);
+    CHECK(!vm.timer.enabled && vm.timer.interval == 0 && vm.timer.remaining == 0);
+    CHECK(vm.irq_pending == 0);
+    k3_vm_destroy(&other);
+    k3_vm_destroy(&vm);
+}
+
 static void test_disk_controller(void)
 {
     k3_vm vm = {0};
@@ -583,6 +660,7 @@ int main(void)
     test_standard_mmio_write();
     test_custom_device();
     test_hardware_interrupts();
+    test_instruction_timer();
     test_disk_controller();
     test_memory_protection();
     test_fallback_to_memory();

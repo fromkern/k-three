@@ -21,8 +21,8 @@
  *   6002: IO_UART_CTRL   - R/W: serial control register
  *   6004: IO_TIMER_L     - R: monotonic ms timestamp (low 9-trit tryte)
  *   6005: IO_TIMER_H     - R: monotonic ms timestamp (high 9-trit tryte)
- *   6006: IO_TIMER_INT   - R/W: stored interval (no autonomous scheduling)
- *   6007: IO_TIMER_CTRL  - R/W: timer control register
+ *   6006: IO_TIMER_INT   - R/W: interval in fetched K3 instructions; zero disables
+ *   6007: IO_TIMER_CTRL  - W bits 0 enable, 1 ack, 2 trigger; R bits 0 enable, 3 pending
  *   6008: IO_RNG_WORD    - R: hardware pseudo-random 27-trit word
  *   6009: IO_RNG_TRIT    - R: hardware random balanced trit (-1, 0, +1)
  *   6010: IO_SYS_RESET   - W: write 1 to trigger CPU reset
@@ -30,7 +30,7 @@
  *   6012: IO_SYS_LEDS    - R/W: front-panel status word
  *   6013: IO_SYS_TICKS_L - R: CPU instruction count (low 9-trit tryte)
  *   6014: IO_SYS_TICKS_H - R: CPU instruction count (high 9-trit tryte)
- *   6015: IO_SYS_MEMSIZE - R: total memory words (6561 base window)
+ *   6015: IO_SYS_MEMSIZE - R: mapped words in the current address space
  */
 
 #define K3_MMIO_BASE            6000

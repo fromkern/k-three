@@ -28,6 +28,10 @@ before changing architecture. `AGENTS.md` delegates to this file. Its original
 - One trap frame. Nested faults stop without replacing it; ERET requires a valid
   context. IRQs are masked during handlers and restored on return.
 - MMIO base is 6000, text VRAM is 6030..6129. The MMU is host-managed reference software; no hardware walker exists.
+- Optional supervisor MMIO control at 531441 exposes the MMU to guest software
+  and supports trusted trap stacks. See Documentation/k3/12-supervisor-control.md.
+- MMIO 6006/6007 is a per-VM periodic instruction timer, IRQ 0. Its interval is
+  fetched instructions, not milliseconds; 6004/6005 independently read host ms.
 
 ## Commands
 

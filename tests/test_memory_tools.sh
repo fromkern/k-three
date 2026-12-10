@@ -131,4 +131,13 @@ grep -Fq 'status=halted' "$TMP/demand.out"
 [ "$(grep -Fc 'pc=59051 ' "$TMP/demand.trace")" -eq 2 ]
 pass=$((pass + 1))
 
+# No user TRAP: periodic IRQs preempt an infinite user loop without host hooks.
+"$K3ASM" "$ROOT/examples/timer_preempt.s" -o "$TMP/timer.k3b"
+timeout 20 "$K3VM" --control -d "$TMP/timer.k3b" >"$TMP/timer.out"
+grep -Fxq 'r0 = 42' "$TMP/timer.out"
+grep -Fxq 'r1 = 5' "$TMP/timer.out"
+grep -Fq 'status=halted' "$TMP/timer.out"
+awk '$1 == "r2" && $2 == "=" && $3 > 0 { found=1 } END { exit !found }' "$TMP/timer.out"
+pass=$((pass + 1))
+
 printf 'test_memory_tools: %d passed, 0 failed\n' "$pass"
