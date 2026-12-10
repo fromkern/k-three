@@ -41,5 +41,5 @@ The legacy bank syscall remaps 729-word pages using this MMU. A reserved per-VM
 ASID UINT32_MAX retains bank ownership until VM destruction; no copy-based global
 pool exists. Devices remain process-global simulations, not isolated peripherals.
 
-See ISA.md and MEMORY_ARCHITECTURE_REPORT.md for fault semantics, image layout,
+See ISA.md and Documentation/k3/11-full-width-memory.md for fault semantics, image layout,
 actual measurements, compatibility changes and future Linux/RTL requirements.

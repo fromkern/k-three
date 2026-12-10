@@ -1,6 +1,6 @@
 # K-THREE agent and developer guide
 
-Read [ISA.md](ISA.md), [README.md](README.md) and [MEMORY_ARCHITECTURE_REPORT.md](MEMORY_ARCHITECTURE_REPORT.md)
+Read [ISA.md](ISA.md), [README.md](README.md) and [the memory architecture](Documentation/k3/11-full-width-memory.md)
 before changing architecture. `AGENTS.md` delegates to this file. Its original
 9-trit summary is historical; the current word and instruction width is 27 trits.
 
@@ -91,9 +91,9 @@ selected native Linux direction is documented in Documentation/k3/13-native-linu
 
 ## Licensing and local work
 
-The intended new-work default is EUPL-1.2. The historical Apache transition is
+The primary license for new original project work is EUPL-1.2. The historical Apache transition is
 unverified; preserve existing notices and GPL v2/UAPI exceptions. Read
-[LICENSES/README.md](LICENSES/README.md) before editing license declarations.
+[LICENSING.md](LICENSING.md) before editing license declarations.
 Never infer copyright ownership from Git author names alone.
 
 Keep changes local and preserve existing work. Do not push or rewrite history.

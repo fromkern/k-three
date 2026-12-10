@@ -1,7 +1,7 @@
 # Contributing to K-THREE
 
 K-THREE is KernLabs' experimental balanced ternary reference computer. Review
-[ISA.md](ISA.md) and [AUDIT_REPORT.md](AUDIT_REPORT.md) before proposing changes.
+[ISA.md](ISA.md) and [LICENSING.md](LICENSING.md) before proposing changes.
 The current local implementation uses 27-trit data and instructions, with a
 full 3^27-word sparse logical namespace and host-managed paged MMU. Older 9-trit design notes are obsolete.
 
@@ -42,7 +42,11 @@ AI-assisted contributions are welcome but require the same review and evidence.
 
 ## Licensing
 
-EUPL-1.2 is the intended default for new original contributions. Existing GPL v2
+EUPL-1.2 is the primary project license for new original contributions. Existing GPL v2
 components and Linux-syscall-note exceptions retain their terms. The migration
 from Apache-2.0 needs rights-holder verification; do not relabel historical code
-without provenance evidence. See [LICENSES/README.md](LICENSES/README.md).
+without provenance evidence. See [LICENSING.md](LICENSING.md).
+
+Use the canonical repository at https://github.com/fromkern/k-three. Keep
+existing component notices and record actual copyright holders rather than
+guessing from commit authors. See LICENSING.md for unresolved provenance.

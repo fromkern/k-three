@@ -24,5 +24,5 @@ manufacturing `__K3__` with a flag. This does not resolve later header/ABI error
 deterministic, preserves source bytes/notices and asserts no contributor sign-off.
 Git apply round-trip tests pass; this establishes patch validity, not kernel
 buildability. The checked-in `linux/patches/` file remains a historical 9-trit
-snapshot. See [LINUX_PORT_REPORT.md](../../LINUX_PORT_REPORT.md) for exact results,
-reproduction commands, implemented supervisor controls and remaining blockers.
+snapshot. See [supervisor controls](12-supervisor-control.md) and
+[the native Linux ABI](13-native-linux-abi.md) for implemented interfaces and limitations.

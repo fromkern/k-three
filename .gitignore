@@ -34,3 +34,10 @@ k3linux
 compile_commands.json
 __pycache__/
 *.py[cod]
+
+# Local audit reports and development journals
+/AUDIT_REPORT.md
+/LINUX_PORT_REPORT.md
+/LINUX_PROGRESS.md
+/MEMORY_ARCHITECTURE_REPORT.md
+/LICENSE_AUDIT.md

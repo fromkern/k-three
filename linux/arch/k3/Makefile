@@ -13,7 +13,7 @@ ifdef need-compiler
 ifndef config-build
 k3-toolchain-ok := $(shell $(CONFIG_SHELL) $(srctree)/arch/k3/scripts/check-toolchain.sh $(CC) && echo y)
 ifneq ($(k3-toolchain-ok),y)
-$(error ARCH=k3 requires a K3 target compiler; see LINUX_PORT_REPORT.md in the K-THREE repository)
+$(error ARCH=k3 requires a K3 target compiler; see Documentation/k3/10-upstream-patching.md in the K-THREE repository)
 endif
 endif
 endif

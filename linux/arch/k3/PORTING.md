@@ -2,8 +2,8 @@
 
 This directory is an incomplete historical overlay. It is not a booted Linux
 architecture. Preserve the compiler-target guard: host x86 objects are not K3
-objects. Primary objective and resume instructions are in LINUX_PROGRESS.md at
-the repository root. Upstream baseline is pinned in linux/upstream.json.
+objects. The native ABI direction is documented in
+Documentation/k3/13-native-linux-abi.md at the repository root. Upstream baseline is pinned in linux/upstream.json.
 
 ## Confirmed interfaces still requiring replacement
 

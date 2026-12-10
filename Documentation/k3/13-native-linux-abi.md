@@ -83,7 +83,7 @@ independent binary-protocol helpers remain local and tested.
 The real upstream 6.18.67 probe still stops at the missing native target
 compiler/object tools. Native generic-library adaptations can be exercised with
 the experimental word compiler, but an upstream kernel build/boot must be
-verified separately. See [LINUX_PORT_REPORT.md](../../LINUX_PORT_REPORT.md).
+verified separately. See [the port status](../../linux/arch/k3/PORTING.md).
 
 The first implemented common-code adaptations are
 [the native page/address/order helpers](../../linux/native/README.md). Their

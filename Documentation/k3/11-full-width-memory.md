@@ -35,7 +35,7 @@ host addresses and image metadata are unsigned logical values. Compiler pointer
 arithmetic remains signed arithmetic and faults at its signed overflow boundary;
 it does not silently become modular arithmetic.
 
-Implemented tests are recorded in MEMORY_ARCHITECTURE_REPORT.md. Binary v3 uses
+Memory regression tests are in tests/test_memory.c and tests/test_memory_tools.sh. Binary v3 uses
 40 little-endian header bytes; text metadata is `@k3-v3 BASE ENTRY`. Canonical
 v2 images remain readable at base zero. The C ABI remains experimental and is
 not an upstream Linux ABI. The implemented guest protocol controls the reference

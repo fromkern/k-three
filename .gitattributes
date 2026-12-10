@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: EUPL-1.2
+# Preserve the official license attachment byte for byte, including CRLF/BOM.
+LICENSE -text -whitespace
+LICENSES/EUPL-1.2.txt -text -whitespace
