@@ -116,6 +116,13 @@ alignment and high physical addresses. Callers serialize the shared staging
 registers, including against interrupts; individual checked writes are not a
 transaction or SMP lock.
 
+`k3t_translate` queries command 9 for a RAM-only translation. It returns an exact
+encoded physical word address after ASID/access/USER-window checks, rejects
+physical devices through aliases and preserves the output on failure. Querying
+does not allocate backing, switch ASID or overwrite the active trap/fault record.
+The host supervisor suite includes these cases; the native helper regression
+now checks 68 returned values across staging and translation scenarios.
+
 ```
 make native-boot
 build/k3vm --control --stack 2000000 -d build/native-boot/native-boot.k3b

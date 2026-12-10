@@ -115,6 +115,19 @@ static bool command(k3_vm *vm, int64_t cmd)
         return true;
     }
     case K3_CTL_SET_LIMIT: return k3_vm_set_memory_limit(vm, c->limit);
+    case K3_CTL_TRANSLATE_RAM: {
+        unsigned access = c->flags & K3_MEM_RWX;
+        k3_addr physical; k3_page_fault fault;
+        if (!access || (c->flags & ~(K3_MEM_RWX | K3_MEM_USER)) ||
+            ((c->flags & K3_MEM_USER) && (c->va < vm->user_base || c->va > vm->user_limit)) ||
+            !k3_memory_translate(&vm->memory, c->asid, c->va, access,
+                                 (c->flags & K3_MEM_USER) != 0, &physical, &fault)) return false;
+        for (size_t i = 0; i < vm->device_count; ++i)
+            if (physical >= vm->devices[i].base &&
+                physical - vm->devices[i].base < vm->devices[i].count) return false;
+        c->pa = physical;
+        return true;
+    }
     default: return false;
     }
 }

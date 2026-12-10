@@ -18,12 +18,24 @@ modulo-3^27 representation. ASIDs/flags/limits use nonnegative numeric values.
 
 Commands: 1 MAP (ASID/VA/PA/FLAGS), 2 UNMAP (ASID/VA), 3 PROTECT
 (ASID/VA/FLAGS), 4 CREATE (ASID), 5 SWITCH (ASID), 6 DROP (ASID),
-7 ENTER_USER (current ASID, USER_ENTRY/USER_STACK), 8 SET_LIMIT (LIMIT).
+7 ENTER_USER (current ASID, USER_ENTRY/USER_STACK), 8 SET_LIMIT (LIMIT),
+9 TRANSLATE_RAM (ASID/VA/FLAGS -> PA).
 Rejected commands preserve mappings and execution state and set status -1;
 failed user-entry validation can also update the memory fault record.
 ASID UINT32_MAX remains reserved for the
 legacy bank service. All pages are 729 words; map/unmap/protect require alignment.
 MAP creates no backing until written. Unmapping the last reference reclaims it.
+
+TRANSLATE_RAM is a supervisor query for native user-buffer preparation. FLAGS
+supplies a nonempty R/W/X access mask, optionally USER to require user access.
+It checks the selected ASID/VA, all requested permissions and the configured
+legacy user window when USER is requested, rejects every
+physical device range even through aliases, and writes the exact translated
+word address to PA only on success. Failure preserves PA. It does not read data,
+allocate frames, change the current ASID, alter the active fault/trap record or
+pin a translation against concurrent unmapping. Callers serialize MMU/staging
+access. This is a reference-MMU query, not a hardware page-table walk or a
+complete Linux exception-table/uaccess implementation.
 
 SWITCH requires that the next PC is executable in the destination supervisor
 space. Kernel code must arrange its stack and device mappings explicitly.

@@ -311,3 +311,11 @@ mapping; the subsequent valid unmap failed. Checked writes now return device
 status, and compound helpers stop at the first rejected stage. A 34-operation
 native guest regression passes in release and sanitizer builds. Callers still
 serialize shared staging registers against interrupts/other users.
+
+Supervisor command 9 adds RAM-only translation queries for a selected ASID,
+VA and nonempty R/W/X mask, optionally requiring USER access and the configured
+user window. Exact physical addresses include the upper namespace boundary.
+Physical devices reject through any alias; queries preserve PA on failure and
+do not allocate backing, switch ASID or overwrite active trap/fault state.
+The expanded host control suite passes 285 checks; the native C staging/query
+regression passes 68 value comparisons in release and sanitizer configurations.

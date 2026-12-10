@@ -13,4 +13,5 @@ k3_word k3t_write(k3_word index, k3_word value);
 k3_word k3t_command(k3_word command);
 k3_word k3t_map(k3_word asid, k3_addr va, k3_addr pa, k3_word flags);
 k3_word k3t_unmap(k3_word asid, k3_addr va);
+k3_word k3t_translate(k3_word asid, k3_addr va, k3_word access, k3_addr *out);
 #endif

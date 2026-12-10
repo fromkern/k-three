@@ -16,7 +16,8 @@ enum k3_control_register {
 };
 enum k3_control_command {
     K3_CTL_MAP = 1, K3_CTL_UNMAP, K3_CTL_PROTECT, K3_CTL_CREATE,
-    K3_CTL_SWITCH, K3_CTL_DROP, K3_CTL_ENTER_USER, K3_CTL_SET_LIMIT
+    K3_CTL_SWITCH, K3_CTL_DROP, K3_CTL_ENTER_USER, K3_CTL_SET_LIMIT,
+    K3_CTL_TRANSLATE_RAM
 };
 bool k3_vm_enable_control(k3_vm *vm, k3_addr base);
 bool k3_control_read(k3_vm *vm, k3_addr physical, bt_word *out);

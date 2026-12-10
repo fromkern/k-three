@@ -24,3 +24,9 @@ k3_word k3t_unmap(k3_word asid, k3_addr va) {
     if (k3t_write(1,asid)!=0 || k3t_write(2,va)!=0) return 0;
     return k3t_command(2);
 }
+k3_word k3t_translate(k3_word asid, k3_addr va, k3_word access, k3_addr *out) {
+    if (out==0 || k3t_write(1,asid)!=0 || k3t_write(2,va)!=0 || k3t_write(4,access)!=0) return 0;
+    if (k3t_command(9)==0) return 0;
+    *out=k3t_read(3);
+    return 1;
+}

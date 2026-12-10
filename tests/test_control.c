@@ -17,6 +17,64 @@ static bt_word op(unsigned opcode, unsigned a, unsigned b, int imm)
     }
     CHECK(bt_from_i64(imm,w.t+10,17)); return w;
 }
+static void translate_ram(void)
+{
+    k3_vm vm;
+    k3_vm_init(&vm, NULL);
+    CHECK(k3_vm_enable_control(&vm, K3_CONTROL_BASE));
+    CHECK(k3_vm_create_space(&vm, 7));
+    k3_addr va = UINT64_C(10460353203), pa = K3_ADDRESS_SPACE_WORDS - K3_PAGE_WORDS;
+    CHECK(k3_vm_map_page(&vm, 7, va, pa, K3_MEM_R | K3_MEM_USER));
+    CHECK(k3_vm_map_page(&vm, 7, va + 729, 7290, K3_MEM_R | K3_MEM_W));
+    CHECK(k3_vm_map_page(&vm, 7, 19683, K3_CONTROL_BASE, K3_MEM_R | K3_MEM_W | K3_MEM_USER));
+    CHECK(k3_vm_add_device(&vm, 6000, 130, K3_MEM_R | K3_MEM_W | K3_MEM_USER));
+    CHECK(k3_vm_map_page(&vm, 7, 21870, 5832, K3_MEM_R | K3_MEM_W | K3_MEM_USER));
+    size_t bytes = vm.memory.bytes, frames = vm.memory.frame_count;
+    CHECK(k3_vm_set_memory_limit(&vm, bytes));
+    vm.fault = (k3_page_fault){.address=999, .physical=888, .asid=44,
+        .access=K3_MEM_X, .user=true, .cause=K3_FAULT_PERMISSION};
+    vm.trap_context_valid=true; vm.saved_pc=va; vm.saved_asid=7; vm.saved_mode=K3_MODE_USER;
+    CHECK(put(&vm,K3_CTL_ASID,7));
+    CHECK(put(&vm,K3_CTL_VA,(int64_t)(va+728)));
+    CHECK(put(&vm,K3_CTL_PA,123));
+    unsigned access[]={K3_MEM_R|K3_MEM_USER, K3_MEM_W|K3_MEM_USER,
+        K3_MEM_R|K3_MEM_W|K3_MEM_USER, K3_MEM_X|K3_MEM_USER, 0, K3_MEM_USER};
+    for (size_t i=0;i<sizeof(access)/sizeof(access[0]);++i) {
+        CHECK(put(&vm,K3_CTL_FLAGS,access[i]));
+        CHECK(put(&vm,K3_CTL_COMMAND,K3_CTL_TRANSLATE_RAM));
+        CHECK(get(&vm,K3_CTL_STATUS)==(i==0?0:-1));
+        CHECK(get(&vm,K3_CTL_PA)==-1);
+    }
+    CHECK(put(&vm,K3_CTL_VA,(int64_t)(va+729)));
+    CHECK(put(&vm,K3_CTL_FLAGS,K3_MEM_R|K3_MEM_USER));
+    CHECK(put(&vm,K3_CTL_COMMAND,K3_CTL_TRANSLATE_RAM)); CHECK(get(&vm,K3_CTL_STATUS)==-1);
+    CHECK(put(&vm,K3_CTL_FLAGS,K3_MEM_R|K3_MEM_W));
+    CHECK(put(&vm,K3_CTL_COMMAND,K3_CTL_TRANSLATE_RAM)); CHECK(get(&vm,K3_CTL_STATUS)==0);
+    CHECK(get(&vm,K3_CTL_PA)==7290);
+    /* Device aliases reject even when the mapping/device both permit USER. */
+    k3_addr aliases[]={19683, 21870+168};
+    for (size_t i=0;i<2;++i) {
+        CHECK(put(&vm,K3_CTL_VA,(int64_t)aliases[i]));
+        CHECK(put(&vm,K3_CTL_FLAGS,K3_MEM_R|K3_MEM_USER));
+        CHECK(put(&vm,K3_CTL_COMMAND,K3_CTL_TRANSLATE_RAM));
+        CHECK(get(&vm,K3_CTL_STATUS)==-1 && get(&vm,K3_CTL_PA)==7290);
+    }
+    CHECK(put(&vm,K3_CTL_VA,(int64_t)(va+1458)));
+    CHECK(put(&vm,K3_CTL_COMMAND,K3_CTL_TRANSLATE_RAM)); CHECK(get(&vm,K3_CTL_STATUS)==-1);
+    CHECK(put(&vm,K3_CTL_ASID,8));
+    CHECK(put(&vm,K3_CTL_VA,(int64_t)va));
+    CHECK(put(&vm,K3_CTL_COMMAND,K3_CTL_TRANSLATE_RAM)); CHECK(get(&vm,K3_CTL_STATUS)==-1);
+    CHECK(put(&vm,K3_CTL_ASID,7));
+    vm.user_base=0; vm.user_limit=va-1;
+    CHECK(put(&vm,K3_CTL_COMMAND,K3_CTL_TRANSLATE_RAM)); CHECK(get(&vm,K3_CTL_STATUS)==-1);
+    CHECK(vm.asid==0 && vm.mode==K3_MODE_KERNEL && vm.saved_asid==7 && vm.saved_pc==va);
+    CHECK(vm.trap_context_valid && vm.saved_mode==K3_MODE_USER);
+    CHECK(vm.fault.address==999 && vm.fault.physical==888 && vm.fault.asid==44 &&
+        vm.fault.access==K3_MEM_X && vm.fault.user && vm.fault.cause==K3_FAULT_PERMISSION);
+    CHECK(vm.memory.bytes==bytes && vm.memory.frame_count==frames);
+    k3_vm_destroy(&vm);
+}
+
 /* Keep the trap stack in ASID 0 while running user text/data in ASID 1. */
 static void separate_address_space(void)
 {
@@ -184,6 +242,7 @@ int main(void)
     CHECK(put(&vm,K3_CTL_COMMAND,999)); CHECK(get(&vm,K3_CTL_STATUS)==-1);
     k3_vm_destroy(&vm);
     separate_address_space();
+    translate_ram();
     printf("test_control: %u checks, %u failures\n",checks,failures);
     return failures?1:0;
 }
