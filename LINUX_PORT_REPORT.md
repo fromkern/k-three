@@ -24,8 +24,10 @@ sources and generated objects remain in scratch storage, outside the repository.
 Host tools observed: GCC 16.2.1, Clang/LLD 23.1.5, Python 3.14.10. Installed Clang
 has no K3 backend; `clang --target=k3-unknown-linux-gnu` rejects the target triple.
 The existing `k3cc` cannot compile the required unsigned-type/bit-operator probe.
-There is no verified K3 GNU C compiler, assembler/linker object ABI or ELF machine
-assignment in the repository. Defining `__K3__` on host GCC does not create one.
+There is no verified K3 GNU C compiler, GNU/ELF object ABI or ELF machine
+assignment in the repository. The later experimental K3O native object/linker
+work below does not satisfy those GNU toolchain requirements. Defining `__K3__`
+on host GCC does not create a native target.
 Linux's [LLVM build documentation](https://docs.kernel.org/kbuild/llvm.html)
 requires a supported target backend; `LLVM=1` alone cannot supply a new ISA.
 
@@ -262,7 +264,7 @@ and verifies the same faulting PC executes twice. Three physical PFNs beginning
 at 10460352960 exceed UINT32_MAX and map near the top of the namespace. Exit
 removes all three last aliases, restores backed-frame accounting and fully
 coalesces the allocator. With the checked native word copy routine, the validated
-result halts with r0=42 after 194,769 guest
+result halts with r0=42 after 196,301 guest
 instructions. Missing control hardware is rejected. This is not `start_kernel`,
 a Linux syscall implementation or an upstream Linux boot.
 
@@ -279,5 +281,25 @@ switch all user registers/PC/SP/ASID through protected C records and ERET.
 The independent trace check observes 10 timer preemptions / 10 ASID transitions
 before the first exit, two demand-fault retries, both arithmetic/private-counter
 results, five-frame reclamation and complete buddy coalescence. Release and
-sanitizer runs halt with r0=42 after 569,188 guest instructions. This is bounded
+sanitizer runs halt with r0=42 after 567,724 guest instructions. This is bounded
 single-core round robin, not upstream Linux scheduling or a Linux kernel boot.
+
+Separate native compilation now uses K3O v1 relocatable word objects and
+`tools/k3ld.py`. The compiler optionally exports named functions/globals while
+keeping generated labels, strings and division helpers local. The assembler
+records full-width ABS27/BASE27 and branch REL17 relocations; the linker validates
+metadata/ranges/exports and delegates packed v3 image encoding to the assembler.
+Nine regression cases include three C units at four bases (including the signed
+address cut and namespace end), fifth arguments, indirect calls, pointer data,
+external branches, alignment and rejected/malformed objects. Both native C
+kernel prerequisite harnesses now link page, map, buddy, memory and control
+components as separate objects. Release and sanitizer configurations pass.
+There are no ELF sections/relocations, GNU linker scripts, archives or GNU C
+frontend, so this does not remove the upstream compiler/toolchain blocker.
+
+An initial parallel sanitizer run hit the buddy oracle's 60-second timeout.
+The allocator repeatedly scanned fully occupied prefixes. Six per-order lower
+bounds now prune those prefixes and invalidate on free; the unchanged independent
+oracle dropped from 39,768,914 to 12,206,305 guest instructions. Full sanitizer
+validation then passed. No test cases, assertions or instruction budget were
+removed to hide the failure.

@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Execute separately compiled native objects; reject malformed relocations."""
+from pathlib import Path
+import copy
+import importlib.util
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'))
+CC=os.environ.get('K3CC',str(ROOT/'build/k3cc'))
+VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
+LINK=[sys.executable,str(ROOT/'tools/k3ld.py'),'--assembler',ASM]
+R=3**27
+MAX=(R-1)//2
+spec=importlib.util.spec_from_file_location('k3ld',ROOT/'tools/k3ld.py')
+ld=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ld)
+
+class NativeObjects(unittest.TestCase):
+    def setUp(self):
+        self.temporary=tempfile.TemporaryDirectory(prefix='k3-objects-')
+        self.path=Path(self.temporary.name)
+    def tearDown(self): self.temporary.cleanup()
+    def run_tool(self,command,success=True):
+        result=subprocess.run(command,capture_output=True,text=True,check=False,timeout=20)
+        if success: self.assertEqual(result.returncode,0,(command,result.stdout,result.stderr))
+        else: self.assertNotEqual(result.returncode,0,(command,result.stdout,result.stderr))
+        return result
+    def assemble(self,name,source):
+        assembly=self.path/(name+'.s'); obj=self.path/(name+'.k3o')
+        assembly.write_text(source)
+        self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
+        return obj
+    def execute(self,objects,base=2**32+3):
+        image=self.path/'linked.k3b'; mapping=self.path/'linked.json'
+        command=LINK+['--base',str(base),'--map',str(mapping),'-o',str(image)]+list(map(str,objects))
+        self.run_tool(command)
+        first=image.read_bytes()
+        self.run_tool(command)
+        self.assertEqual(image.read_bytes(),first,'linking must be deterministic')
+        header=struct.unpack('<4sHHQQQQ',first[:40])
+        self.assertEqual(header[:3],(b'\x7fK3W',3,0))
+        metadata=json.loads(mapping.read_text())
+        self.assertEqual((header[3],header[4],header[5]),
+                         (metadata['entry'],base,metadata['word_count']))
+        result=self.run_tool([VM,'--stack','2000000','-d',str(image)])
+        self.assertIn('r0 = 42\n',result.stdout)
+        self.assertIn('r7 = 2000000\n',result.stdout)
+        return metadata
+    def test_separate_c_units_and_private_runtime_symbols(self):
+        sources={
+          'main':'int left(int x); int right(int x); int main(){return left(180)+right(132);}',
+          'left':'int *left_text="L"; int left(int x){if(left_text[0]!=76)return -900;return x/9;}',
+          'right':'int *right_text="R"; int five(int a,int b,int c,int d,int e){return a+b+c+d+e;} int right(int x){if(right_text[0]!=82)return -900;return five(x/6,1,2,3,4)-10;}'}
+        objects=[]
+        for name,text in sources.items():
+            source=self.path/(name+'.c'); source.write_text(text)
+            assembly=self.path/(name+'.s'); obj=self.path/(name+'.k3o')
+            command=[CC,'--link-symbols','--stack','2000000',str(source),'-o',str(assembly)]
+            if name!='main': command.append('--no-startup')
+            self.run_tool(command)
+            self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
+            objects.append(obj)
+        count=sum(len(json.loads(path.read_text())['words']) for path in objects)
+        for base in (0,2**32+3,MAX-500,R-count-1):
+            with self.subTest(base=base): self.execute(objects,base)
+        # Each division/string helper belongs to its object, not the export map.
+        for obj in objects[1:]:
+            symbols={s['name']:s['global'] for s in json.loads(obj.read_text())['symbols']}
+            self.assertFalse(symbols['__k3_divmod'])
+            self.assertFalse(symbols['__str_0'])
+    def test_indirect_calls_local_names_and_data_relocations(self):
+        entry=self.assemble('entry','''.global _start
+.extern target_pointer
+_start:
+ li r7,#2000000
+ li r1,target_pointer
+ load r2,[r1]
+ call r2
+ halt
+.same: .word 0
+''')
+        pointer=self.assemble('pointer','''.global target_pointer
+.extern answer
+target_pointer: .word answer
+.same: .word 123
+''')
+        answer=self.assemble('answer','''.global answer
+answer: ldi r0,#42
+ ret
+.same: .word 456
+''')
+        self.execute([entry,pointer,answer],MAX-10)
+    def test_external_relative_branch_and_alignment(self):
+        entry=self.assemble('entry','''.global _start
+.extern answer
+.align 9
+_start: li r7,#2000000
+ ldi r0,#0
+ brz r0,answer
+ halt
+''')
+        answer=self.assemble('answer','''.global answer
+.align 729
+answer: ldi r0,#42
+ halt
+''')
+        metadata=self.execute([entry,answer])
+        self.assertEqual(metadata['modules'][0]['base']%9,0)
+        self.assertEqual(metadata['modules'][1]['base']%729,0)
+        self.assertGreater(metadata['entry'],metadata['base'])
+    def test_numeric_literals_are_not_relocated(self):
+        obj=self.assemble('constant','.global _start\n_start: li r7,#2000000\n li r0,#42\n halt\n.word 12345\n')
+        self.assertEqual(json.loads(obj.read_text())['relocations'],[])
+        self.execute([obj])
+    def test_assembler_rejections_preserve_existing_object(self):
+        bad_sources=['.global missing\n halt\n','.extern bad-name\n halt\n',
+                     '.align 2\n halt\n','li r0,missing\n','call missing\n',
+                     '.extern okay\n brz r0,missing\n','bad-name: halt\n']
+        for source in bad_sources:
+            with self.subTest(source=source):
+                assembly=self.path/'bad.s'; assembly.write_text(source)
+                output=self.path/'protected.k3o'; output.write_text('preserved')
+                self.run_tool([ASM,'-r',str(assembly),'-o',str(output)],False)
+                self.assertEqual(output.read_text(),'preserved')
+    def test_link_failure_preserves_existing_image(self):
+        undefined=self.assemble('undefined','.global _start\n.extern missing\n_start: call missing\n halt\n')
+        duplicate=self.assemble('duplicate','.global _start\n_start: halt\n')
+        other=self.assemble('other','.global _start\n_start: halt\n')
+        for objects,base in [([undefined],0),([duplicate,other],0),([duplicate,other],R-1)]:
+            with self.subTest(objects=objects,base=base):
+                image=self.path/'protected.k3b'; image.write_bytes(b'preserved')
+                self.run_tool(LINK+['--base',str(base),'-o',str(image)]+list(map(str,objects)),False)
+                self.assertEqual(image.read_bytes(),b'preserved')
+        # Assembler failures after relocation also preserve the existing image.
+        image=self.path/'protected.k3b'
+        self.run_tool(LINK+['--assembler','/nonexistent/k3asm','-o',str(image),str(duplicate)],False)
+        self.assertEqual(image.read_bytes(),b'preserved')
+    def test_malformed_object_fields_and_relocations(self):
+        good=self.assemble('good','.global _start\n.extern target\n_start: brz r0,target\n halt\n')
+        original=json.loads(good.read_text())
+        changes=[('format','ELF'),('version',True),('version',2),('word_trits',9),
+                 ('alignment',0),('alignment',2),('words',[True]),('words',[MAX+1]),
+                 ('symbols',[{'name':'x','offset':3,'global':True}]),
+                 ('symbols',[{'name':'x','offset':0,'global':1}]),
+                 ('symbols',[{'name':'x','offset':0,'global':False}]*2),
+                 ('unexpected',1)]
+        relocation=original['relocations'][0]
+        for field,value in [('offset',2),('offset',True),('type','ELF'),('symbol','bad-name'),
+                            ('addend',False),('type','BASE27')]:
+            bad=copy.deepcopy(relocation); bad[field]=value
+            changes.append(('relocations',[bad]))
+        changes.extend([('relocations',[relocation,relocation]),('words',[0,0])])
+        for key,value in changes:
+            with self.subTest(key=key,value=value):
+                bad=copy.deepcopy(original); bad[key]=value
+                path=self.path/'bad.k3o'; path.write_text(json.dumps(bad))
+                with self.assertRaises(ValueError): ld.read_object(path)
+        duplicate=self.path/'duplicate-json.k3o'
+        duplicate.write_text('{"format":"K3O","format":"K3O"}')
+        with self.assertRaises(ValueError): ld.read_object(duplicate)
+    def test_relocation_range_and_capacity_checks(self):
+        entry=self.assemble('entry','.global _start\n.extern answer\n_start: brz r0,answer\n halt\n')
+        target=self.assemble('answer','.global answer\nanswer: halt\n')
+        objects=[ld.read_object(entry),ld.read_object(target)]
+        objects[0]['relocations'][0]['addend']=3**17
+        with self.assertRaisesRegex(ValueError,'REL17 displacement'): ld.link(objects,0,'_start')
+        objects[0]['relocations'][0]['type']='ABS27'
+        objects[0]['relocations'][0]['addend']=-1000
+        with self.assertRaisesRegex(ValueError,'namespace'): ld.link(objects,0,'_start')
+        with self.assertRaisesRegex(ValueError,'namespace'): ld.link(objects,R-1,'_start')
+        big=ld.read_object(target); big['words']=[0]*65536
+        with self.assertRaisesRegex(ValueError,'capacity'): ld.link([big,big],0,'answer')
+    def test_output_input_collision_is_rejected(self):
+        obj=self.assemble('entry','.global _start\n_start: halt\n')
+        original=obj.read_bytes()
+        self.run_tool(LINK+['-o',str(obj),str(obj)],False)
+        self.assertEqual(obj.read_bytes(),original)
+        self.run_tool(LINK+['-o',str(self.path/'out.k3b'),'--map',str(obj),str(obj)],False)
+        self.assertEqual(obj.read_bytes(),original)
+
+if __name__=='__main__': unittest.main(verbosity=2)

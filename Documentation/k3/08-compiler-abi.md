@@ -88,3 +88,13 @@ Scalar `typedef int name` aliases and named function declarations are supported.
 assembly kernel entry code. The selected Linux direction preserves the native
 ternary ABI and adapts generic code; the binary32 GNU frontend experiment was
 kept outside the repository and is not the target compiler.
+
+## Separate compilation
+
+`--link-symbols` emits `.global` declarations for named functions/data and
+`.extern` for called functions/prototypes. Normal startup exports `_start`;
+`--no-startup --link-symbols` emits a library unit. Assemble with `k3asm -r` and
+link through `tools/k3ld.py`. Generated branch/string labels and embedded helpers
+remain local to each object. See [K3O v1](14-relocatable-objects.md) for the
+format, checked relocations and limits. This does not supply external global C
+declarations, static/weak visibility, ELF or a GNU C compiler.

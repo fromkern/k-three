@@ -47,6 +47,7 @@ static FILE *g_list_file = NULL;
 static uint64_t g_load_base = 0;
 static uint64_t g_entry = 0;
 static bool g_entry_set = false;
+static bool g_object_mode = false;
 
 typedef struct label {
     char name[64];
@@ -57,6 +58,18 @@ typedef struct equ {
     char name[64];
     int64_t val;
 } equ_t;
+
+typedef struct declaration {
+    char name[64];
+    bool exported, external;
+} declaration_t;
+
+typedef struct relocation {
+    uint64_t offset;
+    const char *type;
+    char symbol[64];
+    int64_t addend;
+} relocation_t;
 
 typedef struct instr {
     char mnem[16];
@@ -72,6 +85,11 @@ typedef struct assembler {
     label_t *labels;
     size_t label_capacity;
     int nlabels;
+    declaration_t *declarations;
+    size_t ndeclarations, declaration_capacity;
+    relocation_t *relocations;
+    size_t nrelocations, relocation_capacity;
+    uint64_t alignment;
     equ_t equs[K3_MAX_EQUS];
     int nequs;
     bt_word words[K3_MAX_WORDS];
@@ -310,6 +328,78 @@ static int find_label(const assembler_t *as, const char *name)
     return -1;
 }
 
+static bool object_symbol_valid(const char *name)
+{
+    if (!name[0] || strlen(name) > 63) return false;
+    for (size_t i = 0; name[i]; ++i) {
+        unsigned char c = (unsigned char)name[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            c == '_' || c == '.' || c == '$' || (i && c >= '0' && c <= '9')) continue;
+        return false;
+    }
+    return true;
+}
+
+static int find_declaration(const assembler_t *as, const char *name)
+{
+    for (size_t i = 0; i < as->ndeclarations; ++i)
+        if (strcmp(as->declarations[i].name, name) == 0) return (int)i;
+    return -1;
+}
+
+static bool add_declaration(assembler_t *as, int line, const char *name, bool exported)
+{
+    if (!object_symbol_valid(name)) { report(as, line, "invalid linkage symbol"); return false; }
+    int found = find_declaration(as, name);
+    if (found < 0) {
+        if (as->ndeclarations == K3_MAX_LABELS) { report(as, line, "too many linkage declarations"); return false; }
+        if (as->ndeclarations == as->declaration_capacity) {
+            size_t capacity = as->declaration_capacity ? as->declaration_capacity * 2 : 128;
+            if (capacity > K3_MAX_LABELS) capacity = K3_MAX_LABELS;
+            if (capacity > SIZE_MAX / sizeof(*as->declarations)) {
+                report(as, line, "declaration allocation size overflow"); return false;
+            }
+            declaration_t *declarations = realloc(as->declarations, capacity * sizeof(*declarations));
+            if (!declarations) { report(as, line, "cannot allocate declarations"); return false; }
+            as->declarations = declarations; as->declaration_capacity = capacity;
+        }
+        found = (int)as->ndeclarations++;
+        memset(&as->declarations[found], 0, sizeof(as->declarations[found]));
+        safe_strcpy(as->declarations[found].name, name, sizeof(as->declarations[found].name));
+    }
+    if (exported) as->declarations[found].exported = true;
+    else as->declarations[found].external = true;
+    return true;
+}
+
+static bool add_relocation(assembler_t *as, int line, int64_t pc,
+                           const char *type, const char *symbol, int64_t addend)
+{
+    if (!g_object_mode) return true;
+    if (as->nrelocations == K3_MAX_WORDS * 2u) { report(as, line, "too many relocations"); return false; }
+    if (as->nrelocations == as->relocation_capacity) {
+        size_t capacity = as->relocation_capacity ? as->relocation_capacity * 2 : 128;
+        if (capacity > K3_MAX_WORDS * 2u) capacity = K3_MAX_WORDS * 2u;
+        if (capacity > SIZE_MAX / sizeof(*as->relocations)) {
+            report(as, line, "relocation allocation size overflow"); return false;
+        }
+        relocation_t *relocations = realloc(as->relocations, capacity * sizeof(*relocations));
+        if (!relocations) { report(as, line, "cannot allocate relocations"); return false; }
+        as->relocations = relocations; as->relocation_capacity = capacity;
+    }
+    relocation_t *relocation = &as->relocations[as->nrelocations++];
+    relocation->offset = (uint64_t)pc;
+    relocation->type = type;
+    safe_strcpy(relocation->symbol, symbol, sizeof(relocation->symbol));
+    relocation->addend = addend;
+    return true;
+}
+
+static void destroy_assembler(assembler_t *as)
+{
+    free(as->labels); free(as->declarations); free(as->relocations);
+}
+
 static int find_equ(const assembler_t *as, const char *name)
 {
     for (int i = 0; i < as->nequs; ++i) {
@@ -509,6 +599,23 @@ static bool fits_i27(int64_t v)
     return v >= K3_WORD_MIN && v <= K3_WORD_MAX;
 }
 
+static bool resolve_address(assembler_t *as, int line, const char *name,
+                            int64_t literal_pc, int64_t *value)
+{
+    int label = find_label(as, name);
+    if (label >= 0) {
+        if (!add_relocation(as, line, literal_pc, "ABS27", name, 0)) return false;
+        return k3_address_to_value((k3_addr)as->labels[label].addr, value);
+    }
+    if (parse_integer(as, name, value)) return true;
+    int declaration = find_declaration(as, name);
+    if (g_object_mode && declaration >= 0 && as->declarations[declaration].external) {
+        *value = 0;
+        return add_relocation(as, line, literal_pc, "ABS27", name, 0);
+    }
+    return false;
+}
+
 static int instruction_size(assembler_t *as, const instr_t *in)
 {
     const char *mnem = in->mnem;
@@ -633,6 +740,11 @@ static bool operand_branch(assembler_t *as, int line,
     } else {
         int id = find_label(as, in->ops[index]);
         if (id < 0) {
+            int declaration = find_declaration(as, in->ops[index]);
+            if (g_object_mode && declaration >= 0 && as->declarations[declaration].external) {
+                *out = 0;
+                return add_relocation(as, line, pc, "REL17", in->ops[index], 0);
+            }
             char msg[128];
             snprintf(msg, sizeof(msg), "unknown label '%s'",
                      in->ops[index]);
@@ -787,10 +899,7 @@ static void assemble_instruction(assembler_t *as, int line,
             w = encode(K3_OP_JMP, (int)a, -1, -1);
             emit(as, line, pc, &w);
         } else {
-            int lbl = find_label(as, in->ops[0]);
-            if (lbl >= 0) {
-                (void)k3_address_to_value((k3_addr)as->labels[lbl].addr, &imm);
-            } else if (!parse_integer(as, in->ops[0], &imm)) {
+            if (!resolve_address(as, line, in->ops[0], pc + 1, &imm)) {
                 char msg[128];
                 snprintf(msg, sizeof(msg), "unknown jmp target '%s'", in->ops[0]);
                 report(as, line, msg);
@@ -839,10 +948,7 @@ static void assemble_instruction(assembler_t *as, int line,
     } else if (strcmp(in->mnem, "LI") == 0) {
         if (!need_operands(as, line, in, 2)) return;
         if (!operand_register(as, line, in, 0, &a)) return;
-        int lbl = find_label(as, in->ops[1]);
-        if (lbl >= 0) {
-            (void)k3_address_to_value((k3_addr)as->labels[lbl].addr, &imm);
-        } else if (!parse_integer(as, in->ops[1], &imm)) {
+        if (!resolve_address(as, line, in->ops[1], pc + 1, &imm)) {
             char msg[128];
             snprintf(msg, sizeof(msg), "invalid literal '%s'", in->ops[1]);
             report(as, line, msg);
@@ -878,10 +984,7 @@ static void assemble_instruction(assembler_t *as, int line,
     } else if (strcmp(in->mnem, ".WORD") == 0) {
         if (!need_operands(as, line, in, 1)) return;
         if (!parse_integer(as, in->ops[0], &imm)) {
-            int lbl = find_label(as, in->ops[0]);
-            if (lbl >= 0) {
-                (void)k3_address_to_value((k3_addr)as->labels[lbl].addr, &imm);
-            } else {
+            if (!resolve_address(as, line, in->ops[0], pc, &imm)) {
                 char msg[128];
                 snprintf(msg, sizeof(msg), "invalid word '%s'", in->ops[0]);
                 report(as, line, msg);
@@ -980,6 +1083,7 @@ static void assemble_instruction(assembler_t *as, int line,
             report(as, line, "CALL return address exceeds logical namespace"); return;
         }
         if (parse_register(in->ops[0], &a)) {
+            if (!add_relocation(as, line, pc + 1, "BASE27", "", pc + 3)) return;
             /* LI r6, pc + 3 ; JMP rA */
             w = encode(K3_OP_LI, 6, -1, -1);
             emit(as, line, pc, &w);
@@ -990,10 +1094,8 @@ static void assemble_instruction(assembler_t *as, int line,
             emit(as, line, pc + 2, &w);
         } else {
             /* LI r6, pc + 5 ; LI r5, target ; JMP r5 */
-            int lbl = find_label(as, in->ops[0]);
-            if (lbl >= 0) {
-                (void)k3_address_to_value((k3_addr)as->labels[lbl].addr, &imm);
-            } else if (!parse_integer(as, in->ops[0], &imm)) {
+            if (!add_relocation(as, line, pc + 1, "BASE27", "", pc + 5)) return;
+            if (!resolve_address(as, line, in->ops[0], pc + 3, &imm)) {
                 char msg[128];
                 snprintf(msg, sizeof(msg), "unknown call target '%s'", in->ops[0]);
                 report(as, line, msg);
@@ -1055,6 +1157,10 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
         rest = buf;
         while (take_label(rest, name, sizeof(name), &rest)) {
             if (pass == 1) {
+                if (g_object_mode && !object_symbol_valid(name)) {
+                    report(as, lineno, "invalid object symbol");
+                    continue;
+                }
                 if (find_label(as, name) >= 0) {
                     char msg[96];
                     snprintf(msg, sizeof(msg), "duplicate label '%s'", name);
@@ -1098,6 +1204,12 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             continue;
         }
         if (in.mnem[0] == '\0') {
+            continue;
+        }
+
+        if (strcmp(in.mnem, ".GLOBAL") == 0 || strcmp(in.mnem, ".EXTERN") == 0) {
+            if (need_operands(as, lineno, &in, 1) && pass == 1)
+                (void)add_declaration(as, lineno, in.ops[0], strcmp(in.mnem, ".GLOBAL") == 0);
             continue;
         }
 
@@ -1164,6 +1276,12 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                 report(as, lineno, "invalid word alignment");
                 continue;
             }
+            if (g_object_mode) {
+                uint64_t factor = (uint64_t)alignment;
+                while (factor > 1 && factor % 3 == 0) factor /= 3;
+                if (factor != 1) { report(as, lineno, "object alignment must be a power of three"); continue; }
+                if ((uint64_t)alignment > as->alignment) as->alignment = (uint64_t)alignment;
+            }
             uint64_t padding = ((uint64_t)alignment - (uint64_t)pc % (uint64_t)alignment) % (uint64_t)alignment;
             k3_addr next;
             if (!k3_address_add((k3_addr)pc, (int64_t)padding, &next) ||
@@ -1226,6 +1344,33 @@ static bool run_pass(assembler_t *as, const char *filepath, int pass, int64_t *p
     bool ok = run_pass_file(as, f, filepath, pass, pc_out, depth);
     as->path = old_path;
     fclose(f);
+    return ok;
+}
+
+static bool write_object(const char *path, const assembler_t *as)
+{
+    FILE *out = fopen(path, "w");
+    if (!out) { fprintf(stderr, "%s: cannot write object\n", path); return false; }
+    fprintf(out, "{\"format\":\"K3O\",\"version\":1,\"word_trits\":27,\"alignment\":%" PRIu64 ",\"words\":[", as->alignment);
+    for (int64_t i = 0; i < as->nwords; ++i)
+        fprintf(out, "%s%" PRId64, i ? "," : "", bt_word_value(&as->words[i]));
+    fputs("],\"symbols\":[", out);
+    for (int i = 0; i < as->nlabels; ++i) {
+        int declaration = find_declaration(as, as->labels[i].name);
+        bool exported = declaration >= 0 && as->declarations[declaration].exported;
+        fprintf(out, "%s{\"name\":\"%s\",\"offset\":%" PRId64 ",\"global\":%s}",
+                i ? "," : "", as->labels[i].name, as->labels[i].addr, exported ? "true" : "false");
+    }
+    fputs("],\"relocations\":[", out);
+    for (size_t i = 0; i < as->nrelocations; ++i) {
+        const relocation_t *r = &as->relocations[i];
+        fprintf(out, "%s{\"offset\":%" PRIu64 ",\"type\":\"%s\",\"symbol\":\"%s\",\"addend\":%" PRId64 "}",
+                i ? "," : "", r->offset, r->type, r->symbol, r->addend);
+    }
+    fputs("]}\n", out);
+    bool ok = !ferror(out);
+    if (fclose(out) != 0) ok = false;
+    if (!ok) fprintf(stderr, "%s: object write failed\n", path);
     return ok;
 }
 
@@ -1336,7 +1481,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-o") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+                fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                         argv[0]);
                 return 1;
             }
@@ -1352,17 +1497,19 @@ int main(int argc, char **argv)
             else g_load_base = value;
         } else if (strcmp(argv[i], "-b") == 0 || strcmp(argv[i], "--binary") == 0) {
             binary_mode = true;
+        } else if (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--relocatable") == 0) {
+            g_object_mode = true;
         } else if (strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--list") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr,
-                        "usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+                        "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                         argv[0]);
                 return 1;
             }
             listing = argv[++i];
         } else if (strcmp(argv[i], "-h") == 0 ||
                    strcmp(argv[i], "--help") == 0) {
-            printf("usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n", argv[0]);
+            printf("usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n", argv[0]);
             return 0;
         } else if (argv[i][0] == '-') {
             fprintf(stderr, "%s: unknown option '%s'\n", argv[0], argv[i]);
@@ -1372,21 +1519,21 @@ int main(int argc, char **argv)
         } else if (output == NULL) {
             output = argv[i];
         } else {
-            fprintf(stderr, "usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+            fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                     argv[0]);
             return 1;
         }
     }
 
     if (input == NULL) {
-        fprintf(stderr, "usage: %s [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+        fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                 argv[0]);
         return 1;
     }
 
     char default_output[4096];
     if (output == NULL) {
-        const char *ext = binary_mode ? ".k3b" : ".k3";
+        const char *ext = g_object_mode ? ".k3o" : (binary_mode ? ".k3b" : ".k3");
         size_t ext_len = strlen(ext);
         size_t len = strlen(input);
         if (len > 2 && strcmp(input + len - 2, ".s") == 0) {
@@ -1411,22 +1558,32 @@ int main(int argc, char **argv)
     if (out_len >= 4 && strcmp(output + out_len - 4, ".k3b") == 0) {
         binary_mode = true;
     }
+    if (g_object_mode && (g_load_base || g_entry_set || binary_mode)) {
+        fprintf(stderr, "relocatable objects require base zero and no executable entry/binary mode\n");
+        return 1;
+    }
 
     init_assembler(&as, input);
+    as.alignment = 1;
 
     /* Pass 1: collect labels and calculate layout */
     pc = (int64_t)g_load_base;
     if (!run_pass(&as, input, 1, &pc, 0) || as.errors > 0) {
-        free(as.labels);
+        destroy_assembler(&as);
         return 1;
     }
+    for (size_t i = 0; i < as.ndeclarations; ++i) {
+        if (as.declarations[i].exported && find_label(&as, as.declarations[i].name) < 0)
+            report(&as, 0, "exported symbol is not defined in this unit");
+    }
+    if (as.errors) { destroy_assembler(&as); return 1; }
 
     /* Pass 2: generate code */
     if (listing != NULL) {
         g_list_file = fopen(listing, "w");
         if (g_list_file == NULL) {
             fprintf(stderr, "%s: cannot open listing file\n", listing);
-            free(as.labels);
+            destroy_assembler(&as);
             return 1;
         }
     }
@@ -1438,7 +1595,7 @@ int main(int argc, char **argv)
         if (g_list_file != NULL) {
             fclose(g_list_file);
         }
-        free(as.labels);
+        destroy_assembler(&as);
         return 1;
     }
 
@@ -1446,8 +1603,9 @@ int main(int argc, char **argv)
         fclose(g_list_file);
     }
 
-    bool written = k3_image_write_at(output, as.words, (size_t)as.nwords, g_load_base,
-                                    g_entry_set ? g_entry : g_load_base, binary_mode);
-    free(as.labels);
+    bool written = g_object_mode ? write_object(output, &as) :
+        k3_image_write_at(output, as.words, (size_t)as.nwords, g_load_base,
+                          g_entry_set ? g_entry : g_load_base, binary_mode);
+    destroy_assembler(&as);
     return written ? 0 : 1;
 }

@@ -397,3 +397,17 @@ The following lists distinguish this pass from the pre-existing migration.
 
 The four pre-existing untracked license texts in LICENSES/ were also preserved.
 Build artifacts and local logs are ignored by Git. No commit was created.
+
+## Native ABI follow-up
+
+The initial audit table's sizeof-unit inconsistency has since been fixed under
+`t27-word-v1`: scalar/pointer/character storage queries use one logical word,
+matching allocation and indexing. Array/struct/field metadata and aggregate
+address-of are checked by the expanded compiler suite. Weak typing, native
+unsigned/wide semantics and GNU C compatibility remain unresolved. The selected
+Linux direction uses native ternary common-code adaptations; actual native C
+page, map, three-way buddy, memory, demand-paging and preemption components now
+execute under the VM. They are not an upstream kernel boot. Native K3O objects
+and a checked reference linker support separate prerequisite components; GNU C,
+ELF/object integration and the actual upstream build remain blocked. Current
+results and scope are recorded in LINUX_PORT_REPORT.md and linux/native/README.md.

@@ -114,7 +114,9 @@ build/k3vm --control --stack 2000000 -d build/native-boot/native-boot.k3b
 ```
 
 `boot/kernel.c` combines these actual C components with the guest MMU control
-interface. A separately linked native C user image enters ASID 1 with protected
+interface. Kernel, page, bitmap, buddy, memory and control C sources compile as
+separate K3O objects and link with checked native relocations. A separately
+linked native C user image enters ASID 1 with protected
 code and stack. Its first data LOAD faults; the C handler allocates/maps a zero
 page and ERET retries that same instruction. The user stores/verifies 123 and
 prints `T27` through explicit traps handled by the guest kernel. No host syscall
