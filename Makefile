@@ -391,13 +391,13 @@ examples: $(TOOLS)
 $(BUILD)/test_control: tests/test_control.c $(LIB)
 	$(CC) $(STD) $(WARNFLAGS) $(CFLAGS) $(CPPFLAGS) $(INCLUDES) $< $(LIB) -o $@
 
-$(BUILD)/test_control_debug: tests/test_control.c core/vm.c core/control.c core/memory.c core/ternary.c core/isa.c $(wildcard core/*.h)
+$(BUILD)/test_control_debug: tests/test_control.c core/vm.c core/control.c core/memory.c core/ternary.c core/isa.c $(wildcard core/*.h) | $(BUILD)
 	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
 
 $(BUILD)/test_memory: tests/test_memory.c $(LIB)
 	$(CC) $(STD) $(WARNFLAGS) $(CFLAGS) $(CPPFLAGS) $(INCLUDES) $< $(LIB) -o $@
 
-$(BUILD)/test_memory_debug: tests/test_memory.c core/vm.c core/control.c core/memory.c core/io.c core/ternary.c core/isa.c $(wildcard core/*.h)
+$(BUILD)/test_memory_debug: tests/test_memory.c core/vm.c core/control.c core/memory.c core/io.c core/ternary.c core/isa.c $(wildcard core/*.h) | $(BUILD)
 	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
 
 $(BUILD)/math_probe: tests/math_probe.c $(LIB) core/ternary.h

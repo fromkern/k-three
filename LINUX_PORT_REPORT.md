@@ -158,3 +158,41 @@ This is a firmware scheduler prerequisite, not the Linux scheduler or Linux fork
 These are material blockers to a complete Linux or distribution port. Boot
 banners, host-built simulation objects and many small commits do not resolve
 them. Work is local; no push or history rewrite is part of this effort.
+
+## Final clean validation
+
+`make clean`, `make -j4 test`, and `make -j4 debug` were run from the final
+source state. Both configurations passed without compiler warnings, ASan/UBSan
+errors or leak reports. Test summaries:
+
+| C suite | Checks |
+|---|---:|
+| ternary | 938,340 |
+| VM | 14,212 |
+| memory | 271 (12 explicit cases) |
+| supervisor control | 198 |
+| ISA | 137 |
+| packed words | 140,257 |
+| syscalls | 175 |
+| images | 127 |
+| I/O | 150 |
+| Linux host simulation | 138 |
+| Total | 1,094,005 |
+
+Shell groups: assembler 23, extended assembler 9, examples 14, debugger 38,
+Forth 4, compiler 52, full-width memory/firmware tools 18: **158 total**.
+The four Linux-tooling Python cases and independent arithmetic oracle
+(2,453 vectors / 29,436 comparisons) also passed in both configurations.
+The unasserted programs under `tests/kernel` remain excluded from these counts.
+
+The upper-address memory demo executed at PC 7625597484985 with one backed
+frame, 20,040 dynamic bytes and a 5,096-byte VM object: 25,136 accounted bytes.
+This excludes allocator overhead, the process runtime, tools and global device
+state; it is not process RSS. Historical memory-checkpoint measurements remain
+in MEMORY_ARCHITECTURE_REPORT.md. Fresh standalone sanitizer builds of the
+memory and control tests also passed using an initially absent BUILD directory.
+Their order-only directory prerequisites prevent parallel first-build races.
+
+Local logs are saved under `build/validation/` (generated/ignored). Successful
+test counts establish the tested reference behavior; upstream `prepare` remains
+blocked as described above and no kernel boot is asserted.

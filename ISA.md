@@ -161,6 +161,13 @@ raises an illegal-instruction fault. Handlers must correct a synchronous fault
 before returning or execution will fault again. Reset discards the context.
 Registers are not automatically saved; handlers must preserve them explicitly.
 
+The optional [supervisor control device](Documentation/k3/12-supervisor-control.md)
+can select a trusted kernel stack for user traps/IRQs. In that mode only r7 is
+automatically switched/restored; r0..r6 remain software-saved. A privileged
+scheduler may edit saved PC/mode/ASID and the saved user SP while a trap context
+is active, then ERET into the chosen existing address space. This extends the
+reference control protocol without changing instruction encodings.
+
 ## Assembler and images
 
 The assembler supports labels, `.equ`, `.include`, `.org`, `.word`, `.space`,
