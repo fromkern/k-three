@@ -50,5 +50,20 @@ The VM consumes only actual mapped/backed storage. Linux's generic binary header
 must call the native interfaces explicitly; changing PAGE_SHIFT or BITS_PER_LONG
 constants alone is insufficient.
 
+## Packed trit maps
+
+`lib/bitmap.c` replaces binary bitmap assumptions with 27 balanced trit cells
+per native word: 0 is free, +1 allocated and -1 reserved/unavailable. It supports
+checked get/set/range updates, counts, next-free search and aligned free areas.
+Both nonzero states are occupied. Partial tail cells are ignored; rejected
+updates preserve the map. Callers supply enough mapped words and serialize
+updates; these operations are not SMP atomics.
+
+Native shifts extract trits directly, including the most significant cell and
+words at either signed limit. The independent Python cell-array oracle runs
+566 cases / 10,754 comparisons against actual compiled guest code, including
+partial tails, alignment, invalid arguments, the fifth-argument calling
+convention and stack balance. Release and sanitizer configurations pass.
+
 The new native port sources carry GPL-2.0-only notices. Existing licenses and
 the root repository's separate provenance review are unchanged.
