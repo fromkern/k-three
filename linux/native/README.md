@@ -82,5 +82,36 @@ and 73 tree/bin/page-accounting audits. It includes a region near the top of the
 27-trit physical namespace, full exhaustion and complete three-way coalescence.
 Release and sanitizer builds pass, with balanced guest stacks.
 
+## Native C user-mode integration
+
+```
+make native-boot
+build/k3vm --control --stack 2000000 -d build/native-boot/native-boot.k3b
+```
+
+`boot/kernel.c` combines these actual C components with the guest MMU control
+interface. A separately linked native C user image enters ASID 1 with protected
+code and stack. Its first data LOAD faults; the C handler allocates/maps a zero
+page and ERET retries that same instruction. The user stores/verifies 123 and
+prints `T27` through explicit traps handled by the guest kernel. No host syscall
+callback resolves the fault.
+
+All three user frames come from PFNs 10460352960..10460352962 near the top of
+the physical namespace (encoded physical pointers are negative native words).
+On exit, C verifies the allocation tree, removes the last aliases, frees all
+three frames, checks backing-frame accounting returns to its baseline and
+coalesces the 243-page buddy region completely. Success halts with r0=42;
+r2 records the faulting user PC and r4 the first high physical PFN. The automated
+test checks the trace visits the faulting PC exactly twice and rejects execution
+without the MMU control device. Both release and sanitizer configurations pass.
+
+This is a prerequisite integration harness, **not upstream Linux**. It has one
+user address space, a single trap frame, no ELF loader, no VFS/init, no Linux
+syscall ABI, no RAM discovery and no SMP locking. The test-only region represents
+available guest RAM by configuration; it does not claim installed hardware RAM.
+Supervisor image pages remain writable/executable, and completed ASID metadata
+is reclaimed when the VM is destroyed. The final handler halts rather than
+returning into the unmapped user image.
+
 The new native port sources carry GPL-2.0-only notices. Existing licenses and
 the root repository's separate provenance review are unchanged.

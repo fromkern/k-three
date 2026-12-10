@@ -200,8 +200,10 @@ errors or leak reports. Test summaries:
 | Linux host simulation | 138 |
 | Total | 1,094,005 |
 
-Shell groups: assembler 23, extended assembler 19, examples 14, debugger 38,
-Forth 4, compiler 69, full-width memory/firmware tools 18: **185 total**.
+Shell groups at the earlier validation checkpoint: assembler 23, extended
+assembler 19, examples 14, debugger 38, Forth 4, compiler 69, full-width
+memory/firmware tools 18: **185 total**. Subsequent label-growth regressions add
+two extended assembler groups (21 there / 187 overall).
 The four Linux-tooling Python cases and independent arithmetic oracle
 (2,453 vectors / 29,436 comparisons) also passed in both configurations.
 The native unsigned-32 runtime separately passed 2,912 vectors across twelve
@@ -244,3 +246,21 @@ and the native word backend. The independent guest oracle passed 2,192 vectors /
 output-preservation cases in both configurations. These replace the purposes of
 PFN_DOWN/PFN_PHYS/PAGE_ALIGN/get_order with 729-word/3-way formulas; they are not
 wired into upstream Kbuild yet. See [native components](linux/native/README.md).
+
+Native packed maps now store 27 balanced-trit cells per word. Their independent
+cell-array model checks 566 cases / 10,754 values. A bounded three-way buddy
+component allocates blocks of 3^order pages and merges all three free siblings;
+its independent free-bin model checks 1,151 transitions / 4,604 results and 73
+structural audits, including high PFNs, exhaustion and complete coalescence.
+Both release and sanitizer runs pass. These are separate guest oracle counts,
+not additions to the C assertion total above.
+
+The native C integration harness in `linux/native/boot` also runs in both
+configurations. It loads a separately linked native user image into ASID 1,
+recovers its first data LOAD fault using a guest C handler and the native buddy,
+and verifies the same faulting PC executes twice. Three physical PFNs beginning
+at 10460352960 exceed UINT32_MAX and map near the top of the namespace. Exit
+removes all three last aliases, restores backed-frame accounting and fully
+coalesces the allocator. The validated result halts with r0=42 after 106,129 guest
+instructions. Missing control hardware is rejected. This is not `start_kernel`,
+a Linux syscall implementation or an upstream Linux boot.
