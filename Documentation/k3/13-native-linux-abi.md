@@ -1,0 +1,84 @@
+# Native T27 Linux port direction
+
+On 2026-12-10 the user selected **the ternary ABI with adaptations to Linux's
+common code**, rather than an 8-bit-byte/32-bit-int compatibility ABI. The
+reference ISA remains 27-trit balanced ternary with 729-word pages and full
+modulo-3^27 pointer representation. This is the port direction, not a claim
+that upstream Linux or a conforming GNU C target is implemented.
+
+## Implemented word storage profile: t27-word-v1
+
+The current compiler allocates one logical word per scalar and per string
+character, as it did before this decision. `int` has the native symmetric range
+[-3812798742493,3812798742493]. Pointers occupy one word and use the architectural
+signed representation of all 3^27 logical addresses. Calling registers and
+stack frames retain the conventions in [the compiler ABI](08-compiler-abi.md).
+
+Object sizes now use the same **logical word units as allocation and pointer
+indexing**. `sizeof(int)`, `sizeof(int*)`, `sizeof(void*)` and the character
+storage query `sizeof(char)` return 1. Array/object/field sizes and struct type
+sizes reflect their actual word extents; string sizes include the terminator.
+The supported struct model concatenates scalar/array fields with no padding.
+`_Alignof` / `__alignof__` return one word, and `__builtin_offsetof` reports the
+actual field word offset. Hardware trytes still have nine trits; packed-tryte
+access remains explicit through LDT/STT and is not ordinary scalar storage.
+
+This fixes a real inconsistency: old sizeof reported three trytes for int and
+pointers even though indexing/allocation used words. **Recompiling a source that
+used those results changes its behavior.** Instruction encodings, image v3,
+argument registers and existing scalar/array/struct storage are unchanged.
+Aggregate address-of now points to the same base used by field/index access;
+pointer-element and field addresses preserve that base. Unknown/incomplete
+sizeof operands and unknown offsetof fields are errors rather than invented
+sizes. Tests check actual pointer access through those computed layouts.
+
+Compiler numeric markers are `__K3_C_ABI_VERSION__=1`, `__K3_WORD_UNITS__=1`,
+`__K3_WORD_TRITS__=27`, `__K3_TRYTE_TRITS__=9`, and
+`__K3_WORD_MAX__=3812798742493`. These describe this experimental profile and
+are not ISO C/GNU C conformance claims. Scalar `typedef int name` aliases and
+named function prototypes are supported; aliases cannot be shadowed and
+aggregate/pointer typedefs remain unsupported. `--no-startup` emits a library
+translation unit without an implicit main/stack initialization for assembly
+kernel entry code to call.
+
+Complete character declarations/conversions, native unsigned/wide types,
+type qualifiers, function-pointer typing, aggregate calling conventions and
+full constant-expression/GNU C semantics are still missing. In particular,
+a sizeof(char) storage query does not establish complete 9-trit character
+typing or a standard binary CHAR_BIT model. These details must be completed
+explicitly; they must not be inferred from a host compiler's predefined macros.
+
+## Required generic Linux adaptations
+
+- Native cell arithmetic/flags must use trit/word units, not binary BITS_PER_LONG
+  assumptions. The current C shifts already use ternary ISA SHL/SHR (powers of
+  three; right shift rounds), while / and % truncate toward zero. They are not
+  binary operators. Merely defining BITS_PER_LONG as 27 would be incorrect.
+- PAGE_SHIFT/PAGE_MASK binary shift-and-mask formulas cannot express 729-word
+  pages. PFN/address conversion, page alignment and range checks must use
+  ternary arithmetic and preserve the signed pointer encoding, including its
+  representation boundary. Native kernel code must use checked address helpers
+  where raw signed arithmetic could overflow or cross the namespace boundary.
+- Bitmap/allocation algorithms need explicit native cell representations and
+  ternary grouping/split/merge rules. A binary buddy allocator cannot be made
+  ternary by changing its maximum order constant.
+- Fixed binary external formats retain their binary meaning. Network octets,
+  ELF/file structures, u32/u64 protocol fields and checksums need explicit
+  serialization and software operations. The tested unsigned-32 runtime helps
+  with those formats; it does not change native int into a 32-bit C type. A
+  native word cannot represent all binary u64 values by a simple typedef.
+- Kernel type/layout assertions, varargs, atomics, inline assembly, compiler
+  builtins, object/link formats and libc/UAPI interfaces require a native
+  specification and implementation. No host sizeof/bit-width value is accepted
+  as evidence of a ternary ABI.
+
+The temporary GNU GIMPLE experiment used a binary32 frontend layout and is
+**not the selected Linux target**. Its source/probes were retained outside the
+repository in `/tmp/k3-gnu-b32-experiment` for review. No binary32 compiler or
+GCC plugin was merged into the project. Existing k3cc/native word work and the
+independent binary-protocol helpers remain local and tested.
+
+The real upstream 6.18.67 probe still stops at the missing native target
+compiler/object tools. Native generic-library adaptations can be exercised with
+the experimental word compiler, but an upstream kernel build/boot must be
+verified separately. See [LINUX_PORT_REPORT.md](../../LINUX_PORT_REPORT.md).

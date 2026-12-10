@@ -882,5 +882,91 @@ else
     if grep -Fq 'output/runtime I/O failed' "$TMP/full.err"; then ok; else bad output_failure "missing diagnostic"; fi
 fi
 
+# Native T27 object units match the actual storage layout, not packed trytes.
+cat > "$TMP/native-abi.c" <<'EOF'
+typedef int word;
+struct S { int a; int values[3]; int b; };
+int g[4];
+word identity(word n);
+word identity(word n) { return n; }
+int main() {
+    struct S s;
+    int a[3];
+    int *p=&s;
+    s.a=11; s.b=22;
+    if (sizeof(int)!=1 || sizeof(char)!=1 || sizeof(int*)!=1 || sizeof(void*)!=1) return -1;
+    if (sizeof(a)!=3 || sizeof(g)!=4 || sizeof(struct S)!=5) return -2;
+    if (sizeof(s.values)!=3 || sizeof(a[0])!=1 || sizeof(int[3])!=3) return -3;
+    if (__builtin_offsetof(struct S,b)!=4 || _Alignof(struct S)!=1) return -4;
+    if (__K3_C_ABI_VERSION__!=1 || __K3_WORD_TRITS__!=27 || __K3_TRYTE_TRITS__!=9) return -5;
+    if (identity(__K3_WORD_MAX__)!=3812798742493) return -6;
+    return p[0]+p[4];
+}
+EOF
+build native-abi
+expect_reg native_abi r0 33
+expect_reg native_abi_stack r7 6560
+
+# Taking addresses of pointer elements and aggregate fields preserves the base.
+cat > "$TMP/native-address.c" <<'EOF'
+struct S { int a; int b[3]; int c; };
+int global[3];
+int *gp;
+struct S gs;
+int main() {
+    struct S s;
+    int a[3];
+    int *p=a;
+    int *q=&p[2];
+    *q=17;
+    gp=global;
+    q=&gp[1];
+    *q=23;
+    q=&s.b[1];
+    *q=31;
+    q=&gs.c;
+    *q=37;
+    return a[2]+global[1]+s.b[1]+gs.c;
+}
+EOF
+build native-address
+expect_reg native_address r0 108
+
+cat > "$TMP/native-string-size.c" <<'EOF'
+int main() { return sizeof("abc")+sizeof("a\n")+sizeof("a\0b"); }
+EOF
+build native-string-size
+expect_reg native_string_size r0 11
+
+for type in Unknown void; do
+    printf 'int main() { return sizeof(%s); }\n' "$type" > "$TMP/bad-sizeof.c"
+    if "$K3CC" "$TMP/bad-sizeof.c" -o "$TMP/bad-sizeof.s" 2>"$TMP/bad-sizeof.err"; then
+        bad bad_sizeof "expected unknown/incomplete type rejection"
+    else
+        if grep -Eq 'unknown sizeof|sizeof incomplete type' "$TMP/bad-sizeof.err"; then ok; else bad bad_sizeof "missing diagnostic"; fi
+    fi
+done
+printf 'struct S { int a; }; int main() { return __builtin_offsetof(struct S, missing); }\n' > "$TMP/bad-offset.c"
+if "$K3CC" "$TMP/bad-offset.c" -o "$TMP/bad-offset.s" 2>"$TMP/bad-offset.err"; then
+    bad bad_offset "expected unknown field rejection"
+else
+    if grep -Fq 'unknown offsetof type/field' "$TMP/bad-offset.err"; then ok; else bad bad_offset "missing diagnostic"; fi
+fi
+
+# Kernel/library mode has no implicit main or stack initialization.
+printf 'int kernel_entry(int n) { return n+2; }\n' > "$TMP/native-library.c"
+"$K3CC" --no-startup "$TMP/native-library.c" -o "$TMP/native-library.s"
+cat > "$TMP/native-library-start.s" <<'EOF'
+    li r7, #6560
+    ldi r0, #40
+    call fn_kernel_entry
+    halt
+    .include "native-library.s"
+EOF
+"$K3ASM" "$TMP/native-library-start.s" -o "$TMP/native-library.k3b"
+out=$(timeout 20 "$K3VM" -d "$TMP/native-library.k3b")
+expect_reg native_library r0 42
+expect_reg native_library_stack r7 6560
+
 printf 'test_c: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

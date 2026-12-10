@@ -80,8 +80,9 @@ Report individual test vectors/cases separately from assertion/check counts.
 must not be inferred from size (arrays of one element are arrays). CALL clobbers
 r5, so the fifth parameter is passed on the stack. Follow the actual
 [compiler ABI](Documentation/k3/08-compiler-abi.md), distinct from
-[host syscalls](Documentation/k3/03-syscall-abi.md). Its sizeof/type model is not
-standard C; document changes before altering pointer units.
+[host syscalls](Documentation/k3/03-syscall-abi.md). Its type model is not
+standard C. The t27-word-v1 sizeof/align/offset units match word storage; the
+selected native Linux direction is documented in Documentation/k3/13-native-linux-abi.md.
 
 ## Licensing and local work
 

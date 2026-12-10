@@ -37,9 +37,12 @@ conditionals still use an inverted branch over a JMP; this remains valid with
 
 Array bounds, stack/code collisions, complete typing, function arity checking,
 aggregate semantics and standard C preprocessing are unfinished. Scalar indices
-are accepted as pointer-like values. `sizeof(char)` returns 1 tryte and
-`sizeof(int)`/pointers return 3 trytes, while pointer arithmetic advances in
-**words**. This mismatch is an explicit open ABI issue, not C compatibility.
+are accepted as pointer-like values. Object sizes now use logical word units:
+sizeof(int/char/pointer)=1; arrays and supported structs report their actual
+word extents. _Alignof is one word and __builtin_offsetof uses field word offsets.
+This changes the old inconsistent tryte-count sizeof results; see the
+[native T27 profile](13-native-linux-abi.md). Character typing/conversions and
+full standard-C typing remain incomplete.
 Host syscall preservation rules differ from function calls. POSIX userspace C
 sketches cannot be assumed to compile with this toolchain.
 
@@ -79,3 +82,9 @@ arguments; it halts with r0=42 and r7=2000000. Compilation reports missing libra
 arity, source-size and output I/O failures. Source input must be seekable and
 cannot contain embedded NUL bytes. These checks prevent silent truncation and
 failed writes from being reported as a successful compile.
+
+Scalar `typedef int name` aliases and named function declarations are supported.
+`--no-startup` emits functions/data without the implicit main/stack setup, for
+assembly kernel entry code. The selected Linux direction preserves the native
+ternary ABI and adapts generic code; the binary32 GNU frontend experiment was
+kept outside the repository and is not the target compiler.

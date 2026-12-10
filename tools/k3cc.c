@@ -5,9 +5,9 @@
  *
  * Supported language features:
  *   - Types: int (27-trit balanced ternary word [-3812798742493..+3812798742493])
- *     sizeof(char) = 1 tryte (9 trits); sizeof(int) = sizeof(void*) = 1 word
- *     (3 trytes).  Scalars are currently allocated one word each by the
- *     backend; char operations currently have word semantics.
+ *     Object sizes are word units: sizeof(int), sizeof(char), sizeof(pointer)=1.
+ *     Packed nine-trit trytes are separate from ordinary scalar storage.
+ *     Complete character typing/narrowing remains unsupported.
  *   - Variables: global variables and local variables
  *   - Functions: arguments, return values, recursion (r0/r1/r2/r4 + stack argument five, r6=link, r7=stack)
  *   - Control flow: if / else, while, for, return
@@ -31,7 +31,6 @@
 #define MAX_IDENT 64
 #define MAX_ARGS 5 /* r0, r1, r2, r4, r5 (r3 is reserved as frame pointer) */
 #define K3_MAX_WORDS 6561 /* base VM memory words (3^8); the window is extensible */
-#define K3CC_WORD_TRYTES 3 /* trytes per 27-trit word */
 #define MAX_STRINGS 256
 #define MAX_STR 1024 /* matches k3asm's quoted-string buffer */
 #define MAX_SWITCH_CASES 128
@@ -74,6 +73,8 @@ typedef enum {
     TOK_OROR,       /* || */
     TOK_NOT,        /* ! */
     TOK_SIZEOF,     /* sizeof */
+    TOK_ALIGNOF,    /* native word alignment */
+    TOK_TYPEDEF,    /* native scalar aliases */
     TOK_ENUM,       /* enum */
     TOK_STRUCT,     /* struct */
     TOK_DOT,        /* . */
@@ -108,6 +109,7 @@ static size_t g_token_pos = 0;
 static int g_label_counter = 0;
 static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
+static bool g_no_startup;
 static const char *g_u32_runtime_path;
 static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
@@ -247,7 +249,8 @@ static void gen_local_addr(FILE *out, int loc)
      * (parameters first, then locals in declaration order) lives at
      * r3 - (k + 1).  Using a frame pointer keeps addresses stable while
      * expression temporaries are pushed on the stack. */
-    int offset = -(g_locals[loc].index + 1);
+    int extent = g_locals[loc].is_array || g_locals[loc].struct_idx >= 0 ? g_locals[loc].size : 1;
+    int offset = -(g_locals[loc].index + extent);
     fprintf(out, "    li r1, #%d\n", offset);
     fprintf(out, "    add r1, r3, r1\n");
 }
@@ -561,6 +564,8 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             else if (strcmp(tok->text, "break") == 0) tok->type = TOK_BREAK;
             else if (strcmp(tok->text, "continue") == 0) tok->type = TOK_CONTINUE;
             else if (strcmp(tok->text, "sizeof") == 0) tok->type = TOK_SIZEOF;
+            else if (strcmp(tok->text, "_Alignof") == 0 || strcmp(tok->text, "__alignof__") == 0) tok->type = TOK_ALIGNOF;
+            else if (strcmp(tok->text, "typedef") == 0) tok->type = TOK_TYPEDEF;
             else if (strcmp(tok->text, "struct") == 0) tok->type = TOK_STRUCT;
             else tok->type = TOK_IDENT;
             continue;
@@ -614,7 +619,13 @@ static void lex_internal(const char *src, const char *basedir, int depth)
 static void lex(const char *src, const char *basedir)
 {
     g_token_count = 0;
-    g_macro_count = 0;
+    static const macro_def native[] = {
+        {"__K3_C_ABI_VERSION__", 1}, {"__K3_WORD_TRITS__", 27},
+        {"__K3_TRYTE_TRITS__", 9}, {"__K3_WORD_UNITS__", 1},
+        {"__K3_WORD_MAX__", INT64_C(3812798742493)}
+    };
+    memcpy(g_macros, native, sizeof(native));
+    g_macro_count = (int)(sizeof(native) / sizeof(native[0]));
     lex_internal(src, basedir, 0);
     g_tokens[g_token_count].type = TOK_EOF;
     g_tokens[g_token_count].line = 1;
@@ -732,18 +743,61 @@ static void parse_lvalue_load(FILE *out)
     }
 }
 
-/* Architectural size of a type in trytes.  char is one tryte; int, void and
- * pointers are one 27-trit word (three trytes).  The backend currently gives
- * every scalar a word-sized slot, so this reports the architectural size. */
-static int type_size_trytes(const char *name, bool pointer)
+/* Native T27 object sizes and alignments are logical words, matching actual
+ * scalar/array/struct allocation. Packed nine-trit trytes are an explicit API. */
+static int parse_sizeof_words(void)
 {
-    if (pointer) {
-        return K3CC_WORD_TRYTES;
+    bool paren = match_tok(TOK_LPAREN), pointer = false, object = false;
+    int words = 1, structure = -1, element_words = 1;
+    bool incomplete = false;
+    if (cur_tok()->type == TOK_STR) {
+        token *literal = cur_tok(); advance_tok();
+        const char *text = g_strings[literal->val];
+        words = 1;
+        while (*text) { if (*text++ == '\\' && *text) ++text; ++words; }
+        object = true;
+    } else if (match_tok(TOK_STRUCT)) {
+        token *tag = cur_tok(); expect_tok(TOK_IDENT, "struct tag in sizeof");
+        structure = find_struct(tag->text); incomplete = structure < 0;
+        if (structure >= 0) words = g_structs[structure].total_size;
+    } else if (cur_tok()->type == TOK_INT) {
+        advance_tok();
+    } else if (cur_tok()->type == TOK_IDENT) {
+        token *id = cur_tok(); advance_tok();
+        int local = find_local(id->text), global = find_global(id->text);
+        if (local >= 0) { object = true; words = g_locals[local].size; structure = g_locals[local].struct_idx; }
+        else if (global >= 0) { object = true; words = g_global_sizes[global]; structure = g_global_struct_idx[global]; }
+        else if (strcmp(id->text, "char") == 0) words = 1;
+        else if (strcmp(id->text, "void") == 0) incomplete = true;
+        else {
+            fprintf(stderr, "k3cc:%d: error: unknown sizeof type/object '%s'\n", id->line, id->text); exit(1);
+        }
+        if (structure >= 0) element_words = g_structs[structure].total_size;
+        if (match_tok(TOK_DOT)) {
+            token *field = cur_tok(); expect_tok(TOK_IDENT, "sizeof field");
+            int fi = structure < 0 ? -1 : find_field(structure, field->text);
+            if (fi < 0) { fprintf(stderr, "k3cc:%d: error: unknown sizeof field\n", field->line); exit(1); }
+            words = g_structs[structure].fields[fi].size;
+            element_words = 1;
+        }
+    } else {
+        fprintf(stderr, "k3cc:%d: error: sizeof requires a supported type or named object\n", cur_tok()->line); exit(1);
     }
-    if (name != NULL && strcmp(name, "char") == 0) {
-        return 1;
+    while (match_tok(TOK_STAR)) pointer = true;
+    if (pointer && object) { fprintf(stderr, "k3cc:%d: error: pointer declarator after sizeof object\n", cur_tok()->line); exit(1); }
+    if (pointer) { words = 1; incomplete = false; }
+    if (incomplete) { fprintf(stderr, "k3cc:%d: error: sizeof incomplete type\n", cur_tok()->line); exit(1); }
+    while (match_tok(TOK_LBRACKET)) {
+        token *count = cur_tok(); expect_tok(TOK_NUM, "constant sizeof array bound");
+        if (object) {
+            words = element_words;
+        } else if (count->val <= 0 || count->val > K3_MAX_WORDS || words > K3_MAX_WORDS / count->val) {
+            fprintf(stderr, "k3cc:%d: error: sizeof array exceeds compiler capacity\n", count->line); exit(1);
+        } else words *= (int)count->val;
+        expect_tok(TOK_RBRACKET, "']' after sizeof array bound");
     }
-    return K3CC_WORD_TRYTES;
+    if (paren) expect_tok(TOK_RPAREN, "')' after sizeof operand");
+    return words;
 }
 
 /* Primary Expression: numbers, identifiers, function calls, parens */
@@ -779,10 +833,31 @@ static void parse_primary(FILE *out)
         name[sizeof(name) - 1] = '\0';
 
         int loc = find_local(name);
-        if (match_tok(TOK_LBRACKET)) {
-            parse_expression(out); /* index into r0 */
+        if (match_tok(TOK_DOT)) {
+            int global = find_global(name);
+            int si = loc >= 0 ? g_locals[loc].struct_idx : global >= 0 ? g_global_struct_idx[global] : -1;
+            token *field = cur_tok(); expect_tok(TOK_IDENT, "field in address-of");
+            int fi = si < 0 ? -1 : find_field(si, field->text);
+            if (fi < 0) { fprintf(stderr, "k3cc:%d: error: unknown address-of field\n", field->line); exit(1); }
+            gen_field_addr(out, name, loc, g_structs[si].fields[fi].offset);
+            if (match_tok(TOK_LBRACKET)) {
+                fprintf(out, "    push r1\n"); parse_expression(out);
+                expect_tok(TOK_RBRACKET, "']' in address-of field");
+                fprintf(out, "    pop r1\n    add r1, r1, r0\n");
+            }
+            fprintf(out, "    mov r0, r1\n");
+        } else if (match_tok(TOK_LBRACKET)) {
+            parse_expression(out);
             expect_tok(TOK_RBRACKET, "']' after array index");
-            gen_array_addr(out, name, loc);
+            int global = find_global(name);
+            bool array = loc >= 0 ? g_locals[loc].is_array : global >= 0 && g_global_is_array[global];
+            if (array) gen_array_addr(out, name, loc);
+            else {
+                if (loc < 0 && global < 0) { fprintf(stderr, "k3cc:%d: error: unknown address-of object\n", id->line); exit(1); }
+                fprintf(out, "    push r0\n");
+                if (loc >= 0) gen_local_addr(out, loc); else fprintf(out, "    li r1, g_%s\n", name);
+                fprintf(out, "    load r1, [r1]\n    pop r0\n    add r1, r1, r0\n");
+            }
             fprintf(out, "    mov r0, r1\n");
         } else if (loc >= 0) {
             gen_local_addr(out, loc);
@@ -790,32 +865,13 @@ static void parse_primary(FILE *out)
         } else if (is_global(name)) {
             fprintf(out, "    li r0, g_%s\n", name);
         } else {
-            fprintf(stderr, "k3cc:%d: error: undeclared variable '%s' in '&'\n", id->line, name);
-            exit(1);
+            fprintf(stderr, "k3cc:%d: error: undeclared variable '%s' in '&'\n", id->line, name); exit(1);
         }
     } else if (match_tok(TOK_SIZEOF)) {
-        /* sizeof type: r0 = architectural size in trytes. */
-        bool paren = match_tok(TOK_LPAREN);
-        char tbuf[MAX_IDENT];
-        const char *tname = NULL;
-        bool pointer = false;
-
-        if (cur_tok()->type == TOK_INT) {
-            tname = "int";
-            advance_tok();
-        } else if (cur_tok()->type == TOK_IDENT) {
-            strncpy(tbuf, cur_tok()->text, sizeof(tbuf) - 1);
-            tbuf[sizeof(tbuf) - 1] = '\0';
-            tname = tbuf;
-            advance_tok();
-        }
-        while (match_tok(TOK_STAR)) {
-            pointer = true;
-        }
-        if (paren) {
-            expect_tok(TOK_RPAREN, "')' after sizeof type");
-        }
-        fprintf(out, "    li r0, #%d\n", type_size_trytes(tname, pointer));
+        fprintf(out, "    li r0, #%d\n", parse_sizeof_words());
+    } else if (match_tok(TOK_ALIGNOF)) {
+        (void)parse_sizeof_words();
+        fprintf(out, "    li r0, #1\n");
     } else if (match_tok(TOK_INC)) {
         parse_lvalue_load(out);
         fprintf(out, "    addi r0, #1\n");
@@ -838,6 +894,18 @@ static void parse_primary(FILE *out)
 
         /* Function Call */
         if (match_tok(TOK_LPAREN)) {
+            if (strcmp(name, "__builtin_offsetof") == 0) {
+                (void)match_tok(TOK_STRUCT);
+                token *tag = cur_tok(); expect_tok(TOK_IDENT, "offsetof struct tag");
+                int si = find_struct(tag->text);
+                expect_tok(TOK_COMMA, "',' after offsetof type");
+                token *field = cur_tok(); expect_tok(TOK_IDENT, "offsetof field");
+                int fi = si < 0 ? -1 : find_field(si, field->text);
+                if (fi < 0) { fprintf(stderr, "k3cc:%d: error: unknown offsetof type/field\n", tag->line); exit(1); }
+                expect_tok(TOK_RPAREN, "')' after offsetof");
+                fprintf(out, "    li r0, #%d\n", g_structs[si].fields[fi].offset);
+                return;
+            }
             /* puts() outputs null-terminated string at address r0 */
             if (strcmp(name, "puts") == 0) {
                 if (cur_tok()->type == TOK_NUM) {
@@ -2159,11 +2227,24 @@ static void parse_program(FILE *out)
 
     /* Entry point jump to main */
     fprintf(out, "; Generated by k3cc (K-Three C Compiler)\n");
-    fprintf(out, "    li r7, #%lld\n", (long long)g_stack_value);
-    fprintf(out, "    call fn_main\n");
-    fprintf(out, "    halt\n\n");
+    fprintf(out, "; Native C ABI t27-word-v1: object sizes and alignments are word units.\n");
+    if (!g_no_startup) {
+        fprintf(out, "    li r7, #%lld\n", (long long)g_stack_value);
+        fprintf(out, "    call fn_main\n");
+        fprintf(out, "    halt\n\n");
+    }
 
     while (cur_tok()->type != TOK_EOF) {
+        if (match_tok(TOK_TYPEDEF)) {
+            expect_tok(TOK_INT, "native word type in typedef");
+            token *alias = cur_tok(); expect_tok(TOK_IDENT, "word typedef name");
+            expect_tok(TOK_SEMI, "';' after word typedef");
+            /* This profile reserves scalar aliases for the rest of the TU.
+             * Pointer/aggregate typedefs and typedef shadowing are unsupported. */
+            for (size_t t = g_token_pos; t < g_token_count; ++t)
+                if (g_tokens[t].type == TOK_IDENT && strcmp(g_tokens[t].text, alias->text) == 0) g_tokens[t].type = TOK_INT;
+            continue;
+        }
 
         /* ── struct definition: struct Foo { int a; int b[4]; }; ──
          * ── or global instance: struct Foo var; ── */
@@ -2317,6 +2398,10 @@ static void parse_program(FILE *out)
                 }
             }
             expect_tok(TOK_RPAREN, "')' after parameters");
+            if (match_tok(TOK_SEMI)) {
+                g_local_count = 0; g_frame_words = 0;
+                continue;
+            }
 
             if (param_count > MAX_ARGS) {
                 fprintf(stderr,
@@ -2584,6 +2669,8 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             out_path = argv[++i];
+        } else if (strcmp(argv[i], "--no-startup") == 0) {
+            g_no_startup = true;
         } else if (strcmp(argv[i], "--u32-runtime") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "--u32-runtime requires an assembly library path\n");
@@ -2604,7 +2691,7 @@ int main(int argc, char **argv)
     }
 
     if (in_path == NULL) {
-        fprintf(stderr, "usage: k3cc <source.c> [--stack ADDRESS] [--u32-runtime PATH] [-o output.s]\n");
+        fprintf(stderr, "usage: k3cc <source.c> [--stack ADDRESS] [--no-startup] [--u32-runtime PATH] [-o output.s]\n");
         return 1;
     }
 

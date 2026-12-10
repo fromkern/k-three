@@ -99,7 +99,7 @@ IRQ entry reports reason 6 and its line number; explicit traps report reason 5.
 protect kernel code and stack, enter user mode, print `K3` through kernel UART
 handling, and exit with register 42. This is a firmware bring-up test, **not Linux**.
 Release and ASan/UBSan/leak suites passed: 1,094,005 C checks across ten suites,
-173 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
+185 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
 See the supervisor-control specification for the checkpoint's exact scope.
 `examples/demand_page.s` also handles a real unmapped user LOAD by mapping a
 zero page to a distinct physical address, then retries the faulting instruction
@@ -143,12 +143,15 @@ runtime/output I/O failures are now checked rather than silently accepted.
 
 ## Required decisions and engineering work
 
-1. **C data model.** Existing k3cc uses one word per scalar/character and a
-   nonstandard sizeof model. Linux expects explicitly sized binary integers,
-   byte offsets, wrapping unsigned operations and GNU C extensions. A proposed
-   compatibility ABI uses 8-bit C bytes and 32-bit int with software binary
-   operations on ternary registers. A native ternary ABI would require broader
-   generic-kernel changes. No choice is silently installed by this work.
+1. **C data model — native ternary selected.** The user chose the ternary ABI
+   with generic Linux adaptations. The implemented t27-word-v1 profile retains
+   27-trit int values and word pointers/storage, and now makes sizeof/alignment/
+   offsetof agree with actual object word layout. The old tryte-count sizeof
+   results were inconsistent and are a documented source-compatibility change.
+   A separate binary32 GNU experiment was archived outside the repository; it
+   is not the selected kernel ABI. See the
+   [native T27 decision](Documentation/k3/13-native-linux-abi.md) for implemented
+   metadata and outstanding character/unsigned/wide/GNU C requirements.
 2. **Address units and Linux pages.** ISA LOAD/STORE addresses words, with three
    9-trit trytes per word. Linux PAGE_SHIFT and masks assume powers of two in C
    byte units. A 729-word reference page cannot be defined by a binary shift.
@@ -197,8 +200,8 @@ errors or leak reports. Test summaries:
 | Linux host simulation | 138 |
 | Total | 1,094,005 |
 
-Shell groups: assembler 23, extended assembler 16, examples 14, debugger 38,
-Forth 4, compiler 60, full-width memory/firmware tools 18: **173 total**.
+Shell groups: assembler 23, extended assembler 19, examples 14, debugger 38,
+Forth 4, compiler 69, full-width memory/firmware tools 18: **185 total**.
 The four Linux-tooling Python cases and independent arithmetic oracle
 (2,453 vectors / 29,436 comparisons) also passed in both configurations.
 The native unsigned-32 runtime separately passed 2,912 vectors across twelve
@@ -226,3 +229,10 @@ trailing text and embedded-NUL include paths, and source lines beyond 1023 bytes
 are rejected explicitly. Seven added regression groups cover long/space/nested
 paths, prompt failures, and an exact 1023-byte final line without LF. The native
 runtime oracle now uses an absolute include from a separate temporary directory.
+
+The native T27 choice also exposed and fixed scalar/aggregate ABI tooling bugs:
+sizeof now reports storage words, local aggregate addresses use the field base,
+and address-of pointer elements/fields computes the pointed address. Nine new
+compiler groups cover layout metadata, native word aliases/prototypes, string
+sizes, full-range values, invalid metadata queries and assembly library entry.
+No selected native GNU C compiler, upstream kernel link or boot is claimed.
