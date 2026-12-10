@@ -837,5 +837,50 @@ else
     ok
 fi
 
+# All native u32 builtins, nested calls, frame preservation and argument five.
+"$K3CC" --u32-runtime "$ROOT/runtime/u32.s" --stack 2000000 \
+    "$ROOT/examples/binary_runtime.c" -o "$TMP/binary-runtime.s"
+"$K3ASM" --base 1000000 "$TMP/binary-runtime.s" -o "$TMP/binary-runtime.k3b"
+out=$(timeout 20 "$K3VM" --stack 2000000 -d "$TMP/binary-runtime.k3b")
+expect_reg u32_runtime r0 42
+expect_reg u32_runtime_stack r7 2000000
+
+if "$K3CC" "$ROOT/examples/binary_runtime.c" -o "$TMP/no-runtime.s" 2>"$TMP/no-runtime.err"; then
+    bad no_runtime "expected explicit runtime selection"
+else
+    if grep -Fq 'requires --u32-runtime PATH' "$TMP/no-runtime.err"; then ok; else bad no_runtime "missing diagnostic"; fi
+fi
+printf 'int main() { return __builtin_k3_u32_mul(1); }\n' > "$TMP/builtin-arity.c"
+if "$K3CC" --u32-runtime "$ROOT/runtime/u32.s" "$TMP/builtin-arity.c" -o "$TMP/arity.s" 2>"$TMP/arity.err"; then
+    bad builtin_arity "expected wrong argument count rejection"
+else
+    if grep -Fq 'expects 2 arguments' "$TMP/arity.err"; then ok; else bad builtin_arity "missing diagnostic"; fi
+fi
+if "$K3CC" --u32-runtime "$TMP/missing-runtime.s" "$ROOT/examples/binary_runtime.c" -o "$TMP/missing.s" 2>"$TMP/missing.err"; then
+    bad missing_runtime "expected library read failure"
+else
+    if [ ! -e "$TMP/missing.s" ] && grep -Fq 'cannot open u32 runtime' "$TMP/missing.err"; then ok; else bad missing_runtime "failed after output creation"; fi
+fi
+python3 - "$TMP/nul-source.c" <<'PYTHON'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_bytes(b'int main() { return 0; }\0ignored')
+PYTHON
+if "$K3CC" "$TMP/nul-source.c" -o "$TMP/nul-source.s" 2>"$TMP/nul-source.err"; then
+    bad nul_source "expected embedded source NUL rejection"
+else
+    if grep -Fq 'embedded NUL in source' "$TMP/nul-source.err"; then ok; else bad nul_source "missing diagnostic"; fi
+fi
+if printf 'int main() { return 0; }\n' | "$K3CC" /dev/stdin -o "$TMP/pipe.s" 2>"$TMP/pipe.err"; then
+    bad unseekable_source "expected size/read failure for pipe input"
+else
+    if grep -Fq 'cannot determine source size' "$TMP/pipe.err"; then ok; else bad unseekable_source "missing diagnostic"; fi
+fi
+if "$K3CC" --u32-runtime "$ROOT/runtime/u32.s" "$ROOT/examples/binary_runtime.c" -o /dev/full 2>"$TMP/full.err"; then
+    bad output_failure "expected write/close failure"
+else
+    if grep -Fq 'output/runtime I/O failed' "$TMP/full.err"; then ok; else bad output_failure "missing diagnostic"; fi
+fi
+
 printf 'test_c: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

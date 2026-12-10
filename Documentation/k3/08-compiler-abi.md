@@ -50,3 +50,32 @@ The default stack stays at 6560. With MMIO, large low images crossing 6000..6129
 must be relocated (the c_os regression uses base 10000). Signed arithmetic keeps
 its overflow behavior; pointer arithmetic across the signed boundary is not
 silently modular. Full standard-C function-pointer types remain unsupported.
+
+## Explicit unsigned-32 runtime builtins
+
+`k3cc --u32-runtime PATH` enables `__builtin_k3_u32_` calls with suffixes
+`and`, `or`, `xor`, `not`, `add`, `sub`, `mul`, `shl`, `shr`, `clz`, `div`, `mod`.
+NOT and CLZ take one argument; others take two. The compiler checks arity and
+requires an explicit readable runtime library, such as `runtime/u32.s`.
+It appends that assembly only when a builtin is used, producing a self-contained
+assembly file. No installed runtime path or host arithmetic callback is assumed.
+
+Calls use r0/r1 and the normal caller preservation of r3/r6, so runtime scratch
+registers cannot corrupt the compiler frame/link. Nested calls and use as the
+fifth function argument are tested. Values remain ordinary mathematical 27-trit
+scalars; the builtin domain and binary wrapping rules are in
+[runtime/README.md](../../runtime/README.md). This does not add C unsigned types,
+8-bit char, binary C operators or a standard Linux C data model.
+
+```sh
+build/k3cc --u32-runtime runtime/u32.s --stack 2000000 \
+  examples/binary_runtime.c -o build/binary-runtime.s
+build/k3asm --base 1000000 build/binary-runtime.s -o build/binary-runtime.k3b
+build/k3vm --stack 2000000 -d build/binary-runtime.k3b
+```
+
+The example exercises all twelve operations, nested calls, an array and five
+arguments; it halts with r0=42 and r7=2000000. Compilation reports missing library,
+arity, source-size and output I/O failures. Source input must be seekable and
+cannot contain embedded NUL bytes. These checks prevent silent truncation and
+failed writes from being reported as a successful compile.

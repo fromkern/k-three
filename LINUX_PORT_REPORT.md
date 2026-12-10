@@ -99,7 +99,7 @@ IRQ entry reports reason 6 and its line number; explicit traps report reason 5.
 protect kernel code and stack, enter user mode, print `K3` through kernel UART
 handling, and exit with register 42. This is a firmware bring-up test, **not Linux**.
 Release and ASan/UBSan/leak suites passed: 1,094,005 C checks across ten suites,
-165 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
+173 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
 See the supervisor-control specification for the checkpoint's exact scope.
 `examples/demand_page.s` also handles a real unmapped user LOAD by mapping a
 zero page to a distinct physical address, then retries the faulting instruction
@@ -133,6 +133,13 @@ word registers and do not change the existing C data model. Python checks
 binary arithmetic in release and sanitizer runs. This gives a future compiler
 lowering pass actual arithmetic primitives; k3cc does not yet lower C unsigned
 types or bit operators into them. See [runtime ABI](runtime/README.md).
+It now exposes them through checked `__builtin_k3_u32_*` calls when supplied
+`--u32-runtime PATH`. The compiler embeds the library on use and preserves its
+frame/link across nested calls. `examples/binary_runtime.c` exercises all twelve
+operations and a five-argument call at high image/stack addresses, returning 42
+with its stack restored. This is explicit intrinsic integration, not standard
+unsigned C typing or a Linux-compatible data model. Compiler input-size/NUL and
+runtime/output I/O failures are now checked rather than silently accepted.
 
 ## Required decisions and engineering work
 
@@ -191,7 +198,7 @@ errors or leak reports. Test summaries:
 | Total | 1,094,005 |
 
 Shell groups: assembler 23, extended assembler 16, examples 14, debugger 38,
-Forth 4, compiler 52, full-width memory/firmware tools 18: **165 total**.
+Forth 4, compiler 60, full-width memory/firmware tools 18: **173 total**.
 The four Linux-tooling Python cases and independent arithmetic oracle
 (2,453 vectors / 29,436 comparisons) also passed in both configurations.
 The native unsigned-32 runtime separately passed 2,912 vectors across twelve

@@ -56,4 +56,9 @@ and checks results against independent Python binary arithmetic, plus stack
 balance after each batch. It uses high image/stack addresses and runs with both
 release and sanitized VM/assembler builds through `make test` / `make debug`.
 The test does not execute equivalent arithmetic on the host in place of guest
-instructions. Integrating these helpers into a conforming compiler remains work.
+instructions. `k3cc --u32-runtime runtime/u32.s` now offers explicit
+`__builtin_k3_u32_*` calls using these helpers; see the
+[compiler ABI](../Documentation/k3/08-compiler-abi.md) and
+`examples/binary_runtime.c`. The compiler embeds the library when used and
+preserves its frame/link around calls. Conforming C types/operator lowering,
+signed/wider legalization and GNU C frontend integration remain work.

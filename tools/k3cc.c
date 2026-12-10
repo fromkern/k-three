@@ -108,6 +108,36 @@ static size_t g_token_pos = 0;
 static int g_label_counter = 0;
 static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
+static const char *g_u32_runtime_path;
+static FILE *g_u32_runtime_file;
+static bool g_uses_u32;
+
+static void close_u32_runtime(void)
+{
+    if (g_u32_runtime_file) fclose(g_u32_runtime_file);
+    g_u32_runtime_file = NULL;
+}
+
+static int u32_builtin(const char *name, const char **label)
+{
+    static const struct { const char *suffix; int arity; } operations[] = {
+        {"and", 2}, {"or", 2}, {"xor", 2}, {"not", 1}, {"add", 2},
+        {"sub", 2}, {"mul", 2}, {"shl", 2}, {"shr", 2}, {"clz", 1},
+        {"div", 2}, {"mod", 2}
+    };
+    static char target[64];
+    const char prefix[] = "__builtin_k3_u32_";
+    if (strncmp(name, prefix, sizeof(prefix) - 1) != 0) return -1;
+    const char *suffix = name + sizeof(prefix) - 1;
+    for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); ++i) {
+        if (strcmp(suffix, operations[i].suffix) == 0) {
+            snprintf(target, sizeof(target), "__k3_u32_%s", operations[i].suffix);
+            *label = target;
+            return operations[i].arity;
+        }
+    }
+    return -1;
+}
 
 /* Stack of enclosing loops for break/continue. */
 #define MAX_LOOP_DEPTH 32
@@ -867,6 +897,20 @@ static void parse_primary(FILE *out)
                 return;
             }
 
+            const char *runtime_label = NULL;
+            int builtin_arity = u32_builtin(name, &runtime_label);
+            if (builtin_arity >= 0) {
+                if (!g_u32_runtime_path) {
+                    fprintf(stderr, "k3cc:%d: error: %s requires --u32-runtime PATH\n", tok->line, name);
+                    exit(1);
+                }
+                if (arg_count != builtin_arity) {
+                    fprintf(stderr, "k3cc:%d: error: %s expects %d arguments\n", tok->line, name, builtin_arity);
+                    exit(1);
+                }
+                g_uses_u32 = true;
+            }
+
             if (arg_count > MAX_ARGS) {
                 fprintf(stderr,
                         "k3cc:%d: error: call to '%s' has %d arguments "
@@ -885,7 +929,8 @@ static void parse_primary(FILE *out)
             if (arg_count == 5) fprintf(out, "    push r5\n");
             fprintf(out, "    push r6\n");
             fprintf(out, "    push r3\n");
-            fprintf(out, "    call fn_%s\n", name);
+            if (runtime_label) fprintf(out, "    call %s\n", runtime_label);
+            else fprintf(out, "    call fn_%s\n", name);
             fprintf(out, "    pop r3\n");
             fprintf(out, "    pop r6\n");
             if (arg_count == 5) fprintf(out, "    addi r7, #1\n");
@@ -2539,6 +2584,12 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             out_path = argv[++i];
+        } else if (strcmp(argv[i], "--u32-runtime") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--u32-runtime requires an assembly library path\n");
+                return 1;
+            }
+            g_u32_runtime_path = argv[++i];
         } else if (strcmp(argv[i], "--stack") == 0 && i + 1 < argc) {
             const char *arg = argv[++i]; char *end;
             errno = 0; uint64_t address = strtoull(arg, &end, 10);
@@ -2553,7 +2604,7 @@ int main(int argc, char **argv)
     }
 
     if (in_path == NULL) {
-        fprintf(stderr, "usage: k3cc <source.c> [--stack ADDRESS] [-o output.s]\n");
+        fprintf(stderr, "usage: k3cc <source.c> [--stack ADDRESS] [--u32-runtime PATH] [-o output.s]\n");
         return 1;
     }
 
@@ -2563,23 +2614,32 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    fseek(fin, 0, SEEK_END);
-    long sz = ftell(fin);
-    fseek(fin, 0, SEEK_SET);
+    long sz;
+    if (fseek(fin, 0, SEEK_END) != 0 || (sz = ftell(fin)) < 0 ||
+        (uintmax_t)sz > SIZE_MAX - 1 || fseek(fin, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "%s: cannot determine source size\n", in_path);
+        fclose(fin);
+        return 1;
+    }
 
-    char *src = (char *)malloc(sz + 1);
+    char *src = (char *)malloc((size_t)sz + 1);
     if (!src) {
         fclose(fin);
         return 1;
     }
-    if (fread(src, 1, sz, fin) != (size_t)sz) {
+    if (fread(src, 1, (size_t)sz, fin) != (size_t)sz) {
         perror("fread");
         free(src);
         fclose(fin);
         return 1;
     }
-    src[sz] = '\0';
+    src[(size_t)sz] = '\0';
     fclose(fin);
+    if (memchr(src, '\0', (size_t)sz)) {
+        fprintf(stderr, "%s: embedded NUL in source\n", in_path);
+        free(src);
+        return 1;
+    }
 
     char basedir[1024];
     strncpy(basedir, in_path, sizeof(basedir) - 1);
@@ -2589,6 +2649,18 @@ int main(int argc, char **argv)
 
     lex(src, basedir);
     free(src);
+
+    if (g_u32_runtime_path) {
+        g_u32_runtime_file = fopen(g_u32_runtime_path, "rb");
+        if (!g_u32_runtime_file) {
+            fprintf(stderr, "cannot open u32 runtime: %s\n", g_u32_runtime_path);
+            return 1;
+        }
+        if (atexit(close_u32_runtime) != 0) {
+            close_u32_runtime();
+            return 1;
+        }
+    }
 
     FILE *fout = stdout;
     if (out_path) {
@@ -2600,10 +2672,18 @@ int main(int argc, char **argv)
     }
 
     parse_program(fout);
-
-    if (out_path) {
-        fclose(fout);
+    bool failed = false;
+    if (g_uses_u32) {
+        char chunk[4096]; size_t count;
+        fputs("\n; --- native unsigned-32 runtime ---\n", fout);
+        while ((count = fread(chunk, 1, sizeof(chunk), g_u32_runtime_file)) != 0) {
+            if (fwrite(chunk, 1, count, fout) != count) { failed = true; break; }
+        }
+        if (ferror(g_u32_runtime_file)) failed = true;
     }
-
-    return 0;
+    if (ferror(fout)) failed = true;
+    if (out_path && fclose(fout) != 0) failed = true;
+    else if (!out_path && fflush(fout) != 0) failed = true;
+    if (failed) fprintf(stderr, "k3cc: output/runtime I/O failed\n");
+    return failed ? 1 : 0;
 }
