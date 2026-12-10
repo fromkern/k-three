@@ -1,0 +1,8 @@
+{
+  "version": "6.18.67",
+  "archive": "linux-6.18.67.tar.xz",
+  "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.67.tar.xz",
+  "sha256": "5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c",
+  "checksum_source": "https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc",
+  "signature_verified": false
+}

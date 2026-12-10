@@ -5,10 +5,21 @@
 
 KBUILD_DEFCONFIG := defconfig
 
+# Configuration and documentation targets can run on the host. Compilation must
+# use a real K3 target compiler; defining __K3__ here used to disguise host GCC
+# output as architecture objects. This check establishes identity, not ABI
+# completeness or kernel support.
+ifdef need-compiler
+ifndef config-build
+k3-toolchain-ok := $(shell $(CONFIG_SHELL) $(srctree)/arch/k3/scripts/check-toolchain.sh $(CC) && echo y)
+ifneq ($(k3-toolchain-ok),y)
+$(error ARCH=k3 requires a K3 target compiler; see LINUX_PORT_REPORT.md in the K-THREE repository)
+endif
+endif
+endif
+
 # Architecture compiler flags
 KBUILD_CFLAGS += -pipe
-KBUILD_CFLAGS += -D__K3__ -D__linux__
-KBUILD_AFLAGS += -D__K3__
 
 # Memory layout and stack conventions
 KBUILD_CFLAGS += -fno-builtin -ffreestanding

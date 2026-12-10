@@ -12,9 +12,17 @@ Most subsystem-named assembly modules are constant-return stubs. The ten C files
 under tests/kernel merely print PASS and provide no assertions; they are not
 wired into make test and must not be counted as coverage.
 
-`linux/scripts/generate-patch.py` exports the local arch/k3 tree into a proposed
-patch. It does not validate against a specific Linux commit, use git format-patch,
-prove buildability or certify upstream suitability. The checked-in patch is a
-historical 9-trit snapshot and does not describe the current migration. Review
-and regenerate only for a defined upstream baseline after the porting issues
-are resolved. Preserve GPL and Linux-syscall-note notices in all exported files.
+The current probe baseline is pinned Linux 6.18.67, with checksum and archive URL
+in `linux/upstream.json`. `linux/scripts/probe-upstream.py` extracts a verified
+archive into a new scratch directory and runs the actual upstream Makefiles.
+Kconfig generation passes; target compilation stops because no K3 target GNU C
+compiler exists locally. Kbuild now rejects host x86 compilers instead of
+manufacturing `__K3__` with a flag. This does not resolve later header/ABI errors.
+
+`python3 linux/scripts/generate-patch.py` exports the local tree to
+`build/k3-architecture.patch` as an explicitly incomplete RFC. The output is
+deterministic, preserves source bytes/notices and asserts no contributor sign-off.
+Git apply round-trip tests pass; this establishes patch validity, not kernel
+buildability. The checked-in `linux/patches/` file remains a historical 9-trit
+snapshot. See [LINUX_PORT_REPORT.md](../../LINUX_PORT_REPORT.md) for exact results,
+reproduction commands, implemented supervisor controls and remaining blockers.

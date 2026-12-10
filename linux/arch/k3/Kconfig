@@ -15,10 +15,12 @@ config K3
 	  Features:
 	  - Radix-3 balanced ternary (-1, 0, +1 trits)
 	  - 27 trits per word (symmetric range [-3812798742493..+3812798742493])
-	  - 9-trit trytes as the addressable data unit (3 trytes per word)
-	  - Flat word-addressed physical memory (6561-word base window, 9 pages of 729)
+	  - Word addresses spanning 3^27 logical and physical locations
+	  - Sparse 729-word reference-MMU pages with R/W/X/USER and ASIDs
 	  - 8 general-purpose 27-trit registers (r0..r7)
-	  - Hardware MMIO, hardware timer IRQ, and DMA block storage
+	  - Reference VM MMIO, timer IRQ and DMA block storage
+	  The architecture overlay is experimental and cannot boot upstream Linux.
+	  The Linux C ABI, target toolchain and native entry layer are incomplete.
 
 config BALANCED_TERNARY
 	def_bool y
@@ -29,8 +31,9 @@ config BALANCED_TERNARY
 config MMU
 	def_bool n
 	help
-	  The baseline K-Three ISA v1 uses a flat word-addressed NOMMU
-	  memory model with hardware memory protection bounds.
+	  This incomplete Linux overlay currently selects NOMMU configuration.
+	  The reference VM has a paged MMU and supervisor control device, but Linux
+	  page tables and the C byte/page ABI have not been integrated with it.
 
 config PAGE_OFFSET
 	hex
@@ -62,30 +65,21 @@ config K3_MAX_TASKS
 
 menu "K-Three Machine Setup"
 
-config K3_EXTENDED_MEMORY
-	bool "Experimental host data storage (not executable extended RAM)"
-	default y
-	help
-	  Describe an experimental data pool. The reference VM still fetches and
-	  executes only within the base 6561-word window.
-
 config K3_RAM_WORDS
-	int "Physical RAM words"
-	default 16777216 if K3_EXTENDED_MEMORY
+	int "Proposed boot RAM words (not implemented by this overlay)"
 	default 6561
 	help
-	  Total physical memory words (default 16M words in extended mode, 6561 in legacy).
+	  Porting configuration only. This does not allocate VM RAM, impose an
+	  architectural address limit or enumerate installed FPGA memory.
 
 config K3_KERNEL_WORDS
 	int "Kernel reserved memory words"
-	default 4194304 if K3_EXTENDED_MEMORY
 	default 1458
 	help
 	  Memory allocated to kernel code and data.
 
 config K3_USER_WORDS
 	int "Userspace memory words"
-	default 12582912 if K3_EXTENDED_MEMORY
 	default 5103
 	help
 	  Memory allocated to userspace tasks.

@@ -1,0 +1,137 @@
+# Linux bring-up report — 2026-12-10
+
+Upstream Linux has **not** built or booted on K-THREE. The completed 27-trit
+memory architecture is recorded separately in MEMORY_ARCHITECTURE_REPORT.md.
+The subsequent bring-up work adds real guest MMU control, trusted trap stacks,
+a working supervisor/user firmware example, and reproducible upstream probes.
+It does not establish an Arch Linux port.
+
+## Verified baseline
+
+The chosen source baseline is the official Linux **6.18.67** archive, pinned in
+`linux/upstream.json`. SHA-256:
+
+```
+5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c
+```
+
+It matches the [kernel.org checksum list](https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc)
+retrieved over HTTPS. The PGP signature has **not** been verified. The installed
+`/usr/src/linux` is a 7.3.6-arch1 headers/build tree without `init/main.c` or
+`kernel/fork.c`; it is not the upstream source used for these probes. Downloaded
+sources and generated objects remain in scratch storage, outside the repository.
+
+Host tools observed: GCC 16.2.1, Clang/LLD 23.1.5, Python 3.14.10. Installed Clang
+has no K3 backend; `clang --target=k3-unknown-linux-gnu` rejects the target triple.
+The existing `k3cc` cannot compile the required unsigned-type/bit-operator probe.
+There is no verified K3 GNU C compiler, assembler/linker object ABI or ELF machine
+assignment in the repository. Defining `__K3__` on host GCC does not create one.
+Linux's [LLVM build documentation](https://docs.kernel.org/kbuild/llvm.html)
+requires a supported target backend; `LLVM=1` alone cannot supply a new ISA.
+
+## Actual upstream results
+
+| Operation on real 6.18.67 sources | Observed result |
+|---|---|
+| Export overlay and `git apply --check`, then apply | Passed; source files preserved byte for byte |
+| `make ... ARCH=k3 defconfig` | Passed; host Kconfig tools generated `.config` |
+| Original `make ... ARCH=k3 prepare` with host GCC | Failed in `kernel/bounds.c`: barrier redefinition, missing `smp_load_acquire`, host `stdbool.h` unavailable under kernel `-nostdinc` |
+| Current `make ... ARCH=k3 prepare` with host GCC | Rejected early: unsupported compiler target `x86_64-pc-linux-gnu` |
+| Kernel link, kernel boot, init process, userspace, distribution | Not reached |
+
+The original overlay manufactured `__K3__` through Kbuild flags and could create
+x86 objects labeled as K3 work. Those flags are removed. The new architecture
+check requires a `k3-*` compiler target and a native `__K3__` predefined macro.
+It permits configuration/cleanup operations with host tools. Passing this
+identity check would still not certify the compiler ABI or a working port.
+
+The overlay still contains simulator C sources and incompatible headers. The
+compiler guard deliberately exposes the first real blocker; it does not fix or
+hide the later compilation errors. No successful `prepare`, `vmlinux`, or boot
+is claimed. The historical checked-in patch remains a stale 9-trit artifact.
+The exporter now writes an explicitly experimental RFC to `build/`, with actual
+Git blob hashes, deterministic contents and no automatically asserted sign-off.
+
+## Reproduction
+
+Install GCC, GNU Make, Git, Python 3.12+, flex, bison and the usual Linux host
+build prerequisites. Obtain the archive from the URL in `linux/upstream.json`.
+The probe verifies its pinned digest before writing any output:
+
+```sh
+python3 linux/scripts/probe-upstream.py \
+  --archive /tmp/k3-linux-upstream/linux-6.18.67.tar.xz \
+  --workdir /tmp/k3-new-upstream-probe
+```
+
+`--workdir` must not exist. Extraction needs several GiB of scratch storage.
+The script uses safe tar extraction, copies the local architecture overlay,
+runs real upstream Makefiles, and writes stage logs plus `report.json`. It exits
+nonzero for a failed build stage. `--configure-only` runs just `defconfig`;
+`--cc /path/to/compiler` supplies a target compiler executable. This tool never
+downloads files or edits installed kernel sources.
+
+```sh
+python3 linux/scripts/generate-patch.py -o build/k3-architecture.patch
+python3 tests/test_linux_tools.py
+```
+
+Four Python integration tests pass: actual Git patch round trip, final-line /
+CRLF / Unicode / empty-file preservation, host compiler rejection even with
+`-D__K3__`, and checksum rejection before output writes. They do not substitute
+for the separate real-source probes above. They run in `make test` and
+`make debug`. The ordinary simulator remains covered by its existing tests.
+
+## Implemented architectural prerequisites
+
+The optional [supervisor control device](Documentation/k3/12-supervisor-control.md)
+is accessible through ordinary privileged LOAD/STORE. It provides map/unmap,
+permissions, ASID management, fault/trap state and validated user entry. Physical
+alias checks prevent users from reaching it through a different virtual mapping.
+The underlying implementation remains a host-managed reference MMU, not RTL.
+
+User traps and IRQs can switch r7 to a configured supervisor-only stack before
+software saves registers. ERET restores user PC, ASID, mode, IRQ mask and r7.
+Separate-ASID regressions verify this even when the user's stack is unmapped.
+IRQ entry reports reason 6 and its line number; explicit traps report reason 5.
+
+`examples/supervisor_boot.s` runs actual K3 instructions to map a user page,
+protect kernel code and stack, enter user mode, print `K3` through kernel UART
+handling, and exit with register 42. This is a firmware bring-up test, **not Linux**.
+Release and ASan/UBSan/leak suites passed: 1,093,901 C checks across ten suites,
+155 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
+See the supervisor-control specification for the checkpoint's exact scope.
+
+## Required decisions and engineering work
+
+1. **C data model.** Existing k3cc uses one word per scalar/character and a
+   nonstandard sizeof model. Linux expects explicitly sized binary integers,
+   byte offsets, wrapping unsigned operations and GNU C extensions. A proposed
+   compatibility ABI uses 8-bit C bytes and 32-bit int with software binary
+   operations on ternary registers. A native ternary ABI would require broader
+   generic-kernel changes. No choice is silently installed by this work.
+2. **Address units and Linux pages.** ISA LOAD/STORE addresses words, with three
+   9-trit trytes per word. Linux PAGE_SHIFT and masks assume powers of two in C
+   byte units. A 729-word reference page cannot be defined by a binary shift.
+   Mapping adjacent 4096-byte Linux pages directly to 729-word protection units
+   also creates shared boundary units; an MMU bridge must address permissions,
+   not merely rename PAGE_SIZE. An initial NOMMU kernel is another explicit
+   choice, not evidence that the VM lacks an MMU.
+3. **Native compiler and object tools.** GNU C frontend, integer legalization,
+   register allocation, calling convention, intrinsics, inline assembly,
+   relocation/linking, debug/object formats and compiler runtime are missing.
+   Ternary SHL/SHR multiply/divide by three; they do not implement binary shifts.
+   The current image format v3 is a VM executable container, not ELF.
+4. **Kernel architecture layer.** Replace host `stdio`/VM dependencies, custom
+   scheduler/procfs substitutions and placeholder entry code with real upstream
+   interfaces. Define boot parameters, native entry, pt_regs, context switching,
+   syscall numbering, exception recovery, IRQ controller, timer/clocksource,
+   uaccess and memory initialization. Keep simulation tests separate.
+5. **Boot and userspace.** Link a real kernel, reach `start_kernel`, initialize
+   the scheduler/VFS/console and execute a real init process. Then port a libc,
+   userspace executable loader, shell, build/package tools and required syscalls.
+   Arch Linux packaging is downstream of those milestones.
+
+These are material blockers to a complete Linux or distribution port. Boot
+banners, host-built simulation objects and many small commits do not resolve
+them. Work is local; no push or history rewrite is part of this effort.

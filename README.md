@@ -153,7 +153,11 @@ and word pointers; byte-oriented C compatibility remains unresolved. The
 host simulation, and `build/vmlinux.k3` is a custom assembly demo. Many files
 named after Linux subsystems are constant-return placeholders. A printed boot
 banner, a generated patch, or passing host tests does not establish Linux
-compatibility. See [Linux limitations](Documentation/k3/10-upstream-patching.md).
+compatibility. See [Linux limitations](Documentation/k3/10-upstream-patching.md)
+and the [real upstream bring-up report](LINUX_PORT_REPORT.md). The report pins
+Linux 6.18.67 and distinguishes successful Kconfig generation from the blocked
+native kernel compilation. Python 3.12+ and Git are needed for the Linux tooling
+integration tests included in `make test` / `make debug`.
 
 An FPGA prototype would emulate ternary operations using binary FPGA resources.
 That is distinct from native electronic logic with three physical states.
