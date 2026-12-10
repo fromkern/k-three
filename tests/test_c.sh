@@ -1055,7 +1055,7 @@ expect_reg native_cast_stack r7 6560
 
 check_rejected_compile const_requires_type "type specifier" \
     'int main(){const value=42;return value;}'
-check_rejected_compile enum_is_not_int "unsupported keyword 'enum'" \
+check_rejected_compile enum_requires_declarator "identifier in declaration" \
     'int main(){enum value=42;return value;}'
 check_rejected_compile static_after_external 'conflicting declaration' \
     'int f();static int f(){return 42;}int main(){return f();}'

@@ -6,7 +6,7 @@
 #define T_CONST 1u
 #define T_VOLATILE 2u
 
-enum type_kind { TY_INVALID, TY_WORD, TY_UNSIGNED_WORD, TY_CHAR, TY_UCHAR, TY_BOOL, TY_VOID, TY_POINTER, TY_ARRAY, TY_FUNCTION, TY_STRUCT };
+enum type_kind { TY_INVALID, TY_WORD, TY_UNSIGNED_WORD, TY_CHAR, TY_UCHAR, TY_BOOL, TY_VOID, TY_POINTER, TY_ARRAY, TY_FUNCTION, TY_ENUM, TY_STRUCT };
 typedef struct { enum type_kind kind; int base, count; unsigned qualifiers; } native_type;
 static native_type g_types[MAX_TYPES] = {{TY_INVALID,0,0,0},{TY_WORD,0,0,0},{TY_VOID,0,0,0},
     {TY_CHAR,0,0,0},{TY_UCHAR,0,0,0},{TY_BOOL,0,0,0},{TY_UNSIGNED_WORD,0,0,0}};
@@ -17,6 +17,26 @@ typedef struct { int result,count,parameters[MAX_ARGS]; } native_signature;
 static native_signature g_signatures[MAX_FUNCTIONS];
 static int g_signature_count;
 static int g_alias_count;
+#define MAX_ENUMS 128
+#define MAX_ENUM_VALUES 2048
+typedef struct { char name[MAX_IDENT];bool complete; } enum_tag;
+typedef struct { char name[MAX_IDENT];int64_t value; } enum_constant;
+static enum_tag g_enums[MAX_ENUMS];
+static enum_constant g_enum_values[MAX_ENUM_VALUES];
+static int g_enum_count,g_enum_value_count;
+static int find_enum_value(const char *name)
+{
+    for(int i=g_enum_value_count-1;i>=0;i--) if(strcmp(g_enum_values[i].name,name)==0) return i;
+    return -1;
+}
+static int find_enum_tag(const char *name)
+{
+    for(int i=0;i<g_enum_count;i++) if(g_enums[i].name[0] && strcmp(g_enums[i].name,name)==0) return i;
+    return -1;
+}
+static int parse_enum_specifier(void);
+static int parse_typeof_type(void);
+static int64_t parse_integer_constant_expression(const char *what,int *type);
 static int g_current_return_type=1;
 static int g_last_expression_type=1;
 
@@ -49,7 +69,7 @@ static int pointer_type(int base) { return intern_type(TY_POINTER,base,0,0); }
 static bool type_is_integer(int type)
 {
     enum type_kind k=g_types[type].kind;
-    return k==TY_WORD || k==TY_UNSIGNED_WORD || k==TY_CHAR || k==TY_UCHAR || k==TY_BOOL;
+    return k==TY_WORD || k==TY_UNSIGNED_WORD || k==TY_ENUM || k==TY_CHAR || k==TY_UCHAR || k==TY_BOOL;
 }
 static bool type_is_unsigned_word(int type) { return g_types[type].kind==TY_UNSIGNED_WORD; }
 static int integer_result_type(int a,int b)
@@ -67,6 +87,7 @@ static int decay_type(int type)
 static int type_words(int type)
 {
     native_type t=g_types[type];
+    if(t.kind==TY_ENUM && !g_enums[t.base].complete) type_error("incomplete enum has no object size");
     if(type_is_integer(type) || t.kind==TY_POINTER) return 1;
     if(t.kind==TY_STRUCT) {
         if(!g_structs[t.base].complete) type_error("incomplete struct has no object size");
@@ -115,7 +136,7 @@ static int find_alias(const char *name)
 static bool is_type_start(void)
 {
     token_type k=cur_tok()->type;
-    return k==TOK_CHAR || k==TOK_UNSIGNED || k==TOK_SIGNED || k==TOK_LONG || k==TOK_BOOL || k==TOK_INT || k==TOK_VOID || k==TOK_STRUCT || k==TOK_CONST || k==TOK_VOLATILE ||
+    return k==TOK_ENUM || k==TOK_TYPEOF || k==TOK_CHAR || k==TOK_UNSIGNED || k==TOK_SIGNED || k==TOK_LONG || k==TOK_BOOL || k==TOK_INT || k==TOK_VOID || k==TOK_STRUCT || k==TOK_CONST || k==TOK_VOLATILE ||
            (k==TOK_IDENT && find_alias(cur_tok()->text)>=0);
 }
 static unsigned parse_qualifiers(void)
@@ -165,9 +186,10 @@ static int parse_array_declarator(int type)
     int counts[16],depth=0;
     while(match_tok(TOK_LBRACKET)) {
         if(depth==16) type_error("array declarator is too deep");
-        token *bound=cur_tok();expect_tok(TOK_NUM,"positive constant array size");
-        if(bound->val<=0 || bound->val>K3_MAX_WORDS) type_error("array size must be a positive constant within compiler capacity");
-        counts[depth++]=(int)bound->val;
+        int bound_type;
+        int64_t bound=parse_integer_constant_expression("array bound",&bound_type);
+        if(bound<=0 || bound>K3_MAX_WORDS) type_error("array size must be a positive constant within compiler capacity");
+        counts[depth++]=(int)bound;
         expect_tok(TOK_RBRACKET,"']' after array size");
     }
     while(depth) type=intern_type(TY_ARRAY,type,counts[--depth],0);
@@ -225,7 +247,9 @@ static int parse_type_specifier(void)
 {
     unsigned qualifiers=parse_qualifiers();
     int type=0;
-    if(match_tok(TOK_UNSIGNED)) {
+    if(cur_tok()->type==TOK_ENUM) type=parse_enum_specifier();
+    else if(match_tok(TOK_TYPEOF)) type=parse_typeof_type();
+    else if(match_tok(TOK_UNSIGNED)) {
         if(match_tok(TOK_CHAR)) type=4;
         else {
             bool wide=match_tok(TOK_LONG);
@@ -249,6 +273,7 @@ static int parse_type_specifier(void)
     else if(match_tok(TOK_VOID)) type=2;
     else if(match_tok(TOK_STRUCT)) {
         token *tag=cur_tok();expect_tok(TOK_IDENT,"struct tag");
+        if(find_enum_tag(tag->text)>=0) type_error("struct tag conflicts with enum tag");
         int si=find_struct(tag->text);
         if(si<0) {
             if(g_struct_count==MAX_STRUCTS) type_error("too many struct definitions");
@@ -290,7 +315,7 @@ static int parse_type_specifier(void)
 }
 static void add_alias(const char *name,int type)
 {
-    if(find_local(name)>=0 || find_global(name)>=0 || find_function(name)>=0)
+    if(find_local(name)>=0 || find_global(name)>=0 || find_function(name)>=0 || find_enum_value(name)>=0)
         type_error("typedef conflicts with an ordinary identifier");
     int old=find_alias(name);
     if(old>=0) {

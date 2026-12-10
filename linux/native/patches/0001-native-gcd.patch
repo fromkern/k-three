@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/math/gcd.c
++++ b/lib/math/gcd.c
+@@ -2,6 +2,20 @@
+ #include <linux/kernel.h>
+ #include <linux/gcd.h>
+ #include <linux/export.h>
++
++#ifdef __K3_NATIVE_T27__
++/* Binary ffs/shift normalization cannot be used with native ternary shifts. */
++unsigned long gcd(unsigned long a, unsigned long b)
++{
++    while (b) {
++        unsigned long remainder = a % b;
++        a = b;
++        b = remainder;
++    }
++    return a;
++}
++EXPORT_SYMBOL_GPL(gcd);
++#else
+
+ /*
+  * This implements the binary GCD algorithm. (Often attributed to Stein,
+@@ -86,3 +100,5 @@
+ }
+
+ EXPORT_SYMBOL_GPL(gcd);
++
++#endif /* __K3_NATIVE_T27__ */

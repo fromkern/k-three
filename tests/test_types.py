@@ -289,6 +289,24 @@ int main(void){long x=value;
 int *address(void){calls++;return 0;}
 int main(void){if(sizeof(address())!=1 || calls!=0)return -1;return 42;}
 ''')
+    def test_gnu_omitted_conditional_evaluates_condition_once(self):
+        source='''int calls;
+int next(int value){calls++;return value;}
+int main(void){
+ int n=41;int value=n++ ?:99;
+ if(value!=41 || n!=42)return -1;
+ n=0;value=n++ ?:42;
+ if(value!=42 || n!=1)return -2;
+ if((next(0) ?:next(42))!=42 || calls!=2)return -3;
+ if((next(42) ?:next(99))!=42 || calls!=3)return -4;
+ unsigned long high=7625597484986UL;
+ if((high ?:1UL)!=high)return -5;
+ int cell=42;int *p=0;int *q=p ?: &cell;
+ if(*q!=42)return -6;
+ return 42;}
+'''
+        for base in (10000,(3**27-1)//2+1000):
+            with self.subTest(base=base):self.execute(source,base=base)
     def test_capacity_and_lexical_failures_preserve_output(self):
         cases=[('int main(){return 42;}'+('; '*17000),'token capacity exceeded'),
                ('int main(){int x=0;return '+('x='*150)+'0;}','too deeply nested'),

@@ -142,10 +142,12 @@
       "upstream_reference": "include/linux/irq.h",
       "source": "enum E{VALUE=42};int main(){return VALUE;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: unsupported keyword 'enum'; native type semantics are not implemented\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
     },
     {
       "feature": "static_function",
@@ -272,10 +274,12 @@
       "upstream_reference": "include/linux/container_of.h",
       "source": "int main(){int a=42;typeof(a) b=a;return b;}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected ';' after expression\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 2\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=37 pc=7\n"
     },
     {
       "feature": "statement_expression",
@@ -288,12 +292,36 @@
       "status": "frontend_rejected"
     },
     {
+      "feature": "omitted_conditional",
+      "upstream_reference": "lib/math/lcm.c",
+      "source": "int main(){int n=41;int value=n++ ?:99;return value+(n==42);}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 2\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 51\nr6 = 7\nr7 = 6560\nstatus=halted steps=69 pc=7\n"
+    },
+    {
+      "feature": "native_constant_shift",
+      "upstream_reference": "include/linux/pfn.h",
+      "source": "enum{PAGE=1<<6};int main(){return PAGE;}",
+      "expected_native_result": 729,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 729\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+    },
+    {
       "feature": "designated_initializer",
       "upstream_reference": "lib/errname.c",
       "source": "int values[2]={[1]=42};int main(){return values[1];}",
       "expected_native_result": 42,
       "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: array initializer element must be a constant integer\n",
+      "diagnostic": "k3cc:1: error: expected primary expression\n",
       "reference_verified_present": true,
       "status": "frontend_rejected"
     },

@@ -55,8 +55,11 @@ by powers of three; signed ISA right shift retains its rounding behavior.
 Multiplication/division/modulo/shift support is compiled from native trit/word
 algorithms, not a host or binary-width compatibility backend.
 
-Multiword long long, enum, aggregate calling conventions and full
-constant-expression/GNU C semantics are still missing. Unsupported wider types
+Native signed-word enums, numeric constant expressions, GNU typeof and
+omitted-middle conditionals are now implemented. They preserve native radix and
+range rules; constant shifts are powers of three rather than host binary shifts.
+Multiword long long, aggregate calling conventions and full GNU C semantics
+are still missing. Unsupported wider types
 reject rather than alias a single native word. Host predefined types are
 not evidence of target semantics. See [native types](15-native-types.md).
 

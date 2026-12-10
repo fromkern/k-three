@@ -9,7 +9,7 @@ typedef struct expression {
     int type,line,left,right,third,reference,argc,height;
     int arguments[MAX_ARGS];
     int64_t value;
-    bool local,postfix;
+    bool local,postfix,omitted_middle;
     char name[MAX_IDENT];
 } expression;
 static expression g_nodes[MAX_TOKENS];
@@ -103,7 +103,7 @@ static int parse_postfix_node(void)
         g_nodes[n].value=index;
     } else if(match_tok(TOK_IDENT)) {
         char name[MAX_IDENT];snprintf(name,MAX_IDENT,"%s",tok->text);
-        if(cur_tok()->type==TOK_LPAREN && find_local(name)<0 && find_global(name)<0) {
+        if(cur_tok()->type==TOK_LPAREN && find_local(name)<0 && find_global(name)<0 && find_enum_value(name)<0) {
             advance_tok();
             if(strcmp(name,"__builtin_offsetof")==0) {
                 int si;
@@ -154,7 +154,8 @@ static int parse_postfix_node(void)
             }
         } else {
             int local=find_local(name),global=find_global(name);
-            if(local<0 && global<0) {
+            if(local<0 && global<0 && find_enum_value(name)>=0) n=number_node(g_enum_values[find_enum_value(name)].value);
+            else if(local<0 && global<0) {
                 int f=find_function(name);
                 if(f<0) { fprintf(stderr,"k3cc:%d: error: undeclared variable '%s'\n",tok->line,name);exit(1); }
                 n=new_expression(EX_FUNCTION,declared_function_type(f),-1,-1);
@@ -246,7 +247,7 @@ static int parse_unary_node(void)
                 type=parse_array_declarator(type);
             } else {
                 if(cur_tok()->type==TOK_IDENT && g_tokens[g_token_pos+1].type!=TOK_LPAREN &&
-                   find_local(cur_tok()->text)<0 && find_global(cur_tok()->text)<0 && find_function(cur_tok()->text)<0)
+                   find_local(cur_tok()->text)<0 && find_global(cur_tok()->text)<0 && find_function(cur_tok()->text)<0 && find_enum_value(cur_tok()->text)<0)
                     type_error("unknown sizeof type/object");
                 type=g_nodes[parse_comma_node()].type;
             }
@@ -316,7 +317,10 @@ static int parse_assignment_node(void)
     if(++g_expression_depth>128) type_error("expression is too deeply nested");
     int left=parse_binary_node(1);
     if(match_tok(TOK_QUESTION)) {
-        require_value(left);int yes=parse_comma_node();expect_tok(TOK_COLON,"':' in conditional expression");
+        require_value(left);
+        bool omitted=cur_tok()->type==TOK_COLON;
+        int yes=omitted ? left : parse_comma_node();
+        expect_tok(TOK_COLON,"':' in conditional expression");
         int no=parse_assignment_node(),type=value_type(yes);
         if(type_is_integer(type) && type_is_integer(value_type(no))) type=integer_result_type(type,value_type(no));
         else if(type_is_integer(type) && type_is_pointer(value_type(no))) type=value_type(no);
@@ -324,7 +328,8 @@ static int parse_assignment_node(void)
             if(!type_assignable(value_type(no),type)) type_error("incompatible conditional operands");
             type=value_type(no);
         }
-        int n=new_expression(EX_CONDITIONAL,type,left,yes);g_nodes[n].third=no;left=n;
+        int n=new_expression(EX_CONDITIONAL,type,left,yes);
+        g_nodes[n].third=no;g_nodes[n].omitted_middle=omitted;left=n;
     }
     token_type op=cur_tok()->type;
     if(op==TOK_ASSIGN || op==TOK_PLUSEQ || op==TOK_MINUSEQ || op==TOK_STAREQ || op==TOK_SLASHEQ || op==TOK_PERCENTEQ) {
@@ -347,6 +352,20 @@ static int parse_comma_node(void)
         int right=parse_assignment_node();n=new_expression(EX_BINARY,value_type(right),n,right);g_nodes[n].op=TOK_COMMA;
     }
     return n;
+}
+static int parse_typeof_type(void)
+{
+    if(g_expression_depth==0) g_node_count=0;
+    if(++g_expression_depth>128) type_error("typeof is too deeply nested");
+    expect_tok(TOK_LPAREN,"'(' after typeof");
+    int type;
+    if(is_type_start()) {
+        token *unused=NULL;type=parse_declarator_head(parse_type_specifier(),&unused,true);
+        if(unused) type_error("identifier in typeof type");
+        type=parse_array_declarator(type);
+    } else type=g_nodes[parse_comma_node()].type;
+    expect_tok(TOK_RPAREN,"')' after typeof");
+    g_expression_depth--;return type;
 }
 static void emit_division(FILE *out,bool remainder)
 {
@@ -540,7 +559,8 @@ static void emit_value(FILE *out,int n)
         fprintf(out,"    pop r1\n    store r0, [r1]\n");break;
     case EX_CONDITIONAL: {
         int no=++g_label_counter,done=++g_label_counter;
-        emit_value(out,e->left);emit_cond_jump(out,"brnz",no);emit_value(out,e->right);
+        emit_value(out,e->left);emit_cond_jump(out,"brnz",no);
+        if(!e->omitted_middle) emit_value(out,e->right);
         fprintf(out,"    jmp .L%d\n.L%d:\n",done,no);emit_value(out,e->third);fprintf(out,".L%d:\n",done);break;
     }
     case EX_BINARY:

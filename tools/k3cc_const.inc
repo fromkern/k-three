@@ -1,0 +1,163 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+/* Constant expressions use exactly the native word domains. Products are
+ * reduced trit by trit, so no host-wide multiplication can overflow. */
+static int64_t convert_constant(int64_t value,int type);
+#define C_WORD_MAX INT64_C(3812798742493)
+#define C_WORD_RANGE INT64_C(7625597484987)
+static int64_t constant_wrap(int64_t value)
+{
+    if(value>C_WORD_MAX) return value-C_WORD_RANGE;
+    if(value< -C_WORD_MAX) return value+C_WORD_RANGE;
+    return value;
+}
+static int64_t constant_natural(int64_t value) { return value<0 ? value+C_WORD_RANGE : value; }
+static int64_t constant_product(int64_t first,int64_t second)
+{
+    int64_t result=0;
+    while(second) {
+        int64_t quotient=second/3,digit=second%3;
+        if(digit==2) { quotient++;digit=-1; }
+        if(digit== -2) { quotient--;digit=1; }
+        result=constant_wrap(result+digit*first);
+        first=constant_wrap(first*3);second=quotient;
+    }
+    return result;
+}
+static bool evaluate_constant(int n,int64_t *value)
+{
+    expression *e=&g_nodes[n];int64_t first,second;
+    if(e->kind==EX_NUMBER) { *value=e->value;return true; }
+    if(e->kind==EX_CAST) {
+        if(!type_is_integer(e->type) || !evaluate_constant(e->left,&first)) return false;
+        *value=convert_constant(first,e->type);return true;
+    }
+    if(e->kind==EX_UNARY) {
+        if(!evaluate_constant(e->left,&first)) return false;
+        *value=e->op==TOK_NOT ? first==0 : e->op==TOK_MINUS ? -first : first;
+        return true;
+    }
+    if(e->kind==EX_CONDITIONAL) {
+        if(!evaluate_constant(e->left,&first)) return false;
+        if(first && e->omitted_middle) { *value=first;return true; }
+        return evaluate_constant(first ? e->right : e->third,value);
+    }
+    if(e->kind!=EX_BINARY || !evaluate_constant(e->left,&first)) return false;
+    if(e->op==TOK_ANDAND && !first) { *value=0;return true; }
+    if(e->op==TOK_OROR && first) { *value=1;return true; }
+    if(!evaluate_constant(e->right,&second)) return false;
+    int left=value_type(e->left),right=value_type(e->right);
+    bool natural=type_is_unsigned_word(left) || type_is_unsigned_word(right);
+    int64_t a=natural ? constant_natural(first) : first;
+    int64_t b=natural ? constant_natural(second) : second;
+    switch(e->op) {
+    case TOK_PLUS:*value=natural ? constant_wrap(first+second) : first+second;break;
+    case TOK_MINUS:*value=natural ? constant_wrap(first-second) : first-second;break;
+    case TOK_STAR:
+        if(natural) *value=constant_product(first,second);
+        else {
+            int64_t magnitude_first=first<0 ? -first : first;
+            int64_t magnitude_second=second<0 ? -second : second;
+            if(magnitude_first && magnitude_second>C_WORD_MAX/magnitude_first)
+                type_error("signed constant multiplication overflows native word");
+            *value=first*second;
+        }
+        break;
+    case TOK_SLASH:case TOK_PERCENT:
+        if(!second) type_error("division by zero in constant expression");
+        *value=e->op==TOK_SLASH ? a/b : a%b;
+        if(natural && *value>C_WORD_MAX) *value-=C_WORD_RANGE;
+        break;
+    case TOK_SHL:case TOK_SHR: {
+        int64_t count=type_is_unsigned_word(right) ? constant_natural(second) : second;
+        bool unsigned_left=type_is_unsigned_word(left);
+        if(count<0 || count>=27) {
+            if(unsigned_left) { *value=0;return true; }
+            type_error("constant shift count outside native 0..26 range");
+        }
+        int64_t scale=1;
+        for(int64_t i=0;i<count;i++) scale*=3;
+        if(e->op==TOK_SHL) {
+            if(unsigned_left) {
+                *value=first;
+                for(int64_t i=0;i<count;i++) *value=constant_wrap(*value*3);
+            } else {
+                int64_t magnitude=first<0 ? -first : first;
+                if(magnitude>C_WORD_MAX/scale) type_error("signed constant shift overflows native word");
+                *value=first*scale;
+            }
+        } else if(unsigned_left) {
+            *value=constant_natural(first)/scale;
+            if(*value>C_WORD_MAX) *value-=C_WORD_RANGE;
+        }
+        else {
+            *value=first/scale;int64_t remainder=first%scale;
+            if(remainder>scale/2) (*value)++;
+            if(remainder< -scale/2) (*value)--;
+        }
+        break;
+    }
+    case TOK_EQ:*value=a==b;break;case TOK_NEQ:*value=a!=b;break;
+    case TOK_LT:*value=a<b;break;case TOK_LE:*value=a<=b;break;
+    case TOK_GT:*value=a>b;break;case TOK_GE:*value=a>=b;break;
+    case TOK_ANDAND:*value=first!=0 && second!=0;break;
+    case TOK_OROR:*value=first!=0 || second!=0;break;
+    default:return false;
+    }
+    if(*value< -C_WORD_MAX || *value>C_WORD_MAX) type_error("signed constant outside native 27-trit range");
+    return true;
+}
+static int64_t parse_integer_constant_expression(const char *what,int *type)
+{
+    if(g_expression_depth==0) g_node_count=0;
+    int n=parse_assignment_node();int64_t value;
+    *type=value_type(n);
+    if(!type_is_integer(*type) || !evaluate_constant(n,&value)) {
+        fprintf(stderr,"k3cc:%d: error: %s must be a constant integer\n",cur_tok()->line,what);exit(1);
+    }
+    return value;
+}
+static int parse_enum_specifier(void)
+{
+    expect_tok(TOK_ENUM,"enum");
+    token *tag=cur_tok();bool named=match_tok(TOK_IDENT);
+    int index=named ? find_enum_tag(tag->text) : -1;
+    if(index<0) {
+        if(named && find_struct(tag->text)>=0) type_error("enum tag conflicts with struct tag");
+        if(g_enum_count==MAX_ENUMS) type_error("enum tag capacity exceeded");
+        index=g_enum_count++;
+        if(named) snprintf(g_enums[index].name,MAX_IDENT,"%s",tag->text);
+    }
+    int type=intern_type(TY_ENUM,index,0,0);
+    if(!match_tok(TOK_LBRACE)) {
+        if(!named) type_error("anonymous enum requires a definition");
+        return type;
+    }
+    if(g_enums[index].complete) type_error("duplicate enum definition");
+    int count=0;int64_t previous=0;
+    while(cur_tok()->type!=TOK_RBRACE) {
+        token *name=cur_tok();expect_tok(TOK_IDENT,"enumerator name");
+        if(find_enum_value(name->text)>=0 || find_local(name->text)>=0 ||
+           find_global(name->text)>=0 || find_function(name->text)>=0 || find_alias(name->text)>=0)
+            type_error("enumerator conflicts with ordinary identifier");
+        int64_t value;
+        if(match_tok(TOK_ASSIGN)) {
+            int initializer_type;
+            value=parse_integer_constant_expression("enumerator value",&initializer_type);
+            if(type_is_unsigned_word(initializer_type) && value<0)
+                type_error("enumerator value exceeds native signed word range");
+        } else {
+            if(count && previous==C_WORD_MAX) type_error("implicit enumerator overflows native signed word");
+            value=count ? previous+1 : 0;
+        }
+        if(g_enum_value_count==MAX_ENUM_VALUES) type_error("enumerator capacity exceeded");
+        enum_constant *constant=&g_enum_values[g_enum_value_count++];
+        snprintf(constant->name,MAX_IDENT,"%s",name->text);constant->value=value;
+        previous=value;count++;
+        if(!match_tok(TOK_COMMA)) break;
+    }
+    expect_tok(TOK_RBRACE,"'}' after enum definition");
+    if(!count) type_error("empty enum is unsupported");
+    g_enums[index].complete=true;return type;
+}
+#undef C_WORD_MAX
+#undef C_WORD_RANGE

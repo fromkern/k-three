@@ -148,4 +148,6 @@ independently across objects. Conflicting linkage and called-but-undefined stati
 functions reject. Static word globals, arrays and word-pointer/string data also remain private
 in their object. Static struct objects retain private linkage too. Static local storage remains
 unsupported. Const/volatile qualifiers are represented at each declarator level;
-enum remains explicitly rejected until its semantics are implemented.
+enums use a native signed word and checked constant-expression enumerators.
+GNU typeof preserves supported type information without evaluating its operand;
+omitted-middle conditionals evaluate their first operand once.

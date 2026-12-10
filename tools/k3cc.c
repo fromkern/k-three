@@ -40,7 +40,7 @@ typedef enum {
     TOK_EOF = 0,
     TOK_INT,
     TOK_VOID, TOK_CONST, TOK_VOLATILE, TOK_EXTERN, TOK_ARROW,
-    TOK_CHAR, TOK_UNSIGNED, TOK_SIGNED, TOK_LONG, TOK_BOOL,
+    TOK_CHAR, TOK_UNSIGNED, TOK_SIGNED, TOK_LONG, TOK_BOOL, TOK_TYPEOF,
     TOK_STATIC,
     TOK_IDENT,
     TOK_NUM,
@@ -681,10 +681,8 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             else if (strcmp(tok->text, "const") == 0) tok->type = TOK_CONST;
             else if (strcmp(tok->text, "volatile") == 0) tok->type = TOK_VOLATILE;
             else if (strcmp(tok->text, "extern") == 0) tok->type = TOK_EXTERN;
-            else if (strcmp(tok->text, "enum") == 0) {
-                fprintf(stderr, "k3cc:%d: error: unsupported keyword '%s'; native type semantics are not implemented\n", line, tok->text);
-                exit(1);
-            }
+            else if (strcmp(tok->text, "enum") == 0) tok->type = TOK_ENUM;
+            else if (strcmp(tok->text, "typeof") == 0 || strcmp(tok->text, "__typeof__") == 0 || strcmp(tok->text, "__typeof") == 0) tok->type = TOK_TYPEOF;
             else if (strcmp(tok->text, "if") == 0) tok->type = TOK_IF;
             else if (strcmp(tok->text, "else") == 0) tok->type = TOK_ELSE;
             else if (strcmp(tok->text, "while") == 0) tok->type = TOK_WHILE;
@@ -825,6 +823,7 @@ static int find_global(const char *name)
 
 #include "k3cc_types.inc"
 #include "k3cc_expr.inc"
+#include "k3cc_const.inc"
 #include "k3cc_decl.inc"
 #include "k3cc_unsigned.inc"
 
@@ -886,35 +885,13 @@ static size_t scan_switch_body(size_t start, int64_t *values, int *labels,
             }
             depth--;
         } else if (depth == 0 && t == TOK_CASE) {
-            size_t j = i + 1;
-            int64_t sign = 1;
-            if (g_tokens[j].type == TOK_MINUS) {
-                sign = -1;
-                j++;
-            } else if (g_tokens[j].type == TOK_PLUS) {
-                j++;
-            }
-            if (g_tokens[j].type != TOK_NUM) {
-                fprintf(stderr,
-                        "k3cc:%d: error: case label must be a constant "
-                        "integer\n",
-                        g_tokens[j].line);
-                exit(1);
-            }
-            if (*count >= MAX_SWITCH_CASES) {
-                fprintf(stderr,
-                        "k3cc: error: too many case labels (maximum %d)\n",
-                        MAX_SWITCH_CASES);
-                exit(1);
-            }
-            int64_t value = sign * g_tokens[j].val;
-            if (value < INT64_C(-3812798742493) || value > INT64_C(3812798742493)) {
-                fprintf(stderr,
-                        "k3cc:%d: error: case label %lld does not fit in a "
-                        "27-trit word [-3812798742493..3812798742493]\n",
-                        g_tokens[j].line, (long long)value);
-                exit(1);
-            }
+            size_t saved=g_token_pos;g_token_pos=i+1;
+            int value_type_id;
+            int64_t value=parse_integer_constant_expression("case label",&value_type_id);
+            expect_tok(TOK_COLON,"':' after case value");
+            size_t j=g_token_pos-1;g_token_pos=saved;
+            if(*count==MAX_SWITCH_CASES) type_error("too many switch case labels");
+            for(int k=0;k<*count;k++) if(values[k]==value) type_error("duplicate case value");
             values[*count] = value;
             labels[*count] = ++g_label_counter;
             (*count)++;
@@ -1162,6 +1139,7 @@ static void parse_block(FILE *out)
     size_t saved_locals = g_local_count;
     size_t saved_words = g_frame_words;
     int saved_aliases = g_alias_count;
+    int saved_enum_values = g_enum_value_count;
 
     expect_tok(TOK_LBRACE, "'{' to start block");
     while (cur_tok()->type != TOK_RBRACE && cur_tok()->type != TOK_EOF) {
@@ -1174,6 +1152,7 @@ static void parse_block(FILE *out)
     g_local_count = saved_locals;
     g_frame_words = saved_words;
     g_alias_count = saved_aliases;
+    g_enum_value_count = saved_enum_values;
 }
 
 /* Parse Functions and Globals */

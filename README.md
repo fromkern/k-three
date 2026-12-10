@@ -57,7 +57,8 @@ The C subset is not ISO C or GNU C. Its `sizeof` and alignment units are logical
 words, matching its storage model. Qualified pointers, struct members, callbacks
 and typed pointer arithmetic are implemented. Characters use nine-trit values in
 one-word storage. Native unsigned words use the full `0..3^27-1` range with
-ternary arithmetic. Wider types, enum and GNU language features remain incomplete. See [native types](Documentation/k3/15-native-types.md). Binary32/binary64 helpers serve explicit
+ternary arithmetic. Enums, native numeric constant expressions and GNU `typeof` are supported.
+Wider types, GNU statement expressions and other language features remain incomplete. See [native types](Documentation/k3/15-native-types.md). Binary32/binary64 helpers serve explicit
 interoperability formats; they do not replace the native T27 ABI. Read the
 [compiler ABI](Documentation/k3/08-compiler-abi.md) before relying on it.
 
@@ -117,9 +118,10 @@ build/k3vm --control --stack 2000000 -d build/native-scheduler/native-boot.k3b
 ```
 
 These programs exercise real guest MMU/trap/timer behavior and native C
-components. Two complete, unmodified upstream library files (`memcat_p.c` and
-`argv_split.c`) also execute with an explicitly isolated native component ABI and
-real bounded allocators. Those tests do not compile upstream headers or execute
+components. Three complete, unmodified upstream library files (`memcat_p.c`,
+`argv_split.c` and `lib/math/lcm.c`) also execute with an explicitly isolated native component ABI and
+real native dependencies. A narrow native GCD branch preserves the original
+binary path and is tested with upstream LCM. Those tests do not compile upstream headers or execute
 `start_kernel()`. The [native Linux ABI](Documentation/k3/13-native-linux-abi.md) documents the
 selected architecture and current compiler limitations.
 

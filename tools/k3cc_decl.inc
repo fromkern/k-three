@@ -2,13 +2,8 @@
 static void emit_function_return(FILE *out);
 static int64_t parse_const_int(const char *what)
 {
-    int sign=1;
-    if(match_tok(TOK_MINUS)) sign=-1;else (void)match_tok(TOK_PLUS);
-    token *value=cur_tok();
-    if(value->type!=TOK_NUM) {
-        fprintf(stderr,"k3cc:%d: error: %s must be a constant integer\n",value->line,what);exit(1);
-    }
-    advance_tok();return sign*value->val;
+    int type;
+    return parse_integer_constant_expression(what,&type);
 }
 static int64_t convert_constant(int64_t value,int type)
 {
@@ -89,7 +84,7 @@ static void parse_declaration(FILE *out)
         int type=parse_declarator_head(base,&name,false);
         type=parse_array_declarator(type);
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
-        if(find_local(name->text)>=0) type_error("variable already declared in this scope");
+        if(find_local(name->text)>=0 || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
         if(g_local_count==MAX_VARS) type_error("too many local variables");
         int words=type_words(type);
         if(g_frame_words>K3_MAX_WORDS-(size_t)words) type_error("local frame exceeds compiler capacity");
@@ -127,7 +122,7 @@ static void parse_declaration(FILE *out)
 }
 static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external)
 {
-    if(find_alias(name)>=0 || find_function(name)>=0) type_error("conflicting ordinary identifier");
+    if(find_alias(name)>=0 || find_function(name)>=0 || find_enum_value(name)>=0) type_error("conflicting ordinary identifier");
     int words=type_words(type),index=find_global(name);
     if(index>=0) {
         if(g_global_types[index]!=type || (!external && !g_global_external[index])) type_error("global already declared");
@@ -194,10 +189,11 @@ static void parse_external_declaration(FILE *out)
     }
     if(!g_parsing_unsigned_runtime && strncmp(name->text,"__k3u_",6)==0)
         type_error("reserved native unsigned runtime identifier");
-    if(find_global(name->text)>=0) type_error("function conflicts with object declaration");
+    if(find_global(name->text)>=0 || find_enum_value(name->text)>=0) type_error("function conflicts with ordinary identifier");
     if(!type_is_integer(type) && g_types[type].kind!=TY_POINTER && g_types[type].kind!=TY_VOID)
         type_error("function result must be a scalar, pointer or void");
     char function_name[MAX_IDENT];snprintf(function_name,MAX_IDENT,"%s",name->text);
+    int saved_parameter_enums=g_enum_value_count;
     g_local_count=0;g_frame_words=0;
     int count=0,parameters[MAX_ARGS];bool named[MAX_ARGS];
     if(cur_tok()->type==TOK_VOID && g_tokens[g_token_pos+1].type==TOK_RPAREN) advance_tok();
@@ -223,7 +219,7 @@ static void parse_external_declaration(FILE *out)
     record_function(function_name,count,!declaration,internal,type,parameters,name->line);
     if(declaration) {
         if(g_link_symbols) fprintf(out,".extern fn_%s\n",function_name);
-        g_local_count=0;g_frame_words=0;return;
+        g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;return;
     }
     for(int i=0;i<count;i++) if(!named[i]) type_error("function definition requires named parameters");
     if(g_link_symbols && !g_functions[find_function(function_name)].internal) fprintf(out,".global fn_%s\n",function_name);
@@ -249,5 +245,5 @@ static void parse_external_declaration(FILE *out)
         }
     }
     g_current_return_type=type;parse_block(out);emit_function_return(out);fprintf(out,"\n");
-    g_local_count=0;g_frame_words=0;
+    g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;
 }

@@ -41,6 +41,15 @@ the previous independent token-pattern assignment handlers.
   function and string addresses use full-width ABS27 relocations, with private
   callback targets remaining local to their object. Static address expressions
   requiring a nonzero addend are not yet supported.
+- Native signed-word enums, sequential or constant-expression enumerators,
+  and enum constants in array bounds and switch cases. Duplicate names/cases,
+  incomplete objects and out-of-range enumerators reject. Enumerator visibility
+  ends with its block; typedef/tag shadowing remains unsupported.
+- Unevaluated GNU `typeof` / `__typeof__` / `__typeof`, retaining qualifiers,
+  arrays and callback types. GNU omitted-middle `a ?: b` evaluates `a` once.
+- Numeric constant expressions fold with native range, modulo and radix rules,
+  including short circuiting, casts, sizeof, enum names and word array bounds.
+  Signed constant overflow and evaluated constant division by zero reject.
 - Unevaluated expression `sizeof`, word alignment and field offsets. Native
   character literals/strings support simple, octal and hexadecimal escapes bounded
   by the nine-trit code-unit domain. Adjacent literals concatenate. String data is
@@ -53,7 +62,8 @@ pointer conversions. Explicit casts can remove qualifiers, as in C.
 
 ## Limits
 
-This is not a complete ISO C or GNU C compiler. Multiword integers, enum, GNU typeof/statement expressions/attributes/inline asm,
+This is not a complete ISO C or GNU C compiler. Multiword integers, GNU
+statement expressions, attributes and operand-constrained inline asm,
 variadic calls, VLA, designated/struct/nested aggregate initializers and complete recursive C
 declarators are not implemented. Non-int return types require an earlier
 function declaration. Calls support at most sixteen scalar arguments; aggregate
@@ -86,14 +96,17 @@ make upstream-components-test LINUX_SOURCE=/path/to/linux-6.18.67
 ```
 
 Tests verify exact source SHA-256 values and compile the complete, unmodified
-`lib/memcat_p.c` and `lib/argv_split.c` through the native compiler, K3O assembler
+`lib/memcat_p.c`, `lib/argv_split.c` and `lib/math/lcm.c` through the native compiler, K3O assembler
 and linker. Each executes at two placements, one putting real allocations across
 the pointer encoding cut. Cases cover array merging, empty inputs, whitespace,
 optional argument counts, release and both allocation failure paths.
 
 Dependencies are supplied by explicitly isolated component headers and real
-bounded native arena/first-fit allocation and string helpers. They do not supply
+bounded native arena/first-fit allocation, string helpers and native math.
+The GCD/LCM test also applies a narrow native branch to real upstream `gcd.c`,
+keeps the binary branch intact, and verifies patch reversal byte for byte. They do not supply
 Linux slab, module exports, upstream headers or Kbuild. Results in
-`build/upstream-memcat/result.json` and `build/upstream-argv/result.json` record
+`build/upstream-memcat/result.json`, `build/upstream-argv/result.json` and
+`build/upstream-lcm/result.json` record
 that scope. These tests establish reuse of real source algorithms, not a kernel
 build, boot log, `start_kernel()` or native userspace.
