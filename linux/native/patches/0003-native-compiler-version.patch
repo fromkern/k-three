@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Identify native K3 tools independently of GCC, GNU as/BFD and LLVM.
+--- a/scripts/cc-version.sh
++++ b/scripts/cc-version.sh
+@@ -10,12 +10,14 @@
+ get_c_compiler_info()
+-{
+-	cat <<- EOF | "$@" -E -P -x c - 2>/dev/null
+-	#if defined(__clang__)
+-	Clang	__clang_major__  __clang_minor__  __clang_patchlevel__
+-	#elif defined(__GNUC__)
+-	GCC	__GNUC__  __GNUC_MINOR__  __GNUC_PATCHLEVEL__
+-	#else
+-	unknown
+-	#endif
+-	EOF
++{
++	cat <<- EOF | "$@" -E -P -x c - 2>/dev/null
++	#if defined(__k3cc__) && defined(__K3_NATIVE_T27__)
++	K3CC	__K3CC_MAJOR__  __K3CC_MINOR__  __K3CC_PATCHLEVEL__
++	#elif defined(__clang__)
++	Clang	__clang_major__  __clang_minor__  __clang_patchlevel__
++	#elif defined(__GNUC__)
++	GCC	__GNUC__  __GNUC_MINOR__  __GNUC_PATCHLEVEL__
++	#else
++	unknown
++	#endif
++	EOF
+ }
+@@ -39,2 +41,6 @@
+ case "$name" in
++K3CC)
++	version=$2.$3.$4
++	min_version=$($min_tool_version k3cc)
++	;;
+ GCC)
+--- a/scripts/min-tool-version.sh
++++ b/scripts/min-tool-version.sh
+@@ -15,2 +15,5 @@
+ case "$1" in
++k3cc|k3asm|k3ld)
++	echo 0.1.0
++	;;
+ binutils)
+--- a/scripts/as-version.sh
++++ b/scripts/as-version.sh
+@@ -54,11 +54,15 @@
+ min_tool_version=$(dirname $0)/min-tool-version.sh
+-
+-if [ "$1" = GNU -a "$2" = assembler ]; then
+-	shift $(($# - 1))
+-	version=$1
+-	min_version=$($min_tool_version binutils)
+-	name=GNU
+-else
+-	echo "$orig_args: unknown assembler invoked" >&2
+-	exit 1
++
++if [ "$1" = K3 -a "$2" = assembler ]; then
++	version=$3
++	min_version=$($min_tool_version k3asm)
++	name=K3AS
++elif [ "$1" = GNU -a "$2" = assembler ]; then
++	shift $(($# - 1))
++	version=$1
++	min_version=$($min_tool_version binutils)
++	name=GNU
++else
++	echo "$orig_args: unknown assembler invoked" >&2
++	exit 1
+ fi
+--- a/scripts/ld-version.sh
++++ b/scripts/ld-version.sh
+@@ -33,26 +33,31 @@
+ min_tool_version=$(dirname $0)/min-tool-version.sh
+-
+-if [ "$1" = GNU -a "$2" = ld ]; then
+-	shift $(($# - 1))
+-	version=$1
+-	min_version=$($min_tool_version binutils)
+-	name=BFD
+-	disp_name="GNU ld"
+-elif [ "$1" = GNU -a "$2" = gold ]; then
+-	echo "gold linker is not supported as it is not capable of linking the kernel proper." >&2
+-	exit 1
+-else
+-	while [ $# -gt 1 -a "$1" != "LLD" ]; do
+-		shift
+-	done
+-
+-	if [ "$1" = LLD ]; then
+-		version=$2
+-		min_version=$($min_tool_version llvm)
+-		name=LLD
+-		disp_name=LLD
+-	else
+-		echo "$orig_args: unknown linker" >&2
+-		exit 1
+-	fi
++
++if [ "$1" = K3 -a "$2" = linker ]; then
++	version=$3
++	min_version=$($min_tool_version k3ld)
++	name=K3LD
++	disp_name="K3 native linker"
++elif [ "$1" = GNU -a "$2" = ld ]; then
++	shift $(($# - 1))
++	version=$1
++	min_version=$($min_tool_version binutils)
++	name=BFD
++	disp_name="GNU ld"
++elif [ "$1" = GNU -a "$2" = gold ]; then
++	echo "gold linker is not supported as it is not capable of linking the kernel proper." >&2
++	exit 1
++else
++	while [ $# -gt 1 -a "$1" != "LLD" ]; do
++		shift
++	done
++
++	if [ "$1" = LLD ]; then
++		version=$2
++		min_version=$($min_tool_version llvm)
++		name=LLD
++		disp_name=LLD
++	else
++		echo "$orig_args: unknown linker" >&2
++		exit 1
++	fi
+ fi
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -18,2 +18,10 @@
+
++config CC_IS_K3CC
++	def_bool $(success,test "$(cc-name)" = K3CC)
++
++config K3CC_VERSION
++	int
++	default $(cc-version) if CC_IS_K3CC
++	default 0
++
+ config CC_IS_GCC
+@@ -33,2 +41,5 @@
+-	default 0
++	default 0
++
++config AS_IS_K3AS
++	def_bool $(success,test "$(as-name)" = K3AS)
+
+@@ -45,3 +56,6 @@
+-	default $(as-version)
++	default $(as-version)
++
++config LD_IS_K3LD
++	def_bool $(success,test "$(ld-name)" = K3LD)
+
+ config LD_IS_BFD

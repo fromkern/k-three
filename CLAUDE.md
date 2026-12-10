@@ -89,6 +89,23 @@ r5, so the fifth parameter is passed on the stack. Follow the actual
 standard C. The t27-word-v1 sizeof/align/offset units match word storage; the
 selected native Linux direction is documented in Documentation/k3/13-native-linux-abi.md.
 
+## Native compiler and Kbuild work
+
+Functions reserve their peak local frame once. GNU statement expressions save
+entry SP in a scoped frame slot; nonlocal control transfers restore the target
+context. Local expression AST nodes retain frozen offsets when names leave scope.
+Do not reintroduce dynamic local pushes beneath live expression temporaries.
+Native union layout and anonymous-member access are supported, but union
+initializers and aggregate values/ABI remain unsupported.
+
+`tools/k3-linux-cc` and `tools/k3-linux-ld` drive actual native backends. Do not
+accept unsupported ABI/code-generation flags as no-ops or identify them as GCC,
+GNU as/BFD or LLVM. The host preprocessor's backend feature queries are suppressed;
+its directive arithmetic still needs native-radix adaptations. See
+Documentation/k3/17-native-toolchain.md for real Kbuild object-rule tests and the
+current top-level prepare blocker. Configuration and component success are not
+an upstream kernel build or boot.
+
 ## Licensing and local work
 
 The primary license for new original project work is EUPL-1.2. The historical Apache transition is

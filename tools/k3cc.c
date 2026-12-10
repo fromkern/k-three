@@ -80,7 +80,7 @@ typedef enum {
     TOK_ALIGNOF,    /* native word alignment */
     TOK_TYPEDEF,    /* native scalar aliases */
     TOK_ENUM,       /* enum */
-    TOK_STRUCT,     /* struct */
+    TOK_STRUCT, TOK_UNION, /* aggregate tags */
     TOK_DOT,        /* . */
     TOK_AMP,        /* & */
     TOK_SHL,        /* << */
@@ -123,6 +123,12 @@ static const char *g_u32_runtime_path;
 static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
 static FILE *g_codegen_file;
+#define MAX_STAGES 130
+#define MAX_FRAGMENTS 1024
+static FILE *g_stages[MAX_STAGES];
+static char *g_fragments[MAX_FRAGMENTS];
+static int g_fragment_count;
+static size_t g_fragment_bytes;
 
 typedef struct {
     char name[MAX_IDENT];
@@ -148,6 +154,8 @@ static void close_compiler_files(void)
     g_u32_runtime_file = NULL;
     if (g_codegen_file) fclose(g_codegen_file);
     g_codegen_file = NULL;
+    for(int i=0;i<MAX_STAGES;i++) if(g_stages[i]) fclose(g_stages[i]);
+    for(int i=0;i<g_fragment_count;i++) free(g_fragments[i]);
 }
 
 static int find_function(const char *name)
@@ -256,7 +264,6 @@ static int u32_builtin(const char *name, const char **label)
 #define MAX_LOOP_DEPTH 32
 static int g_break_labels[MAX_LOOP_DEPTH];
 static int g_continue_labels[MAX_LOOP_DEPTH];
-static size_t g_loop_locals[MAX_LOOP_DEPTH];
 static int g_loop_depth = 0;
 
 /* Variable Symbol Table */
@@ -272,7 +279,12 @@ typedef struct {
 
 static var_symbol g_locals[MAX_VARS];
 static size_t g_local_count = 0; /* number of symbols */
-static size_t g_frame_words = 0; /* number of live frame words */
+static size_t g_frame_words = 0; /* scoped slot extent, not runtime SP */
+static size_t g_frame_max,g_scope_local_start;
+static int g_frame_label,g_statement_parse_depth,g_statement_marker=-1;
+static int g_loop_markers[MAX_LOOP_DEPTH];
+static bool g_in_function;
+static int g_block_depth;
 
 static char g_globals[MAX_VARS][MAX_IDENT];
 static int64_t g_global_values[MAX_VARS];
@@ -314,7 +326,7 @@ typedef struct {
     field_def fields[MAX_FIELDS];
     int       field_count;
     int       total_size;       /* sum of all field sizes */
-    bool      complete;
+    bool      complete, is_union, anonymous_union;
 } struct_def;
 
 static struct_def g_structs[MAX_STRUCTS];
@@ -350,7 +362,7 @@ static void loop_push(int break_label, int continue_label)
     }
     g_break_labels[g_loop_depth] = break_label;
     g_continue_labels[g_loop_depth] = continue_label;
-    g_loop_locals[g_loop_depth] = g_frame_words;
+    g_loop_markers[g_loop_depth] = g_statement_marker;
     g_loop_depth++;
 }
 
@@ -698,6 +710,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             else if (strcmp(tok->text, "_Alignof") == 0 || strcmp(tok->text, "__alignof__") == 0) tok->type = TOK_ALIGNOF;
             else if (strcmp(tok->text, "typedef") == 0) tok->type = TOK_TYPEDEF;
             else if (strcmp(tok->text, "struct") == 0) tok->type = TOK_STRUCT;
+            else if (strcmp(tok->text, "union") == 0) tok->type = TOK_UNION;
             else tok->type = TOK_IDENT;
             continue;
         }
@@ -805,9 +818,9 @@ static void emit_cond_jump(FILE *out, const char *cond, int label);
 
 static int find_local(const char *name)
 {
-    for (size_t i = 0; i < g_local_count; ++i) {
-        if (strcmp(g_locals[i].name, name) == 0) {
-            return (int)i;
+    for (size_t i = g_local_count; i > 0; --i) {
+        if (strcmp(g_locals[i-1].name, name) == 0) {
+            return (int)i-1;
         }
     }
     return -1;
@@ -826,6 +839,7 @@ static int find_global(const char *name)
 #include "k3cc_const.inc"
 #include "k3cc_decl.inc"
 #include "k3cc_unsigned.inc"
+#include "k3cc_statement.inc"
 
 static void parse_condition(FILE *out)
 {
@@ -834,21 +848,18 @@ static void parse_condition(FILE *out)
         type_error("condition requires a scalar value");
 }
 
-/* Pop `count` frame words off the stack. */
-static void emit_frame_pop(FILE *out, size_t count)
+/* Restore a loop's expression-entry stack, dropping only temporaries from
+ * scopes exited by break/continue. The fixed local frame is reserved once. */
+static void emit_control_stack_restore(FILE *out,int marker)
 {
-    if (count == 0) {
-        return;
-    }
-    fprintf(out, "    li r1, #%zu\n", count);
-    fprintf(out, "    add r7, r7, r1\n");
+    if(marker>=0) fprintf(out,"    li r1, #%d\n    add r1, r3, r1\n    load r7, [r1]\n",-marker-1);
+    else fprintf(out,"    li r1, __frame_%d\n    sub r7, r3, r1\n",g_frame_label);
 }
 
 /* Pop the whole frame (parameters + locals) and return. */
 static void emit_function_return(FILE *out)
 {
-    emit_frame_pop(out, g_frame_words);
-    fprintf(out, "    ret\n");
+    fprintf(out, "    mov r7, r3\n    ret\n");
 }
 
 /* Emit "if (r0 cond) goto .L<label>".  Conditional branches carry a 17-trit
@@ -919,6 +930,8 @@ static size_t scan_switch_body(size_t start, int64_t *values, int *labels,
  * label so `continue` still finds the enclosing loop. */
 static void parse_switch(FILE *out)
 {
+    size_t saved_locals=g_local_count,saved_words=g_frame_words,saved_scope=g_scope_local_start;
+    int saved_aliases=g_alias_count,saved_enums=g_enum_value_count;
     int64_t values[MAX_SWITCH_CASES];
     int labels[MAX_SWITCH_CASES];
     int count = 0;
@@ -931,6 +944,7 @@ static void parse_switch(FILE *out)
     expect_tok(TOK_RPAREN, "')' after switch expression");
     expect_tok(TOK_LBRACE, "'{' after switch");
 
+    g_scope_local_start=g_local_count;
     size_t body_start = g_token_pos;
     size_t body_end = scan_switch_body(body_start, values, labels, &count,
                                        &default_label, &has_default);
@@ -966,6 +980,8 @@ static void parse_switch(FILE *out)
     loop_pop();
     expect_tok(TOK_RBRACE, "'}' after switch body");
     fprintf(out, ".L%d:\n", end_label);
+    g_local_count=saved_locals;g_frame_words=saved_words;g_scope_local_start=saved_scope;
+    g_alias_count=saved_aliases;g_enum_value_count=saved_enums;
 }
 
 static void parse_statement(FILE *out)
@@ -1029,6 +1045,9 @@ static void parse_statement(FILE *out)
         fprintf(out, "    jmp .L%d\n", lbl_loop);
         fprintf(out, ".L%d:\n", lbl_end);
     } else if (match_tok(TOK_FOR)) {
+        size_t saved_locals=g_local_count,saved_words=g_frame_words,saved_scope=g_scope_local_start;
+        int saved_aliases=g_alias_count,saved_enums=g_enum_value_count;
+        g_scope_local_start=g_local_count;
         int lbl_loop = ++g_label_counter;
         int lbl_end = ++g_label_counter;
 
@@ -1087,6 +1106,8 @@ static void parse_statement(FILE *out)
 
         fprintf(out, "    jmp .L%d\n", lbl_loop);
         fprintf(out, ".L%d:\n", lbl_end);
+        g_local_count=saved_locals;g_frame_words=saved_words;g_scope_local_start=saved_scope;
+        g_alias_count=saved_aliases;g_enum_value_count=saved_enums;
     } else if (match_tok(TOK_BREAK)) {
         expect_tok(TOK_SEMI, "';' after break");
         if (g_loop_depth == 0) {
@@ -1094,7 +1115,7 @@ static void parse_statement(FILE *out)
                     cur_tok()->line);
             exit(1);
         }
-        emit_frame_pop(out, g_frame_words - g_loop_locals[g_loop_depth - 1]);
+        emit_control_stack_restore(out,g_loop_markers[g_loop_depth-1]);
         fprintf(out, "    jmp .L%d\n", g_break_labels[g_loop_depth - 1]);
     } else if (match_tok(TOK_CONTINUE)) {
         expect_tok(TOK_SEMI, "';' after continue");
@@ -1110,7 +1131,7 @@ static void parse_statement(FILE *out)
                     cur_tok()->line);
             exit(1);
         }
-        emit_frame_pop(out, g_frame_words - g_loop_locals[frame]);
+        emit_control_stack_restore(out,g_loop_markers[frame]);
         fprintf(out, "    jmp .L%d\n", g_continue_labels[frame]);
     } else if (match_tok(TOK_RETURN)) {
         if (cur_tok()->type != TOK_SEMI) {
@@ -1138,6 +1159,8 @@ static void parse_block(FILE *out)
 {
     size_t saved_locals = g_local_count;
     size_t saved_words = g_frame_words;
+    size_t saved_scope=g_scope_local_start;
+    g_scope_local_start=g_block_depth++ ? g_local_count : 0;
     int saved_aliases = g_alias_count;
     int saved_enum_values = g_enum_value_count;
 
@@ -1148,7 +1171,7 @@ static void parse_block(FILE *out)
     expect_tok(TOK_RBRACE, "'}' to end block");
 
     /* Block scoping: release the locals declared in this block. */
-    emit_frame_pop(out, g_frame_words - saved_words);
+    g_scope_local_start=saved_scope;g_block_depth--;
     g_local_count = saved_locals;
     g_frame_words = saved_words;
     g_alias_count = saved_aliases;

@@ -56,6 +56,18 @@ class LinuxTools(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(b"unsupported compiler target", result.stderr)
 
+    def test_native_prepare_does_not_overwrite_existing_workdir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch=Path(directory);source=scratch/'source';work=scratch/'existing'
+            (source/'init').mkdir(parents=True);(source/'kernel').mkdir()
+            (source/'init/main.c').write_text('');(source/'kernel/fork.c').write_text('')
+            work.mkdir();report=work/'report.json';report.write_text('preserved')
+            result=run(sys.executable,'linux/scripts/probe-native-prepare.py',
+                       '--upstream',str(source),'--workdir',str(work))
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(report.read_text(),'preserved')
+            self.assertEqual(list(work.iterdir()),[report])
+
     def test_wrong_archive_is_rejected_before_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             scratch = Path(directory)

@@ -60,6 +60,7 @@ omitted-middle conditionals are now implemented. They preserve native radix and
 range rules; constant shifts are powers of three rather than host binary shifts.
 Typed nested/field/index initializers and static subobject-address relocations
 are also implemented. Fixed-size array pointers retain their native word strides.
+GNU statement expressions and native union/anonymous-member layouts are implemented.
 Multiword long long, aggregate calling conventions and full GNU C semantics
 are still missing. Unsupported wider types
 reject rather than alias a single native word. Host predefined types are

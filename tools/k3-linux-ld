@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Executable entry for the native K3O linker; no host/BFD fallback."""
+from pathlib import Path
+import runpy
+runpy.run_path(str(Path(__file__).resolve().with_name('k3ld.py')),run_name='__main__')

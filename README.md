@@ -46,7 +46,7 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 | Assembler, disassembler and debugger | Implemented tools, including full-width image bases and entry addresses |
 | Image format | Version 3 executable images with 64-bit base/entry metadata; canonical v2 and legacy text input remain readable |
 | `k3cc` | Experimental C subset with word pointers, arrays, simple structs and native word-sized storage |
-| K3O and `tools/k3ld.py` | Experimental relocatable objects and native linker; not ELF or a GNU toolchain |
+| Native compiler driver and K3O linker | Preprocessing, assembly/object compilation and isolated upstream Kbuild object-rule integration; no ELF or complete GNU toolchain |
 | Forth and K3-OS | Experimental Forth tooling and an assembly monitor with host services |
 | Devices | Simulated UART, instruction timer, IRQs, PRNG, LEDs, RAM disk and text display |
 | Native kernel prerequisites | Tested guest faults/retry, privilege separation, user copies, local atomics and two-task timer preemption |
@@ -58,8 +58,9 @@ words, matching its storage model. Qualified pointers, struct members, callbacks
 and typed pointer arithmetic are implemented. Characters use nine-trit values in
 one-word storage. Native unsigned words use the full `0..3^27-1` range with
 ternary arithmetic. Enums, native constant expressions, GNU `typeof`, nested
-aggregate initializers and static subobject pointers are supported. Wider types,
-GNU statement expressions and other language features remain incomplete. See
+aggregate initializers, GNU statement expressions and static subobject pointers
+are supported. Unions and anonymous members use native word layouts. Wider types
+and other language features remain incomplete. See
 [native types](Documentation/k3/15-native-types.md). Binary32/binary64 helpers serve explicit
 interoperability formats; they do not replace the native T27 ABI. Read the
 [compiler ABI](Documentation/k3/08-compiler-abi.md) before relying on it.
@@ -126,6 +127,11 @@ real native dependencies. A narrow native GCD branch preserves the original
 binary path and is tested with upstream LCM. Those tests do not compile upstream headers or execute
 `start_kernel()`. The [native Linux ABI](Documentation/k3/13-native-linux-abi.md) documents the
 selected architecture and current compiler limitations.
+
+The [native toolchain probe](Documentation/k3/17-native-toolchain.md) also
+compiles actual upstream compiler headers through real Kbuild object rules.
+Native tool registration enables `ARCH=k3 defconfig`; top-level `prepare` remains
+blocked by compiler/ABI gaps. These stages are not a kernel build or boot.
 
 An FPGA implementation would emulate ternary operations with binary FPGA
 resources. Native three-state electronics are a separate research goal.

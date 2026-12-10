@@ -15,7 +15,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 1\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+      "execution_output": "r0 = 1\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
     },
     {
       "feature": "native_word_range",
@@ -27,7 +27,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 3812798742493\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+      "execution_output": "r0 = 3812798742493\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
     },
     {
       "feature": "native_trit_shift",
@@ -39,7 +39,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 729\nr1 = 6\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=16 pc=7\n"
+      "execution_output": "r0 = 729\nr1 = 6\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=19 pc=7\n"
     },
     {
       "feature": "index_positive_cut",
@@ -51,7 +51,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = -3812798742493\nr1 = 1\nr2 = 3812798742493\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=67 pc=7\n"
+      "execution_output": "r0 = -3812798742493\nr1 = -3812798742493\nr2 = 3812798742493\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=65 pc=7\n"
     },
     {
       "feature": "index_negative_cut",
@@ -63,7 +63,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 3812798742493\nr1 = 1\nr2 = -3812798742493\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=67 pc=7\n"
+      "execution_output": "r0 = 3812798742493\nr1 = 3812798742493\nr2 = -3812798742493\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=65 pc=7\n"
     },
     {
       "feature": "unsigned_int",
@@ -75,7 +75,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
     },
     {
       "feature": "unsigned_long",
@@ -87,7 +87,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
     },
     {
       "feature": "native_unsigned_wrap",
@@ -99,7 +99,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 0\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=59 pc=7\n"
+      "execution_output": "r0 = 0\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=57 pc=7\n"
     },
     {
       "feature": "native_unsigned_division",
@@ -111,7 +111,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 2541865828328\nr1 = 1\nr2 = -1\nr3 = 6560\nr4 = 0\nr5 = 2202\nr6 = 7\nr7 = 6560\nstatus=halted steps=46429 pc=7\n"
+      "execution_output": "r0 = 2541865828328\nr1 = 6525\nr2 = -1\nr3 = 6560\nr4 = 0\nr5 = 2114\nr6 = 7\nr7 = 6560\nstatus=halted steps=45933 pc=7\n"
     },
     {
       "feature": "char_objects",
@@ -123,7 +123,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=250 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 6559\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=248 pc=7\n"
     },
     {
       "feature": "const_objects",
@@ -135,7 +135,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=24 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 6559\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=22 pc=7\n"
     },
     {
       "feature": "enum_objects",
@@ -147,7 +147,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
     },
     {
       "feature": "static_function",
@@ -159,7 +159,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=23 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=29 pc=7\n"
     },
     {
       "feature": "static_global",
@@ -171,7 +171,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 16\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=10 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 21\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=13 pc=7\n"
     },
     {
       "feature": "volatile_object",
@@ -183,7 +183,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=24 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 6559\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=22 pc=7\n"
     },
     {
       "feature": "void_function",
@@ -195,7 +195,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=23 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=29 pc=7\n"
     },
     {
       "feature": "pointer_to_pointer",
@@ -207,7 +207,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 3\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=54 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 6559\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=46 pc=7\n"
     },
     {
       "feature": "pointer_member",
@@ -219,7 +219,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 2\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=49 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 6559\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=44 pc=7\n"
     },
     {
       "feature": "function_pointer",
@@ -231,7 +231,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=65 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=64 pc=7\n"
     },
     {
       "feature": "native_character_wrap",
@@ -243,7 +243,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 19682\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=238 pc=7\n"
+      "execution_output": "r0 = 19682\nr1 = 6559\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=236 pc=7\n"
     },
     {
       "feature": "native_boolean",
@@ -255,7 +255,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 1\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 41\nr6 = 7\nr7 = 6560\nstatus=halted steps=33 pc=7\n"
+      "execution_output": "r0 = 1\nr1 = 6559\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 42\nr6 = 7\nr7 = 6560\nstatus=halted steps=31 pc=7\n"
     },
     {
       "feature": "cast_expression",
@@ -267,7 +267,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
     },
     {
       "feature": "typeof_expression",
@@ -279,17 +279,19 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 2\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=37 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 6558\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=32 pc=7\n"
     },
     {
       "feature": "statement_expression",
       "upstream_reference": "include/linux/container_of.h",
       "source": "int main(){return ({int a=42;a;});}",
       "expected_native_result": 42,
-      "compile_exit": 1,
-      "diagnostic": "k3cc:1: error: expected primary expression\n",
+      "compile_exit": 0,
+      "diagnostic": "",
       "reference_verified_present": true,
-      "status": "frontend_rejected"
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 6558\nr2 = 6559\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=28 pc=7\n"
     },
     {
       "feature": "omitted_conditional",
@@ -301,7 +303,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 2\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 51\nr6 = 7\nr7 = 6560\nstatus=halted steps=69 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 1\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 54\nr6 = 7\nr7 = 6560\nstatus=halted steps=64 pc=7\n"
     },
     {
       "feature": "native_constant_shift",
@@ -313,7 +315,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 729\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+      "execution_output": "r0 = 729\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
     },
     {
       "feature": "designated_initializer",
@@ -325,7 +327,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 84\nr2 = 83\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=50 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 89\nr2 = 88\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=53 pc=7\n"
     },
     {
       "feature": "static_member_address",
@@ -337,7 +339,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 84\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=48 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 89\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=51 pc=7\n"
     },
     {
       "feature": "pointer_to_array",
@@ -349,7 +351,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 181\nr2 = 179\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=181 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 186\nr2 = 184\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=184 pc=7\n"
     },
     {
       "feature": "nested_designated_initializer",
@@ -361,7 +363,31 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 42\nr1 = 117\nr2 = 115\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=92 pc=7\n"
+      "execution_output": "r0 = 42\nr1 = 122\nr2 = 120\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=95 pc=7\n"
+    },
+    {
+      "feature": "native_union_layout",
+      "upstream_reference": "include/linux/compiler_types.h",
+      "source": "union U{int a;int b[3];};int main(){union U value;value.a=42;if(sizeof(value)!=3)return -1;return value.b[0];}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 6557\nr2 = 6557\nr3 = 6560\nr4 = 0\nr5 = 102\nr6 = 7\nr7 = 6560\nstatus=halted steps=155 pc=7\n"
+    },
+    {
+      "feature": "statement_expression_return",
+      "upstream_reference": "include/linux/container_of.h",
+      "source": "int f(){return 100+({return 42;0;});}int main(){return f();}",
+      "expected_native_result": 42,
+      "compile_exit": 0,
+      "diagnostic": "",
+      "reference_verified_present": true,
+      "status": "native_result_verified",
+      "execution_exit": 0,
+      "execution_output": "r0 = 42\nr1 = 6557\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=35 pc=7\n"
     },
     {
       "feature": "aggregate_layout",
@@ -373,7 +399,7 @@
       "reference_verified_present": true,
       "status": "native_result_verified",
       "execution_exit": 0,
-      "execution_output": "r0 = 3\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=9 pc=7\n"
+      "execution_output": "r0 = 3\nr1 = 0\nr2 = 0\nr3 = 6560\nr4 = 0\nr5 = 8\nr6 = 7\nr7 = 6560\nstatus=halted steps=12 pc=7\n"
     }
   ]
 }

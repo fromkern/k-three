@@ -63,7 +63,7 @@ static bool character_array(int type)
 }
 static void parse_string_initializer(initializer_target *target,int type,int offset)
 {
-    g_node_count=0;
+    reset_expression_arena();
     int node=parse_postfix_node();
     if(g_nodes[node].kind!=EX_STRING) type_error("character array requires a string literal");
     int string=(int)g_nodes[node].value,length=g_string_lengths[string],count=g_types[type].count;
@@ -74,6 +74,9 @@ static void parse_string_initializer(initializer_target *target,int type,int off
 }
 static void parse_object_initializer(initializer_target *target,int type,int offset,int nesting)
 {
+    if(g_types[type].kind==TY_STRUCT &&
+       (g_structs[g_types[type].base].is_union || g_structs[g_types[type].base].anonymous_union))
+        type_error("union aggregate initialization is not implemented");
     if(nesting>=MAX_INIT_DEPTH) type_error("object initializer is too deeply nested");
     if(!aggregate_type(type)) {
         if(match_tok(TOK_LBRACE)) {

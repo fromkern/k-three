@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+/* Stage function bodies and statement expressions without changing their
+ * execution order. Slots belong to a fixed function frame; expression arenas
+ * stay live while embedded statements are parsed. */
+static FILE *compiler_stage(void)
+{
+    for(int i=0;i<MAX_STAGES;i++) if(!g_stages[i]) {
+        FILE *file=tmpfile();
+        if(!file) type_error("cannot stage native function or expression");
+        g_stages[i]=file;return file;
+    }
+    type_error("compiler staging depth exceeded");return NULL;
+}
+static void close_compiler_stage(FILE *file)
+{
+    for(int i=0;i<MAX_STAGES;i++) if(g_stages[i]==file) {
+        g_stages[i]=NULL;
+        if(fclose(file)) type_error("cannot close staged native code");
+        return;
+    }
+    type_error("internal unregistered staging file");
+}
+static void rewind_compiler_stage(FILE *file)
+{
+    if(ferror(file) || fflush(file) || fseek(file,0,SEEK_SET)) type_error("cannot read staged native code");
+}
+static void compiler_copy_stage(FILE *out,FILE *stage)
+{
+    rewind_compiler_stage(stage);
+    char bytes[4096];size_t count;
+    while((count=fread(bytes,1,sizeof(bytes),stage)))
+        if(fwrite(bytes,1,count,out)!=count) type_error("cannot write staged native code");
+    if(ferror(stage)) type_error("cannot read staged native code");
+    close_compiler_stage(stage);
+}
+static int retain_statement_fragment(FILE *file)
+{
+    if(g_fragment_count==MAX_FRAGMENTS) type_error("too many statement expressions");
+    long length=ftell(file);
+    if(length<0 || (unsigned long)length>32ul*1024*1024-g_fragment_bytes)
+        type_error("statement expression code exceeds compiler capacity");
+    rewind_compiler_stage(file);
+    char *code=malloc((size_t)length+1);
+    if(!code) type_error("cannot allocate statement expression code");
+    int index=g_fragment_count++;g_fragments[index]=code;g_fragment_bytes+=(size_t)length;
+    if(fread(code,1,(size_t)length,file)!=(size_t)length) type_error("cannot read statement expression code");
+    code[length]='\0';close_compiler_stage(file);return index;
+}
+static bool expression_statement_start(void)
+{
+    if(is_type_start()) return false;
+    switch(cur_tok()->type) {
+    case TOK_IF:case TOK_WHILE:case TOK_DO:case TOK_FOR:case TOK_SWITCH:
+    case TOK_BREAK:case TOK_CONTINUE:case TOK_RETURN:case TOK_STATIC:
+    case TOK_TYPEDEF:case TOK_LBRACE:case TOK_SEMI:return false;
+    default:return true;
+    }
+}
+static int parse_statement_expression(void)
+{
+    if(!g_in_function) type_error("statement expression requires a function scope");
+    if(g_statement_parse_depth==64) type_error("statement expressions nested too deeply");
+    size_t saved_locals=g_local_count,saved_words=g_frame_words,saved_scope=g_scope_local_start;
+    int saved_aliases=g_alias_count,saved_enums=g_enum_value_count,saved_marker=g_statement_marker;
+    if(g_frame_words==K3_MAX_WORDS) type_error("statement expression frame exceeds compiler capacity");
+    int marker=(int)g_frame_words++;
+    if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
+    g_statement_marker=marker;g_statement_parse_depth++;g_scope_local_start=g_local_count;
+    FILE *body=compiler_stage();
+    fprintf(body,"    li r1, #%d\n    add r1, r3, r1\n    store r7, [r1]\n",-marker-1);
+    expect_tok(TOK_LBRACE,"'{' in statement expression");
+    int type=2;bool lvalue=false;
+    while(cur_tok()->type!=TOK_RBRACE && cur_tok()->type!=TOK_EOF) {
+        type=2;lvalue=false;
+        if(expression_statement_start()) {
+            int node=parse_comma_node();expect_tok(TOK_SEMI,"';' in statement expression");
+            if(cur_tok()->type==TOK_RBRACE) {
+                type=g_nodes[node].type;lvalue=is_lvalue(node);
+                if(g_types[type].kind==TY_STRUCT) type_error("aggregate statement expression results are unsupported");
+                if(lvalue) emit_address(body,node);else emit_value(body,node);
+            } else emit_value(body,node);
+        } else parse_statement(body);
+    }
+    expect_tok(TOK_RBRACE,"'}' in statement expression");
+    /* r1 may hold the final lvalue address. Do not clobber it or r0. */
+    fprintf(body,"    li r2, #%d\n    add r2, r3, r2\n    load r7, [r2]\n",-marker-1);
+    int fragment=retain_statement_fragment(body);
+    g_statement_parse_depth--;g_statement_marker=saved_marker;
+    g_scope_local_start=saved_scope;g_local_count=saved_locals;g_frame_words=saved_words;
+    g_alias_count=saved_aliases;g_enum_value_count=saved_enums;
+    int result=new_expression(EX_STATEMENT,type,-1,-1);
+    g_nodes[result].reference=fragment;g_nodes[result].statement_lvalue=lvalue;return result;
+}

@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Native T27 compiler driver. K3O objects, not ELF or a GCC implementation."""
+from pathlib import Path
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT=Path(__file__).resolve().parents[1]
+TARGET='k3-unknown-linux-t27'
+VERSION='0.1.0'
+DEFINES={
+    '__K3__':'1','__K3_NATIVE_T27__':'1','__k3cc__':'1',
+    '__K3CC_MAJOR__':'0','__K3CC_MINOR__':'1','__K3CC_PATCHLEVEL__':'0',
+    '__K3_WORD_TRITS__':'27','__K3_CHAR_TRITS__':'9','__K3_SIZE_UNIT_WORDS__':'1',
+    '__SIZE_TYPE__':'unsigned long','__PTRDIFF_TYPE__':'long',
+    '__INTPTR_TYPE__':'long','__UINTPTR_TYPE__':'unsigned long',
+    '__INT_MAX__':'3812798742493','__LONG_MAX__':'3812798742493L',
+    '__SCHAR_MAX__':'9841','__SIZEOF_INT__':'1','__SIZEOF_LONG__':'1',
+    '__SIZEOF_POINTER__':'1',
+    '__STDC_NO_ATOMICS__':'1','__STDC_NO_COMPLEX__':'1','__STDC_NO_THREADS__':'1','__STDC_NO_VLA__':'1',
+    '__has_builtin(x)':'0','__has_attribute(x)':'0','__has_c_attribute(x)':'0','__has_feature(x)':'0',
+}
+UNDEFINES=['__STDC_UTF_16__','__STDC_UTF_32__','__STDC_EMBED_EMPTY__','__STDC_EMBED_FOUND__','__STDC_EMBED_NOT_FOUND__']
+RESERVED={name.split('(')[0] for name in DEFINES}|set(UNDEFINES)|{'__GNUC__','__GNUC_MINOR__','__GNUC_PATCHLEVEL__','__clang__'}
+# These options describe existing behavior or request optional optimization.
+# No optimizer, debug metadata, sanitizing guest backend or binary ABI is claimed.
+BEHAVIOR_FLAGS={
+    '-pipe','-ffreestanding','-fno-builtin','-fno-common','-fno-pic','-fno-pie',
+    '-fno-PIC','-fno-PIE','-fno-stack-protector','-fno-unwind-tables',
+    '-fno-asynchronous-unwind-tables','-fno-omit-frame-pointer',
+    '-fno-optimize-sibling-calls','-fno-delete-null-pointer-checks',
+    '-fno-strict-aliasing','-fno-lto','-g0','-Werror',
+    '-O0','-O1','-O2','-O3','-Os','-Og',
+}
+
+
+def run(command,**kwargs):
+    result=subprocess.run(command,check=False,**kwargs)
+    if result.returncode:raise ValueError('stage failed: '+Path(command[0]).name+f' (exit {result.returncode})')
+
+
+def publish_products(products):
+    staged=[]
+    try:
+        for source,destination in products:
+            if destination in ('-',os.devnull):continue
+            destination=Path(destination)
+            if destination.exists() and not destination.is_file():raise ValueError('output must be a regular file')
+            with tempfile.NamedTemporaryFile(dir=destination.parent,prefix='.k3-cc-',delete=False) as stream:
+                temporary=Path(stream.name);staged.append((temporary,destination))
+                stream.write(source.read_bytes())
+        for temporary,destination in staged:os.replace(temporary,destination)
+        for source,destination in products:
+            if destination=='-':sys.stdout.buffer.write(source.read_bytes())
+    finally:
+        for temporary,destination in staged:temporary.unlink(missing_ok=True)
+
+
+def main(arguments):
+    if arguments==['-dumpmachine']:print(TARGET);return 0
+    if arguments in (['-dumpversion'],['-dumpfullversion']):print(VERSION);return 0
+    if len(arguments)==1 and arguments[0].startswith('-print-file-name='):
+        name=arguments[0].split('=',1)[1]
+        print(str(ROOT/'linux/native/include') if name=='include' else name);return 0
+    if arguments==['--version']:
+        print('K-THREE native T27 compiler driver '+VERSION+' (K3O v1, no ELF/GNU compatibility claim)');return 0
+    if arguments==['--k3-capabilities']:
+        print(json.dumps({'target':TARGET,'abi':'t27-word-v1','word_trits':27,
+            'address_words':3**27,'object_format':'K3O-v1','elf':False,
+            'gnu_compatible':False,'kernel_ready':False,'optimizer':False,
+            'modes':['preprocess','native-assembly','native-object'],
+            'host_preprocessor_only':True,'preprocessor_arithmetic':'host C; radix-sensitive directives need adaptation'},sort_keys=True));return 0
+    try:
+        mode=None;output=None;source=None;language='c';standard='gnu11';cpp=[]
+        dependency=False;depfile=None;deptarget=None;depphony=False;assembler_version=False
+        index=0
+        while index<len(arguments):
+            arg=arguments[index];index+=1
+            def take():
+                nonlocal index
+                if index==len(arguments):raise ValueError('missing argument after '+arg)
+                value=arguments[index];index+=1;return value
+            if arg in ('-E','-S','-c'):
+                selected={'-E':'preprocess','-S':'assembly','-c':'object'}[arg]
+                if mode and mode!=selected:raise ValueError('select exactly one compilation mode')
+                mode=selected
+            elif arg=='-o':output=take()
+            elif arg.startswith('-o') and len(arg)>2:output=arg[2:]
+            elif arg=='-x':language=take()
+            elif arg.startswith('-x') and len(arg)>2:language=arg[2:]
+            elif arg in ('-I','-isystem','-iquote','-include','-imacros'):
+                cpp.extend([arg,take()])
+            elif arg.startswith(('-I','-isystem','-iquote')):
+                cpp.append(arg)
+            elif arg in ('-D','-U') or arg.startswith(('-D','-U')):
+                value=take() if len(arg)==2 else arg[2:]
+                if value.split('=')[0].split('(')[0] in RESERVED:raise ValueError('cannot override native target/compiler macro')
+                cpp.extend([arg[:2],value])
+            elif arg in ('-P','-dM','-dD','-C','-CC'):cpp.append(arg)
+            elif arg in ('-nostdinc','-undef'):pass
+            elif arg in ('-MD','-MMD'):dependency=True
+            elif arg=='-MF':depfile=take();dependency=True
+            elif arg in ('-MT','-MQ'):deptarget=(arg,take());dependency=True
+            elif arg=='-MP':depphony=True
+            elif arg.startswith('-Wp,'):
+                parts=arg.split(',')[1:]
+                if len(parts)==2 and parts[0] in ('-MD','-MMD'):
+                    dependency=True;depfile=parts[1]
+                elif len(parts)==2 and parts[0] in ('-MT','-MQ'):
+                    deptarget=(parts[0],parts[1]);dependency=True
+                else:raise ValueError('unsupported preprocessor forwarding: '+arg)
+            elif arg=='-Wa,--version':assembler_version=True
+            elif arg=='-Wa,--fatal-warnings':pass
+            elif arg in BEHAVIOR_FLAGS:pass
+            elif arg in ('-std=c11','-std=gnu11','-std=c17','-std=gnu17'):standard=arg.split('=')[1]
+            elif arg.startswith('-'):
+                if arg=='-':
+                    if source is not None:raise ValueError('exactly one source is supported')
+                    source=arg
+                else:raise ValueError('unsupported native compiler option: '+arg)
+            else:
+                if source is not None:raise ValueError('exactly one source is supported')
+                source=arg
+        if mode is None:raise ValueError('link mode is unavailable; use -E, -S or -c and the native linker explicitly')
+        if source is None:raise ValueError('missing source')
+        if language not in ('c','cpp-output','assembler','assembler-with-cpp'):raise ValueError('unsupported source language: '+language)
+        if any(x in cpp for x in ('-dM','-dD')) and mode!='preprocess':raise ValueError('macro dumps require -E')
+        if output is None:
+            if mode=='preprocess':output='-'
+            elif source=='-':raise ValueError('stdin compilation requires -o')
+            else:output=Path(source).stem+('.s' if mode=='assembly' else '.o')
+        if mode=='object' and output=='-':raise ValueError('object output requires a file')
+        if output not in ('-',os.devnull) and source!='-' and Path(output).resolve()==Path(source).resolve():raise ValueError('output cannot replace source')
+        if dependency:
+            if output=='-' and not depfile:raise ValueError('dependency output requires -MF')
+            depfile=depfile or str(Path(output).with_suffix('.d'))
+            if depfile=='-' or (output!='-' and Path(depfile).resolve()==Path(output).resolve()) or (
+                    source!='-' and Path(depfile).resolve()==Path(source).resolve()):
+                raise ValueError('dependency output cannot replace source/object or use stdout')
+            if Path(depfile).exists() and not Path(depfile).is_file():raise ValueError('dependency output must be regular')
+        if assembler_version:run([os.environ.get('K3ASM',str(ROOT/'build/k3asm')),'--version'])
+        with tempfile.TemporaryDirectory(prefix='k3-driver-') as directory:
+            scratch=Path(directory);unit=scratch/'unit.i';assembly=scratch/'unit.s';obj=scratch/'unit.k3o'
+            dependencies=scratch/'unit.d'
+            if language in ('cpp-output','assembler'):
+                if cpp or dependency:raise ValueError('preprocessor options require a preprocessed language')
+                unit.write_bytes(sys.stdin.buffer.read() if source=='-' else Path(source).read_bytes())
+            else:
+                command=[os.environ.get('K3CPP','cc'),'-E','-undef','-nostdinc','-ffreestanding','-Wno-builtin-macro-redefined','-x',language]
+                if language=='c':command.append('-std='+standard)
+                command += ['-U'+name for name in UNDEFINES]
+                command += ['-D'+name+'='+value for name,value in DEFINES.items()]
+                if mode!='preprocess':command.append('-P')
+                command+=cpp
+                if dependency:
+                    command+=['-MMD','-MF',str(dependencies),*(deptarget or ('-MQ',str(output)))]
+                    if depphony:command.append('-MP')
+                command.append(source)
+                with unit.open('wb') as stream:run(command,stdout=stream)
+            result=unit
+            if mode!='preprocess':
+                if language in ('assembler','assembler-with-cpp'):assembly.write_bytes(unit.read_bytes())
+                else:run([os.environ.get('K3CC',str(ROOT/'build/k3cc')),'--no-startup','--link-symbols',str(unit),'-o',str(assembly)])
+                result=assembly
+                if mode=='object':
+                    run([os.environ.get('K3ASM',str(ROOT/'build/k3asm')),'-r',str(assembly),'-o',str(obj)])
+                    result=obj
+            # Stage and validate all compiler products before publication.
+            if dependency and not dependencies.is_file():raise ValueError('preprocessor did not emit dependencies')
+            products=[(result,output)]
+            if dependency:products.append((dependencies,depfile))
+            publish_products(products)
+        return 0
+    except (OSError,ValueError) as error:
+        print('k3-linux-cc: '+str(error),file=sys.stderr);return 1
+
+
+if __name__=='__main__':sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,81 @@
+<!-- SPDX-License-Identifier: EUPL-1.2 -->
+# Native compiler driver and Kbuild integration
+
+`tools/k3-linux-cc` preprocesses C or assembly and invokes the actual native
+`k3cc` / `k3asm` backends. `tools/k3-linux-ld` invokes the existing K3O linker.
+The target is `k3-unknown-linux-t27`, with native 27-trit words, full ternary
+logical addresses and the `t27-word-v1` ABI. These tools do not emit host machine
+code, ELF objects or binary-width C types.
+
+## Implemented interfaces
+
+- `-E`, `-S` and `-c`; C, preprocessed C, assembly and assembly-with-cpp input,
+  including stdin. Compilation emits library units with actual K3O linkage.
+- Include/define options, forced includes, macro dumps, compiler/target version
+  queries, and native assembler version forwarding. Compiler and tool identities
+  remain distinct from GCC, GNU as/BFD and LLVM.
+- `-MMD`/`-MD`, `-MF`, `-MT`/`-MQ`, `-MP` and Kbuild's `-Wp,-MMD,file` form.
+  Dependencies come from actual preprocessing, not an invented source list.
+- Output and dependency files are staged after successful compilation. Existing
+  files survive source, option, semantic and staging failures. Publication of
+  multiple files is not a filesystem transaction if a final rename fails.
+- Explicit target type macros, freestanding mode and suppressed host backend
+  feature queries. No host GCC/Clang identity or builtin-support claim leaks into
+  target preprocessing. Reserved target macros cannot be overridden on the CLI.
+
+Host `cc` is used only as the preprocessor and to build upstream host tools.
+Its directive arithmetic still follows host C rules. Radix-sensitive `#if`
+expressions require adaptation or a native preprocessor; this is not a complete
+native C preprocessing implementation. Host include search paths are disabled.
+Accepted optimization levels are requests only: the backend has no optimizer.
+Unsupported semantic, instrumentation, ABI and code-generation flags fail.
+`--k3-capabilities` explicitly reports incomplete GNU/kernel/ELF support.
+
+## Actual upstream object build
+
+```sh
+make native-kbuild-test LINUX_SOURCE=/path/to/linux-6.18.67
+make native-kbuild-debug LINUX_SOURCE=/path/to/linux-6.18.67
+```
+
+The probe verifies pinned upstream file hashes, then uses the real
+`scripts/Makefile.build`, `Makefile.lib`, `Makefile.compiler`, `Kbuild.include`
+and host `fixdep`. It compiles native GCD, page and bitmap components plus an
+executable harness. Upstream `compiler_types.h` is forcibly included by the
+unchanged Kbuild object rule; a narrow selector adds the native compiler header.
+Its declarations, `compiler_attributes.h` and `compiler-context-analysis.h` are
+actually parsed by the native frontend. Union and anonymous-member layouts use
+native word extents. These are real upstream header dependencies.
+
+The probe checks that unchanged inputs preserve object timestamps, changing the
+native type header rebuilds all dependents, and linked results execute at two
+placements. It verifies native compiler/assembler/linker version recognition
+and reverses all generic patches byte for byte. Evidence is recorded in
+`build/native-kbuild/result.json` and the corresponding debug directory.
+
+This is an isolated Kbuild object-rule integration. It does not run a configured
+kernel build, module tooling, vmlinux linking or `start_kernel()`.
+
+## Top-level configuration and remaining blockers
+
+```sh
+python3 linux/scripts/probe-native-prepare.py \
+  --upstream /path/to/linux-6.18.67 --workdir /tmp/new-k3-prepare
+```
+
+This creates a persistent scratch source/output tree. Unchanged source paths
+are read-only links; patched directories and `arch/k3` are isolated copies.
+The real `defconfig` and `prepare` commands use native CC and LD. Logs and a JSON
+report retain the actual stage exits. No failure is converted into boot evidence.
+
+Native tool version/Kconfig registration allows actual `ARCH=k3 defconfig` to
+complete. The verified prepare attempt reaches `scripts/mod/empty.o` and fails
+on the unsupported `-fshort-wchar` flag. The driver deliberately does not silently
+choose a binary wchar ABI. Additional kernel language features and flags remain
+unsupported. Module tooling expects ELF, while the native linker still uses K3O.
+Independent sections, ELF relocations, archives, linker scripts and the native
+architecture's entry/header contracts remain unfinished.
+
+The generic patches add native compiler selection and separate native tool
+version/configuration identities. Other compiler paths and upstream license
+notices are preserved. Identification is not a claim of kernel readiness.

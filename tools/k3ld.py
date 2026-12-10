@@ -129,7 +129,10 @@ def link(objects,base,entry):
                         'modules':[{'base':address,'symbols':symbols} for address,symbols in modules]}
 
 def main():
+    if sys.argv[1:]==['-v']:
+        print('K3 linker 0.1.0');return 0
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--version',action='version',version='K3 linker 0.1.0')
     parser.add_argument('objects',nargs='+',type=Path)
     parser.add_argument('-o','--output',required=True,type=Path)
     parser.add_argument('--base',type=lambda value:int(value,0),default=0)

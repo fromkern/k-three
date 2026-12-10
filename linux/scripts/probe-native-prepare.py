@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Run actual ARCH=k3 configuration/prepare in an isolated upstream shadow tree.
+
+The source tree remains read-only. Unchanged directories are symlinked; include,
+init and scripts are copied before applying explicit native compiler patches.
+The report preserves real failure status, without substituting successful output.
+"""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+
+ROOT=Path(__file__).resolve().parents[2]
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--upstream',type=Path,required=True)
+    parser.add_argument('--workdir',type=Path,required=True,help='new persistent scratch directory')
+    parser.add_argument('--timeout',type=int,default=300)
+    args=parser.parse_args()
+    created=False
+    report={'is_linux_boot':False,'is_upstream_kernel_build':False,'stages':[]}
+    try:
+        upstream=args.upstream.resolve();workdir=args.workdir.resolve()
+        if not (upstream/'init/main.c').is_file() or not (upstream/'kernel/fork.c').is_file():
+            raise ValueError('requires a full local upstream Linux tree')
+        if args.timeout<=0:raise ValueError('timeout must be positive')
+        if workdir==upstream or upstream in workdir.parents:
+            raise ValueError('workdir must be outside the upstream source tree')
+        workdir.mkdir(parents=True,exist_ok=False);created=True
+        source=workdir/'source';source.mkdir();output=workdir/'out';output.mkdir()
+        report['upstream']=str(upstream)
+        report['upstream_makefile_sha256']=hashlib.sha256((upstream/'Makefile').read_bytes()).hexdigest()
+        report['source_strategy']='read-only upstream links; isolated include/init/scripts and native arch overlay'
+        for path in upstream.iterdir():
+            if path.name in ('.git','.config','arch'):continue
+            if path.name in ('include','init','scripts'):shutil.copytree(path,source/path.name)
+            else:(source/path.name).symlink_to(path,target_is_directory=path.is_dir())
+        (source/'arch').mkdir()
+        for path in (upstream/'arch').iterdir():
+            if path.name!='k3':(source/'arch'/path.name).symlink_to(path,target_is_directory=path.is_dir())
+        shutil.copytree(ROOT/'linux/arch/k3',source/'arch/k3')
+        report['patches']=[]
+        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch'):
+            patch=ROOT/'linux/native/patches'/name
+            for options in (['--check'],['--whitespace=error']):
+                subprocess.run(['git','apply',*options,str(patch)],cwd=source,check=True,capture_output=True)
+            report['patches'].append({'name':name,'sha256':hashlib.sha256(patch.read_bytes()).hexdigest()})
+        for stage in ('defconfig','prepare'):
+            command=['make','-C',str(source),'O='+str(output),'ARCH=k3',
+                     'CC='+str(ROOT/'tools/k3-linux-cc'),'LD='+str(ROOT/'tools/k3-linux-ld'),'-j2',stage]
+            logfile=workdir/(stage+'.log')
+            with logfile.open('w') as stream:
+                try:result=subprocess.run(command,stdout=stream,stderr=subprocess.STDOUT,timeout=args.timeout,check=False);code=result.returncode
+                except subprocess.TimeoutExpired:code=124
+            report['stages'].append({'stage':stage,'command':command,'exit':code,'log':str(logfile)})
+            (workdir/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+            print(stage+': exit '+str(code)+'; '+str(logfile),flush=True)
+            if code:return code if code>0 else 1
+        return 0
+    except (OSError,ValueError,subprocess.SubprocessError) as error:
+        report['error']=str(error);print('probe-native-prepare: '+str(error),file=sys.stderr);return 1
+    finally:
+        if created:
+            (workdir/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+
+
+if __name__=='__main__':sys.exit(main())

@@ -136,7 +136,7 @@ static int find_alias(const char *name)
 static bool is_type_start(void)
 {
     token_type k=cur_tok()->type;
-    return k==TOK_ENUM || k==TOK_TYPEOF || k==TOK_CHAR || k==TOK_UNSIGNED || k==TOK_SIGNED || k==TOK_LONG || k==TOK_BOOL || k==TOK_INT || k==TOK_VOID || k==TOK_STRUCT || k==TOK_CONST || k==TOK_VOLATILE ||
+    return k==TOK_ENUM || k==TOK_TYPEOF || k==TOK_CHAR || k==TOK_UNSIGNED || k==TOK_SIGNED || k==TOK_LONG || k==TOK_BOOL || k==TOK_INT || k==TOK_VOID || k==TOK_STRUCT || k==TOK_UNION || k==TOK_CONST || k==TOK_VOLATILE ||
            (k==TOK_IDENT && find_alias(cur_tok()->text)>=0);
 }
 static unsigned parse_qualifiers(void)
@@ -272,39 +272,60 @@ static int parse_type_specifier(void)
     else if(match_tok(TOK_BOOL)) type=5;
     else if(match_tok(TOK_INT)) type=1;
     else if(match_tok(TOK_VOID)) type=2;
-    else if(match_tok(TOK_STRUCT)) {
-        token *tag=cur_tok();expect_tok(TOK_IDENT,"struct tag");
-        if(find_enum_tag(tag->text)>=0) type_error("struct tag conflicts with enum tag");
-        int si=find_struct(tag->text);
+    else if(cur_tok()->type==TOK_STRUCT || cur_tok()->type==TOK_UNION) {
+        bool is_union=match_tok(TOK_UNION);
+        if(!is_union) advance_tok();
+        token *tag=cur_tok();bool named=match_tok(TOK_IDENT);
+        if(named && find_enum_tag(tag->text)>=0) type_error("aggregate tag conflicts with enum tag");
+        int si=named ? find_struct(tag->text) : -1;
         if(si<0) {
-            if(g_struct_count==MAX_STRUCTS) type_error("too many struct definitions");
+            if(!named && cur_tok()->type!=TOK_LBRACE) type_error("anonymous aggregate requires a definition");
+            if(g_struct_count==MAX_STRUCTS) type_error("too many aggregate definitions");
             si=g_struct_count++;
-            snprintf(g_structs[si].name,MAX_IDENT,"%s",tag->text);
-        }
+            if(named) snprintf(g_structs[si].name,MAX_IDENT,"%s",tag->text);
+            g_structs[si].is_union=is_union;
+        } else if(g_structs[si].is_union!=is_union) type_error("struct and union tag conflict");
         type=intern_type(TY_STRUCT,si,0,0);
         if(match_tok(TOK_LBRACE)) {
-            if(g_structs[si].complete) type_error("duplicate struct definition");
+            if(g_structs[si].complete) type_error("duplicate aggregate definition");
             while(cur_tok()->type!=TOK_RBRACE) {
-                if(cur_tok()->type==TOK_EOF) type_error("unterminated struct definition");
+                if(cur_tok()->type==TOK_EOF) type_error("unterminated aggregate definition");
                 int base=parse_type_specifier();
+                if(match_tok(TOK_SEMI)) {
+                    if(g_types[base].kind!=TY_STRUCT) type_error("anonymous member requires an aggregate");
+                    struct_def *inner=&g_structs[g_types[base].base],*outer=&g_structs[si];
+                    if(inner->name[0] || !inner->complete) type_error("anonymous member requires an unnamed definition");
+                    int words=type_words(base),origin=outer->is_union ? 0 : outer->total_size;
+                    if(words>K3_MAX_WORDS-origin) type_error("anonymous aggregate exceeds compiler capacity");
+                    for(int i=0;i<inner->field_count;i++) {
+                        field_def field=inner->fields[i];
+                        if(find_field(si,field.name)>=0) type_error("duplicate promoted aggregate field");
+                        if(outer->field_count==MAX_FIELDS) type_error("too many promoted aggregate fields");
+                        field.offset+=origin;field.type=qualify_type(field.type,g_types[base].qualifiers);
+                        outer->fields[outer->field_count++]=field;
+                    }
+                    if(origin+words>outer->total_size) outer->total_size=origin+words;
+                    outer->anonymous_union|=inner->is_union || inner->anonymous_union;
+                    continue;
+                }
                 do {
                     token *name=NULL;
                     int member=parse_declarator_head(base,&name,false);
                     member=parse_array_declarator(member);
-                    if(find_field(si,name->text)>=0) type_error("duplicate struct field");
+                    if(find_field(si,name->text)>=0) type_error("duplicate aggregate field");
                     struct_def *structure=&g_structs[si];
-                    if(structure->field_count==MAX_FIELDS) type_error("too many struct fields");
-                    int words=type_words(member);
-                    if(words>K3_MAX_WORDS-structure->total_size) type_error("struct exceeds compiler capacity");
+                    if(structure->field_count==MAX_FIELDS) type_error("too many aggregate fields");
+                    int words=type_words(member),origin=structure->is_union ? 0 : structure->total_size;
+                    if(words>K3_MAX_WORDS-origin) type_error("aggregate exceeds compiler capacity");
                     field_def *field=&structure->fields[structure->field_count++];
                     snprintf(field->name,MAX_IDENT,"%s",name->text);
-                    field->type=member;field->size=words;field->offset=structure->total_size;
-                    structure->total_size+=words;
+                    field->type=member;field->size=words;field->offset=origin;
+                    if(origin+words>structure->total_size) structure->total_size=origin+words;
                 } while(match_tok(TOK_COMMA));
                 expect_tok(TOK_SEMI,"';' after field declaration");
             }
-            expect_tok(TOK_RBRACE,"'}' after struct definition");
-            if(g_structs[si].field_count==0) type_error("empty structs are unsupported");
+            expect_tok(TOK_RBRACE,"'}' after aggregate definition");
+            if(g_structs[si].field_count==0) type_error("empty aggregates are unsupported");
             g_structs[si].complete=true;
         }
     } else if(cur_tok()->type==TOK_IDENT && find_alias(cur_tok()->text)>=0) {

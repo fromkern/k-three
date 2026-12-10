@@ -28,9 +28,13 @@ The callee pushes parameters and sets `r3 = r7 + parameter_count`.
 Frame word ordinal k is at `r3-(k+1)`. An N-word local array with symbol index
 k occupies k..k+N-1; its base is `r3-(k+N)`, and element i is base+i.
 Array identity is explicit, including N=1; passing an array produces its base.
-Block exits, break and continue release live local words. Calls preserve no
-other register values; expression temporaries live on the stack. A return
-releases parameters and locals before RET.
+The compiler stages each function body, then reserves its maximum local slot
+extent once below the parameters. Block exits release lexical names and slot
+ownership without moving the runtime stack. Expression temporaries stay below
+this fixed frame. Each statement expression saves its entry SP in a scoped slot;
+break/continue restore the target loop's entry context, preserving any enclosing
+expression's temporaries. Return resets SP to r3 before RET, including on early
+exits from a nested expression. Calls preserve no other register values.
 
 Division/modulo truncate toward zero and call a generated ternary long-division
 helper, with division by zero yielding quotient/remainder zero. VM shifts round
@@ -153,3 +157,12 @@ unsupported. Const/volatile qualifiers are represented at each declarator level;
 enums use a native signed word and checked constant-expression enumerators.
 GNU typeof preserves supported type information without evaluating its operand;
 omitted-middle conditionals evaluate their first operand once.
+
+
+GNU statement expressions support scalar, pointer, array/function decay, void
+and supported lvalue results. The last direct expression statement determines
+the result; a final declaration/control statement or an empty body gives void.
+Nested expressions retain their AST and fixed local offsets. Block-local variable
+shadowing is supported; typedef/tag shadowing remains limited. See
+[native toolchain integration](17-native-toolchain.md) for the real compiler
+driver and Kbuild object-rule scope.

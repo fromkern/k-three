@@ -2,18 +2,20 @@
 /* Parse first, then emit. Lvalue addresses and value types survive postfix
  * chains, so stores, sizeof, qualifiers and pointer stepping share one model. */
 enum expression_kind { EX_NUMBER,EX_STRING,EX_VARIABLE,EX_FUNCTION,EX_CALL,EX_INDIRECT_CALL,EX_DEREFERENCE,
-    EX_ADDRESS,EX_MEMBER,EX_CAST,EX_UNARY,EX_BINARY,EX_ASSIGN,EX_INCREMENT,EX_CONDITIONAL };
+    EX_STATEMENT,EX_ADDRESS,EX_MEMBER,EX_CAST,EX_UNARY,EX_BINARY,EX_ASSIGN,EX_INCREMENT,EX_CONDITIONAL };
 typedef struct expression {
     enum expression_kind kind;
     token_type op;
     int type,line,left,right,third,reference,argc,height;
     int arguments[MAX_ARGS];
     int64_t value;
-    bool local,postfix,omitted_middle;
+    bool local,postfix,omitted_middle,statement_lvalue;
     char name[MAX_IDENT];
 } expression;
 static expression g_nodes[MAX_TOKENS];
 static int g_node_count,g_expression_depth;
+static int parse_statement_expression(void);
+static void reset_expression_arena(void) { if(!g_statement_parse_depth) g_node_count=0; }
 static int parse_assignment_node(void);
 static int parse_comma_node(void);
 static void emit_value(FILE *out,int node);
@@ -35,7 +37,7 @@ static int value_type(int node) { return decay_type(g_nodes[node].type); }
 static bool is_lvalue(int n)
 {
     enum expression_kind k=g_nodes[n].kind;
-    return k==EX_VARIABLE || k==EX_DEREFERENCE || k==EX_MEMBER;
+    return k==EX_VARIABLE || k==EX_DEREFERENCE || k==EX_MEMBER || (k==EX_STATEMENT && g_nodes[n].statement_lvalue);
 }
 static void require_value(int n)
 {
@@ -107,7 +109,7 @@ static int parse_postfix_node(void)
             advance_tok();
             if(strcmp(name,"__builtin_offsetof")==0) {
                 int si;
-                if(cur_tok()->type==TOK_STRUCT) {
+                if(cur_tok()->type==TOK_STRUCT || cur_tok()->type==TOK_UNION) {
                     int type=parse_type_specifier();
                     si=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1;
                 } else {
@@ -164,10 +166,12 @@ static int parse_postfix_node(void)
                 int type=local>=0 ? g_locals[local].type : g_global_types[global];
                 n=new_expression(EX_VARIABLE,type,-1,-1);
                 g_nodes[n].local=local>=0;g_nodes[n].reference=local>=0 ? local : global;
+                if(local>=0) g_nodes[n].value=-(g_locals[local].index+g_locals[local].size);
             }
         }
     } else if(match_tok(TOK_LPAREN)) {
-        n=parse_comma_node();expect_tok(TOK_RPAREN,"')' after expression");
+        n=cur_tok()->type==TOK_LBRACE ? parse_statement_expression() : parse_comma_node();
+        expect_tok(TOK_RPAREN,"')' after expression");
     } else type_error("expected primary expression");
 
     for(;;) {
@@ -436,9 +440,10 @@ static void emit_address(FILE *out,int n)
 {
     expression *e=&g_nodes[n];
     if(e->kind==EX_VARIABLE) {
-        if(e->local) gen_local_addr(out,e->reference);
+        if(e->local) fprintf(out,"    li r1, #%lld\n    add r1, r3, r1\n",(long long)e->value);
         else fprintf(out,"    li r1, g_%s\n",g_globals[e->reference]);
-    } else if(e->kind==EX_STRING) fprintf(out,"    li r1, __str_%lld\n",(long long)e->value);
+    } else if(e->kind==EX_STATEMENT && e->statement_lvalue) fputs(g_fragments[e->reference],out);
+    else if(e->kind==EX_STRING) fprintf(out,"    li r1, __str_%lld\n",(long long)e->value);
     else if(e->kind==EX_FUNCTION) fprintf(out,"    li r1, fn_%s\n",e->name);
     else if(e->kind==EX_DEREFERENCE) { emit_value(out,e->left);fprintf(out,"    mov r1, r0\n"); }
     else if(e->kind==EX_MEMBER) {
@@ -501,6 +506,13 @@ static void emit_value(FILE *out,int n)
         else {
             if(g_types[e->type].kind==TY_STRUCT) type_error("aggregate values require an address; by-value structs are unsupported");
             fprintf(out,"    load r0, [r1]\n");emit_conversion(out,e->type);
+        }
+        break;
+    case EX_STATEMENT:
+        fputs(g_fragments[e->reference],out);
+        if(e->statement_lvalue) {
+            if(g_types[e->type].kind==TY_ARRAY || g_types[e->type].kind==TY_FUNCTION) fprintf(out,"    mov r0, r1\n");
+            else { fprintf(out,"    load r0, [r1]\n");emit_conversion(out,e->type); }
         }
         break;
     case EX_ADDRESS:emit_address(out,e->left);fprintf(out,"    mov r0, r1\n");break;
@@ -580,13 +592,13 @@ static void emit_value(FILE *out,int n)
 }
 static int parse_expression_value(FILE *out)
 {
-    g_node_count=0;int n=parse_comma_node();
+    reset_expression_arena();int n=parse_comma_node();
     g_last_expression_type=value_type(n);emit_value(out,n);return g_last_expression_type;
 }
 static void parse_expression(FILE *out) { (void)parse_expression_value(out); }
 static int parse_initializer_value(FILE *out,int destination)
 {
-    g_node_count=0;int n=parse_assignment_node();
+    reset_expression_arena();int n=parse_assignment_node();
     if(!type_assignable(destination,value_type(n))) type_error("incompatible initializer");
     emit_value(out,n);emit_conversion(out,destination);return n;
 }

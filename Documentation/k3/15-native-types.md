@@ -29,9 +29,13 @@ the previous independent token-pattern assignment handlers.
   implicit referent-qualifier removal reject, including struct and array members.
   Volatile accesses remain actual word loads/stores; qualifiers are not memory
   barriers, atomics, or runtime permission enforcement.
-- Struct pointers, recursive pointer fields, chained `.` / `->`, arrays including
+- Struct/union pointers, recursive pointer fields, chained `.` / `->`, arrays including
   one-element fields and multidimensional arrays. Offsets and strides use actual
-  logical word extents. Incomplete by-value objects reject.
+  logical word extents. Unions use the maximum member extent and zero member
+  offsets. Anonymous struct/union members promote names while preserving actual
+  overlapping storage. Duplicate promoted names and conflicting tag kinds reject.
+  Union aggregate initialization is not implemented and rejects. Incomplete
+  by-value objects reject.
 - Pointer/array/struct/callback typedefs and checked supported function signatures.
   Pointers to fixed-size arrays and function-pointer fields, arrays, casts,
   address-taking and indirect calls use
@@ -56,6 +60,11 @@ the previous independent token-pattern assignment handlers.
   and enum constants in array bounds and switch cases. Duplicate names/cases,
   incomplete objects and out-of-range enumerators reject. Enumerator visibility
   ends with its block; typedef/tag shadowing remains unsupported.
+- GNU statement expressions with scoped locals, nesting, native lvalue/scalar/
+  pointer/array/function and void results, unevaluated sizeof/typeof operands,
+  short circuiting and nonlocal return/break/continue. Fixed function frames and
+  saved expression-entry stack positions preserve live outer temporaries.
+  Ordinary local variables may shadow outer locals; names expire with their scope.
 - Unevaluated GNU `typeof` / `__typeof__` / `__typeof`, retaining qualifiers,
   arrays and callback types. GNU omitted-middle `a ?: b` evaluates `a` once.
 - Numeric constant expressions fold with native range, modulo and radix rules,
@@ -73,12 +82,13 @@ pointer conversions. Explicit casts can remove qualifiers, as in C.
 
 ## Limits
 
-This is not a complete ISO C or GNU C compiler. Multiword integers, GNU
-statement expressions, attributes and operand-constrained inline asm,
+This is not a complete ISO C or GNU C compiler. Multiword integers,
+attributes and operand-constrained inline asm,
 variadic calls, VLA, inferred array bounds, GNU range designators and complete
 recursive C declarators are not implemented. Non-int return types require an earlier
 function declaration. Calls support at most sixteen scalar arguments; aggregate
-passing/returns, aggregate copying and static local storage are unsupported.
+passing/returns, aggregate statement-expression results, aggregate copying,
+union aggregate initialization and static local storage are unsupported.
 Overridden local initializer expressions currently execute in source order;
 the profile does not promise that discarded initializers are unevaluated. Typedef shadowing and
 some valid deep qualifier conversions are rejected conservatively.
@@ -123,3 +133,9 @@ Linux slab, module exports, upstream headers or Kbuild. Results in
 `build/upstream-lcm/result.json` record
 that scope. These tests establish reuse of real source algorithms, not a kernel
 build, boot log, `start_kernel()` or native userspace.
+
+
+The separate [Kbuild object probe](17-native-toolchain.md) compiles three actual
+upstream compiler headers with a native selector, tracks their dependencies and
+executes the resulting native component objects. This broader header evidence
+does not change the isolated ABI scope of the three upstream library tests above.

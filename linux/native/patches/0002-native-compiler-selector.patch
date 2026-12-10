@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native compiler selection; preserve upstream compiler paths.
+--- a/include/linux/compiler_types.h
++++ b/include/linux/compiler_types.h
+@@ -166,7 +166,9 @@
+ #endif
+
+ /* Compiler specific macros. */
+-#ifdef __clang__
++#if defined(__k3cc__) && defined(__K3_NATIVE_T27__)
++#include <asm/k3cc.h>
++#elif defined(__clang__)
+ #include <linux/compiler-clang.h>
+ #elif defined(__GNUC__)
+ /* The above compilers also define __GNUC__, so order is important here. */

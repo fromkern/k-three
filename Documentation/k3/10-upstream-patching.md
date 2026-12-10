@@ -15,9 +15,13 @@ wired into make test and must not be counted as coverage.
 The current probe baseline is pinned Linux 6.18.67, with checksum and archive URL
 in `linux/upstream.json`. `linux/scripts/probe-upstream.py` extracts a verified
 archive into a new scratch directory and runs the actual upstream Makefiles.
-Kconfig generation passes; target compilation stops because no K3 target GNU C
-compiler exists locally. Kbuild now rejects host x86 compilers instead of
-manufacturing `__K3__` with a flag. This does not resolve later header/ABI errors.
+The native driver now produces real T27 assembly/K3O objects without claiming
+GNU compatibility. Native tool-selection/version patches allow actual ARCH=k3
+configuration to complete. A Kbuild object-rule probe compiles native components
+with three real upstream compiler headers and verifies executable results.
+Top-level prepare remains blocked by unsupported compiler/ABI flags, starting
+with `-fshort-wchar`. Host x86 compilers remain rejected. See the
+[native toolchain](17-native-toolchain.md) for exact scope and commands.
 
 `python3 linux/scripts/generate-patch.py` exports the local tree to
 `build/k3-architecture.patch` as an explicitly incomplete RFC. The output is

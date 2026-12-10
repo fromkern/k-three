@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 static void emit_function_return(FILE *out);
+static FILE *compiler_stage(void);
+static void compiler_copy_stage(FILE *out,FILE *stage);
 static int64_t parse_const_int(const char *what)
 {
     int type;
@@ -93,12 +95,17 @@ static void constant_pointer_node(int n,int64_t *value,char *reference)
 }
 static void parse_pointer_initializer(int type,int64_t *value,char *reference)
 {
-    g_node_count=0;int n=parse_assignment_node();
+    reset_expression_arena();int n=parse_assignment_node();
     if(!type_assignable(type,value_type(n))) type_error("incompatible static pointer initializer");
     constant_pointer_node(n,value,reference);
 }
 static void emit_local_store(FILE *out,int local,int offset)
 {
+    if(!offset) {
+        /* Frame addressing clobbers only r1. Scalar stores need no temporary
+         * push/pop pair, even with outer expression temporaries live. */
+        gen_local_addr(out,local);fprintf(out,"    store r0, [r1]\n");return;
+    }
     fprintf(out,"    push r0\n");gen_local_addr(out,local);
     if(offset) { fprintf(out,"    li r0, #%d\n",offset);gen_index_addr(out); }
     fprintf(out,"    pop r0\n    store r0, [r1]\n");
@@ -124,7 +131,7 @@ static void parse_declaration(FILE *out)
         int type=parse_declarator_head(base,&name,false);
         type=parse_array_declarator(type);
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
-        if(find_local(name->text)>=0 || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
+        if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
         if(g_local_count==MAX_VARS) type_error("too many local variables");
         int words=type_words(type);
         if(g_frame_words>K3_MAX_WORDS-(size_t)words) type_error("local frame exceeds compiler capacity");
@@ -134,8 +141,8 @@ static void parse_declaration(FILE *out)
                            .is_array=g_types[type].kind==TY_ARRAY,
                            .struct_idx=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1};
         snprintf(local->name,MAX_IDENT,"%s",name->text);g_frame_words+=(size_t)words;
-        if(words==1) fprintf(out,"    ldi r0, #0\n    push r0\n");
-        else fprintf(out,"    li r1, #%d\n    sub r7, r7, r1\n",words);
+        if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
+        if(words==1) { fprintf(out,"    ldi r0, #0\n");emit_local_store(out,index,0); }
         if(match_tok(TOK_ASSIGN)) {
             initializer_target target={.out=out,.local=index};
             parse_object_initializer(&target,type,0,0);
@@ -263,6 +270,12 @@ static void parse_external_declaration(FILE *out)
             emit_conversion(out,parameters[i]);gen_local_addr(out,i);fprintf(out,"    store r0, [r1]\n");
         }
     }
-    g_current_return_type=type;parse_block(out);emit_function_return(out);fprintf(out,"\n");
+    g_current_return_type=type;g_frame_max=g_frame_words;g_frame_label=++g_label_counter;
+    g_in_function=true;
+    FILE *body=compiler_stage();
+    parse_block(body);emit_function_return(body);g_in_function=false;
+    fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)count);
+    fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
+    compiler_copy_stage(out,body);fprintf(out,"\n");
     g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;
 }

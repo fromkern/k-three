@@ -1493,6 +1493,9 @@ static void init_assembler(assembler_t *as, const char *path)
 
 int main(int argc, char **argv)
 {
+    if(argc==2 && strcmp(argv[1],"--version")==0) {
+        puts("K3 assembler 0.1.0");return 0;
+    }
     const char *input = NULL;
     const char *output = NULL;
     const char *listing = NULL;
