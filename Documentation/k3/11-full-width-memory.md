@@ -16,10 +16,10 @@ not publish partial mappings or writes. Secondary spaces require explicit physic
 implicit cross-ASID identity aliases. A small initial identity map preserves
 low-address examples; it is not the architectural address-space limit.
 
-The control interface is explicit supervisor-only host map/unmap/protect/switch
-APIs. No new privileged instruction is introduced. A future guest interface must
-specify page table storage, control registers, invalidation and trap delivery
-before claiming a hardware MMU. Page faults retain address, access, ASID, mode
+The control interface includes supervisor-only host map/unmap/protect/switch
+APIs and the optional [guest supervisor MMIO protocol](12-supervisor-control.md).
+No new privileged instruction is introduced. A future hardware MMU still needs
+page-table storage, invalidation and RTL trap delivery. Page faults retain address, access, ASID, mode
 and cause. MMIO is reserved at physical ranges, checked after translation so
 aliases cannot bypass device permissions. DMA uses translated, checked RAM.
 
@@ -38,6 +38,6 @@ it does not silently become modular arithmetic.
 Implemented tests are recorded in MEMORY_ARCHITECTURE_REPORT.md. Binary v3 uses
 40 little-endian header bytes; text metadata is `@k3-v3 BASE ENTRY`. Canonical
 v2 images remain readable at base zero. The C ABI remains experimental and is
-not an upstream Linux ABI. A guest MMU control protocol, page-table walker,
-TLB/invalidation and atomic/PTE rules need a separate architecture decision;
-no hardware implementation is implied by the host control API.
+not an upstream Linux ABI. The implemented guest protocol controls the reference
+MMU. A page-table walker, TLB/invalidation and atomic/PTE rules still need
+architecture decisions; no hardware implementation is implied.

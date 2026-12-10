@@ -64,9 +64,17 @@ with register 25 clear, avoiding an ambiguous in-range pointer claim.
 Validation on 2026-12-10: `make -j4 test` and `make -j4 debug` passed with
 zero compiler warnings, ASan/UBSan errors or leak reports. Ten C suites performed
 1,093,901 checks (including 175 supervisor-control checks and 69 I/O checks);
-155 shell integration groups passed. The independent arithmetic oracle passed
+156 shell integration groups passed. The independent arithmetic oracle passed
 2,453 vectors / 29,436 comparisons. These are check counts, not unique programs
 or a proof of correctness. The firmware test asserts real UART output `K3`,
 exit register 42 and a halted VM, and rejects execution without the control
 device. Separate-ASID tests exercise user traps and IRQs with an unmapped user
 stack, verify privileged text isolation, and restore user PC/ASID/r7 with ERET.
+
+`examples/demand_page.s` additionally recovers from a real user LOAD fault at
+VA 43046721. Guest code checks the fault cause/address/access, maps that page
+to a different physical page at 387420489, verifies no data frame was allocated
+by MAP, and returns with ERET to retry the same LOAD. The zero read and subsequent
+STORE/LOAD of 123 succeed. The integration test asserts exactly two executions
+of that user LOAD and exactly one handled fault. This is demand-paging firmware,
+not Linux memory-management code.

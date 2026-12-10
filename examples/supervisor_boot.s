@@ -2,17 +2,7 @@
 ; Run: k3vm --control build/examples/supervisor_boot.k3
 ; The guest maps its own user page, protects kernel text/stack, enters user mode,
 ; handles UART/exit traps on a trusted stack, and returns with ERET.
-.equ CTL, 531441
-.equ CTL_ASID, 531442
-.equ CTL_VA, 531443
-.equ CTL_PA, 531444
-.equ CTL_FLAGS, 531445
-.equ CTL_STATUS, 531446
-.equ CTL_TRAP_CODE, 531450
-.equ CTL_TRAP_REASON, 531451
-.equ CTL_USER_ENTRY, 531459
-.equ CTL_USER_STACK, 531460
-.equ CTL_KERNEL_STACK, 531467
+.include "firmware/control.inc"
 .equ USER_PAGE, 59049
 
 _start:

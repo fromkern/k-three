@@ -99,8 +99,12 @@ IRQ entry reports reason 6 and its line number; explicit traps report reason 5.
 protect kernel code and stack, enter user mode, print `K3` through kernel UART
 handling, and exit with register 42. This is a firmware bring-up test, **not Linux**.
 Release and ASan/UBSan/leak suites passed: 1,093,901 C checks across ten suites,
-155 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
+156 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
 See the supervisor-control specification for the checkpoint's exact scope.
+`examples/demand_page.s` also handles a real unmapped user LOAD by mapping a
+zero page to a distinct physical address, then retries the faulting instruction
+with ERET and verifies the subsequent data write/read. No host page-fault handler
+supplies that mapping.
 
 ## Required decisions and engineering work
 

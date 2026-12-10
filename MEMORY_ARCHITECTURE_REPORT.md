@@ -2,6 +2,10 @@
 
 Date: 2026-12-10. This report supersedes the fixed-window memory findings in
 AUDIT_REPORT.md. All changes are local; no remote publication was performed.
+Measurements and test totals below describe the memory checkpoint `768f7f8`.
+Subsequent guest supervisor controls and trap-stack support are specified in
+[supervisor control](Documentation/k3/12-supervisor-control.md); current Linux
+bring-up results are in [LINUX_PORT_REPORT.md](LINUX_PORT_REPORT.md).
 
 ## Implemented result
 
@@ -79,9 +83,10 @@ rollback path but physical host exhaustion was not intentionally induced.
 The ASID 0 loader can provision missing identity mappings. Secondary spaces
 require explicit mappings before load, avoiding accidental cross-space identity
 sharing. Host supervisor map/unmap/protect/create/switch/drop controls are the
-implemented MMU interface. No guest opcode or hardware control register is
-claimed. Guest page-table format, control instructions, TLB invalidation and
-hardware fault-delivery details remain future architectural work.
+implemented MMU interface at this checkpoint. The later optional supervisor
+MMIO protocol makes these controls accessible to guest software without new
+opcodes. A hardware page-table format, TLB invalidation and RTL fault delivery
+remain future architectural work.
 
 ## Memory, device and tool integration
 

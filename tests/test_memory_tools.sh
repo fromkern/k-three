@@ -122,4 +122,13 @@ set -e
 [ "$no_control_rc" -eq 2 ]
 pass=$((pass + 1))
 
+# The same user LOAD is retried after a real guest page-fault handler maps RAM.
+"$K3ASM" "$ROOT/examples/demand_page.s" -o "$TMP/demand.k3b"
+timeout 20 "$K3VM" --control -d -t "$TMP/demand.k3b" >"$TMP/demand.out" 2>"$TMP/demand.trace"
+grep -Fxq 'r0 = 123' "$TMP/demand.out"
+grep -Fxq 'r1 = 1' "$TMP/demand.out"
+grep -Fq 'status=halted' "$TMP/demand.out"
+[ "$(grep -Fc 'pc=59051 ' "$TMP/demand.trace")" -eq 2 ]
+pass=$((pass + 1))
+
 printf 'test_memory_tools: %d passed, 0 failed\n' "$pass"
