@@ -173,6 +173,12 @@ reference control protocol without changing instruction encodings.
 The assembler supports labels, `.equ`, `.include`, `.org`, `.word`, `.space`,
 `.string`, decimal/character/balanced literals, and pseudoinstructions:
 
+Includes accept absolute paths and resolve relative paths from the including
+file, including nested files. Paths are not truncated to the register/label
+operand buffer. Source lines allow up to 1023 bytes excluding LF; an exact
+maximum-length final line without LF is accepted. Overlong/unclosed operands,
+embedded-NUL include paths and trailing text after quoted directives are errors.
+
 | Source | Expansion |
 |---|---|
 | `PUSH rN` | `ADDI r7, #-1; STORE rN, [r7]` |

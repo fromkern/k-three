@@ -67,7 +67,7 @@ with register 25 clear, avoiding an ambiguous in-range pointer claim.
 Validation on 2026-12-10: `make -j4 test` and `make -j4 debug` passed with
 zero compiler warnings, ASan/UBSan errors or leak reports. Ten C suites performed
 1,094,005 checks (including 198 supervisor-control checks and 150 I/O checks);
-158 shell integration groups passed. The independent arithmetic oracle passed
+165 shell integration groups passed. The independent arithmetic oracle passed
 2,453 vectors / 29,436 comparisons. These are check counts, not unique programs
 or a proof of correctness. The firmware test asserts real UART output `K3`,
 exit register 42 and a halted VM, and rejects execution without the control

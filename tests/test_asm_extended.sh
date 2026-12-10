@@ -171,5 +171,54 @@ else
     bad entry_point "binary entry point was not honored"
 fi
 
+# Absolute include paths can exceed the old 63-byte operand buffer. Nested
+# relative includes resolve from that file, independent of the caller directory.
+long_dir="$TMP/include path longer than sixty three characters for assembler regression coverage"
+mkdir -p "$long_dir" "$TMP/source"
+printf '.equ LONG_VALUE, 57\n' > "$long_dir/nested.inc"
+printf '.include "nested.inc"\n' > "$long_dir/header.inc"
+absolute_dir=$(CDPATH= cd -- "$long_dir" && pwd)
+printf '.include "%s/header.inc"\n    ldi r0, #LONG_VALUE\n    halt\n' "$absolute_dir" > "$TMP/source/absolute.s"
+"$K3ASM" "$TMP/source/absolute.s" -o "$TMP/absolute.k3b"
+out=$("$K3VM" -d "$TMP/absolute.k3b")
+if printf '%s\n' "$out" | grep -Fxq 'r0 = 57'; then
+    ok
+else
+    bad absolute_include "absolute/long/nested path was not preserved"
+fi
+
+# Bounded failures: overlong quoted operands used to stop consuming input.
+python3 - "$TMP" <<'PYTHON'
+from pathlib import Path
+import sys
+root=Path(sys.argv[1])
+(root/'long-quoted.s').write_text("ldi r0, #'" + 'x'*200 + "'\n")
+(root/'unclosed-quoted.s').write_text("ldi r0, #'" + 'x'*200 + "\n")
+(root/'nul-include.s').write_text('.include "inc_header.s\\0ignored"\n')
+(root/'trailing-string.s').write_text('.string "ok" ignored\n')
+(root/'overlong-line.s').write_text('.ascii "'+'x'*1200+'"\n')
+# Exactly 1023 source bytes without a trailing LF remain supported.
+(root/'max-line.s').write_text('.ascii "'+'x'*1014+'"')
+PYTHON
+for name in long-quoted unclosed-quoted nul-include trailing-string overlong-line; do
+    set +e
+    timeout 5 "$K3ASM" "$TMP/$name.s" -o "$TMP/rejected.k3b" 2>"$TMP/$name.err"
+    reject_rc=$?
+    set -e
+    if [ "$reject_rc" -eq 1 ] && grep -Eq 'malformed or oversized operand|source line exceeds' "$TMP/$name.err"; then
+        ok
+    else
+        bad "$name" "expected prompt parser rejection; got exit $reject_rc"
+    fi
+done
+"$K3ASM" "$TMP/max-line.s" -o "$TMP/max-line.k3b"
+python3 - "$TMP/max-line.k3b" <<'PYTHON'
+from pathlib import Path
+import struct,sys
+header=Path(sys.argv[1]).read_bytes()[:40]
+assert struct.unpack('<4sHHQQQQ',header)[5] == 1014
+PYTHON
+ok
+
 printf 'test_asm_extended: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

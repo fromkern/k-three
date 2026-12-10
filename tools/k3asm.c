@@ -63,6 +63,8 @@ typedef struct instr {
     char ops[K3_MAX_OPERANDS][64];
     int nops;
     char raw[1024];
+    char include_path[1024];
+    bool invalid;
 } instr_t;
 
 typedef struct assembler {
@@ -176,7 +178,10 @@ static bool decode_quoted_string(const char *raw, char *out, size_t out_cap, siz
 
     while (*p != '\0') {
         if (*p == '"') {
-            if (out && len < out_cap) out[len] = '\0';
+            ++p;
+            while (isspace((unsigned char)*p)) ++p;
+            if (*p || (out && len >= out_cap)) return false;
+            if (out) out[len] = '\0';
             if (out_len) *out_len = len;
             return true;
         }
@@ -225,8 +230,17 @@ static void tokenize(char *s, instr_t *out)
             safe_strcpy(out->mnem, upper, sizeof(out->mnem));
             char str_buf[1024];
             size_t str_len = 0;
-            if (decode_quoted_string(s, str_buf, sizeof(str_buf), &str_len)) {
-                safe_strcpy(out->ops[0], str_buf, sizeof(out->ops[0]));
+            const char *literal = s;
+            while (isspace((unsigned char)*literal)) ++literal;
+            while (*literal && !isspace((unsigned char)*literal)) ++literal;
+            while (isspace((unsigned char)*literal)) ++literal;
+            if (*literal != '"' || !decode_quoted_string(literal, str_buf, sizeof(str_buf), &str_len)) {
+                out->invalid = true;
+            } else if (strcmp(upper, ".INCLUDE") == 0) {
+                if (!str_len || strlen(str_buf) != str_len) out->invalid = true;
+                else safe_strcpy(out->include_path, str_buf, sizeof(out->include_path));
+                out->nops = 1;
+            } else {
                 out->nops = 1;
             }
             return;
@@ -244,56 +258,39 @@ static void tokenize(char *s, instr_t *out)
     while (*p && *p != ' ' && *p != '\t' && *p != ',') {
         if (mlen + 1 < sizeof(out->mnem)) {
             out->mnem[mlen++] = (char)toupper((unsigned char)*p);
+        } else {
+            out->invalid = true;
         }
         p++;
     }
     out->mnem[mlen] = '\0';
 
-    /* Extract operands (preserving quotes and single-quoted chars with spaces) */
+    /* Consume every input character even after rejecting an overlong operand.
+     * Quotes protect commas/spaces; backslash escapes the next quoted byte. */
     while (*p && out->nops < K3_MAX_OPERANDS) {
-        while (*p && (*p == ' ' || *p == '\t' || *p == ',')) p++;
+        while (*p == ' ' || *p == '\t' || *p == ',') ++p;
         if (!*p) break;
-
         char *dst = out->ops[out->nops];
-        size_t dlen = 0;
-        size_t dmax = sizeof(out->ops[0]);
-
-        if (*p == '\'' || (*p == '#' && *(p + 1) == '\'')) {
-            if (*p == '#') {
-                if (dlen + 1 < dmax) dst[dlen++] = *p++;
-            }
-            if (*p == '\'') {
-                if (dlen + 1 < dmax) dst[dlen++] = *p++;
-                while (*p && *p != '\'') {
-                    if (*p == '\\' && *(p + 1)) {
-                        if (dlen + 1 < dmax) dst[dlen++] = *p++;
-                    }
-                    if (dlen + 1 < dmax) dst[dlen++] = *p++;
-                }
-                if (*p == '\'') {
-                    if (dlen + 1 < dmax) dst[dlen++] = *p++;
-                }
-            }
-        } else if (*p == '"') {
-            if (dlen + 1 < dmax) dst[dlen++] = *p++;
-            while (*p && *p != '"') {
-                if (*p == '\\' && *(p + 1)) {
-                    if (dlen + 1 < dmax) dst[dlen++] = *p++;
-                }
-                if (dlen + 1 < dmax) dst[dlen++] = *p++;
-            }
-            if (*p == '"') {
-                if (dlen + 1 < dmax) dst[dlen++] = *p++;
-            }
-        } else {
-            while (*p && *p != ' ' && *p != '\t' && *p != ',') {
-                if (dlen + 1 < dmax) dst[dlen++] = *p;
-                p++;
-            }
+        size_t length = 0;
+        char quote = 0;
+        while (*p && (quote || (*p != ' ' && *p != '\t' && *p != ','))) {
+            char ch = *p++;
+            if (length + 1 < sizeof(out->ops[0])) dst[length++] = ch;
+            else out->invalid = true;
+            if (quote) {
+                if (ch == '\\' && *p) {
+                    ch = *p++;
+                    if (length + 1 < sizeof(out->ops[0])) dst[length++] = ch;
+                    else out->invalid = true;
+                } else if (ch == quote) quote = 0;
+            } else if (ch == '\'' || ch == '"') quote = ch;
         }
-        dst[dlen] = '\0';
-        out->nops++;
+        if (quote) out->invalid = true;
+        dst[length] = '\0';
+        ++out->nops;
     }
+    while (*p == ' ' || *p == '\t' || *p == ',') ++p;
+    if (*p) out->invalid = true;
 }
 
 static void report(assembler_t *as, int line, const char *msg)
@@ -1040,6 +1037,14 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
         instr_t in;
 
         lineno++;
+        if (strlen(line) == sizeof(line) - 1 && line[sizeof(line) - 2] != '\n') {
+            int next = fgetc(f);
+            if (next != EOF && next != '\n') {
+                while (next != EOF && next != '\n') next = fgetc(f);
+                report(as, lineno, "source line exceeds 1023 bytes");
+                continue;
+            }
+        }
 
         strncpy(buf, line, sizeof(buf) - 1);
         buf[sizeof(buf) - 1] = '\0';
@@ -1072,6 +1077,10 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
         }
 
         tokenize(rest, &in);
+        if (in.invalid) {
+            report(as, lineno, "malformed or oversized operand");
+            continue;
+        }
         if (in.mnem[0] == '\0') {
             continue;
         }
@@ -1105,22 +1114,24 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                     report(as, lineno, "include depth limit exceeded");
                     continue;
                 }
-                /* Resolve relative path from current file directory */
-                char inc_path[512];
+                /* Absolute paths stand alone; relative paths belong to the
+                 * including file, including nested includes. Never truncate. */
                 const char *slash = strrchr(filepath, '/');
-                if (slash != NULL) {
-                    size_t dirlen = (size_t)(slash - filepath + 1);
-                    if (dirlen + strlen(in.ops[0]) < sizeof(inc_path)) {
-                        memcpy(inc_path, filepath, dirlen);
-                        inc_path[dirlen] = '\0';
-                        strcat(inc_path, in.ops[0]);
-                    } else {
-                        safe_strcpy(inc_path, in.ops[0], sizeof(inc_path));
-                    }
-                } else {
-                    safe_strcpy(inc_path, in.ops[0], sizeof(inc_path));
+                size_t dirlen = in.include_path[0] != '/' && slash ? (size_t)(slash - filepath + 1) : 0;
+                size_t pathlen = strlen(in.include_path);
+                if (dirlen > SIZE_MAX - pathlen - 1) {
+                    report(as, lineno, "include path exceeds host size");
+                    continue;
                 }
+                char *inc_path = malloc(dirlen + pathlen + 1);
+                if (!inc_path) {
+                    report(as, lineno, "cannot allocate include path");
+                    continue;
+                }
+                memcpy(inc_path, filepath, dirlen);
+                memcpy(inc_path + dirlen, in.include_path, pathlen + 1);
                 run_pass(as, inc_path, pass, &pc, depth + 1);
+                free(inc_path);
             } else {
                 report(as, lineno, ".include expects a quoted path");
             }

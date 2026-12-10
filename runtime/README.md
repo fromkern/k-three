@@ -43,8 +43,9 @@ fits unsigned 32 bits, avoiding full-word ternary multiplication overflow.
     .include "u32.s"
 ```
 
-Place/copy `u32.s` beside the source above (includes are source-relative),
-assemble with a high `--base`, and configure the same VM `--stack`. Image code
+Place/copy `u32.s` beside the source above, or use an absolute include path.
+Relative includes resolve from the including source file. Assemble with a high
+`--base` and configure the same VM `--stack`. Image code
 and the power table need readable/executable mappings; the stack needs writable
 RAM. The library contains no program entry point or device access.
 

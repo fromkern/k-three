@@ -99,7 +99,7 @@ IRQ entry reports reason 6 and its line number; explicit traps report reason 5.
 protect kernel code and stack, enter user mode, print `K3` through kernel UART
 handling, and exit with register 42. This is a firmware bring-up test, **not Linux**.
 Release and ASan/UBSan/leak suites passed: 1,094,005 C checks across ten suites,
-158 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
+165 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
 See the supervisor-control specification for the checkpoint's exact scope.
 `examples/demand_page.s` also handles a real unmapped user LOAD by mapping a
 zero page to a distinct physical address, then retries the faulting instruction
@@ -190,8 +190,8 @@ errors or leak reports. Test summaries:
 | Linux host simulation | 138 |
 | Total | 1,094,005 |
 
-Shell groups: assembler 23, extended assembler 9, examples 14, debugger 38,
-Forth 4, compiler 52, full-width memory/firmware tools 18: **158 total**.
+Shell groups: assembler 23, extended assembler 16, examples 14, debugger 38,
+Forth 4, compiler 52, full-width memory/firmware tools 18: **165 total**.
 The four Linux-tooling Python cases and independent arithmetic oracle
 (2,453 vectors / 29,436 comparisons) also passed in both configurations.
 The native unsigned-32 runtime separately passed 2,912 vectors across twelve
@@ -209,3 +209,13 @@ Their order-only directory prerequisites prevent parallel first-build races.
 Local logs are saved under `build/validation/` (generated/ignored). Successful
 test counts establish the tested reference behavior; upstream `prepare` remains
 blocked as described above and no kernel boot is asserted.
+
+Assembler integration also exposed two confirmed tooling bugs: absolute include
+paths were prefixed by the caller directory (and long paths were truncated),
+and oversized quoted operands could stop the tokenizer from consuming input.
+Includes now preserve absolute and nested relative paths; tokenization rejects
+oversized/unclosed operands while always advancing. Quoted directives reject
+trailing text and embedded-NUL include paths, and source lines beyond 1023 bytes
+are rejected explicitly. Seven added regression groups cover long/space/nested
+paths, prompt failures, and an exact 1023-byte final line without LF. The native
+runtime oracle now uses an absolute include from a separate temporary directory.

@@ -3,7 +3,6 @@
 from pathlib import Path
 import os
 import random
-import shutil
 import subprocess
 import tempfile
 
@@ -35,7 +34,6 @@ for a in values:
 subprocess.run(['python3', str(ROOT / 'tools/scripts/k3_gen_u32.py'), '--check'], check=True)
 with tempfile.TemporaryDirectory(prefix='k3-u32-') as directory:
     scratch = Path(directory)
-    shutil.copy2(ROOT / 'runtime/u32.s', scratch / 'u32.s')
     for start in range(0, len(cases), 128):
         batch = cases[start:start + 128]
         source = scratch / 'probe.s'
@@ -45,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='k3-u32-') as directory:
             lines += [f'    li r0, #{a}', f'    li r1, #{b}', f'    call __k3_u32_{op}',
                       '    trap #3', '    ldi r0, #10', '    trap #1']
         lines += ['    mov r0, r7', '    trap #3', '    ldi r0, #10', '    trap #1', '    halt',
-                  '.include "u32.s"']
+                  f'.include "{ROOT / "runtime/u32.s"}"']
         source.write_text('\n'.join(lines) + '\n')
         assembled = subprocess.run([ASM, '--base', '1000000', str(source), '-o', str(image)],
                                    capture_output=True, text=True, timeout=20)
