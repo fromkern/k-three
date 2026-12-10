@@ -7,22 +7,24 @@
 k3_word k3t_pfn_to_addr(k3_word pfn, k3_addr *out) {
     if (out == 0 || pfn < 0 || pfn >= K3_NATIVE_PAGE_COUNT) return 0;
     if (pfn <= K3_NATIVE_HALF_PAGES) {
-        *out = pfn * K3_NATIVE_PAGE_WORDS;
+        *out = pfn << K3_NATIVE_PAGE_TRITS;
     } else {
-        *out = (pfn - K3_NATIVE_PAGE_COUNT) * K3_NATIVE_PAGE_WORDS;
+        *out = (pfn - K3_NATIVE_PAGE_COUNT) << K3_NATIVE_PAGE_TRITS;
     }
     return 1;
 }
 
 k3_word k3t_addr_to_pfn(k3_addr address) {
-    k3_word quotient = address / K3_NATIVE_PAGE_WORDS;
+    k3_word quotient = address >> K3_NATIVE_PAGE_TRITS;
+    k3_word remainder = address - (quotient << K3_NATIVE_PAGE_TRITS);
+    if (remainder < 0) quotient -= 1;
     if (address >= 0) return quotient;
-    if (address % K3_NATIVE_PAGE_WORDS != 0) quotient -= 1;
     return K3_NATIVE_PAGE_COUNT + quotient;
 }
 
 k3_word k3t_page_offset(k3_addr address) {
-    k3_word remainder = address % K3_NATIVE_PAGE_WORDS;
+    k3_word upper = address >> K3_NATIVE_PAGE_TRITS;
+    k3_word remainder = address - (upper << K3_NATIVE_PAGE_TRITS);
     if (remainder < 0) remainder += K3_NATIVE_PAGE_WORDS;
     return remainder;
 }
@@ -64,8 +66,9 @@ k3_word k3t_page_align(k3_addr address, k3_addr *out) {
 
 k3_word k3t_words_to_pages(k3_word words) {
     if (words < 0) return -1;
-    k3_word pages = words / K3_NATIVE_PAGE_WORDS;
-    if (words % K3_NATIVE_PAGE_WORDS != 0) pages += 1;
+    k3_word pages = words >> K3_NATIVE_PAGE_TRITS;
+    k3_word remainder = words - (pages << K3_NATIVE_PAGE_TRITS);
+    if (remainder > 0) pages += 1;
     return pages;
 }
 

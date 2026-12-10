@@ -65,5 +65,22 @@ words at either signed limit. The independent Python cell-array oracle runs
 partial tails, alignment, invalid arguments, the fifth-argument calling
 convention and stack balance. Release and sanitizer configurations pass.
 
+## Three-way buddy allocator
+
+`lib/buddy.c` allocates blocks of 3^order pages and merges only when all three
+siblings are free. Its checked reference region is at most 243 pages (order 5),
+with a packed 364-node tree in 14 words. Free-bin counters, state and validation
+scratch bring total static metadata to 33 words. This is a bounded single-region
+component, not a complete Linux zone allocator. Callers serialize mutations and
+provide actual RAM; mapping, page clearing and RAM discovery are separate.
+
+Allocation chooses the lowest eligible PFN. Invalid frees, double frees, wrong
+orders, exhaustion and reinitialization while allocations are live preserve the
+allocator state. PFN zero is valid; allocation returns a separate success flag.
+The independent Python free-bin model checks 1,151 transitions / 4,604 results
+and 73 tree/bin/page-accounting audits. It includes a region near the top of the
+27-trit physical namespace, full exhaustion and complete three-way coalescence.
+Release and sanitizer builds pass, with balanced guest stacks.
+
 The new native port sources carry GPL-2.0-only notices. Existing licenses and
 the root repository's separate provenance review are unchanged.
