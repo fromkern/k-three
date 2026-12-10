@@ -40,6 +40,11 @@ static void separate_address_space(void)
     CHECK(k3_vm_map_page(&vm, 1, 2916, 7290, K3_MEM_R | K3_MEM_X | K3_MEM_USER));
     CHECK(k3_vm_map_page(&vm, 1, 4374, 8748, K3_MEM_R | K3_MEM_W | K3_MEM_USER));
     CHECK(k3_vm_map_page(&vm, 1, K3_CONTROL_BASE, K3_CONTROL_BASE, K3_MEM_R | K3_MEM_W));
+    CHECK(k3_vm_create_space(&vm, 2));
+    bt_word second[] = {op(K3_OP_NOP, 0, 0, 0), op(K3_OP_LDI, 0, 0, 99)};
+    CHECK(k3_vm_load(&vm, second, 2, 9561));
+    CHECK(k3_vm_map_page(&vm, 2, 2916, 9477, K3_MEM_R | K3_MEM_X | K3_MEM_USER));
+    CHECK(k3_vm_map_page(&vm, 2, 4374, 10206, K3_MEM_R | K3_MEM_W | K3_MEM_USER));
     CHECK(put(&vm, K3_CTL_COMMAND, K3_CTL_SWITCH));
     CHECK(vm.asid == 1 && get(&vm, K3_CTL_STATUS) == 0);
     CHECK(put(&vm, K3_CTL_USER_ENTRY, 3000));
@@ -70,10 +75,25 @@ static void separate_address_space(void)
     CHECK(get(&vm, K3_CTL_ACTIVE_IRQ) == 3);
     CHECK(get(&vm, K3_CTL_PENDING_IRQS) == 0);
     CHECK(bt_word_value(&vm.regs[7]) == 2186);
+    /* A guest scheduler may select an existing process as the return context. */
+    CHECK(put(&vm, K3_CTL_SAVED_ASID, 99));
+    CHECK(get(&vm, K3_CTL_STATUS) == -1 && vm.saved_asid == 1);
+    CHECK(put(&vm, K3_CTL_SAVED_ASID, UINT32_MAX));
+    CHECK(get(&vm, K3_CTL_STATUS) == -1 && vm.saved_asid == 1);
+    CHECK(put(&vm, K3_CTL_SAVED_ASID, 2));
+    CHECK(get(&vm, K3_CTL_STATUS) == 0 && vm.saved_asid == 2);
+    CHECK(!k3_vm_drop_space(&vm, 2));
+    CHECK(put(&vm, K3_CTL_SAVED_SP, 5000));
     CHECK(k3_vm_run(&vm, 4, NULL) == K3_VM_RUNNING);
-    CHECK(vm.asid == 1 && vm.mode == K3_MODE_USER && vm.pc == 3001);
+    CHECK(vm.asid == 2 && vm.mode == K3_MODE_USER && vm.pc == 3001);
     CHECK(vm.active_irq == -1 && !vm.trap_context_valid && vm.irq_enabled);
-    CHECK(bt_word_value(&vm.regs[7]) == INT64_C(4294967296));
+    CHECK(bt_word_value(&vm.regs[7]) == 5000);
+    CHECK(k3_vm_step(&vm) == K3_VM_RUNNING);
+    CHECK(vm.pc == 3002 && bt_word_value(&vm.regs[0]) == 99);
+    k3_vm_set_mode(&vm, K3_MODE_KERNEL);
+    CHECK(k3_vm_switch_space(&vm, 0));
+    CHECK(put(&vm, K3_CTL_SAVED_ASID, 1));
+    CHECK(get(&vm, K3_CTL_STATUS) == -1 && vm.saved_asid == 2);
     k3_vm_destroy(&vm);
 }
 int main(void)

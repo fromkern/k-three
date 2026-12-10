@@ -162,6 +162,11 @@ bool k3_control_write(k3_vm *vm, k3_addr physical, const bt_word *word)
     case K3_CTL_SAVED_PC:
         ok = vm->trap_context_valid && k3_address_from_value(value, &vm->saved_pc);
         break;
+    case K3_CTL_SAVED_ASID:
+        ok = vm->trap_context_valid && value >= 0 && (uint64_t)value < UINT32_MAX &&
+            k3_memory_has_space(&vm->memory, (uint32_t)value);
+        if (ok) vm->saved_asid = (uint32_t)value;
+        break;
     case K3_CTL_SAVED_MODE:
         ok = vm->trap_context_valid && (value == K3_MODE_KERNEL || value == K3_MODE_USER);
         if (ok) vm->saved_mode = (k3_vm_mode)value;

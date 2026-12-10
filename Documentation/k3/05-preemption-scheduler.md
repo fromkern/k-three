@@ -17,3 +17,12 @@ preemption of an infinite user loop, with a trusted supervisor stack and ERET.
 It does not use the host scheduler hook or execute user TRAP instructions.
 This supplies an actual preemption mechanism for guest kernel experiments;
 it does not implement upstream Linux task switching or a calibrated 100 Hz clock.
+
+`examples/process_switch.s` is a separate cooperative guest scheduler, with no
+host task-switch callback. Two user ASIDs share virtual code/data/stack addresses
+but have private data/stack frames. The supervisor saves all general registers
+and PC/SP/ASID in protected records, selects the next return context through
+the control device and executes ERET. Both processes verify their own register,
+stack and data values after a yield. It supplies a tested context-switch protocol
+for future native kernel work; it is not integrated with upstream task_struct,
+signals, scheduling policies or the host simulation task tables.

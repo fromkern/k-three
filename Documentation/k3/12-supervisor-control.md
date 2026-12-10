@@ -33,9 +33,12 @@ Subsequent traps save that context normally and vector to the configured kernel
 ASID. The opt-in trap-stack extension establishes a supervisor stack before
 the entry path saves registers. Without it, entry code must establish its stack.
 
-Fault/trap registers are read-only except saved PC and saved mode, which may be
-changed only with an active trap context, and vector/enable/IRQ configuration.
-The saved ASID is read-only. Fault state persists across successful memory reads.
+Fault/trap registers are read-only except saved PC, saved ASID and saved mode,
+which may be changed only with an active trap context, and vector/enable/IRQ
+configuration. A saved-ASID write requires an existing non-reserved space;
+the selected return space cannot be dropped while the context is active.
+This lets a privileged software scheduler choose a process for ERET after
+restoring its software-saved registers and saved SP. Fault state persists across successful memory reads.
 Writing VECTOR enables the supplied vector and captures the current ASID.
 Writing zero to VECTOR_ENABLE disables and discards it; write VECTOR again to
 enable a vector after disabling. A write of one to VECTOR_ENABLE is accepted
@@ -63,8 +66,8 @@ with register 25 clear, avoiding an ambiguous in-range pointer claim.
 
 Validation on 2026-12-10: `make -j4 test` and `make -j4 debug` passed with
 zero compiler warnings, ASan/UBSan errors or leak reports. Ten C suites performed
-1,093,982 checks (including 175 supervisor-control checks and 150 I/O checks);
-157 shell integration groups passed. The independent arithmetic oracle passed
+1,094,005 checks (including 198 supervisor-control checks and 150 I/O checks);
+158 shell integration groups passed. The independent arithmetic oracle passed
 2,453 vectors / 29,436 comparisons. These are check counts, not unique programs
 or a proof of correctness. The firmware test asserts real UART output `K3`,
 exit register 42 and a halted VM, and rejects execution without the control
@@ -78,3 +81,11 @@ by MAP, and returns with ERET to retry the same LOAD. The zero read and subseque
 STORE/LOAD of 123 succeed. The integration test asserts exactly two executions
 of that user LOAD and exactly one handled fault. This is demand-paging firmware,
 not Linux memory-management code.
+
+`examples/process_switch.s` creates two user ASIDs with the same code/data/stack
+virtual addresses and distinct data/stack frames. A guest supervisor handler
+saves r0..r6, PC, SP and ASID in protected task records, selects another saved
+context and returns through ERET. Both tasks yield once, verify every register
+and their private data/stack markers, then exit once per ASID. The test requires
+two yields and two distinct process exits. This is cooperative firmware
+scheduling and a reference context protocol, not an upstream Linux ABI.

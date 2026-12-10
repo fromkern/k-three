@@ -121,6 +121,8 @@ on the trusted supervisor stack. It prints `K3` and halts with r0=42. See the
 handler. `examples/timer_preempt.s` preempts an infinite user loop with five
 automatic instruction-timer IRQs; run either with `--control`. These firmware
 tests exercise kernel prerequisites and do not boot an upstream Linux kernel.
+`examples/process_switch.s` additionally switches two guest ASIDs with private
+data/stacks, preserving all registers through a software scheduler and ERET.
 
 The assembler resolves high labels and return addresses to full-word pointers;
 `LI r0, #@4294967296` explicitly encodes an unsigned logical address. Ordinary

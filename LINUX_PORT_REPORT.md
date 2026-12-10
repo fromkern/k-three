@@ -98,8 +98,8 @@ IRQ entry reports reason 6 and its line number; explicit traps report reason 5.
 `examples/supervisor_boot.s` runs actual K3 instructions to map a user page,
 protect kernel code and stack, enter user mode, print `K3` through kernel UART
 handling, and exit with register 42. This is a firmware bring-up test, **not Linux**.
-Release and ASan/UBSan/leak suites passed: 1,093,982 C checks across ten suites,
-157 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
+Release and ASan/UBSan/leak suites passed: 1,094,005 C checks across ten suites,
+158 shell groups, plus 2,453 independent arithmetic vectors / 29,436 comparisons.
 See the supervisor-control specification for the checkpoint's exact scope.
 `examples/demand_page.s` also handles a real unmapped user LOAD by mapping a
 zero page to a distinct physical address, then retries the faulting instruction
@@ -115,6 +115,15 @@ not milliseconds, a calibrated wall-clock timer or an upstream clockevent driver
 The 6006/6007 semantics and compatibility changes are documented in
 [peripherals](Documentation/k3/04-mmio-peripherals.md). Reset clears timer state,
 and separate VMs cannot alter each other's interval/countdown.
+
+`examples/process_switch.s` supplies an actual cooperative guest context switch
+between ASIDs 1 and 2. Their code/data/stack VAs match; data and stack physical
+pages differ. Protected task records store all registers, PC, SP and ASID.
+The kernel writes the selected return ASID/PC/SP, restores the general registers
+and executes ERET. Both tasks verify their registers and private data/stack
+markers after yielding, then exit once each. Saved-ASID writes require an active
+context and an existing non-reserved space, which cannot be dropped before ERET.
+This is a firmware scheduler prerequisite, not the Linux scheduler or Linux fork.
 
 ## Required decisions and engineering work
 

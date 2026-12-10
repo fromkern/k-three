@@ -140,4 +140,13 @@ grep -Fq 'status=halted' "$TMP/timer.out"
 awk '$1 == "r2" && $2 == "=" && $3 > 0 { found=1 } END { exit !found }' "$TMP/timer.out"
 pass=$((pass + 1))
 
+# Two real ASIDs share code VAs, preserve all registers and isolate data/stack.
+"$K3ASM" "$ROOT/examples/process_switch.s" -o "$TMP/process.k3b"
+timeout 20 "$K3VM" --control -d "$TMP/process.k3b" >"$TMP/process.out"
+grep -Fxq 'r0 = 42' "$TMP/process.out"
+grep -Fxq 'r1 = 2' "$TMP/process.out"
+grep -Fxq 'r2 = 2' "$TMP/process.out"
+grep -Fq 'status=halted' "$TMP/process.out"
+pass=$((pass + 1))
+
 printf 'test_memory_tools: %d passed, 0 failed\n' "$pass"
