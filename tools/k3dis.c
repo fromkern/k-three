@@ -75,8 +75,8 @@ int main(int argc, char **argv)
     bool words_only = false;
     bool show_labels = false;
     const char *path = NULL;
-    bt_word words[K3_IMAGE_MAX_WORDS];
-    bool labels[K3_IMAGE_MAX_WORDS];
+    static bt_word words[K3_IMAGE_MAX_WORDS];
+    static bool labels[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
     uint64_t base = 0, entry = 0;
 

@@ -448,8 +448,28 @@ data: .word 0
         objects[0]['relocations'][0]['addend']=-1000
         with self.assertRaisesRegex(ValueError,'namespace'): ld.link(objects,0,'_start')
         with self.assertRaisesRegex(ValueError,'namespace'): ld.link(objects,R-1,'_start')
-        big=ld.read_object(target); big['words']=[0]*65536
+        big=ld.read_object(target); big['words']=[0]*ld.WORDS
         with self.assertRaisesRegex(ValueError,'capacity'): ld.link([big,big],0,'answer')
+    def test_large_image_capacity_and_full_width_placement(self):
+        # Keep every format/tool at the same declared bound, without weakening
+        # the over-capacity rejection test above.
+        import re
+        header=(ROOT/'core/image.h').read_text()
+        self.assertEqual(int(re.search(r'#define K3_IMAGE_MAX_WORDS (\d+)',header)[1]),ld.WORDS)
+        sys.path.insert(0,str(ROOT/'tools'))
+        import k3elf
+        self.assertEqual(k3elf.MAX_WORDS,ld.WORDS)
+        padding=self.assemble('padding','.space 65536\n')
+        entry=self.assemble('large-entry','.global _start\n_start: li r0,#42\n halt\n')
+        # Entry itself is beyond the former image capacity, not merely padding
+        # following a small executable. Both natural address halves execute.
+        for base in [1000000,MAX+1000]:
+            metadata=self.execute([padding,entry],base)
+            self.assertGreater(metadata['word_count'],65536)
+            self.assertEqual(metadata['entry'],base+65536)
+        large=ld.read_object(padding)
+        self.assertEqual(k3elf.decode(k3elf.encode(large))['words'],large['words'])
+
     def test_output_input_collision_is_rejected(self):
         obj=self.assemble('entry','.global _start\n_start: halt\n')
         original=obj.read_bytes()

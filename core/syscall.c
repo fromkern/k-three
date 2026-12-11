@@ -168,10 +168,15 @@ static int host_keyhit(void)
 
 static void run_desktop_app(const char *path, char *status_buf, size_t status_cap)
 {
-    bt_word child_words[K3_IMAGE_MAX_WORDS];
+    bt_word *child_words = malloc(K3_IMAGE_MAX_WORDS * sizeof(*child_words));
+    if (child_words == NULL) {
+        snprintf(status_buf, status_cap, "ERR: Cannot allocate image buffer");
+        return;
+    }
     size_t count = 0;
     uint64_t entry_point = 0, load_base = 0;
     if (!k3_image_read_info(path, child_words, K3_IMAGE_MAX_WORDS, &count, &load_base, &entry_point)) {
+        free(child_words);
         snprintf(status_buf, status_cap, "\033[1;31mERR: Cannot open %s\033[0m", path);
         return;
     }
@@ -183,8 +188,11 @@ static void run_desktop_app(const char *path, char *status_buf, size_t status_ca
         .on_syscall = k3_host_syscall,
     };
     k3_vm_init(&child_vm, &cb);
-    if (!k3_vm_load(&child_vm, child_words, count, load_base) || entry_point > (int64_t)K3_VM_MAX_ADDRESS ||
-        !k3_vm_set_pc(&child_vm, (k3_addr)entry_point)) {
+    bool loaded = k3_vm_load(&child_vm, child_words, count, load_base) &&
+        entry_point <= (int64_t)K3_VM_MAX_ADDRESS &&
+        k3_vm_set_pc(&child_vm, (k3_addr)entry_point);
+    free(child_words);
+    if (!loaded) {
         k3_vm_destroy(&child_vm);
         snprintf(status_buf, status_cap, "\033[1;31mERR: Failed to load %s\033[0m", path);
         return;

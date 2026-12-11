@@ -61,7 +61,7 @@ int main(int argc, char **argv)
     k3_vm_set_user_bounds(&vm, 0, K3_VM_MAX_ADDRESS);
 
     /* 5. Load /sbin/init image into user memory */
-    bt_word words[K3_IMAGE_MAX_WORDS];
+    static bt_word words[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
     if (!k3_image_read(init_image, words, K3_IMAGE_MAX_WORDS, &count)) {
         fprintf(stderr, "\033[1;31m[kernel panic] VFS: Unable to mount root fs or open %s\033[0m\n", init_image);

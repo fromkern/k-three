@@ -20,6 +20,7 @@ SYM=struct.Struct('<IBBHQQ')
 RELA=struct.Struct('<QQq')
 R=3**27
 MAX=(R-1)//2
+MAX_WORDS=531441 # bounded tool storage, matching core/image.h
 LIMIT=32*1024*1024
 FLAGS=0x4b330001
 ABI=b't27-word-v1\0'
@@ -117,7 +118,7 @@ def decode(data):
     factor=alignment
     while factor>1 and factor%3==0:factor//=3
     need(factor==1,'native alignment is not a power of three')
-    word_bytes=content(1);need(len(word_bytes)%8==0 and len(word_bytes)//8<=65536,'invalid word section')
+    word_bytes=content(1);need(len(word_bytes)%8==0 and len(word_bytes)//8<=MAX_WORDS,'invalid word section')
     words=[record[0] for record in struct.iter_unpack('<q',word_bytes)]
     need(all(-MAX<=word<=MAX for word in words),'word outside 27-trit range')
     table=content(3);need(len(table)%24==0 and 2<=len(table)//24<=196610,'invalid symbol table size')

@@ -18,7 +18,7 @@
 
 #define K3B_MAGIC "\x7FK3W"
 #define K3B_VERSION 3
-#define K3_IMAGE_MAX_WORDS 65536
+#define K3_IMAGE_MAX_WORDS 531441 /* bounded tool storage, not address width */
 
 /* Logical header fields; disk serialization is 40 bytes, little-endian. */
 typedef struct k3b_header {

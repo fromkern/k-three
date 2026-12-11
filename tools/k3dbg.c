@@ -242,7 +242,7 @@ static void mark_labels(const bt_word *words, size_t count, bool *labels)
 
 static void disassemble(const debugger *d, k3_addr start, size_t count)
 {
-    bt_word words[K3_IMAGE_MAX_WORDS];
+    bt_word words[K3_VM_MEMORY_WORDS];
     bool labels[K3_VM_MEMORY_WORDS] = {false};
     size_t n = 0;
     if (count > K3_VM_MEMORY_WORDS) count = K3_VM_MEMORY_WORDS;
@@ -433,7 +433,7 @@ static void print_stack(const debugger *d, size_t count)
 
 static void do_save(const debugger *d, const char *path, bool binary)
 {
-    bt_word words[K3_IMAGE_MAX_WORDS];
+    static bt_word words[K3_IMAGE_MAX_WORDS];
     bool ok;
 
     if (path == NULL) {
@@ -482,7 +482,7 @@ static void help(void)
 
 int main(int argc, char **argv)
 {
-    debugger d;
+    static debugger d;
     bool quiet = false;
     const char *path = NULL;
 

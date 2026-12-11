@@ -1553,7 +1553,7 @@ int main(int argc, char **argv)
     const char *output = NULL;
     const char *listing = NULL;
     bool binary_mode = false;
-    assembler_t as;
+    static assembler_t as; /* image buffer exceeds typical host stack limits */
     int64_t pc = 0;
 
     for (int i = 1; i < argc; ++i) {

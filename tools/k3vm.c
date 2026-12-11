@@ -162,7 +162,7 @@ int main(int argc, char **argv)
     bool enable_control = false;
     unsigned long long max_steps = 1000000;
     const char *path = NULL;
-    bt_word words[K3_IMAGE_MAX_WORDS];
+    static bt_word words[K3_IMAGE_MAX_WORDS]; /* bounded CLI image storage */
     size_t count = 0;
     k3_vm vm;
     uint64_t executed = 0;

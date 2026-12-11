@@ -605,7 +605,7 @@ static void run_repl(void)
         }
 
         /* Run on VM */
-        bt_word words[K3_IMAGE_MAX_WORDS];
+        static bt_word words[K3_IMAGE_MAX_WORDS];
         size_t count = 0;
         uint64_t base = 0, entry = 0;
         if (k3_image_read_info(image_path, words, K3_IMAGE_MAX_WORDS, &count, &base, &entry)) {
@@ -723,7 +723,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    bt_word words[K3_IMAGE_MAX_WORDS];
+    static bt_word words[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
     uint64_t base = 0, entry = 0;
     if (!k3_image_read_info(k3_path, words, K3_IMAGE_MAX_WORDS, &count, &base, &entry)) {
