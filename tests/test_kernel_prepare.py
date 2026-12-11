@@ -25,12 +25,12 @@ def main():
         if stage['exit'] or not stage['objects']:raise ValueError('architecture stage incomplete: '+stage['stage'])
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
         text+='int '+name+'['+str(len(values))+']={'+','.join(map(str,values))+'};\n'
     text+='''atomic_t counter;atomic_long_t wide;unsigned long flags[3];
 struct perf_event_attr perf_attr;struct perf_event_mmap_page perf_page;struct perf_branch_entry branch;union perf_mem_data_src mem;union perf_sample_weight weight;unsigned char query_buffer[20];
-pte_t leaf;__u16 wire[2];sigset_t signal_mask;__k3_u54 numerator,divisor,quotient,remainder;int copy_value;
+__u32 wire_bitmap[3];pte_t leaf;__u16 wire[2];sigset_t signal_mask;__k3_u54 numerator,divisor,quotient,remainder;int copy_value;
 int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(i%2)arch_local_irq_enable();else arch_local_irq_disable();
  atomic_set(&counter,old[i]);if(atomic_fetch_add(delta[i],&counter)!=old[i] || atomic_read(&counter)!=sum[i])return -1;
@@ -103,6 +103,17 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  unsigned long scan_a[2]={2541865828330UL,1UL};unsigned long scan_b[2]={2541865828329UL,1UL};
  if(find_next_and_bit(scan_a,scan_b,28,1)!=26 || find_next_andnot_bit(scan_a,scan_b,28,0)!=0 || find_last_bit(scan_a,28)!=27 || find_nth_and_bit(scan_a,scan_b,28,1)!=27)return -58;
  unsigned char scan_wire[2]={128,1};if(find_next_bit_le(scan_wire,16,0)!=7 || find_next_zero_bit_le(scan_wire,9,7)!=9)return -59;
+ DECLARE_BITMAP(native_decl,28);unsigned long bm_a[3],bm_b[3];
+ if(sizeof(native_decl)!=2 || BITS_TO_LONGS(7625597484986UL)!=282429536481UL)return -60;
+ bitmap_fill(bm_a,28);bitmap_copy_clear_tail(bm_b,bm_a,28);
+ if(bm_b[0]!=3812798742493UL || bm_b[1]!=1UL || bitmap_weight(bm_b,28)!=28)return -61;
+ bitmap_zero(bm_a,81);bitmap_set(bm_a,25,5);bitmap_shift_left(bm_a,bm_a,1,81);
+ if(bitmap_weight(bm_a,81)!=5 || bitmap_read(bm_a,26,5)!=121UL)return -62;
+ bitmap_to_arr32(wire_bitmap,bm_a,81);bitmap_zero(bm_b,81);bitmap_from_arr32(bm_b,wire_bitmap,81);
+ if(!bitmap_equal(bm_a,bm_b,81))return -63;
+ unsigned long tail_map[1]={5083731656659UL},tail_index,total_indices=0;
+ for_each_set_bit(tail_index,tail_map,1){total_indices+=tail_index+1;}
+ if(total_indices!=1 || find_next_and_bit(tail_map,tail_map,1,0)!=0)return -64;
  return 42;}
 '''
     unit=source/'arch/k3/lib/k3-verify.c';unit.write_text(text)
@@ -118,7 +129,7 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
         r=run([vm,'--control','--stack','2000000','-s','100000000','-d',image],'guest-run-'+str(address))
         if 'r0 = 42\n' not in r.stdout or 'r7 = 2000000\n' not in r.stdout:raise ValueError('native guest result/frame mismatch: '+r.stdout)
         executions.append({'base':address,'exit':0})
-    result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_bitmap_scans_verified':True,'native_perf_wire_verified':True,'native_allocation_metadata_verified':True,'native_mmio_page_irq_verified':True,'native_alignment_size_swab_verified':True,'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
+    result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_bitmap_operations_verified':True,'native_bitmap_scans_verified':True,'native_perf_wire_verified':True,'native_allocation_metadata_verified':True,'native_mmio_page_irq_verified':True,'native_alignment_size_swab_verified':True,'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
     (work/'verified-stages.json').write_text(json.dumps(result,indent=2)+'\n')
     print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' real architecture objects, 49 atomic oracle pairs, native perf/allocator/MMIO/page/IRQ/codec and division/signal/uaccess checks, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))
     return 0

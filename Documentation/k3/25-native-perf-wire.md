@@ -78,3 +78,8 @@ Next: adapt common bitmap operations with native logical-tail semantics and
 real tests, audit the remaining common word-size consumers, then rerun actual
 rq-offsets, prepare and vmlinux. Do not introduce a fake binary word width to
 pass preprocessing.
+
+Follow-up: [native Linux bitmaps](26-native-linux-bitmaps.md) implements the
+bitmap operations and storage boundary described above. The actual configured
+probe now compiles 22 architecture/runtime objects; the next rq-offsets failure
+is in the binary random helpers. Prepare and boot remain incomplete.

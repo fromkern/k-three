@@ -29,6 +29,7 @@ EXPECTED.update({'include/uapi/asm-generic/signal.h': '936247c76acb82e5c82c58c2c
 EXPECTED.update({'include/linux/preempt.h': '9cc25405f07889e8e221b98b4944e6038a791fb1ab4238bca272df75c2defb26', 'include/linux/mm_types_task.h': 'dbe5d4b227842a1c54f23ac3278adf0a30cc749237eb134a184ac4b3c312a615', 'include/linux/pfn.h': '3b9a212b275177f0cabbf6d33378c0a5eb2251b78755861f89c123edf59171c8', 'include/uapi/linux/const.h': '7c7e4ca1e5b509688d5cd246c23271c12824b43abc40ef5cbbda24c40d5ddfd9', 'include/vdso/align.h': '8e7ce9486c193d4a46395d4f14d56c01a0f9e06e95fd4d5bdd9b35a236d98ff8', 'include/linux/mm.h': '506351dfd7b61246fdc94794bd3ce7cf7fae0a723603cef4e7a51a464841c130', 'include/linux/io.h': 'f29a80797eefafbac9a9a63365d1fe1df01b78be1e23ef908f27425dda93dae5', 'include/linux/overflow.h': 'b802da0ae323a3e428e2e535fa65838c276a4eac256d0d7ef3b380c671933a2a', 'include/linux/limits.h': '0ed7dfdba324e0ce1fc732cd580338a2535727cc6a2103af9fbe027601092e33', 'include/vdso/limits.h': '653708a73389bd7a9ef4dd85acf45f19227ac60f2dc133d6285af29cff774544', 'include/uapi/linux/swab.h': 'ff86981a34dd0092b9ac98549e133f725eef9e6021e0ddf98759e7fe2575207a'})
 EXPECTED.update({'include/uapi/linux/perf_event.h': '5777f85432702288a7d1fd5b429884eb712223c5830831b32cc9473b3bbc62ab', 'include/linux/perf_event.h': '013dabb0329e1093d7d9f4f401ffa6dcfeea095b826ecef42e4e0c835f986478', 'include/linux/page-flags-layout.h': '997aaa25c0560598d630936080a584e4db5f49b10e2f65a959ffab0a33d0fe42', 'include/linux/hash.h': '3619d01cd90fdaa882cccd85e1dfefe200de0578f7e2f5ccccb8cda9add4629c', 'include/linux/mmzone.h': '64c74dda7cc19924b97da2577f06fcf8feb238acfbf32c7063361334066037ad', 'include/linux/gfp.h': 'a6fe8c1754daf501a8408cea321557c96e068cbd1636e03cea3c62bc36113b43', 'include/linux/gfp_types.h': '679394be954668ab8e1d104df064495e4a1f1acf637884ea27d53f1f3c97f46b'})
 EXPECTED['include/linux/find.h']='b8b91218c4f7b48ff780e3b1df65f2adc3193775798febea29a2b7c6d73fd000'
+EXPECTED.update({'include/linux/bitmap.h': '69b7f73e5bf226cffb7f8621bd0549154f432edae996d2a366b984ca9a96a16b', 'lib/bitmap.c': 'c616e82207126892621e6285f1d29690b1da0c8f167cab3b9ec898b559942806'})
 HARNESS='''#include <uapi/linux/perf_event.h>
 #include <linux/mod_devicetable.h>
 #include <k3/math.h>
@@ -93,11 +94,12 @@ def main():
         bitops_patch=ROOT/'linux/native/patches/0009-native-bitops-selection.patch'
         bounds_patch=ROOT/'linux/native/patches/0010-bounds-enum-dependencies.patch'
         native_deps_patch=ROOT/'linux/native/patches/0011-native-signal-math-dependencies.patch'
-        geometry_patches=[ROOT/'linux/native/patches'/name for name in ['0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch']]
+        geometry_patches=[ROOT/'linux/native/patches'/name for name in ['0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch','0019-native-bitmap-operations.patch']]
         with tempfile.TemporaryDirectory(prefix='k3-kbuild-') as directory:
             scratch=Path(directory);source=scratch/'source';source.mkdir()
             shutil.copytree(upstream/'include',source/'include')
             shutil.copytree(upstream/'scripts',source/'scripts')
+            (source/'lib').mkdir();shutil.copyfile(upstream/'lib/bitmap.c',source/'lib/bitmap.c')
             shutil.copy2(upstream/'Makefile',source/'Makefile')
             (source/'init').mkdir();shutil.copyfile(upstream/'init/Kconfig',source/'init/Kconfig')
             shutil.copytree(ROOT/'linux/arch/k3/include',source/'arch/k3/include')
@@ -270,7 +272,7 @@ def main():
             for patch_extra in (*reversed(geometry_patches),native_deps_patch,bounds_patch,bitops_patch):
                 run(['git','apply','--reverse','--check',patch_extra],cwd=source)
                 run(['git','apply','--reverse',patch_extra],cwd=source)
-            for relative in ['include/linux/bitops.h','include/linux/log2.h','include/linux/atomic.h','include/linux/page-flags.h','include/uapi/asm-generic/signal.h','include/uapi/asm-generic/signal-defs.h','include/linux/signal_types.h','include/uapi/linux/signal.h','include/linux/math.h','include/linux/minmax.h','include/linux/preempt.h','include/linux/mm_types_task.h','include/linux/pfn.h','include/uapi/linux/const.h','include/vdso/align.h','include/linux/mm.h','include/linux/io.h','include/linux/overflow.h','include/linux/limits.h','include/vdso/limits.h','include/uapi/linux/swab.h','include/uapi/linux/perf_event.h','include/linux/perf_event.h','include/linux/page-flags-layout.h','include/linux/hash.h','include/linux/mmzone.h','include/linux/gfp.h','include/linux/gfp_types.h','include/linux/find.h']:
+            for relative in ['include/linux/bitops.h','include/linux/log2.h','include/linux/atomic.h','include/linux/page-flags.h','include/uapi/asm-generic/signal.h','include/uapi/asm-generic/signal-defs.h','include/linux/signal_types.h','include/uapi/linux/signal.h','include/linux/math.h','include/linux/minmax.h','include/linux/preempt.h','include/linux/mm_types_task.h','include/linux/pfn.h','include/uapi/linux/const.h','include/vdso/align.h','include/linux/mm.h','include/linux/io.h','include/linux/overflow.h','include/linux/limits.h','include/vdso/limits.h','include/uapi/linux/swab.h','include/uapi/linux/perf_event.h','include/linux/perf_event.h','include/linux/page-flags-layout.h','include/linux/hash.h','include/linux/mmzone.h','include/linux/gfp.h','include/linux/gfp_types.h','include/linux/find.h','include/linux/bitmap.h','lib/bitmap.c']:
                 if (source/relative).read_bytes()!=(upstream/relative).read_bytes():raise ValueError('native flag patch reverse mismatch')
             run(['git','apply','--reverse','--check',modpost_patch],cwd=source)
             run(['git','apply','--reverse',modpost_patch],cwd=source)

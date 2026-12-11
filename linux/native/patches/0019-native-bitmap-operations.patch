@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native logical flag storage; upstream allocation helpers remain in place.
+--- a/include/linux/bitmap.h
++++ b/include/linux/bitmap.h
+@@ -3,6 +3,27 @@
+ #define __LINUX_BITMAP_H
+ 
+ #ifndef __ASSEMBLY__
++
++#ifdef __K3_NATIVE_T27__
++#include <linux/types.h>
++#include <linux/bitops.h>
++#include <linux/find.h>
++#include <asm/k3_bitmap.h>
++struct device;
++unsigned long *bitmap_alloc(unsigned int nbits, gfp_t flags);
++unsigned long *bitmap_zalloc(unsigned int nbits, gfp_t flags);
++unsigned long *bitmap_alloc_node(unsigned int nbits, gfp_t flags, int node);
++unsigned long *bitmap_zalloc_node(unsigned int nbits, gfp_t flags, int node);
++void bitmap_free(const unsigned long *bitmap);
++
++
++/* Managed variants of the above. */
++unsigned long *devm_bitmap_alloc(struct device *dev,
++				 unsigned int nbits, gfp_t flags);
++unsigned long *devm_bitmap_zalloc(struct device *dev,
++				  unsigned int nbits, gfp_t flags);
++
++#else
+ 
+ #include <linux/align.h>
+ #include <linux/bitops.h>
+@@ -831,6 +852,8 @@
+ #define bitmap_set_value8(map, value, start)		\
+ 	bitmap_write(map, value, start, BITS_PER_BYTE)
+ 
++#endif /* native logical bitmap operations */
++
+ #endif /* __ASSEMBLY__ */
+ 
+ #endif /* __LINUX_BITMAP_H */
+--- a/lib/bitmap.c
++++ b/lib/bitmap.c
+@@ -34,6 +34,7 @@
+  * for the best explanations of this ordering.
+  */
+ 
++#ifndef __K3_NATIVE_T27__
+ bool __bitmap_equal(const unsigned long *bitmap1,
+ 		    const unsigned long *bitmap2, unsigned int bits)
+ {
+@@ -714,6 +715,8 @@
+ }
+ #endif /* CONFIG_NUMA */
+ 
++#endif /* core operations provided by arch/k3/lib/bitmap_native.c */
++
+ unsigned long *bitmap_alloc(unsigned int nbits, gfp_t flags)
+ {
+ 	return kmalloc_array(BITS_TO_LONGS(nbits), sizeof(unsigned long),
+@@ -778,6 +781,7 @@
+ }
+ EXPORT_SYMBOL_GPL(devm_bitmap_zalloc);
+ 
++#ifndef __K3_NATIVE_T27__
+ #if BITS_PER_LONG == 64
+ /**
+  * bitmap_from_arr32 - copy the contents of u32 array of bits to bitmap
+@@ -880,3 +884,5 @@
+ }
+ EXPORT_SYMBOL(bitmap_to_arr64);
+ #endif
++
++#endif /* external codecs provided by arch/k3 */
+--- a/include/linux/bitops.h
++++ b/include/linux/bitops.h
+@@ -4,7 +4,7 @@
+ 
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/bitops.h>
+-#define BITS_TO_LONGS(nr) (((nr) + K3_FLAGS_PER_WORD - 1) / K3_FLAGS_PER_WORD)
++#define BITS_TO_LONGS(nr) (__builtin_constant_p(nr) ? ((unsigned long)(nr)/27+((unsigned long)(nr)%27!=0)) : k3_flags_words(nr))
+ #else
+ 
+ #include <asm/types.h>
+--- a/include/linux/find.h
++++ b/include/linux/find.h
+@@ -430,7 +430,11 @@
+  * Returns the bit number for the next set bit, or first set bit up to @offset
+  * If no bits are set, returns @size.
+  */
+-static __always_inline
++#ifdef __K3_NATIVE_T27__
++static inline
++#else
++static __always_inline
++#endif
+ unsigned long find_next_and_bit_wrap(const unsigned long *addr1,
+ 					const unsigned long *addr2,
+ 					unsigned long size, unsigned long offset)
+@@ -453,7 +457,11 @@
+  * Returns the bit number for the next set bit, or first set bit up to @offset
+  * If no bits are set, returns @size.
+  */
+-static __always_inline
++#ifdef __K3_NATIVE_T27__
++static inline
++#else
++static __always_inline
++#endif
+ unsigned long find_next_bit_wrap(const unsigned long *addr,
+ 					unsigned long size, unsigned long offset)
+ {
+@@ -470,7 +478,11 @@
+  * Helper for for_each_set_bit_wrap(). Make sure you're doing right thing
+  * before using it alone.
+  */
+-static __always_inline
++#ifdef __K3_NATIVE_T27__
++static inline
++#else
++static __always_inline
++#endif
+ unsigned long __for_each_wrap(const unsigned long *bitmap, unsigned long size,
+ 				 unsigned long start, unsigned long n)
+ {

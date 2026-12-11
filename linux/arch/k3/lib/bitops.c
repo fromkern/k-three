@@ -21,6 +21,17 @@ static int flag_digit(unsigned long word,int place)
     int digit=((int)word/place)%3;
     if(digit>1)__builtin_trap();return digit;
 }
+_Bool k3_test_flag_cell(unsigned long nr,const volatile unsigned long *p)
+{
+    if(!p)__builtin_trap();
+    unsigned long word=p[flag_word_index(nr)];int slot=flag_slot(nr),q,value;
+    if(word<=3812798742493UL){q=(int)word>>slot;if((int)word-(q<<slot)<0)q--;}
+    else {unsigned long shifted=word>>slot;
+        if(shifted>3812798742493UL){value=shifted-((shifted>>1)<<1);if(value>1)__builtin_trap();return value!=0;}
+        q=shifted;}
+    int high=q>>1;value=q-(high<<1);if(value<0)value+=3;
+    if(value>1)__builtin_trap();return value!=0;
+}
 static _Bool flag_update(unsigned long nr,volatile unsigned long *addr,int operation,int atomic)
 {
     if(!addr)__builtin_trap();
@@ -57,11 +68,11 @@ void __clear_bit_unlock(unsigned long nr,volatile unsigned long *p){barrier();__
 _Bool test_and_set_bit_lock(unsigned long nr,volatile unsigned long *p){_Bool old=test_and_set_bit(nr,p);barrier();return old;}
 unsigned long find_next_bit(const unsigned long *p,unsigned long size,unsigned long start)
 {
-    while(start<size){if(test_bit(start,p))return start;start++;}return size;
+    while(start<size){if(k3_test_flag_cell(start,p))return start;start++;}return size;
 }
 unsigned long find_next_zero_bit(const unsigned long *p,unsigned long size,unsigned long start)
 {
-    while(start<size){if(!test_bit(start,p))return start;start++;}return size;
+    while(start<size){if(!k3_test_flag_cell(start,p))return start;start++;}return size;
 }
 unsigned long find_first_bit(const unsigned long *p,unsigned long size){return find_next_bit(p,size,0);}
 unsigned long find_first_zero_bit(const unsigned long *p,unsigned long size){return find_next_zero_bit(p,size,0);}

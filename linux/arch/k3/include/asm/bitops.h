@@ -26,6 +26,11 @@
  * Scan results count logical trits. Binary wire bitmaps require codecs.
  */
 #ifndef __ASSEMBLY__
+unsigned long k3_flags_words(unsigned long nbits);
+/* Size-bounded scans consume only selected logical cells; unused tail digits
+ * may be arbitrary. Standalone flag-word operations keep their stricter
+ * canonical-word precondition. */
+_Bool k3_test_flag_cell(unsigned long nr,const volatile unsigned long *addr);
 void set_bit(unsigned long nr,volatile unsigned long *addr);
 _Bool test_and_set_bit(unsigned long nr,volatile unsigned long *addr);
 void clear_bit(unsigned long nr,volatile unsigned long *addr);
