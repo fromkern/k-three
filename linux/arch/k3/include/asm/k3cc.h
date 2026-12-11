@@ -10,6 +10,9 @@
  * integer widths, optimization barriers or unsupported builtins are promised.
  * Unsupported uses fail in the frontend; this is not a complete kernel compiler
  * interface. See Documentation/k3/17-native-toolchain.md in K-THREE. */
+#define barrier() __builtin_k3_compiler_barrier()
+#define CC_HAS_TYPEOF_UNQUAL 0
+
 #define __compiler_offsetof(type, member) __builtin_offsetof(type, member)
 
 #endif

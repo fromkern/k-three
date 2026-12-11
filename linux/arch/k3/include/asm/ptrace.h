@@ -7,6 +7,9 @@
 #ifndef _ASM_K3_PTRACE_H
 #define _ASM_K3_PTRACE_H
 
+#ifndef __K3_NATIVE_T27__
+/* Host-only k3linux diagnostic snapshot. These host storage types are not the
+ * native Linux C ABI and are never included in native preprocessing. */
 #include <stdint.h>
 
 /*
@@ -29,4 +32,20 @@ struct pt_regs {
     int64_t  orig_r0;   /* Original r0 before syscall dispatch */
 };
 
+#else
+/* The actual software frame pushed by entry.S and the native boot harness:
+ * r0..r6 are pushed in that order, so r6 is at the current SP. The CPU saves
+ * PC, user SP, mode and IRQ state in the supervisor control context, not here.
+ * This is not the binary UAPI user_regs_struct layout.
+ */
+struct pt_regs {
+    int r6;
+    int r5;
+    int r4;
+    int r3;
+    int r2;
+    int r1;
+    int r0;
+};
+#endif /* host snapshot / native software frame */
 #endif /* _ASM_K3_PTRACE_H */

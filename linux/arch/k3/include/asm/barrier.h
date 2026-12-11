@@ -14,7 +14,9 @@
  * out-of-order execution or write buffers.
  * Compiler barriers prevent compiler instruction reordering.
  */
-#define barrier()               __asm__ __volatile__("" : : : "memory")
+#ifndef barrier
+#define barrier() __builtin_k3_compiler_barrier()
+#endif
 
 #define mb()                    barrier()
 #define rmb()                   barrier()

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Local interrupt-serialized word operations for the reference single core. */
 #include <k3/atomic.h>
-k3_word k3t_local_irq_save() {
+k3_word k3t_local_irq_save(void) {
     k3_word saved=k3t_read(17);
     if ((saved!=0 && saved!=1) || k3t_write(17,0)!=0) return -1;
     return saved;

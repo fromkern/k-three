@@ -8,36 +8,17 @@
 #ifndef _ASM_K3_IRQFLAGS_H
 #define _ASM_K3_IRQFLAGS_H
 
-#include <stdbool.h>
-#include <stdint.h>
+#ifndef __K3_NATIVE_T27__
+/* Historical host simulation only; target preprocessing excludes this file. */
+#include "host/irqflags.h"
+#else
 
-#include "vm.h"
-
-static inline void arch_local_irq_enable(k3_vm *vm)
-{
-    k3_vm_enable_irq(vm, true);
-}
-
-static inline void arch_local_irq_disable(k3_vm *vm)
-{
-    k3_vm_enable_irq(vm, false);
-}
-
-static inline unsigned long arch_local_irq_save(k3_vm *vm)
-{
-    unsigned long flags = k3_vm_irq_enabled(vm) ? 1UL : 0UL;
-    k3_vm_enable_irq(vm, false);
-    return flags;
-}
-
-static inline void arch_local_irq_restore(k3_vm *vm, unsigned long flags)
-{
-    k3_vm_enable_irq(vm, (flags & 1UL) != 0);
-}
-
-static inline bool arch_irqs_disabled_flags(unsigned long flags)
-{
-    return (flags & 1UL) == 0;
-}
-
+/* Supervisor reference-control interface; no host VM pointer enters the ABI. */
+void arch_local_irq_enable(void);
+void arch_local_irq_disable(void);
+unsigned long arch_local_irq_save(void);
+void arch_local_irq_restore(unsigned long flags);
+_Bool arch_irqs_disabled_flags(unsigned long flags);
+_Bool arch_irqs_disabled(void);
+#endif /* native T27 / host reference */
 #endif /* _ASM_K3_IRQFLAGS_H */

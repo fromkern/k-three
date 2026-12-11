@@ -87,11 +87,10 @@ rejects both transport versions until native section/metadata and device-table
 reading contracts are complete. The native backend, assembler and linker are
 used throughout, with no host machine-code objects substituted.
 
-The top-level probe at `/tmp/k3-native-prepare-diag` passes configuration and
-advances beyond diagnostic flags, compiling the real module-tool prerequisites
-and reaching `kernel/bounds.s`. The current failure is missing `stdbool.h` from
-the legacy architecture bitops header. That header and barrier definitions need
-native kernel adaptation; supplying host headers or binary bitop assumptions
-would not solve the architectural problem. The same run emits genuine missing-
-prototype, undefined-macro and barrier-redefinition diagnostics, recorded in its
-log. No completed kernel build, start_kernel or native Linux boot is claimed.
+Native bitops and kernel offset work now advances prepare beyond bounds.s and
+architecture asm-offsets generation. Seven real architecture objects build and
+execute under a primitive test harness; full prepare still fails in
+kernel/sched/rq-offsets.s on unadapted wide-division and signal dependencies.
+See [native bitops and kernel offsets](22-native-bitops-kernel-offsets.md) for the
+implemented contracts and retained failure evidence. No completed upstream
+kernel build, start_kernel or native Linux boot is claimed.

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Bounds generation consumes enums, not page runtime diagnostics.
+--- a/include/linux/page-flags.h
++++ b/include/linux/page-flags.h
+@@ -7,9 +7,9 @@
+ #define PAGE_FLAGS_H
+ 
+ #include <linux/types.h>
++#ifndef __GENERATING_BOUNDS_H
+ #include <linux/bug.h>
+ #include <linux/mmdebug.h>
+-#ifndef __GENERATING_BOUNDS_H
+ #include <linux/mm_types.h>
+ #include <generated/bounds.h>
+ #endif /* !__GENERATING_BOUNDS_H */

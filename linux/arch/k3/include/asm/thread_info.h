@@ -8,7 +8,6 @@
 #ifndef _ASM_K3_THREAD_INFO_H
 #define _ASM_K3_THREAD_INFO_H
 
-#include <stdint.h>
 
 struct task_struct;
 
@@ -29,8 +28,6 @@ struct thread_info {
 #define _TIF_NEED_RESCHED       (1 << TIF_NEED_RESCHED)
 #define _TIF_NOTIFY_RESUME      (1 << TIF_NOTIFY_RESUME)
 
-/* Preemption Control */
-#define preempt_disable()       do { } while (0)
-#define preempt_enable()        do { } while (0)
+/* Generic kernel preemption interfaces must supply real state changes. */
 
 #endif /* _ASM_K3_THREAD_INFO_H */

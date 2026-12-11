@@ -7,7 +7,7 @@
  * irq_save returns previous 0/1, -1 on rejection; restore returns success.
  * Operations return 1 valid, 0 rejected; outputs preserve on rejection. Output
  * and target must be nonnull, writable and physically distinct words. */
-k3_word k3t_local_irq_save();
+k3_word k3t_local_irq_save(void);
 k3_word k3t_local_irq_restore(k3_word saved);
 k3_word k3t_atomic_exchange(k3_word *target,k3_word value,k3_word *old);
 /* Returns observed old value; swap occurs iff old==expected. */

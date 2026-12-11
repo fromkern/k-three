@@ -27,6 +27,7 @@ KBUILD_CFLAGS += -fno-builtin -ffreestanding
 # Kernel entry point and core object directories
 head-y := arch/k3/kernel/entry.o
 core-y += arch/k3/kernel/ arch/k3/fs/
+libs-y += arch/k3/lib/
 
 # Linker script
 KBUILD_LDS := arch/k3/kernel/vmlinux.lds

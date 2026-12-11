@@ -9,6 +9,9 @@
 ;   3. Hardware jumps to kernel_trap_entry
 ; ==============================================================================
 
+#include <generated/asm-offsets.h>
+.section .text
+
     .equ SYS_EXIT, 0
     .equ SYS_PUTC, 1
     .equ SYS_GETC, 2
@@ -27,7 +30,7 @@ kernel_trap_entry:
     ; 2. Determine trap source / dispatch syscall
     ; Retrieve saved r0 from stack
     mov r0, r7
-    addi r0, #6
+    addi r0, #PT_R0
     load r0, [r0]
 
     ; Dispatch basic kernel syscalls:
@@ -47,14 +50,14 @@ kernel_trap_entry:
 
 handle_sys_putc:
     mov r0, r7
-    addi r0, #5
+    addi r0, #PT_R1
     load r0, [r0]           ; get user r1
     trap #1                 ; call host console putc
     jmp trap_return
 
 handle_sys_puts:
     mov r0, r7
-    addi r0, #5
+    addi r0, #PT_R1
     load r0, [r0]           ; get user r1 (address)
     trap #4                 ; call host console puts
     jmp trap_return

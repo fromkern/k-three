@@ -24,6 +24,7 @@ EXPECTED.update({'scripts/mod/empty.c': '9a2fad63f50d07687241e8cecbfcce91deea91d
 EXPECTED['Makefile']='4a0497e1e4cc3facbfdbe6ab4696cad579a8678321e899668abe15c42c12af6f'
 EXPECTED['include/linux/kbuild.h']='a54a367e1316f26d7db2ea6d80eaea9e380e2fe0398c50e36a84ffd4c2c49ac7'
 EXPECTED.update({'include/linux/uuid.h': 'a7c5418fa73f15fc23a1c04a1580fbe48559a9394254c8b396ec2df6924e029e', 'include/linux/mod_devicetable.h': '557c5bf1c421783f41af9b5e0e1527505d7cc63a95a22de394aa5db381a443ad', 'include/linux/types.h': 'a03b3d471b24744121f708d536649d93beede2e7990864e7d2c452b3583ec9e2', 'include/uapi/linux/types.h': 'f22c5bf977c0bb939577ce7aaa3f69c74e2f5cfa4cd42ff6fb768ce119c9c6fd', 'include/uapi/linux/posix_types.h': 'bc68636a383418f235d3457e4b21cf27cefc7c7f3edea4c1f6706f1018db196f'})
+EXPECTED.update({'include/linux/bitops.h': '227976be35dcb5dbd33ec602c9b5affbb678e1c8c0ce8465b1bc7dd5fcd32801', 'include/linux/log2.h': '7d9ebbffb69b781e5cb75fc768f44dfcf743bbcbafc0e7d12139c3d71e61bfb5', 'include/linux/atomic.h': '4d53d1ce680486a9b9bd97ad529c2382509827784e8afee4835c2bfffa1691ad', 'include/linux/page-flags.h': '1b9097d3f1a12d18c851b1d0b3ebd48934ef36be4e26708bb0a9cf3139601bae', 'include/linux/spinlock_types_up.h': '26eed04f00f6f6df75c31e9200791b48554ea8034393594e08e8b17a49673931'})
 HARNESS='''#include <linux/mod_devicetable.h>
 #include <k3/math.h>
 #include <k3/page.h>
@@ -82,6 +83,8 @@ def main():
         types_patch=ROOT/'linux/native/patches/0006-native-kernel-types.patch'
         device_patch=ROOT/'linux/native/patches/0007-native-device-layout.patch'
         modpost_patch=ROOT/'linux/native/patches/0008-modpost-transport-contract.patch'
+        bitops_patch=ROOT/'linux/native/patches/0009-native-bitops-selection.patch'
+        bounds_patch=ROOT/'linux/native/patches/0010-bounds-enum-dependencies.patch'
         with tempfile.TemporaryDirectory(prefix='k3-kbuild-') as directory:
             scratch=Path(directory);source=scratch/'source';source.mkdir()
             shutil.copytree(upstream/'include',source/'include')
@@ -105,6 +108,9 @@ def main():
             run(['git','apply','--whitespace=error',device_patch],cwd=source)
             run(['git','apply','--check',modpost_patch],cwd=source)
             run(['git','apply','--whitespace=error',modpost_patch],cwd=source)
+            for patch_extra in (bitops_patch,bounds_patch):
+                run(['git','apply','--check',patch_extra],cwd=source)
+                run(['git','apply','--whitespace=error',patch_extra],cwd=source)
             component=scratch/'component';component.mkdir()
             names=['gcd','page','bitmap','harness']
             for name in names[:-1]:
@@ -233,6 +239,11 @@ def main():
                 after=subprocess.run(['sh',str(source/'scripts'/script),tool],capture_output=True,text=True,timeout=30,check=False)
                 if (before.returncode,before.stdout)!=(after.returncode,after.stdout):
                     raise ValueError('existing host tool identity changed: '+script)
+            for patch_extra in (bounds_patch,bitops_patch):
+                run(['git','apply','--reverse','--check',patch_extra],cwd=source)
+                run(['git','apply','--reverse',patch_extra],cwd=source)
+            for relative in ['include/linux/bitops.h','include/linux/log2.h','include/linux/atomic.h','include/linux/page-flags.h']:
+                if (source/relative).read_bytes()!=(upstream/relative).read_bytes():raise ValueError('native flag patch reverse mismatch')
             run(['git','apply','--reverse','--check',modpost_patch],cwd=source)
             run(['git','apply','--reverse',modpost_patch],cwd=source)
             if (source/'scripts/mod/modpost.c').read_bytes()!=(upstream/'scripts/mod/modpost.c').read_bytes():raise ValueError('modpost patch reverse mismatch')

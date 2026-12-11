@@ -7,11 +7,9 @@
 #ifndef _ASM_K3_PROCESSOR_H
 #define _ASM_K3_PROCESSOR_H
 
-#include <stdint.h>
 #include "ptrace.h"
 
 #define K3_CPU_NAME         "K-Three Balanced Ternary"
-#define K3_CPU_WORD_BITS    54      /* 27 trits = 54 bits packed */
 #define K3_CPU_TRITS        27
 #define K3_CPU_REG_COUNT    8
 
@@ -21,10 +19,10 @@
 
 /* Architecture thread context saved during switch_to() */
 struct thread_struct {
-    int64_t ksp;            /* Kernel stack pointer (r7) */
-    int64_t krsp;           /* Kernel return stack pointer (r4) */
-    uint64_t pc;            /* Program counter */
-    uint8_t  mode;          /* Execution mode */
+    unsigned long ksp;            /* Kernel stack pointer (r7) */
+    unsigned long krsp;           /* Saved link register (r6); historical member name */
+    unsigned long pc;            /* Program counter */
+    int      mode;          /* Execution mode */
     struct pt_regs *regs;   /* Pointer to user registers on kernel stack */
 };
 
