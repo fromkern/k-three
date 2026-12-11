@@ -88,11 +88,11 @@ bitop suite additionally checks 80 independent update vectors, cross-word scans,
 actual IRQ interleaving with an unprotected-loss control, invalid-digit traps,
 numeric math, raw register frame access and zero-storage layouts.
 
-Full prepare still exits 2 at kernel/sched/rq-offsets.s. Generic div64 explicitly
-rejects the unimplemented wide-integer contract, and the legacy signal header
-still includes host stdint. Its real logs are retained. Neither BITS_PER_LONG nor
-a fabricated rq offset hides this failure. No completed upstream kernel build,
-module acceptance, start_kernel, Linux userspace or boot is claimed.
+The subsequent [native wide division and signal stage](23-native-wide-division-signals.md)
+resolves these initial div64/signal dependencies and builds twelve objects.
+Full prepare remains incomplete at rq-offsets.s on legacy I/O and page/IRQ
+assumptions. No fabricated BITS_PER_LONG/rq offsets, completed upstream build,
+start_kernel, native userspace or boot is claimed.
 
 ```sh
 python3 linux/scripts/probe-native-kernel.py \

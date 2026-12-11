@@ -25,10 +25,11 @@ def main():
         if stage['exit'] or not stage['objects']:raise ValueError('architecture stage incomplete: '+stage['stage'])
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
         text+='int '+name+'['+str(len(values))+']={'+','.join(map(str,values))+'};\n'
     text+='''atomic_t counter;atomic_long_t wide;unsigned long flags[3];
+sigset_t signal_mask;__k3_u54 numerator,divisor,quotient,remainder;int copy_value;
 int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(i%2)arch_local_irq_enable();else arch_local_irq_disable();
  atomic_set(&counter,old[i]);if(atomic_fetch_add(delta[i],&counter)!=old[i] || atomic_read(&counter)!=sum[i])return -1;
@@ -45,6 +46,28 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  long expect=-3812798742493;if(!atomic_long_try_cmpxchg(&wide,&expect,42) || atomic_long_read(&wide)!=42)return -11;
  set_bit(26,flags);set_bit(27,flags);if(!test_and_clear_bit(26,flags) || !test_bit(27,flags) || arch_irqs_disabled()!=1)return -12;
  if(PT_R0!=6 || PT_R6!=0 || PT_SIZE!=7 || TI_SIZE!=4 || THREAD_SIZE!=5 || K3_PAGE_WORDS!=729)return -13;
+
+ if(SS_DISABLE!=3 || SS_AUTODISARM!=9 || _NSIG!=64 || _NSIG_WORDS!=3 || sizeof(sigset_t)!=3 || sizeof(struct sigaction)!=5 || sizeof(struct sigcontext)!=14 || sizeof(siginfo_t)!=128)return -14;
+ set_bit(26,signal_mask.sig);set_bit(27,signal_mask.sig);set_bit(63,signal_mask.sig);
+ if(!test_bit(26,signal_mask.sig) || !test_bit(27,signal_mask.sig) || !test_bit(63,signal_mask.sig) || hweight_long(SA_NOCLDSTOP+SA_NOCLDWAIT+SA_SIGINFO+SA_ONSTACK+SA_RESTART+SA_NODEFER+SA_RESETHAND+SA_UNSUPPORTED+SA_EXPOSE_TAGBITS+SA_IMMUTABLE)!=10)return -15;
+ numerator.low=7625597484986UL;numerator.high=7625597484986UL;divisor.low=7625597484986UL;divisor.high=0;
+ k3_u54_divmod(&numerator,&divisor,&quotient,&remainder);
+ if(quotient.low!=1 || quotient.high!=1 || remainder.low!=0 || remainder.high!=0 || do_div(numerator,7625597484986UL)!=0 || numerator.low!=1 || numerator.high!=1)return -16;
+ if(raw_copy_from_user(&copy_value,(void *)59049,1)!=1 || access_ok((void *)59049,1))return -17;
+ if(k3t_write(1,1)!=0 || !k3t_command(4))return -18;
+ unsigned long addresses[2]={59049UL,7625597484258UL};int j=0;
+ while(j<2){int *p=(int *)addresses[j];
+ if(!k3t_map(0,(int)p,4782969+j*729,3) || !k3t_map(1,(int)p,4782969+j*729,11))return -19;
+ *p=-3812798742493;k3_uaccess_set_asid(1);arch_local_irq_enable();
+ if(raw_copy_from_user(&copy_value,p,1) || copy_value!=-3812798742493 || arch_irqs_disabled())return -20;
+ const int *read_only=p;
+ if(__get_user(copy_value,read_only) || copy_value!=-3812798742493)return -27;
+ if(__put_user(42,p) || *p!=42 || __get_user(copy_value,p) || copy_value!=42)return -21;
+ if(!k3t_unmap(1,(int)p) || !k3t_map(1,(int)p,4782969+j*729,9))return -22;
+ if(raw_copy_to_user(p,&copy_value,1)!=1 || *p!=42)return -23;
+ if(access_ok((void *)-1,2) || !access_ok((void *)-1,1))return -24;
+ k3_uaccess_set_asid(0);if(raw_copy_from_user(&copy_value,p,1)!=1)return -25;j++;}
+ if(raw_copy_from_user(0,0,0)!=0)return -26;
  return 42;}
 '''
     unit=source/'arch/k3/lib/k3-verify.c';unit.write_text(text)
@@ -60,9 +83,9 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
         r=run([vm,'--control','--stack','2000000','-s','100000000','-d',image],'guest-run-'+str(address))
         if 'r0 = 42\n' not in r.stdout or 'r7 = 2000000\n' not in r.stdout:raise ValueError('native guest result/frame mismatch: '+r.stdout)
         executions.append({'base':address,'exit':0})
-    result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'executions':executions,'is_linux_boot':False}
+    result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
     (work/'verified-stages.json').write_text(json.dumps(result,indent=2)+'\n')
-    print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' real architecture objects, 49 atomic oracle pairs, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))
+    print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' real architecture objects, 49 atomic oracle pairs, native division/signal/uaccess checks, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))
     return 0
 if __name__=='__main__':
     try:sys.exit(main())

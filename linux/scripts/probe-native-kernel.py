@@ -28,8 +28,8 @@ def main():
           'CC='+str(ROOT/'tools/k3-linux-cc'),'HOSTCC='+os.environ.get('HOSTCC','cc'),'AWK=awk','CONFIG_SHELL=/bin/sh',
           'KBUILD_CPPFLAGS=-D__KERNEL__','KBUILD_CFLAGS='+cflags,'KBUILD_AFLAGS=--k3-object-format=elf-sections',
           'LINUXINCLUDE='+includes,'V=1']
-    stages=[('arch-primitives','arch/k3/lib',['bitops.o','math.o','irqflags.o','atomic_linux.o']),
-            ('arch-native-runtime','arch/k3/lib/native',['control.o','atomic.o']),
+    stages=[('arch-primitives','arch/k3/lib',['bitops.o','math.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
+            ('arch-native-runtime','arch/k3/lib/native',['control.o','atomic.o','page.o','string.o','uaccess.o']),
             ('arch-entry-object','arch/k3/kernel',['entry.o'])]
     for name,directory,targets in stages:
         cmd=[*base,'obj='+directory,*[directory+'/'+t for t in targets]];log=work/(name+'.log')

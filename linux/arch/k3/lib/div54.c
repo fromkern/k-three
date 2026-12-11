@@ -1,0 +1,88 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include <asm/k3_div54.h>
+#define THIRD 2541865828329UL
+#define TWO_THIRDS 5083731656658UL
+#define MAX_SIGNED 3812798742493
+
+/* Shift one natural limb by one trit without a double-width temporary or
+ * overflowing signed multiplication. Return the discarded natural trit. */
+static int shift_limb(unsigned long *word, int digit)
+{
+    unsigned long value = *word;
+    int carry = 0;
+    if (value >= TWO_THIRDS) { value -= TWO_THIRDS; carry = 2; }
+    else if (value >= THIRD) { value -= THIRD; carry = 1; }
+    int tail = (int)value;
+    if (tail > (MAX_SIGNED - digit) / 3) tail -= (int)THIRD;
+    /* Form the negative result without an out-of-range intermediate product. */
+    if (tail < 0) *word = (unsigned long)((tail + 1) * 3 - (3 - digit));
+    else *word = (unsigned long)(tail * 3 + digit);
+    return carry;
+}
+
+void k3_u54_divmod(const __k3_u54 *n, const __k3_u54 *d,
+                  __k3_u54 *q, __k3_u54 *r)
+{
+    unsigned long nl = n->low, nh = n->high;
+    unsigned long dl = d->low, dh = d->high;
+    unsigned long ql = 0, qh = 0, rl = 0, rh = 0;
+    if (!dl && !dh) __builtin_trap();
+    int i = 0;
+    while (i < 54) {
+        int digit;
+        if (i < 27) digit = shift_limb(&nh, 0);
+        else digit = shift_limb(&nl, 0);
+        int carry = shift_limb(&rl, digit);
+        int top = shift_limb(&rh, carry);
+        int quotient = 0;
+        /* Previous remainder < divisor, so each quotient trit is 0..2. */
+        while (top || rh > dh || (rh == dh && rl >= dl)) {
+            int borrow = rl < dl;
+            rl -= dl;
+            int high_borrow = rh < dh || (borrow && rh == dh);
+            rh = rh - dh - borrow;
+            top -= high_borrow;
+            quotient++;
+            if (quotient > 2 || top < 0) __builtin_trap();
+        }
+        carry = shift_limb(&ql, quotient);
+        if (shift_limb(&qh, carry)) __builtin_trap();
+        i++;
+    }
+    q->low = ql; q->high = qh;
+    r->low = rl; r->high = rh;
+}
+
+static int magnitude(const __k3_s54 *in, __k3_u54 *out)
+{
+    int low = in->low, high = in->high;
+    int negative = high < 0 || (high == 0 && low < 0);
+    if (negative) { low = -low; high = -high; }
+    if (low < 0) high--;
+    out->low = (unsigned long)low; out->high = (unsigned long)high;
+    return negative;
+}
+static void balanced(const __k3_u54 *in, int negative, __k3_s54 *out)
+{
+    int low = (int)in->low, high = (int)in->high;
+    if (low < 0) high++;
+    if (negative) { low = -low; high = -high; }
+    out->low = low; out->high = high;
+}
+void k3_s54_divmod(const __k3_s54 *n, const __k3_s54 *d,
+                  __k3_s54 *q, __k3_s54 *r)
+{
+    __k3_u54 numerator, divisor, quotient, remainder;
+    int ns = magnitude(n, &numerator), ds = magnitude(d, &divisor);
+    k3_u54_divmod(&numerator, &divisor, &quotient, &remainder);
+    balanced(&quotient, ns != ds, q);
+    balanced(&remainder, ns, r);
+}
+unsigned long k3_u54_div_word(__k3_u54 *n, unsigned long divisor)
+{
+    __k3_u54 d, q, r;
+    d.low = divisor; d.high = 0;
+    k3_u54_divmod(n, &d, &q, &r);
+    n->low = q.low; n->high = q.high;
+    return r.low;
+}

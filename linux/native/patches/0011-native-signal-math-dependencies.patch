@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native signal grouping/flags and truthful scalar dependency selection.
+--- a/include/uapi/asm-generic/signal.h
++++ b/include/uapi/asm-generic/signal.h
+@@ -5,8 +5,13 @@
+ #include <linux/types.h>
+ 
+ #define _NSIG		64
++#ifdef __K3_NATIVE_T27__
++#define _NSIG_BPW 27
++#define _NSIG_WORDS ((_NSIG + _NSIG_BPW - 1) / _NSIG_BPW)
++#else
+ #define _NSIG_BPW	__BITS_PER_LONG
+ #define _NSIG_WORDS	(_NSIG / _NSIG_BPW)
++#endif
+ 
+ #define SIGHUP		 1
+ #define SIGINT		 2
+--- a/include/uapi/asm-generic/signal-defs.h
++++ b/include/uapi/asm-generic/signal-defs.h
+@@ -42,8 +42,13 @@
+ /* 0x00000080 used on parisc */
+ /* 0x00000100 used on sparc */
+ /* 0x00000200 used on sparc */
++#ifdef __K3_NATIVE_T27__
++#define SA_UNSUPPORTED 2187UL
++#define SA_EXPOSE_TAGBITS 6561UL
++#else
+ #define SA_UNSUPPORTED	0x00000400
+ #define SA_EXPOSE_TAGBITS	0x00000800
++#endif
+ /* 0x00010000 used on mips */
+ /* 0x00800000 used for internal SA_IMMUTABLE */
+ /* 0x01000000 used on x86 */
+--- a/include/linux/signal_types.h
++++ b/include/linux/signal_types.h
+@@ -71,7 +71,11 @@
+ };
+ 
+ /* Used to kill the race between sigaction and forced signals */
++#ifdef __K3_NATIVE_T27__
++#define SA_IMMUTABLE 19683UL
++#else
+ #define SA_IMMUTABLE		0x00800000
++#endif
+ 
+ #ifndef __ARCH_UAPI_SA_FLAGS
+ #ifdef SA_RESTORER
+--- a/include/uapi/linux/signal.h
++++ b/include/uapi/linux/signal.h
+@@ -6,10 +6,18 @@
+ #include <asm/siginfo.h>
+ 
+ #define SS_ONSTACK	1
++#ifdef __K3_NATIVE_T27__
++#define SS_DISABLE 3
++#else
+ #define SS_DISABLE	2
++#endif
+ 
+ /* bit-flags */
++#ifdef __K3_NATIVE_T27__
++#define SS_AUTODISARM 9U
++#else
+ #define SS_AUTODISARM	(1U << 31)	/* disable sas during sighandling */
++#endif
+ /* mask for all SS_xxx flags */
+ #define SS_FLAG_BITS	SS_AUTODISARM
+ 
+--- a/include/linux/math.h
++++ b/include/linux/math.h
+@@ -54,7 +54,9 @@
+ #define DIV_ROUND_UP_ULL(ll, d) \
+ 	DIV_ROUND_DOWN_ULL((unsigned long long)(ll) + (d) - 1, (d))
+ 
+-#if BITS_PER_LONG == 32
++#if defined(__K3_NATIVE_T27__)
++# define DIV_ROUND_UP_SECTOR_T(ll,d) ({ _Static_assert(0, "native sector rounding requires explicit multiword output storage"); 0; })
++#elif BITS_PER_LONG == 32
+ # define DIV_ROUND_UP_SECTOR_T(ll,d) DIV_ROUND_UP_ULL(ll, d)
+ #else
+ # define DIV_ROUND_UP_SECTOR_T(ll,d) DIV_ROUND_UP(ll,d)
+@@ -210,7 +212,9 @@
+ u64 int_pow(u64 base, unsigned int exp);
+ unsigned long int_sqrt(unsigned long);
+ 
+-#if BITS_PER_LONG < 64
++#if defined(__K3_NATIVE_T27__)
++/* Fixed-width binary fields require an explicit codec, not native arithmetic. */
++#elif BITS_PER_LONG < 64
+ u32 int_sqrt64(u64 x);
+ #else
+ static inline u32 int_sqrt64(u64 x)
+--- a/include/linux/minmax.h
++++ b/include/linux/minmax.h
+@@ -64,7 +64,9 @@
+  * them, but we do not use s128 types in the kernel (we do use 'u128',
+  * but they are handled by the !is_signed_type() case).
+  */
+-#if __SIZEOF_POINTER__ == __SIZEOF_LONG_LONG__
++#ifdef __K3_NATIVE_T27__
++#define __is_nonneg(ux) statically_true((long)(ux) >= 0)
++#elif __SIZEOF_POINTER__ == __SIZEOF_LONG_LONG__
+ #define __is_nonneg(ux) statically_true((long long)(ux) >= 0)
+ #else
+ #define __is_nonneg(ux) statically_true( \
