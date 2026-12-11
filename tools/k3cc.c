@@ -75,6 +75,7 @@ typedef enum {
     TOK_GE,         /* >= */
     TOK_ANDAND,     /* && */
     TOK_OROR,       /* || */
+    TOK_BITOR, TOK_ANDEQ, TOK_OREQ, /* native ternary lattice operators */
     TOK_NOT,        /* ! */
     TOK_SIZEOF,     /* sizeof */
     TOK_ALIGNOF,    /* native word alignment */
@@ -114,6 +115,7 @@ static size_t g_token_pos = 0;
 static int g_label_counter = 0;
 static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
+static bool g_uses_lattice = false;
 static bool g_uses_index_addr;
 static bool g_uses_char_conversion,g_uses_short_conversion;
 static bool g_uses_unsigned_runtime,g_parsing_unsigned_runtime;
@@ -753,6 +755,8 @@ static void lex_internal(const char *src, const char *basedir, int depth)
         if (*p == '>' && *(p + 1) == '>') { tok->type = TOK_SHR; p += 2; continue; }
         if (*p == '&' && *(p + 1) == '&') { tok->type = TOK_ANDAND; p += 2; continue; }
         if (*p == '|' && *(p + 1) == '|') { tok->type = TOK_OROR; p += 2; continue; }
+        if (*p == '&' && *(p + 1) == '=') { tok->type = TOK_ANDEQ; p += 2; continue; }
+        if (*p == '|' && *(p + 1) == '=') { tok->type = TOK_OREQ; p += 2; continue; }
         if (*p == '+' && *(p + 1) == '=') { tok->type = TOK_PLUSEQ; p += 2; continue; }
         if (*p == '-' && *(p + 1) == '=') { tok->type = TOK_MINUSEQ; p += 2; continue; }
         if (*p == '*' && *(p + 1) == '=') { tok->type = TOK_STAREQ; p += 2; continue; }
@@ -774,6 +778,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
         case '>': tok->type = TOK_GT; p++; break;
         case '!': tok->type = TOK_NOT; p++; break;
         case '&': tok->type = TOK_AMP; p++; break;
+        case '|': tok->type = TOK_BITOR; p++; break;
         case '(': tok->type = TOK_LPAREN; p++; break;
         case ')': tok->type = TOK_RPAREN; p++; break;
         case '{': tok->type = TOK_LBRACE; p++; break;
@@ -1253,6 +1258,56 @@ static void parse_program(FILE *out)
 
     while (cur_tok()->type != TOK_EOF) parse_external_declaration(out);
     if(g_uses_unsigned_runtime) append_unsigned_runtime(out);
+    if(g_uses_lattice) fputs(
+        "__k3_lattice:\n"
+        "    push r6\n"
+        "    push r2\n"
+        "    ldi r2, #27\n"
+        "    ldi r3, #0\n"
+        "    ldi r4, #1\n"
+        ".Llat_loop:\n"
+        "    mov r5, r0\n"
+        "    shri r5, #1\n"
+        "    push r5\n"
+        "    shli r5, #1\n"
+        "    sub r0, r0, r5\n"
+        "    mov r5, r1\n"
+        "    shri r5, #1\n"
+        "    push r5\n"
+        "    shli r5, #1\n"
+        "    sub r1, r1, r5\n"
+        "    cmp r6, r0, r1\n"
+        "    mov r5, r7\n"
+        "    addi r5, #2\n"
+        "    load r5, [r5]\n"
+        "    brz r5, .Llat_min\n"
+        "    brn r6, .Llat_take_b\n"
+        "    jmp .Llat_acc\n"
+        ".Llat_min:\n"
+        "    brp r6, .Llat_take_b\n"
+        "    jmp .Llat_acc\n"
+        ".Llat_take_b:\n"
+        "    mov r0, r1\n"
+        ".Llat_acc:\n"
+        "    brn r0, .Llat_sub\n"
+        "    brz r0, .Llat_digit_done\n"
+        "    add r3, r3, r4\n"
+        "    jmp .Llat_digit_done\n"
+        ".Llat_sub:\n"
+        "    sub r3, r3, r4\n"
+        ".Llat_digit_done:\n"
+        "    pop r1\n"
+        "    pop r0\n"
+        "    addi r2, #-1\n"
+        "    brz r2, .Llat_done\n"
+        "    shli r4, #1\n"
+        "    jmp .Llat_loop\n"
+        ".Llat_done:\n"
+        "    pop r2\n"
+        "    pop r6\n"
+        "    mov r0, r3\n"
+        "    ret\n"
+        ,out);
 
     /* Signed division/modulo helper, emitted only when used.
      *

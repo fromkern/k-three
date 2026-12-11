@@ -174,7 +174,11 @@ static void parse_declaration(FILE *out)
 static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external)
 {
     if(find_alias(name)>=0 || find_function(name)>=0 || find_enum_value(name)>=0) type_error("conflicting ordinary identifier");
-    int words=type_words(type),index=find_global(name);
+    /* An extern incomplete tag needs an address/symbol, not storage layout.
+     * sizeof, field access and definitions still require completion. */
+    bool opaque_external=external && g_types[type].kind==TY_STRUCT &&
+        !g_structs[g_types[type].base].complete;
+    int words=opaque_external ? 0 : type_words(type),index=find_global(name);
     if(index>=0) {
         if(g_global_types[index]!=type || (!external && !g_global_external[index])) type_error("global already declared");
         if(external && !g_global_external[index]) return;

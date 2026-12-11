@@ -42,6 +42,21 @@ to nearest and therefore have different semantics. Compiler-generated long
 conditionals still use an inverted branch over a JMP; this remains valid with
 17-trit branch immediates.
 
+Native integer `&` and `|` select the minimum and maximum of each balanced
+trit (`-1 < 0 < +1`) respectively; `&=` and `|=` evaluate the destination
+once. Constant expressions and runtime lowering use the same 27-trit lattice.
+For Boolean flag words with digits 0/1 this is intersection/union. These
+operators do not implement binary masks: for example `1 | 2` is 4. Unsigned
+word types reinterpret the same trit pattern; narrow operands undergo native
+integer promotion. Unary `&` remains address-of. Binary C operator precedence
+is preserved; `~` and `^` remain unsupported and diagnosed. The runtime helper
+uses real arithmetic/shift instructions; the ISA has no AND/OR opcode.
+
+Opaque `extern struct` objects may be declared and addressed before their
+structure is complete. Their layout is not invented: definitions, member
+access and `sizeof` require completion. Incomplete external arrays remain
+unsupported.
+
 Array bounds, stack/code collisions, complete GNU C typing, aggregate calling
 conventions and standard C preprocessing remain unfinished. Supported function
 signatures now check return and parameter types as well as arity. Native scalar

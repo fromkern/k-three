@@ -23,6 +23,22 @@ static int64_t constant_product(int64_t first,int64_t second)
     }
     return result;
 }
+/* Native C AND/OR use balanced-trit min/max, not host binary bitwise math. */
+static int64_t constant_lattice(int64_t first,int64_t second,bool maximum)
+{
+    int64_t result=0,place=1;
+    for(int i=0;i<27;i++) {
+        int64_t a=first%3,b=second%3;
+        if(a>1)a-=3;
+        if(a< -1)a+=3;
+        if(b>1)b-=3;
+        if(b< -1)b+=3;
+        first=(first-a)/3;second=(second-b)/3;
+        result+=(maximum ? (a>b ? a : b) : (a<b ? a : b))*place;
+        if(i<26)place*=3;
+    }
+    return result;
+}
 static bool g_constant_probe;
 static bool evaluate_constant(int n,int64_t *value)
 {
@@ -64,6 +80,8 @@ static bool evaluate_constant(int n,int64_t *value)
             *value=first*second;
         }
         break;
+    case TOK_AMP:case TOK_BITOR:
+        *value=constant_lattice(first,second,e->op==TOK_BITOR);break;
     case TOK_SLASH:case TOK_PERCENT:
         if(!second) { if(g_constant_probe) return false;type_error("division by zero in constant expression"); }
         *value=e->op==TOK_SLASH ? a/b : a%b;

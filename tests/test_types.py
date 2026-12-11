@@ -369,6 +369,21 @@ if(__builtin_k3_type_max(_Bool)!=1 || __builtin_k3_type_min(_Bool)!=0)return -4;
             self.assertNotEqual(result.returncode,0)
             self.assertIn('integer type',result.stderr)
             self.assertEqual(output.read_text(),'preserve')
+    def test_opaque_external_objects_require_layout_only_at_use(self):
+        self.execute("""struct Opaque;extern struct Opaque remote;
+struct Opaque *address(void){return &remote;}
+struct Opaque{int value;};struct Opaque remote;
+int main(void){remote.value=42;if(sizeof(remote)!=1)return -1;return address()->value;}
+""")
+        for source in [
+            'struct Opaque;extern struct Opaque remote;int main(void){return sizeof(remote);}',
+            'struct Opaque;struct Opaque remote;int main(void){return 42;}',
+            'struct Opaque;extern struct Opaque remote;int main(void){return remote.value;}',
+            'extern int array[];int main(void){return 42;}']:
+            unit=self.path/'opaque-invalid.c';out=self.path/'opaque-invalid.s';unit.write_text(source);out.write_text('preserve')
+            result=self.run_tool([CC,str(unit),'-o',str(out)])
+            self.assertNotEqual(result.returncode,0);self.assertEqual(out.read_text(),'preserve')
+
     def test_flexible_array_layout_and_backed_tail_access(self):
         self.execute('''struct Tail{int count;int values[];};
 int cells[4];int main(void){struct Tail *tail=(struct Tail *)cells;

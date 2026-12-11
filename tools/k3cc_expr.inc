@@ -68,7 +68,7 @@ static int binary_node(token_type op,int left,int right)
     require_value(left);require_value(right);
     int a=value_type(left),b=value_type(right),type=1;
     bool ap=type_is_pointer(a),bp=type_is_pointer(b);
-    if(!ap && !bp && (op==TOK_PLUS || op==TOK_MINUS || op==TOK_STAR || op==TOK_SLASH || op==TOK_PERCENT || op==TOK_SHL || op==TOK_SHR))
+    if(!ap && !bp && (op==TOK_PLUS || op==TOK_MINUS || op==TOK_STAR || op==TOK_SLASH || op==TOK_PERCENT || op==TOK_SHL || op==TOK_SHR || op==TOK_AMP || op==TOK_BITOR))
         type=(op==TOK_SHL || op==TOK_SHR) ? integer_result_type(a,1) : integer_result_type(a,b);
     if(op==TOK_PLUS || op==TOK_MINUS) {
         if(ap && bp) {
@@ -344,11 +344,12 @@ static int operator_precedence(token_type op)
 {
     switch(op) {
     case TOK_OROR:return 1;case TOK_ANDAND:return 2;
-    case TOK_EQ:case TOK_NEQ:return 3;
-    case TOK_LT:case TOK_LE:case TOK_GT:case TOK_GE:return 4;
-    case TOK_SHL:case TOK_SHR:return 5;
-    case TOK_PLUS:case TOK_MINUS:return 6;
-    case TOK_STAR:case TOK_SLASH:case TOK_PERCENT:return 7;
+    case TOK_BITOR:return 3;case TOK_AMP:return 5;
+    case TOK_EQ:case TOK_NEQ:return 6;
+    case TOK_LT:case TOK_LE:case TOK_GT:case TOK_GE:return 7;
+    case TOK_SHL:case TOK_SHR:return 8;
+    case TOK_PLUS:case TOK_MINUS:return 9;
+    case TOK_STAR:case TOK_SLASH:case TOK_PERCENT:return 10;
     default:return 0;
     }
 }
@@ -382,13 +383,13 @@ static int parse_assignment_node(void)
         g_nodes[n].third=no;g_nodes[n].omitted_middle=omitted;left=n;
     }
     token_type op=cur_tok()->type;
-    if(op==TOK_ASSIGN || op==TOK_PLUSEQ || op==TOK_MINUSEQ || op==TOK_STAREQ || op==TOK_SLASHEQ || op==TOK_PERCENTEQ) {
+    if(op==TOK_ASSIGN || op==TOK_PLUSEQ || op==TOK_MINUSEQ || op==TOK_STAREQ || op==TOK_SLASHEQ || op==TOK_PERCENTEQ || op==TOK_ANDEQ || op==TOK_OREQ) {
         advance_tok();require_writable(left);int right=parse_assignment_node();
         if(!type_assignable(g_nodes[left].type,value_type(right))) type_error("incompatible assignment");
         if(op!=TOK_ASSIGN) {
             if(type_is_pointer(value_type(left)) && !type_is_integer(value_type(right)))
                 type_error("pointer compound assignment requires an integer offset");
-            token_type binary=op==TOK_PLUSEQ ? TOK_PLUS : op==TOK_MINUSEQ ? TOK_MINUS : op==TOK_STAREQ ? TOK_STAR : op==TOK_SLASHEQ ? TOK_SLASH : TOK_PERCENT;
+            token_type binary=op==TOK_PLUSEQ ? TOK_PLUS : op==TOK_MINUSEQ ? TOK_MINUS : op==TOK_STAREQ ? TOK_STAR : op==TOK_SLASHEQ ? TOK_SLASH : op==TOK_ANDEQ ? TOK_AMP : op==TOK_OREQ ? TOK_BITOR : TOK_PERCENT;
             (void)binary_node(binary,left,right);
         }
         int n=new_expression(EX_ASSIGN,value_type(left),left,right);g_nodes[n].op=op;left=n;
@@ -511,6 +512,10 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
     else if(op==TOK_MINUS) fprintf(out,"    sub r0, r0, r1\n");
     else if(op==TOK_STAR) fprintf(out,"    mul r0, r0, r1\n");
     else if(op==TOK_SLASH || op==TOK_PERCENT) emit_division(out,op==TOK_PERCENT);
+    else if(op==TOK_AMP || op==TOK_BITOR) {
+        g_uses_lattice=true;
+        fprintf(out,"    push r6\n    push r3\n    ldi r2, #%d\n    call __k3_lattice\n    pop r3\n    pop r6\n",op==TOK_BITOR ? 1 : 0);
+    }
     else if(op==TOK_SHL || op==TOK_SHR) fprintf(out,"    %s r0, r0, r1\n",op==TOK_SHL ? "shl" : "shr");
     else {
         fprintf(out,"    cmp r2, r0, r1\n");
@@ -665,7 +670,7 @@ static void emit_value(FILE *out,int n)
         emit_value(out,e->right);
         if(e->op!=TOK_ASSIGN) {
             fprintf(out,"    mov r1, r0\n    pop r0\n");
-            token_type op=e->op==TOK_PLUSEQ ? TOK_PLUS : e->op==TOK_MINUSEQ ? TOK_MINUS : e->op==TOK_STAREQ ? TOK_STAR : e->op==TOK_SLASHEQ ? TOK_SLASH : TOK_PERCENT;
+            token_type op=e->op==TOK_PLUSEQ ? TOK_PLUS : e->op==TOK_MINUSEQ ? TOK_MINUS : e->op==TOK_STAREQ ? TOK_STAR : e->op==TOK_SLASHEQ ? TOK_SLASH : e->op==TOK_ANDEQ ? TOK_AMP : e->op==TOK_OREQ ? TOK_BITOR : TOK_PERCENT;
             emit_binary_value(out,op,value_type(e->left),value_type(e->right));
         }
         emit_conversion(out,e->type);
