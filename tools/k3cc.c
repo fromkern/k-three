@@ -83,6 +83,7 @@ typedef enum {
     TOK_ENUM,       /* enum */
     TOK_STRUCT, TOK_UNION, /* aggregate tags */
     TOK_DOT,        /* . */
+    TOK_ELLIPSIS,   /* ... */
     TOK_AMP,        /* & */
     TOK_SHL,        /* << */
     TOK_SHR,        /* >> */
@@ -139,7 +140,7 @@ typedef struct {
     char name[MAX_IDENT];
     int arity;
     bool defined;
-    bool internal;
+    bool internal, variadic;
     int result_type, parameter_types[MAX_ARGS];
 } function_symbol;
 typedef struct {
@@ -173,14 +174,14 @@ static int find_function(const char *name)
 static bool type_assignable(int destination, int source);
 static bool type_signature_equal(int first, int second);
 static void record_function(const char *name, int arity, bool defined, bool internal,
-                            int result_type, const int *parameters, int line)
+                            int result_type, const int *parameters, bool variadic, int line)
 {
-    if(defined && strcmp(name,"main")==0 && (arity!=0 || result_type!=1))
+    if(defined && strcmp(name,"main")==0 && (arity!=0 || variadic || result_type!=1))
         native_diagnostic("main",line,"native main entry requires int result and zero parameters");
     int found=find_function(name);
     if (found>=0) {
         function_symbol *f=&g_functions[found];
-        bool conflict=f->arity!=arity || !type_signature_equal(f->result_type,result_type);
+        bool conflict=f->arity!=arity || f->variadic!=variadic || !type_signature_equal(f->result_type,result_type);
         for (int i=0;i<arity && !conflict;i++)
             conflict=!type_signature_equal(f->parameter_types[i],parameters[i]);
         if (conflict || (defined && f->defined) || (internal && !f->internal)) {
@@ -193,7 +194,7 @@ static void record_function(const char *name, int arity, bool defined, bool inte
     if (g_function_count==MAX_FUNCTIONS) { fprintf(stderr,"k3cc:%d: error: too many functions\n",line); exit(1); }
     function_symbol *f=&g_functions[g_function_count++];
     snprintf(f->name,sizeof(f->name),"%s",name);
-    f->arity=arity;f->defined=defined;f->internal=internal;f->result_type=result_type;
+    f->variadic=variadic;f->arity=arity;f->defined=defined;f->internal=internal;f->result_type=result_type;
     for (int i=0;i<arity;i++) f->parameter_types[i]=parameters[i];
 }
 
@@ -220,7 +221,8 @@ static void validate_calls(void)
             fprintf(stderr,"k3cc:%d: error: static function '%s' has no definition\n",call->line,call->name);
             exit(1);
         }
-        if (g_functions[function].arity!=call->arity) {
+        if (call->arity<g_functions[function].arity ||
+            (!g_functions[function].variadic && g_functions[function].arity!=call->arity)) {
             fprintf(stderr,"k3cc:%d: error: '%s' expects %d argument%s, got %d\n",call->line,
                     call->name,g_functions[function].arity,g_functions[function].arity==1?"":"s",call->arity);
             exit(1);
@@ -230,7 +232,7 @@ static void validate_calls(void)
             fprintf(stderr,"k3cc:%d: error: non-word return type requires an earlier declaration of '%s'\n",call->line,call->name);
             exit(1);
         }
-        for (int a=0;a<call->arity;a++) {
+        for (int a=0;a<f->arity;a++) {
             if (!type_assignable(f->parameter_types[a],call->argument_types[a])) {
                 fprintf(stderr,"k3cc:%d: error: incompatible argument %d to '%s'\n",call->line,a+1,call->name);
                 exit(1);
@@ -789,7 +791,10 @@ static void lex_internal(const char *src, const char *basedir, int depth)
         case ';': tok->type = TOK_SEMI; p++; break;
         case '?': tok->type = TOK_QUESTION; p++; break;
         case ':': tok->type = TOK_COLON; p++; break;
-        case '.': tok->type = TOK_DOT;   p++; break;
+        case '.':
+            if(p[1]=='.' && p[2]=='.') { tok->type=TOK_ELLIPSIS;p+=3; }
+            else { tok->type=TOK_DOT;p++; }
+            break;
         default:
             fprintf(stderr, "k3cc:%d: error: unexpected character '%c'\n", line, *p);
             exit(1);

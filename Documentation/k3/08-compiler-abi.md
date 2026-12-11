@@ -89,6 +89,39 @@ function-pointer fields/arrays and indirect calls with up to sixteen arguments a
 tested. General recursive C declarators and all aggregate calling conventions
 are not implemented.
 
+## Native scalar variadic calls
+
+A signature ending in `...` retains the same sixteen-argument limit and
+register/stack locations as a fixed call. At least one named parameter is
+required. Direct declarations, function-pointer types and call arity checks
+preserve whether a signature is variadic. Unnamed char, short, Boolean and enum
+arguments undergo native integer promotion to int. Long, unsigned word and
+full-width pointers retain their types. Floating-point and aggregate calling
+conventions remain unsupported and diagnosed.
+
+A variadic callee saves r0/r1/r2/r4 before frame setup or named-parameter
+conversions. These four hidden words live at entry SP minus four through minus
+one, in argument order. Named parameter copies follow them. r3 still points
+to entry SP; return and caller stack cleanup use the existing convention.
+`__builtin_va_list` is an array of one opaque three-word record containing the
+register-save pointer, incoming stack-argument pointer (entry SP plus two), and
+next argument ordinal. Its alignment is one native word, like the supported
+scalar argument types. No binary byte slots or host va_list layout are used.
+
+`__builtin_va_start(ap,last)` requires the last named parameter in a variadic
+definition and starts at its following ordinal. `__builtin_va_arg(ap,type)`
+selects the register save area for ordinals zero through three and the incoming
+stack thereafter, advances once, and returns the requested supported scalar.
+Use int for promoted narrow types. Pointer calculations use the full-address
+native indexing helper. `__builtin_va_copy(dst,src)` copies all three words;
+cursors then advance independently. Passing va_list to a helper decays its
+array and shares the original cursor. `__builtin_va_end(ap)` poisons the cursor;
+subsequent reads/copies/end trap until an explicit restart/copy initializes it.
+The cursor ordinal is checked against the sixteen-slot ABI capacity. As in C,
+reading past the arguments actually supplied or requesting a mismatched type is
+undefined; the caller does not transmit a hidden argument count or type table.
+No over-aligned, floating-point or aggregate variadic ABI is claimed.
+
 ## Explicit unsigned-32 runtime builtins
 
 `k3cc --u32-runtime PATH` enables `__builtin_k3_u32_` calls with suffixes

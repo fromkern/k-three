@@ -14,7 +14,7 @@ static native_type g_types[MAX_TYPES] = {{TY_INVALID,0,0,0},{TY_WORD,0,0,0},{TY_
 static int g_type_count=7;
 typedef struct { char name[MAX_IDENT]; int type; } type_alias;
 static type_alias g_aliases[MAX_ALIASES];
-typedef struct { int result,count,parameters[MAX_ARGS]; } native_signature;
+typedef struct { int result,count,parameters[MAX_ARGS]; bool variadic; } native_signature;
 static native_signature g_signatures[MAX_FUNCTIONS];
 static int g_signature_count;
 static int g_alias_count;
@@ -39,6 +39,9 @@ static int parse_enum_specifier(void);
 static int parse_typeof_type(void);
 static int64_t parse_integer_constant_expression(const char *what,int *type);
 static int g_current_return_type=1;
+static bool g_current_variadic;
+static int g_current_named_count;
+static int g_va_record_type;
 static int g_last_expression_type=1;
 
 static void type_error(const char *message)
@@ -77,6 +80,11 @@ static int integer_result_type(int a,int b)
 {
     int rank=g_types[a].count>g_types[b].count ? g_types[a].count : g_types[b].count;
     return intern_type(type_is_unsigned_word(a) || type_is_unsigned_word(b) ? TY_UNSIGNED_WORD : TY_WORD,0,rank,0);
+}
+static int integer_promotion_type(int type)
+{
+    enum type_kind k=g_types[type].kind;
+    return k==TY_CHAR || k==TY_UCHAR || k==TY_SHORT || k==TY_USHORT || k==TY_BOOL || k==TY_ENUM ? 1 : type;
 }
 static bool type_is_pointer(int type) { return g_types[type].kind==TY_POINTER; }
 static int decay_type(int type)
@@ -141,11 +149,24 @@ static int find_alias(const char *name)
     for(int i=0;i<g_alias_count;i++) if(strcmp(g_aliases[i].name,name)==0) return i;
     return -1;
 }
+/* va_list is an array of one opaque, three-word native cursor record.
+ * It decays when passed to a helper, while va_copy creates an independent cursor. */
+static int native_va_type(void)
+{
+    if(!g_va_record_type) {
+        if(g_struct_count==MAX_STRUCTS) type_error("native aggregate table exhausted");
+        int si=g_struct_count++;
+        g_structs[si]=(struct_def){.complete=true,.total_size=3};
+        snprintf(g_structs[si].name,MAX_IDENT,".native.va.cursor");
+        g_va_record_type=intern_type(TY_STRUCT,si,0,0);
+    }
+    return intern_type(TY_ARRAY,g_va_record_type,1,0);
+}
 static bool is_type_start(void)
 {
     token_type k=cur_tok()->type;
     return k==TOK_ENUM || k==TOK_TYPEOF || k==TOK_CHAR || k==TOK_SHORT || k==TOK_UNSIGNED || k==TOK_SIGNED || k==TOK_LONG || k==TOK_BOOL || k==TOK_INT || k==TOK_VOID || k==TOK_STRUCT || k==TOK_UNION || k==TOK_CONST || k==TOK_VOLATILE ||
-           (k==TOK_IDENT && find_alias(cur_tok()->text)>=0);
+           (k==TOK_IDENT && (find_alias(cur_tok()->text)>=0 || strcmp(cur_tok()->text,"__builtin_va_list")==0));
 }
 static unsigned parse_qualifiers(void)
 {
@@ -156,12 +177,12 @@ static unsigned parse_qualifiers(void)
     }
     return q;
 }
-static int function_type(int result,int count,const int *parameters)
+static int function_type(int result,int count,const int *parameters,bool variadic)
 {
     int signature=-1;
     for(int i=0;i<g_signature_count;i++) {
         native_signature *candidate=&g_signatures[i];
-        if(candidate->result!=unqualified_type(result) || candidate->count!=count) continue;
+        if(candidate->result!=unqualified_type(result) || candidate->count!=count || candidate->variadic!=variadic) continue;
         bool same=true;
         for(int a=0;a<count;a++) if(candidate->parameters[a]!=unqualified_type(parameters[a])) same=false;
         if(same) { signature=i;break; }
@@ -169,7 +190,7 @@ static int function_type(int result,int count,const int *parameters)
     if(signature<0) {
         if(g_signature_count==MAX_FUNCTIONS) type_error("too many function signatures");
         signature=g_signature_count++;
-        g_signatures[signature]=(native_signature){.result=unqualified_type(result),.count=count};
+        g_signatures[signature]=(native_signature){.result=unqualified_type(result),.count=count,.variadic=variadic};
         for(int a=0;a<count;a++) g_signatures[signature].parameters[a]=unqualified_type(parameters[a]);
     }
     return intern_type(TY_FUNCTION,signature,0,0);
@@ -177,7 +198,7 @@ static int function_type(int result,int count,const int *parameters)
 static int declared_function_type(int index)
 {
     function_symbol *f=&g_functions[index];
-    return function_type(f->result_type,f->arity,f->parameter_types);
+    return function_type(f->result_type,f->arity,f->parameter_types,f->variadic);
 }
 /* Native objects already have word alignment and no inter-field padding.
  * Accept only attributes whose actual layout is implemented. */
@@ -236,9 +257,13 @@ static int function_type_suffix(int result)
     if(!type_is_integer(result) && g_types[result].kind!=TY_POINTER && g_types[result].kind!=TY_VOID && g_types[result].kind!=TY_STRUCT)
         type_error("invalid function signature result type");
     expect_tok(TOK_LPAREN,"'(' in function pointer type");
-    int parameters[MAX_ARGS],count=0;
+    int parameters[MAX_ARGS],count=0;bool variadic=false;
     if(cur_tok()->type==TOK_VOID && g_tokens[g_token_pos+1].type==TOK_RPAREN) advance_tok();
     else if(cur_tok()->type!=TOK_RPAREN) do {
+        if(match_tok(TOK_ELLIPSIS)) {
+            if(!count) type_error("variadic signature requires a named parameter");
+            variadic=true;break;
+        }
         if(count==MAX_ARGS) type_error("function pointer parameter capacity exceeded");
         token *unused=NULL;
         int type=parse_declarator_head(parse_type_specifier(),&unused,true);
@@ -251,7 +276,7 @@ static int function_type_suffix(int result)
         parameters[count++]=type;
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_RPAREN,"')' after function pointer parameters");
-    return function_type(result,count,parameters);
+    return function_type(result,count,parameters,variadic);
 }
 static int replace_array_element(int shape,int type)
 {
@@ -285,7 +310,9 @@ static int parse_type_specifier(void)
 {
     unsigned qualifiers=parse_qualifiers();
     int type=0;
-    if(cur_tok()->type==TOK_ENUM) type=parse_enum_specifier();
+    if(cur_tok()->type==TOK_IDENT && strcmp(cur_tok()->text,"__builtin_va_list")==0) {
+        advance_tok();type=native_va_type();
+    } else if(cur_tok()->type==TOK_ENUM) type=parse_enum_specifier();
     else if(match_tok(TOK_TYPEOF)) type=parse_typeof_type();
     else if(match_tok(TOK_UNSIGNED)) {
         if(match_tok(TOK_CHAR)) type=4;

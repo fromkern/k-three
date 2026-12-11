@@ -267,10 +267,14 @@ static void parse_external_declaration(FILE *out)
     char function_name[MAX_IDENT];snprintf(function_name,MAX_IDENT,"%s",name->text);
     int saved_parameter_enums=g_enum_value_count;
     g_local_count=0;g_frame_words=0;
-    int count=0,parameters[MAX_ARGS];bool named[MAX_ARGS];
+    int count=0,parameters[MAX_ARGS];bool named[MAX_ARGS],variadic=false;
     if(cur_tok()->type==TOK_RPAREN) native_diagnostic("strict-prototypes",name->line,"empty parameter list; use (void) for a zero-argument prototype");
     if(cur_tok()->type==TOK_VOID && g_tokens[g_token_pos+1].type==TOK_RPAREN) advance_tok();
     else if(cur_tok()->type!=TOK_RPAREN) do {
+        if(match_tok(TOK_ELLIPSIS)) {
+            if(!count) type_error("variadic function requires a named parameter");
+            variadic=true;break;
+        }
         if(count==MAX_ARGS) type_error("parameter capacity exceeded");
         token *pn=NULL;
         int parameter=parse_declarator_head(parse_type_specifier(),&pn,true);
@@ -293,7 +297,7 @@ static void parse_external_declaration(FILE *out)
         native_diagnostic("missing-prototypes",name->line,"external function definition has no previous prototype");
         native_diagnostic("missing-declarations",name->line,"external function definition has no previous declaration");
     }
-    record_function(function_name,count,!declaration,internal,type,parameters,name->line);
+    record_function(function_name,count,!declaration,internal,type,parameters,variadic,name->line);
     if(declaration) {
         if(g_link_symbols) fprintf(out,".extern fn_%s\n",function_name);
         g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;return;
@@ -301,19 +305,28 @@ static void parse_external_declaration(FILE *out)
     for(int i=0;i<count;i++) if(!named[i]) type_error("function definition requires named parameters");
     if(g_link_symbols && !g_functions[find_function(function_name)].internal) fprintf(out,".global fn_%s\n",function_name);
     fprintf(out,"fn_%s:\n",function_name);
+    /* Capture all incoming argument registers before frame construction or
+     * narrow named-parameter conversions can clobber them. Fixed calls retain
+     * their existing ABI; only variadic callee frames gain four hidden cells. */
+    int hidden=variadic ? 4 : 0;
+    if(variadic) {
+        fprintf(out,"    push r4\n    push r2\n    push r1\n    push r0\n");
+        for(int i=0;i<count;i++) g_locals[i].index+=hidden;
+        g_frame_words+=hidden;
+    }
     static const int registers[5]={0,1,2,4,5};
     if(count<=5) {
-        if(count==5) fprintf(out,"    mov r5, r7\n    addi r5, #2\n    load r5, [r5]\n");
+        if(count==5) fprintf(out,"    mov r5, r7\n    addi r5, #%d\n    load r5, [r5]\n",2+hidden);
         for(int i=0;i<count;i++) fprintf(out,"    push r%d\n",registers[i]);
     } else {
         for(int i=0;i<4;i++) fprintf(out,"    push r%d\n",registers[i]);
         for(int i=4;i<count;i++) {
             /* i parameters are already pushed below the entry stack pointer.
              * Argument i starts at entry+(i-4)+2, hence SP+(2*i-2). */
-            fprintf(out,"    li r5, #%d\n    add r5, r7, r5\n    load r5, [r5]\n    push r5\n",2*i-2);
+            fprintf(out,"    li r5, #%d\n    add r5, r7, r5\n    load r5, [r5]\n    push r5\n",2*i-2+hidden);
         }
     }
-    fprintf(out,"    li r1, #%d\n    add r3, r7, r1\n",count);
+    fprintf(out,"    li r1, #%d\n    add r3, r7, r1\n",count+hidden);
     for(int i=0;i<count;i++) {
         enum type_kind kind=g_types[parameters[i]].kind;
         if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_SHORT || kind==TY_USHORT || kind==TY_BOOL) {
@@ -321,6 +334,7 @@ static void parse_external_declaration(FILE *out)
             emit_conversion(out,parameters[i]);gen_local_addr(out,i);fprintf(out,"    store r0, [r1]\n");
         }
     }
+    g_current_variadic=variadic;g_current_named_count=count;
     g_current_return_type=type;g_frame_max=g_frame_words;g_frame_label=++g_label_counter;
     g_in_function=true;
     FILE *body=compiler_stage();
@@ -329,7 +343,7 @@ static void parse_external_declaration(FILE *out)
     diagnose_locals(0);
     if(g_frame_max>g_frame_warning) native_diagnostic("frame-larger-than",name->line,"native frame exceeds requested word-cell limit");
     emit_function_return(body);g_in_function=false;
-    fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)count);
+    fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)(count+hidden));
     fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
     if(g_verbose_asm) {
         fprintf(out,"; native T27 %s: arguments=%d, frame=%zu words, signed_wrap=%d, pointer_wrap=%d\n",function_name,count,g_frame_max,g_wrap_signed,g_wrap_pointers);

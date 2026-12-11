@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 /* Parse first, then emit. Lvalue addresses and value types survive postfix
  * chains, so stores, sizeof, qualifiers and pointer stepping share one model. */
-enum expression_kind { EX_NUMBER,EX_STRING,EX_VARIABLE,EX_FUNCTION,EX_CALL,EX_INDIRECT_CALL,EX_DEREFERENCE,
+enum expression_kind { EX_VA,EX_NUMBER,EX_STRING,EX_VARIABLE,EX_FUNCTION,EX_CALL,EX_INDIRECT_CALL,EX_DEREFERENCE,
     EX_STATEMENT,EX_ADDRESS,EX_MEMBER,EX_CAST,EX_UNARY,EX_BINARY,EX_ASSIGN,EX_INCREMENT,EX_CONDITIONAL };
 typedef struct expression {
     enum expression_kind kind;
@@ -87,6 +87,8 @@ static int binary_node(token_type op,int left,int right)
     int n=new_expression(EX_BINARY,type,left,right);g_nodes[n].op=op;return n;
 }
 static int parse_unary_node(void);
+static void emit_conversion(FILE *out,int type);
+#include "k3cc_va.inc"
 static int parse_postfix_node(void)
 {
     int n=-1;
@@ -110,6 +112,7 @@ static int parse_postfix_node(void)
         char name[MAX_IDENT];snprintf(name,MAX_IDENT,"%s",tok->text);
         if(cur_tok()->type==TOK_LPAREN && find_local(name)<0 && find_global(name)<0 && find_enum_value(name)<0) {
             advance_tok();
+            if(va_builtin(name)) { n=parse_va_builtin(name);goto postfix_tail; }
             if(strcmp(name,"__builtin_k3_type_min")==0 || strcmp(name,"__builtin_k3_type_max")==0) {
                 token *unused=NULL;
                 int type=parse_declarator_head(parse_type_specifier(),&unused,true);
@@ -217,6 +220,7 @@ static int parse_postfix_node(void)
         expect_tok(TOK_RPAREN,"')' after expression");
     } else type_error("expected primary expression");
 
+postfix_tail:
     for(;;) {
         if(match_tok(TOK_LPAREN)) {
             int pointer=value_type(n);
@@ -231,12 +235,13 @@ static int parse_postfix_node(void)
                 if(g_nodes[call].argc==MAX_ARGS) type_error("indirect call argument capacity exceeded");
                 int argument=parse_assignment_node();require_value(argument);
                 int index=g_nodes[call].argc++;
-                if(index>=signature->count || !type_assignable(signature->parameters[index],value_type(argument)))
+                if((index>=signature->count && !signature->variadic) ||
+                   (index<signature->count && !type_assignable(signature->parameters[index],value_type(argument))))
                     type_error("incompatible function pointer argument");
                 g_nodes[call].arguments[index]=argument;
             } while(match_tok(TOK_COMMA));
             expect_tok(TOK_RPAREN,"')' after indirect call arguments");
-            if(g_nodes[call].argc!=signature->count) type_error("function pointer argument count mismatch");
+            if(g_nodes[call].argc<signature->count || (!signature->variadic && g_nodes[call].argc!=signature->count)) type_error("function pointer argument count mismatch");
             n=call;
         } else if(match_tok(TOK_LBRACKET)) {
             int index=parse_comma_node();expect_tok(TOK_RBRACKET,"']' after array index");
@@ -567,7 +572,7 @@ static void emit_call_value(FILE *out,expression *e)
     for(int i=0;i<e->argc;i++) {
         emit_value(out,e->arguments[i]);
         int f=find_function(e->name);
-        if(f>=0 && i<g_functions[f].arity) emit_conversion(out,g_functions[f].parameter_types[i]);
+        if(f>=0) emit_conversion(out,i<g_functions[f].arity ? g_functions[f].parameter_types[i] : integer_promotion_type(value_type(e->arguments[i])));
         fprintf(out,"    push r0\n");
     }
     if(strcmp(e->name,"print")==0 || strcmp(e->name,"putc")==0 || strcmp(e->name,"puts")==0) {
@@ -604,6 +609,7 @@ static void emit_value(FILE *out,int n)
 {
     expression *e=&g_nodes[n];
     switch(e->kind) {
+    case EX_VA:emit_va_value(out,e);break;
     case EX_NUMBER:fprintf(out,"    li r0, #%lld\n",(long long)e->value);break;
     case EX_STRING:case EX_FUNCTION:emit_address(out,n);fprintf(out,"    mov r0, r1\n");break;
     case EX_VARIABLE:case EX_DEREFERENCE:case EX_MEMBER:
@@ -628,7 +634,9 @@ static void emit_value(FILE *out,int n)
         native_signature *signature=&g_signatures[g_types[g_types[value_type(e->left)].base].base];
         fprintf(out,"    push r6\n");emit_value(out,e->left);fprintf(out,"    push r0\n");
         for(int i=0;i<e->argc;i++) {
-            emit_value(out,e->arguments[i]);emit_conversion(out,signature->parameters[i]);fprintf(out,"    push r0\n");
+            emit_value(out,e->arguments[i]);
+            emit_conversion(out,i<signature->count ? signature->parameters[i] : integer_promotion_type(value_type(e->arguments[i])));
+            fprintf(out,"    push r0\n");
         }
         static const int registers[5]={0,1,2,4,5};
         if(e->argc>5) {
