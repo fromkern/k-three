@@ -1,2 +1,2 @@
 # SPDX-License-Identifier: GPL-2.0-only
-obj-y += mmio.o swab_native.o size_native.o pgtable_native.o page_linux.o preempt.o bitops.o math.o div54.o uaccess_linux.o irqflags.o atomic_linux.o native/
+obj-y += find_native.o alloc_math.o wire_bits.o mmio.o swab_native.o size_native.o pgtable_native.o page_linux.o preempt.o bitops.o math.o div54.o uaccess_linux.o irqflags.o atomic_linux.o native/

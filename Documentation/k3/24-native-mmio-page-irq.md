@@ -126,3 +126,10 @@ MM/entry integration remain missing. rq-offsets.s is not generated or fabricated
 Do not define binary bitfield endianness just to silence the failure. The next
 work must specify explicit external-field handling or actual aggregate support,
 then continue from the real compiler/include failures. No kernel boot is claimed.
+
+Follow-up: [native perf fields and allocation metadata](25-native-perf-wire.md)
+resolves the perf UAPI endianness failure with explicit octet fields and codecs.
+It also adapts page/GFP/hash metadata and bitmap scans. The current actual
+rq-offsets blocker is binary complement/word sizing in linux/bitmap.h; prepare,
+vmlinux and boot remain incomplete. The preceding failure description records
+the state at the MMIO stage, rather than the latest build boundary.

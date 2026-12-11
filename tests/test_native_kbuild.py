@@ -27,11 +27,16 @@ EXPECTED.update({'include/linux/uuid.h': 'a7c5418fa73f15fc23a1c04a1580fbe48559a9
 EXPECTED.update({'include/linux/bitops.h': '227976be35dcb5dbd33ec602c9b5affbb678e1c8c0ce8465b1bc7dd5fcd32801', 'include/linux/log2.h': '7d9ebbffb69b781e5cb75fc768f44dfcf743bbcbafc0e7d12139c3d71e61bfb5', 'include/linux/atomic.h': '4d53d1ce680486a9b9bd97ad529c2382509827784e8afee4835c2bfffa1691ad', 'include/linux/page-flags.h': '1b9097d3f1a12d18c851b1d0b3ebd48934ef36be4e26708bb0a9cf3139601bae', 'include/linux/spinlock_types_up.h': '26eed04f00f6f6df75c31e9200791b48554ea8034393594e08e8b17a49673931'})
 EXPECTED.update({'include/uapi/asm-generic/signal.h': '936247c76acb82e5c82c58c2cddfe45fcb71230465f6c137966a8a285a3dc04c', 'include/uapi/asm-generic/signal-defs.h': '6b3e6cb49936df8565f3adce214586d423cc9e5cba4af5ba29b90d3e1f9d9c31', 'include/linux/signal_types.h': 'cb4773aeeaf5521855e63b4449bc41a09d00f59650cf678868ac96755c2f5dba', 'include/uapi/linux/signal.h': '4744021d82b90e0dd5bbad5283c98361aad73510127d19c2bd4103c7d21234d8', 'include/linux/math.h': 'b5438e316556c1c62286f066117ffad8f0117f222a751ce4aa37d724123b740d', 'include/linux/minmax.h': 'b8238217810a9f69b0f44961fba61f346b6fd9d7037a4c083ee65afd5264a777'})
 EXPECTED.update({'include/linux/preempt.h': '9cc25405f07889e8e221b98b4944e6038a791fb1ab4238bca272df75c2defb26', 'include/linux/mm_types_task.h': 'dbe5d4b227842a1c54f23ac3278adf0a30cc749237eb134a184ac4b3c312a615', 'include/linux/pfn.h': '3b9a212b275177f0cabbf6d33378c0a5eb2251b78755861f89c123edf59171c8', 'include/uapi/linux/const.h': '7c7e4ca1e5b509688d5cd246c23271c12824b43abc40ef5cbbda24c40d5ddfd9', 'include/vdso/align.h': '8e7ce9486c193d4a46395d4f14d56c01a0f9e06e95fd4d5bdd9b35a236d98ff8', 'include/linux/mm.h': '506351dfd7b61246fdc94794bd3ce7cf7fae0a723603cef4e7a51a464841c130', 'include/linux/io.h': 'f29a80797eefafbac9a9a63365d1fe1df01b78be1e23ef908f27425dda93dae5', 'include/linux/overflow.h': 'b802da0ae323a3e428e2e535fa65838c276a4eac256d0d7ef3b380c671933a2a', 'include/linux/limits.h': '0ed7dfdba324e0ce1fc732cd580338a2535727cc6a2103af9fbe027601092e33', 'include/vdso/limits.h': '653708a73389bd7a9ef4dd85acf45f19227ac60f2dc133d6285af29cff774544', 'include/uapi/linux/swab.h': 'ff86981a34dd0092b9ac98549e133f725eef9e6021e0ddf98759e7fe2575207a'})
-HARNESS='''#include <linux/mod_devicetable.h>
+EXPECTED.update({'include/uapi/linux/perf_event.h': '5777f85432702288a7d1fd5b429884eb712223c5830831b32cc9473b3bbc62ab', 'include/linux/perf_event.h': '013dabb0329e1093d7d9f4f401ffa6dcfeea095b826ecef42e4e0c835f986478', 'include/linux/page-flags-layout.h': '997aaa25c0560598d630936080a584e4db5f49b10e2f65a959ffab0a33d0fe42', 'include/linux/hash.h': '3619d01cd90fdaa882cccd85e1dfefe200de0578f7e2f5ccccb8cda9add4629c', 'include/linux/mmzone.h': '64c74dda7cc19924b97da2577f06fcf8feb238acfbf32c7063361334066037ad', 'include/linux/gfp.h': 'a6fe8c1754daf501a8408cea321557c96e068cbd1636e03cea3c62bc36113b43', 'include/linux/gfp_types.h': '679394be954668ab8e1d104df064495e4a1f1acf637884ea27d53f1f3c97f46b'})
+EXPECTED['include/linux/find.h']='b8b91218c4f7b48ff780e3b1df65f2adc3193775798febea29a2b7c6d73fd000'
+HARNESS='''#include <uapi/linux/perf_event.h>
+#include <linux/mod_devicetable.h>
 #include <k3/math.h>
 #include <k3/page.h>
 #include <k3/bitmap.h>
 int main(void){
+ if(sizeof(struct perf_event_attr)!=176 || sizeof(struct perf_event_query_bpf)!=8 || sizeof(struct perf_branch_entry)!=24 || sizeof(union perf_mem_data_src)!=8 || sizeof(union perf_sample_weight)!=8)return -17;
+ if(__builtin_offsetof(struct perf_event_attr,k3_flags)!=40 || PERF_SAMPLE_TIME!=4 || PERF_SAMPLE_WEIGHT_TYPE!=16793600UL || PERF_EVENT_IOC_PERIOD!=1074275332UL)return -18;
  struct pci_device_id pci;
  pci.vendor.octets[0]=255;pci.driver_data=7625597484986UL;
  if(sizeof(pci)!=29 || pci.vendor.octets[0]!=255 || pci.driver_data!=7625597484986UL)return -12;
@@ -88,7 +93,7 @@ def main():
         bitops_patch=ROOT/'linux/native/patches/0009-native-bitops-selection.patch'
         bounds_patch=ROOT/'linux/native/patches/0010-bounds-enum-dependencies.patch'
         native_deps_patch=ROOT/'linux/native/patches/0011-native-signal-math-dependencies.patch'
-        geometry_patches=[ROOT/'linux/native/patches'/name for name in ['0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch']]
+        geometry_patches=[ROOT/'linux/native/patches'/name for name in ['0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch']]
         with tempfile.TemporaryDirectory(prefix='k3-kbuild-') as directory:
             scratch=Path(directory);source=scratch/'source';source.mkdir()
             shutil.copytree(upstream/'include',source/'include')
@@ -153,6 +158,25 @@ def main():
                 if not match or int(match.group(1))!=value:raise ValueError('wrong native generated offset: '+name)
             shutil.copyfile(component/'native-offsets.s',args.output/'native-offsets.s')
             shutil.copyfile(component/'native-offsets.h',args.output/'native-offsets.h')
+            # Unsupported perf scalar/PMU interfaces must fail explicitly and
+            # preserve an existing output, rather than pretending to compile.
+            rejected_perf=[]
+            for label,body,needle in [
+                ('context','return PERF_CONTEXT_KERNEL;','explicit binary64 context codec'),
+                ('transaction','return PERF_TXN_ABORT_MASK;','bits 32..63'),
+                ('mem-shift','return PERF_MEM_S(OP,NA);','external binary fields'),
+                ('pmu','#define CONFIG_PERF_EVENTS 1\n#include <linux/perf_event.h>\nint main(void){return 0;}','do not implement PMU event execution')]:
+                probe=component/('reject-'+label+'.c')
+                text=body if label=='pmu' else '#include <uapi/linux/perf_event.h>\nint main(void){'+body+'}'
+                probe.write_text(text);destination=component/('reject-'+label+'.o');destination.write_bytes(b'preserve-output')
+                check=subprocess.run([str(driver),'-D__KERNEL__',
+                    '-I'+str(source/'include'),'-I'+str(source/'arch/k3/include'),
+                    '-I'+str(scratch/'native/include'),'-I'+str(source/'include/uapi'),
+                    '-I'+str(source/'arch/k3/include/uapi'),'-c',str(probe),'-o',str(destination)],capture_output=True,text=True,timeout=180)
+                (args.output/('perf-reject-'+label+'.log')).write_text(check.stdout+check.stderr)
+                if check.returncode==0 or needle not in check.stderr or destination.read_bytes()!=b'preserve-output':
+                    raise ValueError('native perf unsupported interface did not reject correctly: '+label+check.stderr)
+                rejected_perf.append(label)
             stamps=[p.stat().st_mtime_ns for p in objects]
             run(command,cwd=scratch,name='unchanged')
             if stamps!=[p.stat().st_mtime_ns for p in objects]:raise ValueError('unchanged Kbuild inputs recompiled')
@@ -246,7 +270,7 @@ def main():
             for patch_extra in (*reversed(geometry_patches),native_deps_patch,bounds_patch,bitops_patch):
                 run(['git','apply','--reverse','--check',patch_extra],cwd=source)
                 run(['git','apply','--reverse',patch_extra],cwd=source)
-            for relative in ['include/linux/bitops.h','include/linux/log2.h','include/linux/atomic.h','include/linux/page-flags.h','include/uapi/asm-generic/signal.h','include/uapi/asm-generic/signal-defs.h','include/linux/signal_types.h','include/uapi/linux/signal.h','include/linux/math.h','include/linux/minmax.h','include/linux/preempt.h','include/linux/mm_types_task.h','include/linux/pfn.h','include/uapi/linux/const.h','include/vdso/align.h','include/linux/mm.h','include/linux/io.h','include/linux/overflow.h','include/linux/limits.h','include/vdso/limits.h','include/uapi/linux/swab.h']:
+            for relative in ['include/linux/bitops.h','include/linux/log2.h','include/linux/atomic.h','include/linux/page-flags.h','include/uapi/asm-generic/signal.h','include/uapi/asm-generic/signal-defs.h','include/linux/signal_types.h','include/uapi/linux/signal.h','include/linux/math.h','include/linux/minmax.h','include/linux/preempt.h','include/linux/mm_types_task.h','include/linux/pfn.h','include/uapi/linux/const.h','include/vdso/align.h','include/linux/mm.h','include/linux/io.h','include/linux/overflow.h','include/linux/limits.h','include/vdso/limits.h','include/uapi/linux/swab.h','include/uapi/linux/perf_event.h','include/linux/perf_event.h','include/linux/page-flags-layout.h','include/linux/hash.h','include/linux/mmzone.h','include/linux/gfp.h','include/linux/gfp_types.h','include/linux/find.h']:
                 if (source/relative).read_bytes()!=(upstream/relative).read_bytes():raise ValueError('native flag patch reverse mismatch')
             run(['git','apply','--reverse','--check',modpost_patch],cwd=source)
             run(['git','apply','--reverse',modpost_patch],cwd=source)
@@ -276,7 +300,7 @@ def main():
                 capture_output=True,text=True,timeout=30,check=False)
             (args.output/'top-level-compiler-identity.log').write_text(unpatched_identity.stdout+unpatched_identity.stderr)
             report={'upstream_version':'6.18.67','source_hashes':EXPECTED,'commands':commands,
-                'native_objects':names,'native_upstream_offset_markers_verified':expected_offsets,'real_upstream_kbuild_object_rule':True,
+                'native_objects':names,'native_perf_layouts_verified':True,'perf_unsupported_rejections':rejected_perf,'native_upstream_offset_markers_verified':expected_offsets,'real_upstream_kbuild_object_rule':True,
                 'dependency_rebuild_verified':True,'unchanged_build_skipped':True,
                 'upstream_headers_compiled':['compiler_types.h (native selector only)',
                     'compiler_attributes.h','compiler-context-analysis.h'],

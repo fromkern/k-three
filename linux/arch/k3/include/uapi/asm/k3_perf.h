@@ -1,0 +1,171 @@
+/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
+#ifndef K3_NATIVE_PERF_FIELDS_H
+#define K3_NATIVE_PERF_FIELDS_H
+#include <asm/k3_wire.h>
+/* Field positions in external numeric bit order. No native C bitfields. */
+#define K3_PERF_ATTR_DISABLED_FIRST 0
+#define K3_PERF_ATTR_DISABLED_WIDTH 1
+#define K3_PERF_ATTR_INHERIT_FIRST 1
+#define K3_PERF_ATTR_INHERIT_WIDTH 1
+#define K3_PERF_ATTR_PINNED_FIRST 2
+#define K3_PERF_ATTR_PINNED_WIDTH 1
+#define K3_PERF_ATTR_EXCLUSIVE_FIRST 3
+#define K3_PERF_ATTR_EXCLUSIVE_WIDTH 1
+#define K3_PERF_ATTR_EXCLUDE_USER_FIRST 4
+#define K3_PERF_ATTR_EXCLUDE_USER_WIDTH 1
+#define K3_PERF_ATTR_EXCLUDE_KERNEL_FIRST 5
+#define K3_PERF_ATTR_EXCLUDE_KERNEL_WIDTH 1
+#define K3_PERF_ATTR_EXCLUDE_HV_FIRST 6
+#define K3_PERF_ATTR_EXCLUDE_HV_WIDTH 1
+#define K3_PERF_ATTR_EXCLUDE_IDLE_FIRST 7
+#define K3_PERF_ATTR_EXCLUDE_IDLE_WIDTH 1
+#define K3_PERF_ATTR_MMAP_FIRST 8
+#define K3_PERF_ATTR_MMAP_WIDTH 1
+#define K3_PERF_ATTR_COMM_FIRST 9
+#define K3_PERF_ATTR_COMM_WIDTH 1
+#define K3_PERF_ATTR_FREQ_FIRST 10
+#define K3_PERF_ATTR_FREQ_WIDTH 1
+#define K3_PERF_ATTR_INHERIT_STAT_FIRST 11
+#define K3_PERF_ATTR_INHERIT_STAT_WIDTH 1
+#define K3_PERF_ATTR_ENABLE_ON_EXEC_FIRST 12
+#define K3_PERF_ATTR_ENABLE_ON_EXEC_WIDTH 1
+#define K3_PERF_ATTR_TASK_FIRST 13
+#define K3_PERF_ATTR_TASK_WIDTH 1
+#define K3_PERF_ATTR_WATERMARK_FIRST 14
+#define K3_PERF_ATTR_WATERMARK_WIDTH 1
+#define K3_PERF_ATTR_PRECISE_IP_FIRST 15
+#define K3_PERF_ATTR_PRECISE_IP_WIDTH 2
+#define K3_PERF_ATTR_MMAP_DATA_FIRST 17
+#define K3_PERF_ATTR_MMAP_DATA_WIDTH 1
+#define K3_PERF_ATTR_SAMPLE_ID_ALL_FIRST 18
+#define K3_PERF_ATTR_SAMPLE_ID_ALL_WIDTH 1
+#define K3_PERF_ATTR_EXCLUDE_HOST_FIRST 19
+#define K3_PERF_ATTR_EXCLUDE_HOST_WIDTH 1
+#define K3_PERF_ATTR_EXCLUDE_GUEST_FIRST 20
+#define K3_PERF_ATTR_EXCLUDE_GUEST_WIDTH 1
+#define K3_PERF_ATTR_EXCLUDE_CALLCHAIN_KERNEL_FIRST 21
+#define K3_PERF_ATTR_EXCLUDE_CALLCHAIN_KERNEL_WIDTH 1
+#define K3_PERF_ATTR_EXCLUDE_CALLCHAIN_USER_FIRST 22
+#define K3_PERF_ATTR_EXCLUDE_CALLCHAIN_USER_WIDTH 1
+#define K3_PERF_ATTR_MMAP2_FIRST 23
+#define K3_PERF_ATTR_MMAP2_WIDTH 1
+#define K3_PERF_ATTR_COMM_EXEC_FIRST 24
+#define K3_PERF_ATTR_COMM_EXEC_WIDTH 1
+#define K3_PERF_ATTR_USE_CLOCKID_FIRST 25
+#define K3_PERF_ATTR_USE_CLOCKID_WIDTH 1
+#define K3_PERF_ATTR_CONTEXT_SWITCH_FIRST 26
+#define K3_PERF_ATTR_CONTEXT_SWITCH_WIDTH 1
+#define K3_PERF_ATTR_WRITE_BACKWARD_FIRST 27
+#define K3_PERF_ATTR_WRITE_BACKWARD_WIDTH 1
+#define K3_PERF_ATTR_NAMESPACES_FIRST 28
+#define K3_PERF_ATTR_NAMESPACES_WIDTH 1
+#define K3_PERF_ATTR_KSYMBOL_FIRST 29
+#define K3_PERF_ATTR_KSYMBOL_WIDTH 1
+#define K3_PERF_ATTR_BPF_EVENT_FIRST 30
+#define K3_PERF_ATTR_BPF_EVENT_WIDTH 1
+#define K3_PERF_ATTR_AUX_OUTPUT_FIRST 31
+#define K3_PERF_ATTR_AUX_OUTPUT_WIDTH 1
+#define K3_PERF_ATTR_CGROUP_FIRST 32
+#define K3_PERF_ATTR_CGROUP_WIDTH 1
+#define K3_PERF_ATTR_TEXT_POKE_FIRST 33
+#define K3_PERF_ATTR_TEXT_POKE_WIDTH 1
+#define K3_PERF_ATTR_BUILD_ID_FIRST 34
+#define K3_PERF_ATTR_BUILD_ID_WIDTH 1
+#define K3_PERF_ATTR_INHERIT_THREAD_FIRST 35
+#define K3_PERF_ATTR_INHERIT_THREAD_WIDTH 1
+#define K3_PERF_ATTR_REMOVE_ON_EXEC_FIRST 36
+#define K3_PERF_ATTR_REMOVE_ON_EXEC_WIDTH 1
+#define K3_PERF_ATTR_SIGTRAP_FIRST 37
+#define K3_PERF_ATTR_SIGTRAP_WIDTH 1
+#define K3_PERF_ATTR_RESERVED_1_FIRST 38
+#define K3_PERF_ATTR_RESERVED_1_WIDTH 26
+#define K3_PERF_AUX_AUX_START_PAUSED_FIRST 0
+#define K3_PERF_AUX_AUX_START_PAUSED_WIDTH 1
+#define K3_PERF_AUX_AUX_PAUSE_FIRST 1
+#define K3_PERF_AUX_AUX_PAUSE_WIDTH 1
+#define K3_PERF_AUX_AUX_RESUME_FIRST 2
+#define K3_PERF_AUX_AUX_RESUME_WIDTH 1
+#define K3_PERF_AUX_RESERVED_3_FIRST 3
+#define K3_PERF_AUX_RESERVED_3_WIDTH 29
+#define K3_PERF_CAP_CAP_BIT0_FIRST 0
+#define K3_PERF_CAP_CAP_BIT0_WIDTH 1
+#define K3_PERF_CAP_CAP_BIT0_IS_DEPRECATED_FIRST 1
+#define K3_PERF_CAP_CAP_BIT0_IS_DEPRECATED_WIDTH 1
+#define K3_PERF_CAP_CAP_USER_RDPMC_FIRST 2
+#define K3_PERF_CAP_CAP_USER_RDPMC_WIDTH 1
+#define K3_PERF_CAP_CAP_USER_TIME_FIRST 3
+#define K3_PERF_CAP_CAP_USER_TIME_WIDTH 1
+#define K3_PERF_CAP_CAP_USER_TIME_ZERO_FIRST 4
+#define K3_PERF_CAP_CAP_USER_TIME_ZERO_WIDTH 1
+#define K3_PERF_CAP_CAP_USER_TIME_SHORT_FIRST 5
+#define K3_PERF_CAP_CAP_USER_TIME_SHORT_WIDTH 1
+#define K3_PERF_CAP_CAP_____RES_FIRST 6
+#define K3_PERF_CAP_CAP_____RES_WIDTH 58
+#define K3_PERF_BRANCH_MISPRED_FIRST 0
+#define K3_PERF_BRANCH_MISPRED_WIDTH 1
+#define K3_PERF_BRANCH_PREDICTED_FIRST 1
+#define K3_PERF_BRANCH_PREDICTED_WIDTH 1
+#define K3_PERF_BRANCH_IN_TX_FIRST 2
+#define K3_PERF_BRANCH_IN_TX_WIDTH 1
+#define K3_PERF_BRANCH_ABORT_FIRST 3
+#define K3_PERF_BRANCH_ABORT_WIDTH 1
+#define K3_PERF_BRANCH_CYCLES_FIRST 4
+#define K3_PERF_BRANCH_CYCLES_WIDTH 16
+#define K3_PERF_BRANCH_TYPE_FIRST 20
+#define K3_PERF_BRANCH_TYPE_WIDTH 4
+#define K3_PERF_BRANCH_SPEC_FIRST 24
+#define K3_PERF_BRANCH_SPEC_WIDTH 2
+#define K3_PERF_BRANCH_NEW_TYPE_FIRST 26
+#define K3_PERF_BRANCH_NEW_TYPE_WIDTH 4
+#define K3_PERF_BRANCH_PRIV_FIRST 30
+#define K3_PERF_BRANCH_PRIV_WIDTH 3
+#define K3_PERF_BRANCH_RESERVED_FIRST 33
+#define K3_PERF_BRANCH_RESERVED_WIDTH 31
+#define K3_PERF_MEM_MEM_OP_FIRST 0
+#define K3_PERF_MEM_MEM_OP_WIDTH 5
+#define K3_PERF_MEM_MEM_LVL_FIRST 5
+#define K3_PERF_MEM_MEM_LVL_WIDTH 14
+#define K3_PERF_MEM_MEM_SNOOP_FIRST 19
+#define K3_PERF_MEM_MEM_SNOOP_WIDTH 5
+#define K3_PERF_MEM_MEM_LOCK_FIRST 24
+#define K3_PERF_MEM_MEM_LOCK_WIDTH 2
+#define K3_PERF_MEM_MEM_DTLB_FIRST 26
+#define K3_PERF_MEM_MEM_DTLB_WIDTH 7
+#define K3_PERF_MEM_MEM_LVL_NUM_FIRST 33
+#define K3_PERF_MEM_MEM_LVL_NUM_WIDTH 4
+#define K3_PERF_MEM_MEM_REMOTE_FIRST 37
+#define K3_PERF_MEM_MEM_REMOTE_WIDTH 1
+#define K3_PERF_MEM_MEM_SNOOPX_FIRST 38
+#define K3_PERF_MEM_MEM_SNOOPX_WIDTH 2
+#define K3_PERF_MEM_MEM_BLK_FIRST 40
+#define K3_PERF_MEM_MEM_BLK_WIDTH 3
+#define K3_PERF_MEM_MEM_HOPS_FIRST 43
+#define K3_PERF_MEM_MEM_HOPS_WIDTH 3
+#define K3_PERF_MEM_MEM_RSVD_FIRST 46
+#define K3_PERF_MEM_MEM_RSVD_WIDTH 18
+#define k3_perf_attr_get(record,field,out) k3_wire_get((record)->k3_flags.octets,8,K3_PERF_ATTR_##field##_FIRST,K3_PERF_ATTR_##field##_WIDTH,out)
+#define k3_perf_attr_put(record,field,value) k3_wire_put((record)->k3_flags.octets,8,K3_PERF_ATTR_##field##_FIRST,K3_PERF_ATTR_##field##_WIDTH,value)
+#define k3_perf_attr_any(record,field,out) k3_wire_any((record)->k3_flags.octets,8,K3_PERF_ATTR_##field##_FIRST,K3_PERF_ATTR_##field##_WIDTH,out)
+#define k3_perf_aux_get(record,field,out) k3_wire_get((record)->aux_action.octets,4,K3_PERF_AUX_##field##_FIRST,K3_PERF_AUX_##field##_WIDTH,out)
+#define k3_perf_aux_put(record,field,value) k3_wire_put((record)->aux_action.octets,4,K3_PERF_AUX_##field##_FIRST,K3_PERF_AUX_##field##_WIDTH,value)
+#define k3_perf_aux_any(record,field,out) k3_wire_any((record)->aux_action.octets,4,K3_PERF_AUX_##field##_FIRST,K3_PERF_AUX_##field##_WIDTH,out)
+#define k3_perf_cap_get(record,field,out) k3_wire_get((record)->capabilities.octets,8,K3_PERF_CAP_##field##_FIRST,K3_PERF_CAP_##field##_WIDTH,out)
+#define k3_perf_cap_put(record,field,value) k3_wire_put((record)->capabilities.octets,8,K3_PERF_CAP_##field##_FIRST,K3_PERF_CAP_##field##_WIDTH,value)
+#define k3_perf_cap_any(record,field,out) k3_wire_any((record)->capabilities.octets,8,K3_PERF_CAP_##field##_FIRST,K3_PERF_CAP_##field##_WIDTH,out)
+#define k3_perf_branch_get(record,field,out) k3_wire_get((record)->k3_info.octets,8,K3_PERF_BRANCH_##field##_FIRST,K3_PERF_BRANCH_##field##_WIDTH,out)
+#define k3_perf_branch_put(record,field,value) k3_wire_put((record)->k3_info.octets,8,K3_PERF_BRANCH_##field##_FIRST,K3_PERF_BRANCH_##field##_WIDTH,value)
+#define k3_perf_branch_any(record,field,out) k3_wire_any((record)->k3_info.octets,8,K3_PERF_BRANCH_##field##_FIRST,K3_PERF_BRANCH_##field##_WIDTH,out)
+#define k3_perf_mem_get(record,field,out) k3_wire_get((record)->val.octets,8,K3_PERF_MEM_##field##_FIRST,K3_PERF_MEM_##field##_WIDTH,out)
+#define k3_perf_mem_put(record,field,value) k3_wire_put((record)->val.octets,8,K3_PERF_MEM_##field##_FIRST,K3_PERF_MEM_##field##_WIDTH,value)
+#define k3_perf_mem_any(record,field,out) k3_wire_any((record)->val.octets,8,K3_PERF_MEM_##field##_FIRST,K3_PERF_MEM_##field##_WIDTH,out)
+int k3_perf_context_encode(unsigned char *octets,unsigned int identifier);
+int k3_perf_context_decode(const unsigned char *octets,unsigned int *identifier);
+#define PERF_CONTEXT_HV ({ _Static_assert(0,"use the explicit binary64 context codec"); 0; })
+#define PERF_CONTEXT_KERNEL ({ _Static_assert(0,"use the explicit binary64 context codec"); 0; })
+#define PERF_CONTEXT_USER ({ _Static_assert(0,"use the explicit binary64 context codec"); 0; })
+#define PERF_CONTEXT_GUEST ({ _Static_assert(0,"use the explicit binary64 context codec"); 0; })
+#define PERF_CONTEXT_GUEST_KERNEL ({ _Static_assert(0,"use the explicit binary64 context codec"); 0; })
+#define PERF_CONTEXT_GUEST_USER ({ _Static_assert(0,"use the explicit binary64 context codec"); 0; })
+#define PERF_CONTEXT_MAX ({ _Static_assert(0,"use the explicit binary64 context codec"); 0; })
+#define PERF_TXN_ABORT_MASK ({ _Static_assert(0,"use k3_wire_get/put for bits 32..63"); 0; })
+#endif

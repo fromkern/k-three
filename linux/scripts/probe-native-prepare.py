@@ -40,7 +40,7 @@ def main():
         for path in upstream.iterdir():
             if path.name in ('.git','.config','arch'):continue
             if path.name in ('include','init','scripts'):shutil.copytree(path,source/path.name)
-            elif path.name=='Makefile':shutil.copy2(path,source/path.name)
+            elif path.name in ('Makefile','.gitattributes'):shutil.copy2(path,source/path.name)
             else:(source/path.name).symlink_to(path,target_is_directory=path.is_dir())
         (source/'arch').mkdir()
         for path in (upstream/'arch').iterdir():
@@ -50,7 +50,7 @@ def main():
         for name in ('control.c','atomic.c','page.c','string.c','uaccess.c'):
             shutil.copyfile(ROOT/'linux/native/lib'/name,source/'arch/k3/lib/native'/name)
         report['patches']=[]
-        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch','0009-native-bitops-selection.patch','0010-bounds-enum-dependencies.patch','0011-native-signal-math-dependencies.patch','0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch'):
+        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch','0009-native-bitops-selection.patch','0010-bounds-enum-dependencies.patch','0011-native-signal-math-dependencies.patch','0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch'):
             patch=ROOT/'linux/native/patches'/name
             for options in (['--check'],['--whitespace=error']):
                 subprocess.run(['git','apply',*options,str(patch)],cwd=source,check=True,capture_output=True)

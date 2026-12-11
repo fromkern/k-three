@@ -25,10 +25,11 @@ def main():
         if stage['exit'] or not stage['objects']:raise ValueError('architecture stage incomplete: '+stage['stage'])
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
         text+='int '+name+'['+str(len(values))+']={'+','.join(map(str,values))+'};\n'
     text+='''atomic_t counter;atomic_long_t wide;unsigned long flags[3];
+struct perf_event_attr perf_attr;struct perf_event_mmap_page perf_page;struct perf_branch_entry branch;union perf_mem_data_src mem;union perf_sample_weight weight;unsigned char query_buffer[20];
 pte_t leaf;__u16 wire[2];sigset_t signal_mask;__k3_u54 numerator,divisor,quotient,remainder;int copy_value;
 int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(i%2)arch_local_irq_enable();else arch_local_irq_disable();
@@ -81,6 +82,27 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  wire[0].octets[0]=1;wire[0].octets[1]=255;wire[1].octets[0]=7;wire[1].octets[1]=9;swab16_array(wire,2);
  if(wire[0].octets[0]!=255 || wire[0].octets[1]!=1 || wire[1].octets[0]!=9 || wire[1].octets[1]!=7)return -41;
 
+
+ if(sizeof(struct perf_event_attr)!=176 || sizeof(struct perf_event_query_bpf)!=8 || sizeof(struct perf_event_mmap_page)!=1088 || sizeof(struct perf_branch_entry)!=24 || sizeof(union perf_mem_data_src)!=8 || sizeof(union perf_sample_weight)!=8)return -42;
+ if(__builtin_offsetof(struct perf_event_attr,k3_flags)!=40 || __builtin_offsetof(struct perf_event_attr,aux_action)!=116 || __builtin_offsetof(struct perf_event_attr,config3)!=128 || __builtin_offsetof(struct perf_event_mmap_page,capabilities)!=40 || __builtin_offsetof(struct perf_event_mmap_page,data_head)!=1024 || __builtin_offsetof(union perf_sample_weight,var3_w)!=6)return -43;
+ unsigned long decoded=0;int any=0;
+ if(!k3_perf_attr_put(&perf_attr,PRECISE_IP,3) || !k3_perf_attr_put(&perf_attr,DISABLED,1) || !k3_perf_attr_put(&perf_attr,SIGTRAP,1))return -44;
+ if(perf_attr.k3_flags.octets[0]!=1 || perf_attr.k3_flags.octets[1]!=128 || perf_attr.k3_flags.octets[2]!=1 || perf_attr.k3_flags.octets[4]!=32)return -45;
+ if(!k3_perf_attr_get(&perf_attr,PRECISE_IP,&decoded) || decoded!=3 || !k3_perf_aux_put(&perf_attr,AUX_RESUME,1) || perf_attr.aux_action.octets[0]!=4)return -46;
+ if(!k3_perf_cap_put(&perf_page,CAP_USER_TIME,1) || perf_page.capabilities.octets[0]!=8)return -47;
+ perf_page.capabilities.octets[7]=128;if(!k3_perf_cap_any(&perf_page,CAP_____RES,&any) || any!=1)return -48;
+ if(!k3_perf_branch_put(&branch,CYCLES,65535) || !k3_perf_branch_put(&branch,MISPRED,1) || !k3_perf_branch_put(&branch,PRIV,7))return -49;
+ if(branch.k3_info.octets[0]!=241 || branch.k3_info.octets[1]!=255 || branch.k3_info.octets[2]!=15 || branch.k3_info.octets[3]!=192 || branch.k3_info.octets[4]!=1)return -50;
+ if(!k3_perf_mem_put(&mem,MEM_LVL_NUM,15) || !k3_perf_mem_put(&mem,MEM_HOPS,5) || !k3_perf_mem_get(&mem,MEM_HOPS,&decoded) || decoded!=5)return -51;
+ if(!k3_wire_put(weight.full.octets,8,0,32,4294967295UL) || !k3_wire_put(weight.full.octets,8,32,16,65535) || weight.var1_dw.octets[3]!=255 || weight.var2_w.octets[1]!=255)return -52;
+ unsigned int context=0;if(!k3_perf_context_encode(weight.full.octets,K3_PERF_CONTEXT_KERNEL) || weight.full.octets[0]!=128 || weight.full.octets[7]!=255 || !k3_perf_context_decode(weight.full.octets,&context) || context!=K3_PERF_CONTEXT_KERNEL)return -53;
+ struct perf_event_query_bpf *query=(struct perf_event_query_bpf *)query_buffer;query->ids[2].octets[3]=255;if(query_buffer[19]!=255)return -54;
+ if(PERF_SAMPLE_TIME!=4 || PERF_SAMPLE_WEIGHT_STRUCT!=16777216UL || PERF_SAMPLE_BRANCH_KERNEL!=2 || PERF_SAMPLE_WEIGHT_TYPE!=16793600UL || PERF_SAMPLE_BRANCH_PLM_ALL!=7)return -55;
+ if(PERF_EVENT_IOC_ENABLE!=9216UL || PERF_EVENT_IOC_PERIOD!=1074275332UL || PERF_EVENT_IOC_ID!=2147558407UL || PERF_EVENT_IOC_QUERY_BPF!=3221300234UL)return -56;
+ if(ZONES_WIDTH!=1 || NR_UNUSED_PAGEFLAG_BITS!=6 || k3_gfp_zone(30UL)!=1 || hash_long(7625597484986UL,27)!=4712878430248UL)return -57;
+ unsigned long scan_a[2]={2541865828330UL,1UL};unsigned long scan_b[2]={2541865828329UL,1UL};
+ if(find_next_and_bit(scan_a,scan_b,28,1)!=26 || find_next_andnot_bit(scan_a,scan_b,28,0)!=0 || find_last_bit(scan_a,28)!=27 || find_nth_and_bit(scan_a,scan_b,28,1)!=27)return -58;
+ unsigned char scan_wire[2]={128,1};if(find_next_bit_le(scan_wire,16,0)!=7 || find_next_zero_bit_le(scan_wire,9,7)!=9)return -59;
  return 42;}
 '''
     unit=source/'arch/k3/lib/k3-verify.c';unit.write_text(text)
@@ -96,9 +118,9 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
         r=run([vm,'--control','--stack','2000000','-s','100000000','-d',image],'guest-run-'+str(address))
         if 'r0 = 42\n' not in r.stdout or 'r7 = 2000000\n' not in r.stdout:raise ValueError('native guest result/frame mismatch: '+r.stdout)
         executions.append({'base':address,'exit':0})
-    result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_mmio_page_irq_verified':True,'native_alignment_size_swab_verified':True,'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
+    result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_bitmap_scans_verified':True,'native_perf_wire_verified':True,'native_allocation_metadata_verified':True,'native_mmio_page_irq_verified':True,'native_alignment_size_swab_verified':True,'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
     (work/'verified-stages.json').write_text(json.dumps(result,indent=2)+'\n')
-    print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' real architecture objects, 49 atomic oracle pairs, native MMIO/page/IRQ/size/swab and division/signal/uaccess checks, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))
+    print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' real architecture objects, 49 atomic oracle pairs, native perf/allocator/MMIO/page/IRQ/codec and division/signal/uaccess checks, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))
     return 0
 if __name__=='__main__':
     try:sys.exit(main())

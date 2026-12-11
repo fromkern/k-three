@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Select native trit scans; preserve shared iteration and wrap helpers.
+--- a/include/linux/find.h
++++ b/include/linux/find.h
+@@ -7,6 +7,9 @@
+ #endif
+ 
+ #include <linux/bitops.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_find.h>
++#else
+ 
+ unsigned long _find_next_bit(const unsigned long *addr1, unsigned long nbits,
+ 				unsigned long start);
+@@ -415,6 +418,8 @@
+ }
+ #endif
+ 
++#endif /* native logical bitmap scans */
++
+ /**
+  * find_next_and_bit_wrap - find the next set bit in both memory regions
+  * @addr1: The first address to base the search on
+@@ -497,6 +502,7 @@
+  * Returns the bit offset for the next set clump; the found clump value is
+  * copied to the location pointed by @clump. If no bits are set, returns @size.
+  */
++#ifndef __K3_NATIVE_T27__
+ extern unsigned long find_next_clump8(unsigned long *clump,
+ 				      const unsigned long *addr,
+ 				      unsigned long size, unsigned long offset);
+@@ -581,6 +587,11 @@
+ #else
+ #error "Please fix <asm/byteorder.h>"
+ #endif
++
++#else
++#define find_next_clump8(...) ({ _Static_assert(0,"native clump8 not implemented"); 0UL; })
++#define find_first_clump8(...) find_next_clump8(__VA_ARGS__)
++#endif /* native wire scans */
+ 
+ #define for_each_set_bit(bit, addr, size) \
+ 	for ((bit) = 0; (bit) = find_next_bit((addr), (size), (bit)), (bit) < (size); (bit)++)

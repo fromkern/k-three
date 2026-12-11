@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native flag-cell capacity, zone decisions and ternary hash indexing.
+--- a/include/linux/page-flags-layout.h
++++ b/include/linux/page-flags-layout.h
+@@ -1,6 +1,9 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+ #ifndef PAGE_FLAGS_LAYOUT_H
+ #define PAGE_FLAGS_LAYOUT_H
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_page_flags.h>
++#else
+ 
+ #include <linux/numa.h>
+ #include <generated/bounds.h>
+@@ -121,4 +124,5 @@
+ 				(NR_NON_PAGEFLAG_BITS + NR_PAGEFLAGS))
+ 
+ #endif
++#endif /* native page metadata layout */
+ #endif /* _LINUX_PAGE_FLAGS_LAYOUT */
+--- a/include/linux/hash.h
++++ b/include/linux/hash.h
+@@ -1,5 +1,8 @@
+ #ifndef _LINUX_HASH_H
+ #define _LINUX_HASH_H
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_hash.h>
++#else
+ /* Fast hashing routine for ints,  longs and pointers.
+    (C) 2002 Nadia Yvette Chambers, IBM */
+ 
+@@ -98,4 +101,5 @@
+ 	return (u32)val;
+ }
+ 
++#endif /* native ternary hashing */
+ #endif /* _LINUX_HASH_H */
+--- a/include/linux/mmzone.h
++++ b/include/linux/mmzone.h
+@@ -1145,7 +1145,11 @@
+  */
+ 
+ /* Page flags: | [SECTION] | [NODE] | ZONE | [LAST_CPUPID] | ... | FLAGS | */
++#ifdef __K3_NATIVE_T27__
++#define SECTIONS_PGOFF (K3_FLAGS_PER_WORD-SECTIONS_WIDTH)
++#else
+ #define SECTIONS_PGOFF		((sizeof(unsigned long)*8) - SECTIONS_WIDTH)
++#endif
+ #define NODES_PGOFF		(SECTIONS_PGOFF - NODES_WIDTH)
+ #define ZONES_PGOFF		(NODES_PGOFF - ZONES_WIDTH)
+ #define LAST_CPUPID_PGOFF	(ZONES_PGOFF - LAST_CPUPID_WIDTH)
+@@ -1177,17 +1181,29 @@
+ 
+ #define ZONEID_PGSHIFT		(ZONEID_PGOFF * (ZONEID_SHIFT != 0))
+ 
++#ifdef __K3_NATIVE_T27__
++#define ZONES_MASK 1UL
++#else
+ #define ZONES_MASK		((1UL << ZONES_WIDTH) - 1)
++#endif
+ #define NODES_MASK		((1UL << NODES_WIDTH) - 1)
+ #define SECTIONS_MASK		((1UL << SECTIONS_WIDTH) - 1)
+ #define LAST_CPUPID_MASK	((1UL << LAST_CPUPID_SHIFT) - 1)
+ #define KASAN_TAG_MASK		((1UL << KASAN_TAG_WIDTH) - 1)
++#ifdef __K3_NATIVE_T27__
++#define ZONEID_MASK 1UL
++#else
+ #define ZONEID_MASK		((1UL << ZONEID_SHIFT) - 1)
++#endif
+ 
+ static inline enum zone_type memdesc_zonenum(memdesc_flags_t flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_page_zone_get(flags.f,ZONES_PGSHIFT);
++#else
+ 	ASSERT_EXCLUSIVE_BITS(flags.f, ZONES_MASK << ZONES_PGSHIFT);
+ 	return (flags.f >> ZONES_PGSHIFT) & ZONES_MASK;
++#endif
+ }
+ 
+ static inline enum zone_type page_zonenum(const struct page *page)
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -2206,14 +2206,22 @@
+ 
+ static inline void set_page_zone(struct page *page, enum zone_type zone)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_page_zone_set(&page->flags.f,zone,ZONES_PGSHIFT);
++#else
+ 	page->flags.f &= ~(ZONES_MASK << ZONES_PGSHIFT);
+ 	page->flags.f |= (zone & ZONES_MASK) << ZONES_PGSHIFT;
++#endif
+ }
+ 
+ static inline void set_page_node(struct page *page, unsigned long node)
+ {
++#ifdef __K3_NATIVE_T27__
++	if(node!=0)__builtin_trap();
++#else
+ 	page->flags.f &= ~(NODES_MASK << NODES_PGSHIFT);
+ 	page->flags.f |= (node & NODES_MASK) << NODES_PGSHIFT;
++#endif
+ }
+ 
+ static inline void set_page_links(struct page *page, enum zone_type zone,
+--- a/include/linux/gfp.h
++++ b/include/linux/gfp.h
+@@ -23,6 +23,10 @@
+ 
+ static inline int gfp_migratetype(const gfp_t gfp_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++    VM_WARN_ON(k3_gfp_flag(gfp_flags,3) && k3_gfp_flag(gfp_flags,4));
++    return k3_gfp_migrate(gfp_flags,page_group_by_mobility_disabled);
++#else
+ 	VM_WARN_ON((gfp_flags & GFP_MOVABLE_MASK) == GFP_MOVABLE_MASK);
+ 	BUILD_BUG_ON((1UL << GFP_MOVABLE_SHIFT) != ___GFP_MOVABLE);
+ 	BUILD_BUG_ON((___GFP_MOVABLE >> GFP_MOVABLE_SHIFT) != MIGRATE_MOVABLE);
+@@ -35,13 +39,18 @@
+ 
+ 	/* Group based on mobility */
+ 	return (__force unsigned long)(gfp_flags & GFP_MOVABLE_MASK) >> GFP_MOVABLE_SHIFT;
++#endif
+ }
+ #undef GFP_MOVABLE_MASK
+ #undef GFP_MOVABLE_SHIFT
+ 
+ static inline bool gfpflags_allow_blocking(const gfp_t gfp_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_gfp_flag(gfp_flags,___GFP_DIRECT_RECLAIM_BIT);
++#else
+ 	return !!(gfp_flags & __GFP_DIRECT_RECLAIM);
++#endif
+ }
+ 
+ static inline bool gfpflags_allow_spinning(const gfp_t gfp_flags)
+@@ -60,7 +69,11 @@
+ 	 * regular page allocator doesn't fully support this
+ 	 * allocation mode.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	return k3_gfp_flag(gfp_flags,___GFP_DIRECT_RECLAIM_BIT) || k3_gfp_flag(gfp_flags,___GFP_KSWAPD_RECLAIM_BIT);
++#else
+ 	return !!(gfp_flags & __GFP_RECLAIM);
++#endif
+ }
+ 
+ #ifdef CONFIG_HIGHMEM
+@@ -114,6 +127,14 @@
+  * GFP_ZONES_SHIFT must be <= 2 on 32 bit platforms.
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_alloc.h>
++_Static_assert(ZONE_NORMAL==0 && ZONE_MOVABLE==1,"native zone indices");
++static inline enum zone_type gfp_zone(gfp_t flags)
++{
++    return k3_gfp_zone((unsigned long)flags);
++}
++#else
+ #if defined(CONFIG_ZONE_DEVICE) && (MAX_NR_ZONES-1) <= 4
+ /* ZONE_DEVICE is not a valid GFP zone specifier */
+ #define GFP_ZONES_SHIFT 2
+@@ -163,6 +184,7 @@
+ 	VM_BUG_ON((GFP_ZONE_BAD >> bit) & 1);
+ 	return z;
+ }
++#endif
+ 
+ /*
+  * There is only one page-allocator function, and two main namespaces to
+--- a/include/linux/gfp_types.h
++++ b/include/linux/gfp_types.h
+@@ -301,7 +301,12 @@
+ 
+ /* Room for N __GFP_FOO bits */
+ #define __GFP_BITS_SHIFT ___GFP_LAST_BIT
++#ifdef __K3_NATIVE_T27__
++_Static_assert(___GFP_LAST_BIT<=27,"GFP flags exceed native flag storage");
++#define __GFP_BITS_MASK ((__force gfp_t)(((1UL << __GFP_BITS_SHIFT)-1UL)/2UL))
++#else
+ #define __GFP_BITS_MASK ((__force gfp_t)((1 << __GFP_BITS_SHIFT) - 1))
++#endif
+ 
+ /**
+  * DOC: Useful GFP flag combinations

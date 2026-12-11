@@ -1,0 +1,800 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Preserve binary perf fields as canonical octets, independent of native T27 CPU byte order.
+--- a/include/uapi/linux/perf_event.h
++++ b/include/uapi/linux/perf_event.h
+@@ -18,6 +18,9 @@
+ #include <linux/types.h>
+ #include <linux/ioctl.h>
+ #include <asm/byteorder.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_perf.h>
++#endif
+ 
+ /*
+  * User-space ABI bits:
+@@ -140,36 +143,144 @@
+  * in the overflow packets.
+  */
+ enum perf_event_sample_format {
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_IP				= 1UL,
++#else
+ 	PERF_SAMPLE_IP				= 1U << 0,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_TID				= 2UL,
++#else
+ 	PERF_SAMPLE_TID				= 1U << 1,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_TIME			= 4UL,
++#else
+ 	PERF_SAMPLE_TIME			= 1U << 2,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_ADDR			= 8UL,
++#else
+ 	PERF_SAMPLE_ADDR			= 1U << 3,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_READ			= 16UL,
++#else
+ 	PERF_SAMPLE_READ			= 1U << 4,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_CALLCHAIN			= 32UL,
++#else
+ 	PERF_SAMPLE_CALLCHAIN			= 1U << 5,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_ID				= 64UL,
++#else
+ 	PERF_SAMPLE_ID				= 1U << 6,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_CPU				= 128UL,
++#else
+ 	PERF_SAMPLE_CPU				= 1U << 7,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_PERIOD			= 256UL,
++#else
+ 	PERF_SAMPLE_PERIOD			= 1U << 8,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_STREAM_ID			= 512UL,
++#else
+ 	PERF_SAMPLE_STREAM_ID			= 1U << 9,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_RAW				= 1024UL,
++#else
+ 	PERF_SAMPLE_RAW				= 1U << 10,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_STACK		= 2048UL,
++#else
+ 	PERF_SAMPLE_BRANCH_STACK		= 1U << 11,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_REGS_USER			= 4096UL,
++#else
+ 	PERF_SAMPLE_REGS_USER			= 1U << 12,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_STACK_USER			= 8192UL,
++#else
+ 	PERF_SAMPLE_STACK_USER			= 1U << 13,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_WEIGHT			= 16384UL,
++#else
+ 	PERF_SAMPLE_WEIGHT			= 1U << 14,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_DATA_SRC			= 32768UL,
++#else
+ 	PERF_SAMPLE_DATA_SRC			= 1U << 15,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_IDENTIFIER			= 65536UL,
++#else
+ 	PERF_SAMPLE_IDENTIFIER			= 1U << 16,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_TRANSACTION			= 131072UL,
++#else
+ 	PERF_SAMPLE_TRANSACTION			= 1U << 17,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_REGS_INTR			= 262144UL,
++#else
+ 	PERF_SAMPLE_REGS_INTR			= 1U << 18,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_PHYS_ADDR			= 524288UL,
++#else
+ 	PERF_SAMPLE_PHYS_ADDR			= 1U << 19,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_AUX				= 1048576UL,
++#else
+ 	PERF_SAMPLE_AUX				= 1U << 20,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_CGROUP			= 2097152UL,
++#else
+ 	PERF_SAMPLE_CGROUP			= 1U << 21,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_DATA_PAGE_SIZE		= 4194304UL,
++#else
+ 	PERF_SAMPLE_DATA_PAGE_SIZE		= 1U << 22,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_CODE_PAGE_SIZE		= 8388608UL,
++#else
+ 	PERF_SAMPLE_CODE_PAGE_SIZE		= 1U << 23,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_WEIGHT_STRUCT		= 16777216UL,
++#else
+ 	PERF_SAMPLE_WEIGHT_STRUCT		= 1U << 24,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_MAX = 33554432UL,		/* non-ABI */
++#else
+ 	PERF_SAMPLE_MAX = 1U << 25,		/* non-ABI */
+-};
+-
++#endif
++};
++
++#ifdef __K3_NATIVE_T27__
++#define PERF_SAMPLE_WEIGHT_TYPE (PERF_SAMPLE_WEIGHT + PERF_SAMPLE_WEIGHT_STRUCT)
++#else
+ #define PERF_SAMPLE_WEIGHT_TYPE	(PERF_SAMPLE_WEIGHT | PERF_SAMPLE_WEIGHT_STRUCT)
++#endif
+ 
+ /*
+  * Values to program into branch_sample_type when PERF_SAMPLE_BRANCH is set.
+@@ -214,35 +325,119 @@
+ };
+ 
+ enum perf_branch_sample_type {
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_USER			= 1UL,
++#else
+ 	PERF_SAMPLE_BRANCH_USER			= 1U << PERF_SAMPLE_BRANCH_USER_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_KERNEL		= 2UL,
++#else
+ 	PERF_SAMPLE_BRANCH_KERNEL		= 1U << PERF_SAMPLE_BRANCH_KERNEL_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_HV			= 4UL,
++#else
+ 	PERF_SAMPLE_BRANCH_HV			= 1U << PERF_SAMPLE_BRANCH_HV_SHIFT,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_ANY			= 8UL,
++#else
+ 	PERF_SAMPLE_BRANCH_ANY			= 1U << PERF_SAMPLE_BRANCH_ANY_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_ANY_CALL		= 16UL,
++#else
+ 	PERF_SAMPLE_BRANCH_ANY_CALL		= 1U << PERF_SAMPLE_BRANCH_ANY_CALL_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_ANY_RETURN		= 32UL,
++#else
+ 	PERF_SAMPLE_BRANCH_ANY_RETURN		= 1U << PERF_SAMPLE_BRANCH_ANY_RETURN_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_IND_CALL		= 64UL,
++#else
+ 	PERF_SAMPLE_BRANCH_IND_CALL		= 1U << PERF_SAMPLE_BRANCH_IND_CALL_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_ABORT_TX		= 128UL,
++#else
+ 	PERF_SAMPLE_BRANCH_ABORT_TX		= 1U << PERF_SAMPLE_BRANCH_ABORT_TX_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_IN_TX		= 256UL,
++#else
+ 	PERF_SAMPLE_BRANCH_IN_TX		= 1U << PERF_SAMPLE_BRANCH_IN_TX_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_NO_TX		= 512UL,
++#else
+ 	PERF_SAMPLE_BRANCH_NO_TX		= 1U << PERF_SAMPLE_BRANCH_NO_TX_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_COND			= 1024UL,
++#else
+ 	PERF_SAMPLE_BRANCH_COND			= 1U << PERF_SAMPLE_BRANCH_COND_SHIFT,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_CALL_STACK		= 2048UL,
++#else
+ 	PERF_SAMPLE_BRANCH_CALL_STACK		= 1U << PERF_SAMPLE_BRANCH_CALL_STACK_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_IND_JUMP		= 4096UL,
++#else
+ 	PERF_SAMPLE_BRANCH_IND_JUMP		= 1U << PERF_SAMPLE_BRANCH_IND_JUMP_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_CALL			= 8192UL,
++#else
+ 	PERF_SAMPLE_BRANCH_CALL			= 1U << PERF_SAMPLE_BRANCH_CALL_SHIFT,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_NO_FLAGS		= 16384UL,
++#else
+ 	PERF_SAMPLE_BRANCH_NO_FLAGS		= 1U << PERF_SAMPLE_BRANCH_NO_FLAGS_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_NO_CYCLES		= 32768UL,
++#else
+ 	PERF_SAMPLE_BRANCH_NO_CYCLES		= 1U << PERF_SAMPLE_BRANCH_NO_CYCLES_SHIFT,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_TYPE_SAVE		= 65536UL,
++#else
+ 	PERF_SAMPLE_BRANCH_TYPE_SAVE		= 1U << PERF_SAMPLE_BRANCH_TYPE_SAVE_SHIFT,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_HW_INDEX		= 131072UL,
++#else
+ 	PERF_SAMPLE_BRANCH_HW_INDEX		= 1U << PERF_SAMPLE_BRANCH_HW_INDEX_SHIFT,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_PRIV_SAVE		= 262144UL,
++#else
+ 	PERF_SAMPLE_BRANCH_PRIV_SAVE		= 1U << PERF_SAMPLE_BRANCH_PRIV_SAVE_SHIFT,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_COUNTERS		= 524288UL,
++#else
+ 	PERF_SAMPLE_BRANCH_COUNTERS		= 1U << PERF_SAMPLE_BRANCH_COUNTERS_SHIFT,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_BRANCH_MAX			= 1048576UL,
++#else
+ 	PERF_SAMPLE_BRANCH_MAX			= 1U << PERF_SAMPLE_BRANCH_MAX_SHIFT,
++#endif
+ };
+ 
+ /*
+@@ -304,19 +499,35 @@
+ #define PERF_BR_ARM64_DEBUG_INST		PERF_BR_NEW_ARCH_4
+ #define PERF_BR_ARM64_DEBUG_DATA		PERF_BR_NEW_ARCH_5
+ 
++#ifdef __K3_NATIVE_T27__
++#define PERF_SAMPLE_BRANCH_PLM_ALL (PERF_SAMPLE_BRANCH_USER+PERF_SAMPLE_BRANCH_KERNEL+PERF_SAMPLE_BRANCH_HV)
++#else
+ #define PERF_SAMPLE_BRANCH_PLM_ALL \
+ 	(PERF_SAMPLE_BRANCH_USER|\
+ 	 PERF_SAMPLE_BRANCH_KERNEL|\
+ 	 PERF_SAMPLE_BRANCH_HV)
++#endif
+ 
+ /*
+  * Values to determine ABI of the registers dump.
+  */
+ enum perf_sample_regs_abi {
+ 	PERF_SAMPLE_REGS_ABI_NONE		= 0,
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_REGS_ABI_32			= (1UL),
++#else
+ 	PERF_SAMPLE_REGS_ABI_32			= (1 << 0),
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_REGS_ABI_64			= (2UL),
++#else
+ 	PERF_SAMPLE_REGS_ABI_64			= (1 << 1),
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_SAMPLE_REGS_ABI_SIMD		= (4UL),
++#else
+ 	PERF_SAMPLE_REGS_ABI_SIMD		= (1 << 2),
++#endif
+ };
+ 
+ /*
+@@ -324,20 +535,58 @@
+  * abort events. Multiple bits can be set.
+  */
+ enum {
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_ELISION			= (1UL), /* From elision */
++#else
+ 	PERF_TXN_ELISION			= (1 << 0), /* From elision */
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_TRANSACTION			= (2UL), /* From transaction */
++#else
+ 	PERF_TXN_TRANSACTION			= (1 << 1), /* From transaction */
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_SYNC				= (4UL), /* Instruction is related */
++#else
+ 	PERF_TXN_SYNC				= (1 << 2), /* Instruction is related */
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_ASYNC				= (8UL), /* Instruction is not related */
++#else
+ 	PERF_TXN_ASYNC				= (1 << 3), /* Instruction is not related */
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_RETRY				= (16UL), /* Retry possible */
++#else
+ 	PERF_TXN_RETRY				= (1 << 4), /* Retry possible */
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_CONFLICT			= (32UL), /* Conflict abort */
++#else
+ 	PERF_TXN_CONFLICT			= (1 << 5), /* Conflict abort */
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_CAPACITY_WRITE			= (64UL), /* Capacity write abort */
++#else
+ 	PERF_TXN_CAPACITY_WRITE			= (1 << 6), /* Capacity write abort */
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_CAPACITY_READ			= (128UL), /* Capacity read abort */
++#else
+ 	PERF_TXN_CAPACITY_READ			= (1 << 7), /* Capacity read abort */
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_TXN_MAX				= (256UL), /* non-ABI */
++#else
+ 	PERF_TXN_MAX				= (1 << 8), /* non-ABI */
++#endif
+ 
+ 	/* Bits 32..63 are reserved for the abort code */
+ 
++#ifndef __K3_NATIVE_T27__
+ 	PERF_TXN_ABORT_MASK			= (0xffffffffULL << 32),
++#endif
+ 	PERF_TXN_ABORT_SHIFT			= 32,
+ };
+ 
+@@ -364,13 +613,37 @@
+  * };
+  */
+ enum perf_event_read_format {
++#ifdef __K3_NATIVE_T27__
++	PERF_FORMAT_TOTAL_TIME_ENABLED		= 1UL,
++#else
+ 	PERF_FORMAT_TOTAL_TIME_ENABLED		= 1U << 0,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_FORMAT_TOTAL_TIME_RUNNING		= 2UL,
++#else
+ 	PERF_FORMAT_TOTAL_TIME_RUNNING		= 1U << 1,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_FORMAT_ID				= 4UL,
++#else
+ 	PERF_FORMAT_ID				= 1U << 2,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_FORMAT_GROUP			= 8UL,
++#else
+ 	PERF_FORMAT_GROUP			= 1U << 3,
++#endif
++#ifdef __K3_NATIVE_T27__
++	PERF_FORMAT_LOST			= 16UL,
++#else
+ 	PERF_FORMAT_LOST			= 1U << 4,
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	PERF_FORMAT_MAX = 32UL,		/* non-ABI */
++#else
+ 	PERF_FORMAT_MAX = 1U << 5,		/* non-ABI */
++#endif
+ };
+ 
+ #define PERF_ATTR_SIZE_VER0			 64	/* Size of first published 'struct perf_event_attr' */
+@@ -417,6 +690,9 @@
+ 	__u64			sample_type;
+ 	__u64			read_format;
+ 
++#ifdef __K3_NATIVE_T27__
++	__u64 k3_flags;
++#else
+ 	__u64			disabled       :  1, /* off by default        */
+ 				inherit	       :  1, /* children inherit it   */
+ 				pinned	       :  1, /* must always be on PMU */
+@@ -467,6 +743,8 @@
+ 				remove_on_exec :  1, /* event is removed from task on exec */
+ 				sigtrap        :  1, /* send synchronous SIGTRAP on event */
+ 				__reserved_1   : 26;
++#endif
++
+ 
+ 	union {
+ 		__u32		wakeup_events;	  /* wake up every n events */
+@@ -529,12 +807,17 @@
+ 
+ 	union {
+ 		__u32	aux_action;
++#ifdef __K3_NATIVE_T27__
++
++#else
+ 		struct {
+ 			__u32	aux_start_paused :  1, /* start AUX area tracing paused */
+ 				aux_pause        :  1, /* on overflow, pause AUX area tracing */
+ 				aux_resume       :  1, /* on overflow, resume AUX area tracing */
+ 				__reserved_3     : 29;
+ 		};
++#endif
++
+ 	};
+ 
+ 	/*
+@@ -596,21 +879,73 @@
+ /*
+  * Ioctls that can be done on a perf event fd:
+  */
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_ENABLE (0UL*1073741824UL + (0UL)*65536UL + 9216UL + 0UL)
++#else
+ #define PERF_EVENT_IOC_ENABLE			_IO  ('$', 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_DISABLE (0UL*1073741824UL + (0UL)*65536UL + 9216UL + 1UL)
++#else
+ #define PERF_EVENT_IOC_DISABLE			_IO  ('$', 1)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_REFRESH (0UL*1073741824UL + (0UL)*65536UL + 9216UL + 2UL)
++#else
+ #define PERF_EVENT_IOC_REFRESH			_IO  ('$', 2)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_RESET (0UL*1073741824UL + (0UL)*65536UL + 9216UL + 3UL)
++#else
+ #define PERF_EVENT_IOC_RESET			_IO  ('$', 3)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_PERIOD (1UL*1073741824UL + (sizeof(__u64))*65536UL + 9216UL + 4UL)
++#else
+ #define PERF_EVENT_IOC_PERIOD			_IOW ('$', 4, __u64)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_SET_OUTPUT (0UL*1073741824UL + (0UL)*65536UL + 9216UL + 5UL)
++#else
+ #define PERF_EVENT_IOC_SET_OUTPUT		_IO  ('$', 5)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_SET_FILTER (1UL*1073741824UL + (sizeof(char *))*65536UL + 9216UL + 6UL)
++#else
+ #define PERF_EVENT_IOC_SET_FILTER		_IOW ('$', 6, char *)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_ID (2UL*1073741824UL + (sizeof(__u64 *))*65536UL + 9216UL + 7UL)
++#else
+ #define PERF_EVENT_IOC_ID			_IOR ('$', 7, __u64 *)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_SET_BPF (1UL*1073741824UL + (sizeof(__u32))*65536UL + 9216UL + 8UL)
++#else
+ #define PERF_EVENT_IOC_SET_BPF			_IOW ('$', 8, __u32)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_PAUSE_OUTPUT (1UL*1073741824UL + (sizeof(__u32))*65536UL + 9216UL + 9UL)
++#else
+ #define PERF_EVENT_IOC_PAUSE_OUTPUT		_IOW ('$', 9, __u32)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_QUERY_BPF (3UL*1073741824UL + (sizeof(struct perf_event_query_bpf *))*65536UL + 9216UL + 10UL)
++#else
+ #define PERF_EVENT_IOC_QUERY_BPF		_IOWR('$', 10, struct perf_event_query_bpf *)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_EVENT_IOC_MODIFY_ATTRIBUTES (1UL*1073741824UL + (sizeof(struct perf_event_attr *))*65536UL + 9216UL + 11UL)
++#else
+ #define PERF_EVENT_IOC_MODIFY_ATTRIBUTES	_IOW ('$', 11, struct perf_event_attr *)
++#endif
+ 
+ enum perf_event_ioc_flags {
++#ifdef __K3_NATIVE_T27__
++	PERF_IOC_FLAG_GROUP			= 1UL,
++#else
+ 	PERF_IOC_FLAG_GROUP			= 1U << 0,
++#endif
+ };
+ 
+ /*
+@@ -662,6 +997,9 @@
+ 	__u64	time_running;		/* time event on CPU */
+ 	union {
+ 		__u64	capabilities;
++#ifdef __K3_NATIVE_T27__
++
++#else
+ 		struct {
+ 			__u64	cap_bit0		: 1, /* Always 0, deprecated, see commit 860f085b74e9 */
+ 				cap_bit0_is_deprecated	: 1, /* Always 1, signals that bit 0 is zero */
+@@ -672,6 +1010,8 @@
+ 				cap_user_time_short	: 1, /* the time_{cycle,mask} fields are used */
+ 				cap_____res		: 58;
+ 		};
++#endif
++
+ 	};
+ 
+ 	/*
+@@ -807,18 +1147,50 @@
+  *    F       (reserved)
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_CPUMODE_MASK		(7UL)
++#else
+ #define PERF_RECORD_MISC_CPUMODE_MASK		(7 << 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_CPUMODE_UNKNOWN	(0UL)
++#else
+ #define PERF_RECORD_MISC_CPUMODE_UNKNOWN	(0 << 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_KERNEL			(1UL)
++#else
+ #define PERF_RECORD_MISC_KERNEL			(1 << 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_USER			(2UL)
++#else
+ #define PERF_RECORD_MISC_USER			(2 << 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_HYPERVISOR		(3UL)
++#else
+ #define PERF_RECORD_MISC_HYPERVISOR		(3 << 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_GUEST_KERNEL		(4UL)
++#else
+ #define PERF_RECORD_MISC_GUEST_KERNEL		(4 << 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_GUEST_USER		(5UL)
++#else
+ #define PERF_RECORD_MISC_GUEST_USER		(5 << 0)
++#endif
+ 
+ /*
+  * Indicates that /proc/PID/maps parsing are truncated by time out.
+  */
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_PROC_MAP_PARSE_TIMEOUT	(4096UL)
++#else
+ #define PERF_RECORD_MISC_PROC_MAP_PARSE_TIMEOUT	(1 << 12)
++#endif
+ /*
+  * Following PERF_RECORD_MISC_* are used on different
+  * events, so can reuse the same bit position:
+@@ -828,10 +1200,26 @@
+  *   PERF_RECORD_MISC_FORK_EXEC  - PERF_RECORD_FORK event (perf internal)
+  *   PERF_RECORD_MISC_SWITCH_OUT - PERF_RECORD_SWITCH* events
+  */
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_MMAP_DATA		(8192UL)
++#else
+ #define PERF_RECORD_MISC_MMAP_DATA		(1 << 13)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_COMM_EXEC		(8192UL)
++#else
+ #define PERF_RECORD_MISC_COMM_EXEC		(1 << 13)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_FORK_EXEC		(8192UL)
++#else
+ #define PERF_RECORD_MISC_FORK_EXEC		(1 << 13)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_SWITCH_OUT		(8192UL)
++#else
+ #define PERF_RECORD_MISC_SWITCH_OUT		(1 << 13)
++#endif
+ /*
+  * These PERF_RECORD_MISC_* flags below are safely reused
+  * for the following events:
+@@ -852,13 +1240,29 @@
+  * PERF_RECORD_MISC_MMAP_BUILD_ID:
+  *   Indicates that mmap2 event carries build ID data.
+  */
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_EXACT_IP		(16384UL)
++#else
+ #define PERF_RECORD_MISC_EXACT_IP		(1 << 14)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_SWITCH_OUT_PREEMPT	(16384UL)
++#else
+ #define PERF_RECORD_MISC_SWITCH_OUT_PREEMPT	(1 << 14)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_MMAP_BUILD_ID		(16384UL)
++#else
+ #define PERF_RECORD_MISC_MMAP_BUILD_ID		(1 << 14)
++#endif
+ /*
+  * Reserve the last bit to indicate some extended misc field
+  */
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_MISC_EXT_RESERVED		(32768UL)
++#else
+ #define PERF_RECORD_MISC_EXT_RESERVED		(1 << 15)
++#endif
+ 
+ struct perf_event_header {
+ 	__u32 type;
+@@ -1296,7 +1700,11 @@
+ 	PERF_RECORD_KSYMBOL_TYPE_MAX		/* non-ABI */
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#define PERF_RECORD_KSYMBOL_FLAGS_UNREGISTER	(1UL)
++#else
+ #define PERF_RECORD_KSYMBOL_FLAGS_UNREGISTER	(1 << 0)
++#endif
+ 
+ enum perf_bpf_event_type {
+ 	PERF_BPF_EVENT_UNKNOWN			= 0,
+@@ -1308,6 +1716,18 @@
+ #define PERF_MAX_STACK_DEPTH			127
+ #define PERF_MAX_CONTEXTS_PER_STACK		  8
+ 
++#ifdef __K3_NATIVE_T27__
++/* IDs for explicit binary64 context codecs, not wire scalar enums. */
++enum perf_callchain_context {
++    K3_PERF_CONTEXT_HV=32,
++    K3_PERF_CONTEXT_KERNEL=128,
++    K3_PERF_CONTEXT_USER=512,
++    K3_PERF_CONTEXT_GUEST=2048,
++    K3_PERF_CONTEXT_GUEST_KERNEL=2176,
++    K3_PERF_CONTEXT_GUEST_USER=2560,
++    K3_PERF_CONTEXT_MAX=4095,
++};
++#else
+ enum perf_callchain_context {
+ 	PERF_CONTEXT_HV				= (__u64)-32,
+ 	PERF_CONTEXT_KERNEL			= (__u64)-128,
+@@ -1319,6 +1739,8 @@
+ 
+ 	PERF_CONTEXT_MAX			= (__u64)-4095,
+ };
++#endif
++
+ 
+ /**
+  * PERF_RECORD_AUX::flags bits
+@@ -1333,11 +1755,30 @@
+ #define PERF_AUX_FLAG_CORESIGHT_FORMAT_CORESIGHT 0x0000 /* Default for backward compatibility */
+ #define PERF_AUX_FLAG_CORESIGHT_FORMAT_RAW	 0x0100 /* Raw format of the source */
+ 
++#ifdef __K3_NATIVE_T27__
++#define PERF_FLAG_FD_NO_GROUP			(1UL)
++#else
+ #define PERF_FLAG_FD_NO_GROUP			(1UL << 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_FLAG_FD_OUTPUT			(2UL)
++#else
+ #define PERF_FLAG_FD_OUTPUT			(1UL << 1)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_FLAG_PID_CGROUP			(4UL) /* pid=cgroup ID, per-CPU mode only */
++#else
+ #define PERF_FLAG_PID_CGROUP			(1UL << 2) /* pid=cgroup ID, per-CPU mode only */
++#endif
++#ifdef __K3_NATIVE_T27__
++#define PERF_FLAG_FD_CLOEXEC			(8UL) /* O_CLOEXEC */
++#else
+ #define PERF_FLAG_FD_CLOEXEC			(1UL << 3) /* O_CLOEXEC */
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++union perf_mem_data_src { __u64 val; };
++#else
+ #if defined(__LITTLE_ENDIAN_BITFIELD)
+ union perf_mem_data_src {
+ 	__u64 val;
+@@ -1375,6 +1816,8 @@
+ #else
+ # error "Unknown endianness"
+ #endif
++#endif
++
+ 
+ /* Type of memory opcode: */
+ #define PERF_MEM_OP_NA				0x0001 /* Not available */
+@@ -1469,8 +1912,12 @@
+ /* 5-7 available */
+ #define PERF_MEM_HOPS_SHIFT			43
+ 
++#ifdef __K3_NATIVE_T27__
++#define PERF_MEM_S(...) ({ _Static_assert(0,"use k3_perf_mem_put for external binary fields"); 0; })
++#else
+ #define PERF_MEM_S(a, s) \
+ 	(((__u64)PERF_MEM_##a##_##s) << PERF_MEM_##a##_SHIFT)
++#endif
+ 
+ /*
+  * Layout of single taken branch records:
+@@ -1492,6 +1939,9 @@
+ struct perf_branch_entry {
+ 	__u64	from;
+ 	__u64	to;
++#ifdef __K3_NATIVE_T27__
++	__u64 k3_info;
++#else
+ 	__u64	mispred   :  1, /* target mispredicted */
+ 		predicted :  1, /* target predicted */
+ 		in_tx     :  1, /* in transaction */
+@@ -1502,6 +1952,8 @@
+ 		new_type  :  4, /* additional branch type */
+ 		priv      :  3, /* privilege level */
+ 		reserved  : 31;
++#endif
++
+ };
+ 
+ /* Size of used info bits in struct perf_branch_entry */
+@@ -1509,7 +1961,10 @@
+ 
+ union perf_sample_weight {
+ 	__u64	      full;
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	/* Canonical external octet views, not a CPU-endian bitfield layout. */
++	struct { __u32 var1_dw; __u16 var2_w; __u16 var3_w; };
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+ 	struct {
+ 		__u32 var1_dw;
+ 		__u16 var2_w;
+--- a/include/linux/perf_event.h
++++ b/include/linux/perf_event.h
+@@ -13,6 +13,9 @@
+  */
+ #ifndef _LINUX_PERF_EVENT_H
+ #define _LINUX_PERF_EVENT_H
++#if defined(__K3_NATIVE_T27__) && defined(CONFIG_PERF_EVENTS)
++#error Native perf field codecs do not implement PMU event execution
++#endif
+ 
+ #include <uapi/linux/perf_event.h>
+ #include <uapi/linux/bpf_perf_event.h>
