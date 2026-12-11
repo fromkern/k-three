@@ -348,6 +348,27 @@ int x=({ _Static_assert((unsigned long)-1==7625597484986UL,"native range");42;})
             self.assertNotEqual(result.returncode,0)
             self.assertIn(message,result.stderr)
             self.assertEqual(output.read_text(),'preserve')
+    def test_native_integer_bounds_and_nominal_type_queries(self):
+        self.execute('''typedef unsigned long Count;
+_Static_assert(__builtin_types_compatible_p(const int,int),"top-level qualifiers");
+_Static_assert(!__builtin_types_compatible_p(const int *,int *),"pointed-to qualifiers");
+_Static_assert(!__builtin_types_compatible_p(int,long),"native ranks remain distinct");
+_Static_assert(__builtin_types_compatible_p(Count,unsigned long),"typedef identity");
+_Static_assert(__builtin_types_compatible_p(int[3],int[3]),"array identity");
+_Static_assert(!__builtin_types_compatible_p(int[3],int[4]),"array extent");
+int main(void){if(__builtin_k3_type_max(unsigned long)!=7625597484986UL || __builtin_k3_type_min(long)!=-3812798742493)return -1;
+if(__builtin_k3_type_max(unsigned char)!=19682 || __builtin_k3_type_min(signed char)!=-9841)return -2;
+if(__builtin_k3_type_max(unsigned short)!=387420488 || __builtin_k3_type_min(short)!=-193710244)return -3;
+if(__builtin_k3_type_max(_Bool)!=1 || __builtin_k3_type_min(_Bool)!=0)return -4;return 42;}
+''')
+        for source in ['struct X{int x;};int main(void){return __builtin_k3_type_max(struct X);}',
+                       'int main(void){return __builtin_k3_type_min(void *);}']:
+            unit=self.path/'bounds-invalid.c';output=self.path/'bounds-invalid.s'
+            unit.write_text(source);output.write_text('preserve')
+            result=self.run_tool([CC,str(unit),'-o',str(output)])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('integer type',result.stderr)
+            self.assertEqual(output.read_text(),'preserve')
     def test_capacity_and_lexical_failures_preserve_output(self):
         # Native kernel macro expansions now use the bounded 65,536-token pool.
         accepted=self.path/'extended-tokens.c';accepted.write_text('int main(){return 42;}'+('; '*17000))

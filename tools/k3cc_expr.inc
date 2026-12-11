@@ -110,6 +110,32 @@ static int parse_postfix_node(void)
         char name[MAX_IDENT];snprintf(name,MAX_IDENT,"%s",tok->text);
         if(cur_tok()->type==TOK_LPAREN && find_local(name)<0 && find_global(name)<0 && find_enum_value(name)<0) {
             advance_tok();
+            if(strcmp(name,"__builtin_k3_type_min")==0 || strcmp(name,"__builtin_k3_type_max")==0) {
+                token *unused=NULL;
+                int type=parse_declarator_head(parse_type_specifier(),&unused,true);
+                if(unused || !type_is_integer(type)) type_error("native type bounds require an integer type");
+                expect_tok(TOK_RPAREN,"')' after native type bound");
+                enum type_kind kind=g_types[type].kind;
+                bool natural=kind==TY_UCHAR || kind==TY_USHORT || kind==TY_UNSIGNED_WORD || kind==TY_BOOL;
+                int64_t limit=kind==TY_BOOL ? 1 : (kind==TY_CHAR || kind==TY_UCHAR) ? 9841 :
+                    (kind==TY_SHORT || kind==TY_USHORT) ? 193710244 : INT64_C(3812798742493);
+                int64_t bound=strcmp(name,"__builtin_k3_type_min")==0 ? (natural ? 0 : -limit) :
+                    (natural && kind!=TY_BOOL ? limit*2 : limit);
+                if(bound>INT64_C(3812798742493)) bound-=INT64_C(7625597484987);
+                n=number_node(bound);g_nodes[n].type=unqualified_type(type);return n;
+            }
+            if(strcmp(name,"__builtin_types_compatible_p")==0) {
+                token *unused=NULL;
+                int first=parse_declarator_head(parse_type_specifier(),&unused,true);
+                first=parse_array_declarator(first);
+                if(unused) type_error("identifier in compatibility type query");
+                expect_tok(TOK_COMMA,"',' between compatibility types");
+                int second=parse_declarator_head(parse_type_specifier(),&unused,true);
+                second=parse_array_declarator(second);
+                if(unused) type_error("identifier in compatibility type query");
+                expect_tok(TOK_RPAREN,"')' after compatibility types");
+                return number_node(type_signature_equal(first,second));
+            }
             if(strcmp(name,"__builtin_offsetof")==0) {
                 int type;
                 if(is_type_start()) type=parse_type_specifier();
