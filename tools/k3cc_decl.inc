@@ -135,6 +135,7 @@ static void parse_typedef_declaration(void)
     do {
         token *name=NULL;
         int type=parse_declarator_head(base,&name,false);
+        if(cur_tok()->type==TOK_LPAREN) type=function_type_suffix(type);
         type=parse_array_declarator(type);add_alias(name->text,type);
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after typedef");
@@ -212,11 +213,32 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
 }
 static void parse_external_declaration(FILE *out)
 {
+    if(parse_static_assertion_if_present()) return;
     if(match_tok(TOK_ASM)) { parse_native_asm(out);return; }
     if(match_tok(TOK_SEMI)) return;
     if(cur_tok()->type==TOK_TYPEDEF) { parse_typedef_declaration();return; }
     bool internal=match_tok(TOK_STATIC),external=match_tok(TOK_EXTERN);
     if(internal && external) type_error("conflicting storage classes");
+    bool inline_hint=cur_tok()->type==TOK_IDENT &&
+        (strcmp(cur_tok()->text,"inline")==0 || strcmp(cur_tok()->text,"__inline__")==0 || strcmp(cur_tok()->text,"__inline")==0);
+    if(inline_hint) {
+        advance_tok();
+        if(!internal) type_error("external inline linkage semantics are not implemented");
+        /* Static inline permits an internal out-of-line body. These annotations
+         * are true for this uninstrumented backend; forced inlining rejects. */
+        while(cur_tok()->type==TOK_IDENT && strcmp(cur_tok()->text,"__attribute__")==0) {
+            advance_tok();expect_tok(TOK_LPAREN,"'(' after inline attribute");
+            expect_tok(TOK_LPAREN,"'(' before inline attribute list");
+            do {
+                token *attribute=cur_tok();expect_tok(TOK_IDENT,"static inline annotation");
+                if(strcmp(attribute->text,"__gnu_inline__")!=0 && strcmp(attribute->text,"__unused__")!=0 &&
+                   strcmp(attribute->text,"__no_instrument_function__")!=0)
+                    type_error("unsupported static inline code-generation attribute");
+            } while(match_tok(TOK_COMMA));
+            expect_tok(TOK_RPAREN,"')' after inline attribute list");
+            expect_tok(TOK_RPAREN,"')' after inline attribute");
+        }
+    }
     int base=parse_type_specifier();
     if(match_tok(TOK_SEMI)) return;
     token *name=NULL;
@@ -224,6 +246,7 @@ static void parse_external_declaration(FILE *out)
     if(!g_parsing_unsigned_runtime && strncmp(name->text,"__k3u_",6)==0)
         type_error("reserved native unsigned runtime identifier");
     if(!match_tok(TOK_LPAREN)) {
+        if(inline_hint) type_error("inline requires a function declaration");
         for(;;) {
             type=parse_array_declarator(type);
             parse_global_variable(out,name->text,type,internal,external);

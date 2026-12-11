@@ -197,6 +197,9 @@ static int parse_postfix_node(void)
             if(!type_is_pointer(pointer) || g_types[g_types[pointer].base].kind!=TY_FUNCTION)
                 type_error("called expression is not a function pointer");
             native_signature *signature=&g_signatures[g_types[g_types[pointer].base].base];
+            if(g_types[signature->result].kind==TY_STRUCT) type_error("aggregate function pointer calling convention is not implemented");
+            for(int i=0;i<signature->count;i++) if(g_types[signature->parameters[i]].kind==TY_STRUCT)
+                type_error("aggregate function pointer calling convention is not implemented");
             int call=new_expression(EX_INDIRECT_CALL,signature->result,n,-1);
             if(cur_tok()->type!=TOK_RPAREN) do {
                 if(g_nodes[call].argc==MAX_ARGS) type_error("indirect call argument capacity exceeded");

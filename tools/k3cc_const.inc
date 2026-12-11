@@ -170,3 +170,27 @@ static int parse_enum_specifier(void)
 }
 #undef C_WORD_MAX
 #undef C_WORD_RANGE
+/* C11 assertions are checked during parsing, including unevaluated branches. */
+static bool parse_static_assertion_if_present(void)
+{
+    if(cur_tok()->type!=TOK_IDENT || strcmp(cur_tok()->text,"_Static_assert")!=0) return false;
+    advance_tok();expect_tok(TOK_LPAREN,"'(' after _Static_assert");
+    int type;int64_t value=parse_integer_constant_expression("static assertion",&type);
+    char message[MAX_STR]="static assertion failed";
+    if(match_tok(TOK_COMMA)) {
+        int used=0;
+        do {
+            token *text=cur_tok();expect_tok(TOK_STR,"static assertion message");
+            if(g_string_wide[text->val]) type_error("static assertion message requires an ordinary string literal");
+            int length=g_string_lengths[text->val];
+            for(int i=0;i<length && used<MAX_STR-1;i++) {
+                int64_t c=g_string_values[text->val][i];message[used++]=(char)(c>=32 && c<127 ? c : '?');
+            }
+        } while(cur_tok()->type==TOK_STR);
+        message[used]=0;
+    }
+    expect_tok(TOK_RPAREN,"')' after static assertion");
+    expect_tok(TOK_SEMI,"';' after static assertion");
+    if(!value) { fprintf(stderr,"k3cc:%d: error: static assertion failed: %s\n",cur_tok()->line,message);exit(1); }
+    return true;
+}

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
+static bool parse_static_assertion_if_present(void);
 /* Native word types. No host size, address width or binary integer ABI leaks
  * into this table. Qualifiers belong to each declarator level, not its name. */
 #define MAX_TYPES 4096
@@ -227,8 +228,8 @@ static int parse_array_declarator(int type)
 static int parse_declarator_head(int base,token **name,bool abstract);
 static int function_type_suffix(int result)
 {
-    if(!type_is_integer(result) && g_types[result].kind!=TY_POINTER && g_types[result].kind!=TY_VOID)
-        type_error("function result must be a scalar, pointer or void");
+    if(!type_is_integer(result) && g_types[result].kind!=TY_POINTER && g_types[result].kind!=TY_VOID && g_types[result].kind!=TY_STRUCT)
+        type_error("invalid function signature result type");
     expect_tok(TOK_LPAREN,"'(' in function pointer type");
     int parameters[MAX_ARGS],count=0;
     if(cur_tok()->type==TOK_VOID && g_tokens[g_token_pos+1].type==TOK_RPAREN) advance_tok();
@@ -238,8 +239,10 @@ static int function_type_suffix(int result)
         int type=parse_declarator_head(parse_type_specifier(),&unused,true);
         type=parse_array_declarator(type);
         if(g_types[type].kind==TY_ARRAY) type=pointer_type(g_types[type].base);
-        if(g_types[type].kind==TY_VOID || g_types[type].kind==TY_STRUCT)
-            type_error("function pointer parameter requires a scalar or pointer");
+        if(g_types[type].kind==TY_VOID)
+            type_error("function pointer parameter cannot have void type");
+        /* Aggregate signatures may be stored/compared as function pointers.
+         * Calling them still rejects until aggregate argument/result lowering. */
         parameters[count++]=type;
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_RPAREN,"')' after function pointer parameters");
@@ -325,6 +328,7 @@ static int parse_type_specifier(void)
             if(g_structs[si].complete) type_error("duplicate aggregate definition");
             while(cur_tok()->type!=TOK_RBRACE) {
                 if(cur_tok()->type==TOK_EOF) type_error("unterminated aggregate definition");
+                if(parse_static_assertion_if_present()) continue;
                 int base=parse_type_specifier();
                 if(match_tok(TOK_SEMI)) {
                     if(g_types[base].kind!=TY_STRUCT) type_error("anonymous member requires an aggregate");

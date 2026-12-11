@@ -307,6 +307,47 @@ int main(void){
 '''
         for base in (10000,(3**27-1)//2+1000):
             with self.subTest(base=base):self.execute(source,base=base)
+    def test_function_typedefs_and_static_inline_annotations(self):
+        self.execute('''typedef int Operation(int);
+typedef Operation *Callback;
+struct Pair{int a;int b;};typedef void (*Consumer)(struct Pair);
+typedef struct Pair (*Producer)(void);struct Hold{Consumer consume;Producer produce;};
+static inline __attribute__((__gnu_inline__,__unused__,__no_instrument_function__))
+int increment(int value){return value+1;}
+int invoke(Callback callback,int value){return callback(value);}
+int main(void){if(sizeof(struct Hold)!=2)return -1;return invoke(increment,41);}
+''')
+        for source,diagnostic in [
+            ('extern inline int f(void){return 1;}', 'external inline linkage'),
+            ('static inline __attribute__((__always_inline__)) int f(void){return 1;}', 'unsupported static inline'),
+            ('static inline int value;', 'inline requires a function'),
+            ('struct Pair{int a;int b;};typedef struct Pair (*F)(void);F f;int main(void){f();return 0;}', 'aggregate function pointer calling convention'),
+            ('struct Pair{int a;int b;};typedef void (*F)(struct Pair);F f;int main(void){struct Pair p;f(p);return 0;}', 'aggregate function pointer calling convention')]:
+            unit=self.path/'inline-invalid.c';output=self.path/'inline-invalid.s'
+            unit.write_text(source);output.write_text('preserve')
+            result=self.run_tool([CC,str(unit),'-o',str(output)])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(diagnostic,result.stderr)
+            self.assertEqual(output.read_text(),'preserve')
+    def test_static_assertions_check_native_constants_in_all_scopes(self):
+        self.execute('''_Static_assert(sizeof(int)==1,"native word");
+struct Layout{_Static_assert(sizeof(void *)==1);int value;};
+int main(void){_Static_assert(sizeof(struct Layout)==1,"layout");
+int x=({ _Static_assert((unsigned long)-1==7625597484986UL,"native range");42;});return x;}
+''')
+        for source,message in [
+            ('_Static_assert(0,"must fail");int main(void){return 42;}', 'static assertion failed: must fail'),
+            ('int main(void){int x=1;_Static_assert(x,"nonconstant");return 42;}', 'constant integer'),
+            ('int main(void){if(0){_Static_assert(0,"unreachable");}return 42;}', 'static assertion failed'),
+            ('_Static_assert(1,L"wide");int main(void){return 42;}', 'ordinary string literal'),
+            ('_Static_assert(1,"ordinary" L"wide");int main(void){return 42;}', 'ordinary string literal'),
+            ('_Static_assert(0,"joined " "message");int main(void){return 42;}', 'static assertion failed: joined message')]:
+            unit=self.path/'assert-invalid.c';output=self.path/'assert-invalid.s'
+            unit.write_text(source);output.write_text('preserve')
+            result=self.run_tool([CC,str(unit),'-o',str(output)])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(message,result.stderr)
+            self.assertEqual(output.read_text(),'preserve')
     def test_capacity_and_lexical_failures_preserve_output(self):
         # Native kernel macro expansions now use the bounded 65,536-token pool.
         accepted=self.path/'extended-tokens.c';accepted.write_text('int main(){return 42;}'+('; '*17000))

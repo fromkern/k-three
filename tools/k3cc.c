@@ -1023,7 +1023,9 @@ static void parse_statement(FILE *out)
         fprintf(stderr,"k3cc:%d: error: static local storage is not implemented\n",cur_tok()->line);
         exit(1);
     }
-    if (match_tok(TOK_ASM)) {
+    if (parse_static_assertion_if_present()) {
+        /* Checked during parsing; no runtime instruction. */
+    } else if (match_tok(TOK_ASM)) {
         parse_native_asm(out);
     } else if (match_tok(TOK_SWITCH)) {
         parse_switch(out);
