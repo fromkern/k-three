@@ -2,6 +2,8 @@
 #include <asm/k3_task_flags.h>
 #include <asm/irqflags.h>
 
+const struct k3_task_flags k3_pf_fork_clear_mask = { { 2541865835136UL, 0UL } };
+
 const struct k3_task_flags k3_pf_masks[32] = {
     { { 1UL, 0UL } },
     { { 3UL, 0UL } },

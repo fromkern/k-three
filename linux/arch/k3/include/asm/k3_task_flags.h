@@ -15,6 +15,11 @@
 struct k3_task_flags { unsigned long words[2]; };
 struct k3_jobctl { struct k3_task_flags flags; unsigned int stop_signal; };
 extern const struct k3_task_flags k3_pf_masks[32];
+extern const struct k3_task_flags k3_pf_fork_clear_mask;
+/* Constant-only initializer; reject positions outside the 32-place record. */
+#define K3_TASK_FLAG_INIT(bit) { .words = { \
+    ((bit)<27 ? (1UL<<(bit)) : 0UL) + 0UL*sizeof(char[((bit)>=0 && (bit)<32)?1:-1]), \
+    ((bit)>=27 ? (1UL<<((bit)-27)) : 0UL) } }
 extern const struct k3_task_flags k3_jobctl_trap_mask,k3_jobctl_pending_mask;
 unsigned int k3_task_flag_scope_save(struct k3_task_flags *flags,const struct k3_task_flags *mask);
 void k3_task_flag_scope_restore(struct k3_task_flags *flags,const struct k3_task_flags *mask,unsigned int added);

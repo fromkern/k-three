@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Explicit native flag records in initial task, fork and kthread consumers.
+--- a/init/init_task.c
++++ b/init/init_task.c
+@@ -74,7 +74,11 @@
+ 	.__state	= 0,
+ 	.stack		= init_stack,
+ 	.usage		= REFCOUNT_INIT(2),
++#ifdef __K3_NATIVE_T27__
++	.flags		= K3_TASK_FLAG_INIT(21),
++#else
+ 	.flags		= PF_KTHREAD,
++#endif
+ 	.prio		= MAX_PRIO - 20,
+ 	.static_prio	= MAX_PRIO - 20,
+ 	.normal_prio	= MAX_PRIO - 20,
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -507,7 +507,11 @@
+ 	rt_mutex_debug_task_free(tsk);
+ 	ftrace_graph_exit_task(tsk);
+ 	arch_release_task_struct(tsk);
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&tsk->flags, &PF_KTHREAD))
++#else
+ 	if (tsk->flags & PF_KTHREAD)
++#endif
+ 		free_kthread_struct(tsk);
+ 	bpf_task_storage_free(tsk);
+ 	free_task_struct(tsk);
+@@ -1307,7 +1311,11 @@
+ 	struct file *exe_file = NULL;
+ 	struct mm_struct *mm;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&task->flags, &PF_KTHREAD))
++#else
+ 	if (task->flags & PF_KTHREAD)
++#endif
+ 		return NULL;
+ 
+ 	task_lock(task);
+@@ -1332,7 +1340,11 @@
+ {
+ 	struct mm_struct *mm;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&task->flags, &PF_KTHREAD))
++#else
+ 	if (task->flags & PF_KTHREAD)
++#endif
+ 		return NULL;
+ 
+ 	task_lock(task);
+@@ -2030,19 +2042,35 @@
+ 	p = dup_task_struct(current, node);
+ 	if (!p)
+ 		goto fork_out;
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_clear(&p->flags, &PF_KTHREAD);
++#else
+ 	p->flags &= ~PF_KTHREAD;
++#endif
+ 	if (args->kthread)
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&p->flags, &PF_KTHREAD);
++#else
+ 		p->flags |= PF_KTHREAD;
++#endif
+ 	if (args->user_worker) {
+ 		/*
+ 		 * Mark us a user worker, and block any signal that isn't
+ 		 * fatal or STOP
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&p->flags, &PF_USER_WORKER);
++#else
+ 		p->flags |= PF_USER_WORKER;
++#endif
+ 		siginitsetinv(&p->blocked, sigmask(SIGKILL)|sigmask(SIGSTOP));
+ 	}
+ 	if (args->io_thread)
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&p->flags, &PF_IO_WORKER);
++#else
+ 		p->flags |= PF_IO_WORKER;
++#endif
+ 
+ 	if (args->name)
+ 		strscpy_pad(p->comm, args->name, sizeof(p->comm));
+@@ -2071,7 +2099,11 @@
+ 		    !capable(CAP_SYS_RESOURCE) && !capable(CAP_SYS_ADMIN))
+ 			goto bad_fork_cleanup_count;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_clear(&current->flags, &PF_NPROC_EXCEEDED);
++#else
+ 	current->flags &= ~PF_NPROC_EXCEEDED;
++#endif
+ 
+ 	/*
+ 	 * If multiple threads are within copy_process(), then this check
+@@ -2083,8 +2115,16 @@
+ 		goto bad_fork_cleanup_count;
+ 
+ 	delayacct_tsk_init(p);	/* Must remain after dup_task_struct() */
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_clear(&p->flags, &k3_pf_fork_clear_mask);
++#else
+ 	p->flags &= ~(PF_SUPERPRIV | PF_WQ_WORKER | PF_IDLE | PF_NO_SETAFFINITY);
++#endif
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&p->flags, &PF_FORKNOEXEC);
++#else
+ 	p->flags |= PF_FORKNOEXEC;
++#endif
+ 	INIT_LIST_HEAD(&p->children);
+ 	INIT_LIST_HEAD(&p->sibling);
+ 	rcu_copy_process(p);
+@@ -2243,7 +2283,11 @@
+ 
+ #ifdef CONFIG_BLOCK
+ 	p->plug = NULL;
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_clear(&p->flags, &PF_BLOCK_TS);
++#else
+ 	p->flags &= ~PF_BLOCK_TS;
++#endif
+ #endif
+ 	futex_init_task(p);
+ 
+@@ -2575,7 +2619,11 @@
+ 	};
+ 
+ 	/* A creator past its fatal signal or its coredump point gets no thread. */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test2(&current->flags, &PF_SIGNALED, &PF_POSTCOREDUMP))
++#else
+ 	if (current->flags & (PF_SIGNALED | PF_POSTCOREDUMP))
++#endif
+ 		return ERR_PTR(-EINTR);
+ 
+ 	return copy_process(NULL, 0, node, &args);
+--- a/kernel/kthread.c
++++ b/kernel/kthread.c
+@@ -81,7 +81,11 @@
+ 
+ static inline struct kthread *to_kthread(struct task_struct *k)
+ {
++#ifdef __K3_NATIVE_T27__
++	WARN_ON(!(k3_task_flags_test(&k->flags, &PF_KTHREAD)));
++#else
+ 	WARN_ON(!(k->flags & PF_KTHREAD));
++#endif
+ 	return k->worker_private;
+ }
+ 
+@@ -422,7 +426,11 @@
+ 
+ 	self->started = 1;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&current->flags, &PF_NO_SETAFFINITY)) && !self->preferred_affinity)
++#else
+ 	if (!(current->flags & PF_NO_SETAFFINITY) && !self->preferred_affinity)
++#endif
+ 		kthread_affine_node();
+ 
+ 	ret = -EINTR;
+@@ -572,7 +580,11 @@
+ 	/* It's safe because the task is inactive. */
+ 	raw_spin_lock_irqsave(&p->pi_lock, flags);
+ 	do_set_cpus_allowed(p, mask);
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&p->flags, &PF_NO_SETAFFINITY);
++#else
+ 	p->flags |= PF_NO_SETAFFINITY;
++#endif
+ 	raw_spin_unlock_irqrestore(&p->pi_lock, flags);
+ }
+ 
+@@ -638,7 +650,11 @@
+ 	if (!kthread)
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(!(k3_task_flags_test(&k->flags, &PF_NO_SETAFFINITY)));
++#else
+ 	WARN_ON_ONCE(!(k->flags & PF_NO_SETAFFINITY));
++#endif
+ 
+ 	if (cpu < 0) {
+ 		clear_bit(KTHREAD_IS_PER_CPU, &kthread->flags);
+@@ -703,7 +719,11 @@
+ {
+ 	struct kthread *kthread = to_kthread(k);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON(k3_task_flags_test(&k->flags, &PF_EXITING)))
++#else
+ 	if (WARN_ON(k->flags & PF_EXITING))
++#endif
+ 		return -ENOSYS;
+ 
+ 	if (WARN_ON_ONCE(test_bit(KTHREAD_SHOULD_PARK, &kthread->flags)))
+@@ -794,7 +814,11 @@
+ 	set_cpus_allowed_ptr(tsk, housekeeping_cpumask(HK_TYPE_KTHREAD));
+ 	set_mems_allowed(node_states[N_MEMORY]);
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&current->flags, &PF_NOFREEZE);
++#else
+ 	current->flags |= PF_NOFREEZE;
++#endif
+ 	cgroup_init_kthreadd();
+ 
+ 	for (;;) {
+@@ -888,7 +912,11 @@
+ 	ret = 0;
+ 
+ 	list_for_each_entry(k, &kthreads_hotplug, hotplug_node) {
++#ifdef __K3_NATIVE_T27__
++		if (WARN_ON_ONCE((k3_task_flags_test(&k->task->flags, &PF_NO_SETAFFINITY)) ||
++#else
+ 		if (WARN_ON_ONCE((k->task->flags & PF_NO_SETAFFINITY) ||
++#endif
+ 				 kthread_is_per_cpu(k->task))) {
+ 			ret = -EINVAL;
+ 			continue;
+@@ -1571,7 +1599,11 @@
+ 	struct mm_struct *active_mm;
+ 	struct task_struct *tsk = current;
+ 
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(!(k3_task_flags_test(&tsk->flags, &PF_KTHREAD)));
++#else
+ 	WARN_ON_ONCE(!(tsk->flags & PF_KTHREAD));
++#endif
+ 	WARN_ON_ONCE(tsk->mm);
+ 
+ 	/*
+@@ -1616,7 +1648,11 @@
+ {
+ 	struct task_struct *tsk = current;
+ 
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(!(k3_task_flags_test(&tsk->flags, &PF_KTHREAD)));
++#else
+ 	WARN_ON_ONCE(!(tsk->flags & PF_KTHREAD));
++#endif
+ 	WARN_ON_ONCE(!tsk->mm);
+ 
+ 	task_lock(tsk);
+@@ -1656,7 +1692,11 @@
+ {
+ 	struct kthread *kthread;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&current->flags, &PF_KTHREAD)))
++#else
+ 	if (!(current->flags & PF_KTHREAD))
++#endif
+ 		return;
+ 	kthread = to_kthread(current);
+ 	if (!kthread)
+@@ -1682,7 +1722,11 @@
+ {
+ 	struct kthread *kthread;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->flags, &PF_KTHREAD)) {
++#else
+ 	if (current->flags & PF_KTHREAD) {
++#endif
+ 		kthread = to_kthread(current);
+ 		if (kthread)
+ 			return kthread->blkcg_css;
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -2657,7 +2657,11 @@
+ 		return false;
+ 
+ 	/* Can @cpu run a user thread? */
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&p->flags, &PF_KTHREAD)) && !task_cpu_possible(cpu, p))
++#else
+ 	if (!(p->flags & PF_KTHREAD) && !task_cpu_possible(cpu, p))
++#endif
+ 		return false;
+ 
+ 	return true;
+@@ -3573,7 +3577,11 @@
+ 
+ static inline bool is_per_cpu_kthread(struct task_struct *p)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&p->flags, &PF_KTHREAD)))
++#else
+ 	if (!(p->flags & PF_KTHREAD))
++#endif
+ 		return false;
+ 
+ 	if (p->nr_cpus_allowed != 1)

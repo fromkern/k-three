@@ -322,7 +322,8 @@ static void parse_external_declaration(FILE *out)
         for(int i=0;i<4;i++) fprintf(out,"    push r%d\n",registers[i]);
         for(int i=4;i<count;i++) {
             /* i parameters are already pushed below the entry stack pointer.
-             * Argument i starts at entry+(i-4)+2, hence SP+(2*i-2). */
+             * Argument i starts at entry+(i-4)+2, hence
+             * SP+(2*i-2+hidden) after any variadic register saves. */
             fprintf(out,"    li r5, #%d\n    add r5, r7, r5\n    load r5, [r5]\n    push r5\n",2*i-2+hidden);
         }
     }

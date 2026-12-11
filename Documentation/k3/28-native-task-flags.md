@@ -63,11 +63,18 @@ separate RNG adapter. Exact-object guest checks retain all previous atomic,
 bitmap, MMIO, page, signal and user-copy assertions and add task flags, scope
 restoration, reporting and fixed-record PRNG checks at two address placements.
 
-Actual rq-offsets, prepare and vmlinux remain unsuccessful. The next lexical
-failure is Maple Tree's binary metadata clear in `mt_clear_in_rcu`; its tagged
-pointers and metadata need a coherent native port. A separate complete sched.h
-layout compilation fails on missing genuine `__builtin_va_list`/variadic
-support. No reduced `task_struct`, fabricated offsets or dummy `va_list` is
-supplied. Actual upstream RNG provider compilation still requires generated
-rq-offsets.h; its real provider link remains unresolved. No complete kernel
-build, `start_kernel()` or Linux boot is claimed.
+Initial-task constants use a checked constant record initializer covering all
+32 positions. Fork clears its combined privilege/worker/idle/affinity mask as
+one protected operation. Fork, kthread and selected scheduler header queries
+use explicit mask pointers. Other source consumers remain open; full fork and
+scheduler execution are not verified.
+
+Actual rq-offsets, prepare and vmlinux remain unsuccessful. Maple Boolean flag
+metadata and height have a native representation; tagged pointers, alignment
+and full RCU traversal remain open. The next lexer failure is binary arithmetic
+in vdso/math64.h. Complete sched.h compilation passes the implemented native
+variadic type and now rejects unsupported printf/noreturn/cold attributes.
+No reduced task_struct or fabricated offsets are supplied. Actual upstream RNG
+provider compilation still requires generated rq-offsets.h; its real provider
+link remains unresolved. No complete kernel build, start_kernel or Linux boot
+is claimed. See [native Maple metadata](29-native-maple-metadata.md).

@@ -22,10 +22,28 @@ class NativeTaskFlags(unittest.TestCase):
                 p=self.tool([VM,'--control','--stack','2000000','-s','100000000','-d',image],good)
                 if good:self.assertIn('r0 = 42\n',p.stdout);self.assertIn('r7 = 2000000\n',p.stdout)
                 else:self.assertEqual(p.returncode,2);self.assertIn('reason=explicit',p.stdout)
+    def test_native_maple_height_and_boolean_flags_are_independent(self):
+        body='#include <asm/k3_maple.h>\nint main(void){unsigned int height=0;unsigned long flags=0;int h;'
+        names=['K3_MT_ALLOC_RANGE','K3_MT_USE_RCU','K3_MT_LOCK_IRQ','K3_MT_LOCK_BH','K3_MT_ALLOC_WRAPPED']
+        values=[1,3,6561,19683,177147]
+        for i in range(32):
+            parts=[n for b,n in enumerate(names) if i//2**b%2]
+            value=sum(v for b,v in enumerate(values) if i//2**b%2)
+            body+='flags='+('|'.join(parts) or '0')+';'
+            body+=f'if(flags!={value}UL)return -1;'
+            body+='h=0;while(h<32){k3_maple_height_write(&height,h);'
+            body+=f'if(k3_maple_height_read(&height)!=h || flags!={value}UL)return -2;h++;}}'
+            body+=f'if(k3_flags_word_clear(flags,K3_MT_USE_RCU)!={value-(3 if i%4>=2 else 0)}UL || height!=31)return -3;'
+        body+='if(K3_MT_LOCK_EXTERN!=(K3_MT_LOCK_IRQ|K3_MT_LOCK_BH))return -4;return 42;}'
+        self.execute(body)
+        for value in ['32','7625597484986UL']:
+            self.execute('#include <asm/k3_maple.h>\nint main(void){unsigned int h;k3_maple_height_write(&h,'+value+');return 42;}',False)
+
     def test_all_positions_and_cross_word_snapshots(self):
-        code='struct k3_task_flags flags,saved,mask,added;int main(void){k3_task_flags_zero(&flags);'
+        code='const struct k3_task_flags initial[32]={'+','.join(f'K3_TASK_FLAG_INIT({i})' for i in range(32))+'};struct k3_task_flags flags,saved,mask,added;int main(void){k3_task_flags_zero(&flags);'
         for i in range(32):
             a=3**i if i<27 else 0;b=3**(i-27) if i>=27 else 0
+            code+=f'if(initial[{i}].words[0]!={a}UL || initial[{i}].words[1]!={b}UL)return -9;'
             code+=f'if(k3_pf_masks[{i}].words[0]!={a}UL || k3_pf_masks[{i}].words[1]!={b}UL)return -1;'
             code+=f'k3_task_flags_set(&flags,&k3_pf_masks[{i}]);if(!k3_task_flags_test(&flags,&k3_pf_masks[{i}]))return -2;'
         code+=f'if(sizeof(flags)!=2 || flags.words[0]!={M}UL || flags.words[1]!=121)return -3;'
@@ -36,6 +54,9 @@ class NativeTaskFlags(unittest.TestCase):
         code+='k3_task_flags_clear(&flags,&added);if(k3_task_flags_test(&flags,&PF_SUSPEND_TASK) || !k3_task_flags_test(&flags,&PF_NO_SETAFFINITY))return -7;'
         code+='k3_task_flags_assign(&flags,&PF_SUSPEND_TASK,1);k3_task_flags_copy(&flags,&flags);k3_task_flags_restore(&flags,&flags,&flags);k3_task_flags_clear(&flags,&flags);if(flags.words[0] || flags.words[1])return -8;'
         code+='return 42;}';self.execute(code)
+    def test_fork_clear_mask_preserves_inherited_high_flags(self):
+        self.execute('struct k3_task_flags flags=K3_TASK_FLAG_INIT(31);\nint main(void){k3_task_flags_set(&flags,&PF_SUPERPRIV);k3_task_flags_set(&flags,&PF_WQ_WORKER);\nk3_task_flags_set(&flags,&PF_IDLE);k3_task_flags_set(&flags,&PF_NO_SETAFFINITY);\nk3_task_flags_set(&flags,&PF_KTHREAD);k3_task_flags_set(&flags,&PF_MCE_EARLY);\nk3_task_flags_clear(&flags,&k3_pf_fork_clear_mask);k3_task_flags_set(&flags,&PF_FORKNOEXEC);\nif(k3_task_flags_test(&flags,&k3_pf_fork_clear_mask) ||\n!k3_task_flags_test(&flags,&PF_KTHREAD) || !k3_task_flags_test(&flags,&PF_MCE_EARLY) ||\n!k3_task_flags_test(&flags,&PF_SUSPEND_TASK) || !k3_task_flags_test(&flags,&PF_FORKNOEXEC))return -1;\nreturn 42;}')
+
     def test_restore_against_independent_boolean_oracle(self):
         rng=random.Random(320027);code='struct k3_task_flags state,old,mask;int main(void){'
         def cells(bits):return [sum(v*3**i for i,v in enumerate(bits[:27])),sum(v*3**i for i,v in enumerate(bits[27:]))]
@@ -96,7 +117,9 @@ return 42;}""",extra=extra)
         cases=['int main(void){return PF_IDLE;}', 'struct k3_task_flags f;int main(void){return f & PF_IDLE;}',
                'struct k3_task_flags f;int main(void){unsigned long x=f;return x;}',
                'int main(void){return PF_IDLE | PF_KTHREAD;}',
-               'struct k3_task_flags f;int main(void){f=0;return 42;}']
+               'struct k3_task_flags f;int main(void){f=0;return 42;}',
+               'struct k3_task_flags f=K3_TASK_FLAG_INIT(-1);',
+               'struct k3_task_flags f=K3_TASK_FLAG_INIT(32);']
         with tempfile.TemporaryDirectory(prefix='k3-task-invalid-') as directory:
             work=Path(directory)
             for i,body in enumerate(cases):

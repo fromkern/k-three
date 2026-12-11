@@ -3,7 +3,7 @@
 """Run actual ARCH=k3 configuration/prepare in an isolated upstream shadow tree.
 
 The source tree remains read-only. Unchanged directories are symlinked; include,
-init, scripts, lib and the RNG provider file are copied before applying explicit
+init, scripts, lib and selected core/RNG source files are copied before applying explicit
 native compiler patches.
 The report preserves real failure status, without substituting successful output.
 """
@@ -37,7 +37,7 @@ def main():
         source=workdir/'source';source.mkdir();output=workdir/'out';output.mkdir()
         report['upstream']=str(upstream)
         report['upstream_makefile_sha256']=hashlib.sha256((upstream/'Makefile').read_bytes()).hexdigest()
-        report['source_strategy']='read-only upstream links; isolated include/init/scripts/lib, RNG provider source and native arch overlay'
+        report['source_strategy']='read-only upstream links; isolated include/init/scripts/lib, fork/kthread and RNG provider sources, native arch overlay'
         for path in upstream.iterdir():
             if path.name in ('.git','.config','arch'):continue
             if path.name=='drivers':
@@ -53,6 +53,17 @@ def main():
                     for item in driver.iterdir():
                         if item.name=='random.c':shutil.copy2(item,target/item.name)
                         else:(target/item.name).symlink_to(item,target_is_directory=item.is_dir())
+            elif path.name=='kernel':
+                # Isolate changed core callers/headers; never mutate upstream.
+                target=source/'kernel';target.mkdir()
+                for item in path.iterdir():
+                    if item.name in ('fork.c','kthread.c'):shutil.copy2(item,target/item.name)
+                    elif item.name=='sched':
+                        scheduler=target/'sched';scheduler.mkdir()
+                        for header in item.iterdir():
+                            if header.name=='sched.h':shutil.copy2(header,scheduler/header.name)
+                            else:(scheduler/header.name).symlink_to(header,target_is_directory=header.is_dir())
+                    else:(target/item.name).symlink_to(item,target_is_directory=item.is_dir())
             elif path.name in ('include','init','scripts','lib'):shutil.copytree(path,source/path.name)
             elif path.name in ('Makefile','.gitattributes'):shutil.copy2(path,source/path.name)
             else:(source/path.name).symlink_to(path,target_is_directory=path.is_dir())
@@ -65,7 +76,7 @@ def main():
             shutil.copyfile(ROOT/'linux/native/lib'/name,source/'arch/k3/lib/native'/name)
         report['patches']=[]
         (workdir/'patches').mkdir()
-        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch','0009-native-bitops-selection.patch','0010-bounds-enum-dependencies.patch','0011-native-signal-math-dependencies.patch','0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch','0019-native-bitmap-operations.patch','0020-native-random-interface.patch','0021-native-call-irq-flags.patch','0022-native-task-flags.patch','0023-native-prandom-boundary.patch','0024-native-record-alignment-rcu.patch','0025-native-job-control-storage.patch','0026-native-task-flag-scopes.patch'):
+        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch','0009-native-bitops-selection.patch','0010-bounds-enum-dependencies.patch','0011-native-signal-math-dependencies.patch','0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch','0019-native-bitmap-operations.patch','0020-native-random-interface.patch','0021-native-call-irq-flags.patch','0022-native-task-flags.patch','0023-native-prandom-boundary.patch','0024-native-record-alignment-rcu.patch','0025-native-job-control-storage.patch','0026-native-task-flag-scopes.patch','0027-native-maple-flag-metadata.patch','0028-native-fork-kthread-flags.patch'):
             original_patch=ROOT/'linux/native/patches'/name
             patch=workdir/'patches'/name
             shutil.copy2(original_patch,patch)

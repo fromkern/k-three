@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Separate native height ordinal from Boolean Maple flags. Pointer tags remain open.
+--- a/include/linux/maple_tree.h
++++ b/include/linux/maple_tree.h
+@@ -175,6 +175,20 @@
+  *
+  * MAPLE_HEIGHT_MAX	The largest height that can be stored
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#include <asm/k3_maple.h>
++/* Boolean metadata uses native trit positions. Height is an ordinal in its
++ * own native word, never a bitfield inside a lattice-operated flag word. */
++#define MT_FLAGS_ALLOC_RANGE    K3_MT_ALLOC_RANGE
++#define MT_FLAGS_USE_RCU        K3_MT_USE_RCU
++#define MT_FLAGS_LOCK_IRQ       K3_MT_LOCK_IRQ
++#define MT_FLAGS_LOCK_BH        K3_MT_LOCK_BH
++#define MT_FLAGS_LOCK_MASK      K3_MT_LOCK_MASK
++#define MT_FLAGS_LOCK_EXTERN    K3_MT_LOCK_EXTERN
++#define MT_FLAGS_ALLOC_WRAPPED  K3_MT_ALLOC_WRAPPED
++#define MT_NATIVE_HEIGHT_INIT   .ma_height = 0,
++#else
+ #define MT_FLAGS_ALLOC_RANGE	0x01
+ #define MT_FLAGS_USE_RCU	0x02
+ #define MT_FLAGS_HEIGHT_OFFSET	0x02
+@@ -185,6 +199,9 @@
+ #define MT_FLAGS_LOCK_EXTERN	0x300
+ #define MT_FLAGS_ALLOC_WRAPPED	0x0800
+ 
++#define MT_NATIVE_HEIGHT_INIT
++#endif
++
+ #define MAPLE_HEIGHT_MAX	31
+ 
+ 
+@@ -234,6 +251,9 @@
+ #endif
+ 	};
+ 	unsigned int	ma_flags;
++#ifdef __K3_NATIVE_T27__
++	unsigned int    ma_height;
++#endif
+ 	void __rcu      *ma_root;
+ };
+ 
+@@ -246,6 +266,7 @@
+ #define MTREE_INIT(name, __flags) {					\
+ 	.ma_lock = __SPIN_LOCK_UNLOCKED((name).ma_lock),		\
+ 	.ma_flags = __flags,						\
++	MT_NATIVE_HEIGHT_INIT\
+ 	.ma_root = NULL,						\
+ }
+ 
+@@ -259,6 +280,7 @@
+ #define MTREE_INIT_EXT(name, __flags, __lock) {				\
+ 	.ma_external_lock = &(__lock).dep_map,				\
+ 	.ma_flags = (__flags),						\
++	MT_NATIVE_HEIGHT_INIT\
+ 	.ma_root = NULL,						\
+ }
+ #else
+@@ -815,6 +837,9 @@
+ static inline void mt_init_flags(struct maple_tree *mt, unsigned int flags)
+ {
+ 	mt->ma_flags = flags;
++#ifdef __K3_NATIVE_T27__
++	k3_maple_height_write(&mt->ma_height, 0);
++#endif
+ 	if (!mt_external_lock(mt))
+ 		spin_lock_init(&mt->ma_lock);
+ 	rcu_assign_pointer(mt->ma_root, NULL);
+@@ -852,10 +877,18 @@
+ 
+ 	if (mt_external_lock(mt)) {
+ 		WARN_ON(!mt_lock_is_held(mt));
++#ifdef __K3_NATIVE_T27__
++        mt->ma_flags = k3_flags_word_clear(mt->ma_flags, MT_FLAGS_USE_RCU);
++#else
+ 		mt->ma_flags &= ~MT_FLAGS_USE_RCU;
++#endif
+ 	} else {
+ 		mtree_lock(mt);
++#ifdef __K3_NATIVE_T27__
++        mt->ma_flags = k3_flags_word_clear(mt->ma_flags, MT_FLAGS_USE_RCU);
++#else
+ 		mt->ma_flags &= ~MT_FLAGS_USE_RCU;
++#endif
+ 		mtree_unlock(mt);
+ 	}
+ }
+@@ -881,7 +914,11 @@
+ 
+ static inline unsigned int mt_height(const struct maple_tree *mt)
+ {
++#ifdef __K3_NATIVE_T27__
++    return k3_maple_height_read(&mt->ma_height);
++#else
+ 	return (mt->ma_flags & MT_FLAGS_HEIGHT_MASK) >> MT_FLAGS_HEIGHT_OFFSET;
++#endif
+ }
+ 
+ void *mt_find(struct maple_tree *mt, unsigned long *index, unsigned long max);
+--- a/lib/maple_tree.c
++++ b/lib/maple_tree.c
+@@ -210,12 +210,17 @@
+ 
+ static void mt_set_height(struct maple_tree *mt, unsigned char height)
+ {
++#ifdef __K3_NATIVE_T27__
++    MT_BUG_ON(mt, height > MAPLE_HEIGHT_MAX);
++    k3_maple_height_write(&mt->ma_height, height);
++#else
+ 	unsigned int new_flags = mt->ma_flags;
+ 
+ 	new_flags &= ~MT_FLAGS_HEIGHT_MASK;
+ 	MT_BUG_ON(mt, height > MAPLE_HEIGHT_MAX);
+ 	new_flags |= height << MT_FLAGS_HEIGHT_OFFSET;
+ 	mt->ma_flags = new_flags;
++#endif
+ }
+ 
+ static unsigned int mas_mt_height(struct ma_state *mas)
+@@ -225,7 +230,11 @@
+ 
+ static inline unsigned int mt_attr(struct maple_tree *mt)
+ {
++#ifdef __K3_NATIVE_T27__
++    return mt->ma_flags;
++#else
+ 	return mt->ma_flags & ~MT_FLAGS_HEIGHT_MASK;
++#endif
+ }
+ 
+ static __always_inline enum maple_type mte_node_type(
+@@ -4014,7 +4023,11 @@
+ 	}
+ 
+ 	if ((mas->tree->ma_flags & MT_FLAGS_ALLOC_WRAPPED) && ret == 0) {
++#ifdef __K3_NATIVE_T27__
++        mas->tree->ma_flags = k3_flags_word_clear(mas->tree->ma_flags, MT_FLAGS_ALLOC_WRAPPED);
++#else
+ 		mas->tree->ma_flags &= ~MT_FLAGS_ALLOC_WRAPPED;
++#endif
+ 		ret = 1;
+ 	}
+ 	*startp = mas->index;
+@@ -6377,6 +6390,9 @@
+ set_new_tree:
+ 	/* Make them the same height */
+ 	new_mas->tree->ma_flags = mas->tree->ma_flags;
++#ifdef __K3_NATIVE_T27__
++    k3_maple_height_write(&new_mas->tree->ma_height, mt_height(mas->tree));
++#endif
+ 	rcu_assign_pointer(new_mas->tree->ma_root, root);
+ empty_mas:
+ 	mas_empty_nodes(mas);
+@@ -6476,6 +6492,9 @@
+ 		mte_destroy_walk(root, mt);
+ 
+ 	mt->ma_flags = mt_attr(mt);
++#ifdef __K3_NATIVE_T27__
++    k3_maple_height_write(&mt->ma_height, 0);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(__mt_destroy);
+ 
