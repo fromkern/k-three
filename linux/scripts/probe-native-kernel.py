@@ -28,7 +28,7 @@ def main():
           'CC='+str(ROOT/'tools/k3-linux-cc'),'HOSTCC='+os.environ.get('HOSTCC','cc'),'AWK=awk','CONFIG_SHELL=/bin/sh',
           'KBUILD_CPPFLAGS=-D__KERNEL__','KBUILD_CFLAGS='+cflags,'KBUILD_AFLAGS=--k3-object-format=elf-sections',
           'LINUXINCLUDE='+includes,'V=1']
-    stages=[('arch-primitives','arch/k3/lib',['bitmap_native.o','find_native.o','alloc_math.o','wire_bits.o','swab_native.o','size_native.o','pgtable_native.o','mmio.o','page_linux.o','preempt.o','bitops.o','math.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
+    stages=[('arch-primitives','arch/k3/lib',['random_math.o','bitmap_native.o','find_native.o','alloc_math.o','wire_bits.o','swab_native.o','size_native.o','pgtable_native.o','mmio.o','page_linux.o','preempt.o','bitops.o','math.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
             ('arch-native-runtime','arch/k3/lib/native',['control.o','atomic.o','page.o','string.o','uaccess.o']),
             ('arch-entry-object','arch/k3/kernel',['entry.o'])]
     for name,directory,targets in stages:
@@ -43,7 +43,50 @@ def main():
                 entry['objects'].append({'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'word_count':len(obj['words']),'sections':obj['sections']})
         report['kernel_objects'].append(entry)
         print(name+': exit '+str(r.returncode),flush=True)
+    # Compile the actual upstream provider through Kbuild too. Compilation of
+    # the adapter alone is never proof that crypto/entropy/lifecycle is ported.
+    provider=[*base,'obj=drivers/char','drivers/char/random.o']
+    provider_log=work/'rng-upstream-provider-kbuild.log'
+    with provider_log.open('w') as stream:
+        result=subprocess.run(provider,cwd=out,stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+    report['rng_upstream_provider']={'command':provider,'exit':result.returncode,'log':str(provider_log)}
+    print('Actual upstream RNG provider object: exit '+str(result.returncode),flush=True)
+    # The adapter must call real upstream RNG providers. Keep this integration
+    # probe separate from the closed primitive group, and preserve unresolved
+    # provider failures rather than injecting a deterministic supplier.
+    cmd=[*base,'obj=arch/k3/lib','arch/k3/lib/random_linux.o'];log=work/'rng-adapter-kbuild.log'
+    with log.open('w') as stream:result=subprocess.run(cmd,cwd=out,stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+    adapter={'command':cmd,'exit':result.returncode,'provider_link_complete':False,'is_rng_runtime_verified':False}
+    if not result.returncode:
+        from k3ld import read_object
+        path=out/'arch/k3/lib/random_linux.o';obj=read_object(path)
+        adapter['object']={'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'word_count':len(obj['words'])}
+        defined={s['name'] for s in obj['symbols']};adapter['external_references']=sorted({r['symbol'] for r in obj['relocations'] if r['symbol'] and r['symbol'] not in defined})
+        entry=work/'rng-provider-entry.s';entry.write_text('.global _start\n.extern fn_get_random_long\n_start: li r7,#2000000\ncall fn_get_random_long\nhalt\n')
+        start=work/'rng-provider-entry.o';asm=os.environ.get('K3ASM',str(ROOT/'build/k3asm'))
+        subprocess.run([asm,'-r',str(entry),'-o',str(start)],check=True,capture_output=True)
+        providers=[str(out/'drivers/char/random.o')] if not report['rng_upstream_provider']['exit'] else []
+        adapter['provider_object_included']=bool(providers)
+        link=[sys.executable,str(ROOT/'tools/k3ld.py'),'--assembler',asm,'--base','1000000',str(start),str(path),str(out/'arch/k3/lib/random_math.o'),*providers,'-o',str(work/'rng-provider.k3b')]
+        linked=subprocess.run(link,capture_output=True,text=True,timeout=180)
+        (work/'rng-provider-link.log').write_text(linked.stdout+linked.stderr)
+        adapter.update({'provider_link_command':link,'provider_link_exit':linked.returncode,'provider_link_complete':linked.returncode==0})
+    report['rng_provider_adapter']=adapter
+    report['upstream_targets']=[]
+    for name,target in [('rq-offsets','kernel/sched/rq-offsets.s'),('vmlinux','vmlinux')]:
+        command=['make','-C',str(source),'O='+str(out),'ARCH=k3',
+                 'CC='+str(ROOT/'tools/k3-linux-cc'),'LD='+str(ROOT/'tools/k3-linux-ld'),'-j2',target]
+        target_log=work/(name+'.log')
+        with target_log.open('w') as stream:
+            try:status=subprocess.run(command,stdout=stream,stderr=subprocess.STDOUT,timeout=300).returncode
+            except subprocess.TimeoutExpired:status=124
+        report['upstream_targets'].append({'stage':name,'command':command,'exit':status,'log':str(target_log)})
+        print(name+': exit '+str(status),flush=True)
+    print('RNG provider adapter compile: '+str(adapter['exit'])+'; provider linked: '+str(adapter['provider_link_complete']),flush=True)
     report['is_upstream_kernel_build']=False;report['is_linux_boot']=False
     (work/'kernel-report.json').write_text(json.dumps(report,indent=2)+'\n')
-    return prepare.returncode or next((s['exit'] for s in report['kernel_objects'] if s['exit']),0)
+    return (prepare.returncode or next((s['exit'] for s in report['kernel_objects'] if s['exit']),0)
+            or adapter['exit'] or adapter.get('provider_link_exit',1)
+            or report['rng_upstream_provider']['exit']
+            or next((s['exit'] for s in report['upstream_targets'] if s['exit']),0))
 if __name__=='__main__':sys.exit(main())

@@ -3,17 +3,27 @@
 #define THIRD 2541865828329UL
 #define TWO_THIRDS 5083731656658UL
 #define MAX_SIGNED 3812798742493
+#define SHIFT_LIMIT 1270932914164
+_Static_assert(MAX_SIGNED / 3 == SHIFT_LIMIT, "native shift bound");
+_Static_assert((MAX_SIGNED - 1) / 3 == SHIFT_LIMIT, "native shift bound digit one");
+_Static_assert((MAX_SIGNED - 2) / 3 == SHIFT_LIMIT - 1, "native shift bound digit two");
 
 /* Shift one natural limb by one trit without a double-width temporary or
  * overflowing signed multiplication. Return the discarded natural trit. */
 static int shift_limb(unsigned long *word, int digit)
 {
+    if (digit < 0 || digit > 2) __builtin_trap();
     unsigned long value = *word;
     int carry = 0;
     if (value >= TWO_THIRDS) { value -= TWO_THIRDS; carry = 2; }
     else if (value >= THIRD) { value -= THIRD; carry = 1; }
     int tail = (int)value;
-    if (tail > (MAX_SIGNED - digit) / 3) tail -= (int)THIRD;
+    /* MAX_SIGNED = 3*SHIFT_LIMIT + 1. Each incoming digit is 0..2,
+     * so only digit 2 lowers floor((MAX_SIGNED-digit)/3). Computing a full
+     * native long division here repeated it five times per quotient trit. */
+    int limit = SHIFT_LIMIT;
+    if (digit == 2) limit--;
+    if (tail > limit) tail -= (int)THIRD;
     /* Form the negative result without an out-of-range intermediate product. */
     if (tail < 0) *word = (unsigned long)((tail + 1) * 3 - (3 - digit));
     else *word = (unsigned long)(tail * 3 + digit);

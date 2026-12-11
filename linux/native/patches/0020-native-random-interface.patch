@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native uniform words, explicit binary records and real upstream RNG hooks.
+--- a/include/linux/random.h
++++ b/include/linux/random.h
+@@ -2,6 +2,35 @@
+ 
+ #ifndef _LINUX_RANDOM_H
+ #define _LINUX_RANDOM_H
++
++#ifdef __K3_NATIVE_T27__
++#include <linux/types.h>
++#include <asm/k3_random.h>
++#if defined(LATENT_ENTROPY_PLUGIN) || defined(CONFIG_VMGENID)
++#error Native latent entropy and VM generation-ID integration require a provider port
++#endif
++struct notifier_block;
++struct file_operations;
++void add_device_randomness(const void *buf, size_t len);
++void add_bootloader_randomness(const void *buf, size_t len);
++void add_input_randomness(unsigned int type, unsigned int code, unsigned int value);
++void add_interrupt_randomness(int irq);
++void add_hwgenerator_randomness(const void *buf, size_t len, size_t entropy, bool sleep_after);
++void get_random_bytes(void *buf, size_t len);
++bool rng_is_initialized(void);
++int wait_for_random_bytes(void);
++int execute_with_initialized_rng(struct notifier_block *nb);
++void random_init_early(const char *command_line);
++void random_init(void);
++void add_latent_entropy(void);
++/* Preserve upstream get_random_bytes_wait: even an interrupted wait fills
++ * bytes, returning the wait status. Typed *_wait adapters instead leave their
++ * outputs unchanged on a failed wait, as the upstream typed helpers do. */
++int get_random_bytes_wait(void *buf, size_t len);
++#ifndef MODULE
++extern const struct file_operations random_fops, urandom_fops;
++#endif
++#else
+ 
+ #include <linux/bug.h>
+ #include <linux/kernel.h>
+@@ -154,4 +183,6 @@
+ extern const struct file_operations random_fops, urandom_fops;
+ #endif
+ 
++#endif /* native RNG interface */
++
+ #endif /* _LINUX_RANDOM_H */
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -425,11 +425,20 @@
+  * wait_for_random_bytes() should be called and return 0 at least once
+  * at any point prior.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Binary cryptographic octets, distinct from native 9-trit C bytes. */
++void k3_get_random_octets(void *buf, size_t len)
++#else
+ void get_random_bytes(void *buf, size_t len)
++#endif
+ {
+ 	_get_random_bytes(buf, len);
+ }
++#ifdef __K3_NATIVE_T27__
++EXPORT_SYMBOL(k3_get_random_octets);
++#else
+ EXPORT_SYMBOL(get_random_bytes);
++#endif
+ 
+ static ssize_t get_random_bytes_user(struct iov_iter *iter)
+ {

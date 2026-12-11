@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Canonical logical flags preserve shared node/atomic layout.
+--- a/include/linux/smp_types.h
++++ b/include/linux/smp_types.h
+@@ -4,6 +4,23 @@
+ 
+ #include <linux/llist.h>
+ 
++#ifdef __K3_NATIVE_T27__
++/* Logical Boolean trit flags, not external binary masks. Type tags occupy
++ * trit positions 4..7, separate from work-state flags in positions 0..3. */
++enum {
++    CSD_FLAG_LOCK = 1,
++    IRQ_WORK_PENDING = 1,
++    IRQ_WORK_BUSY = 3,
++    IRQ_WORK_LAZY = 9,
++    IRQ_WORK_HARD_IRQ = 27,
++    IRQ_WORK_CLAIMED = (IRQ_WORK_PENDING | IRQ_WORK_BUSY),
++    CSD_TYPE_ASYNC = 0,
++    CSD_TYPE_SYNC = 81,
++    CSD_TYPE_IRQ_WORK = 243,
++    CSD_TYPE_TTWU = 324,
++    CSD_FLAG_TYPE_MASK = 3240,
++};
++#else
+ enum {
+ 	CSD_FLAG_LOCK		= 0x01,
+ 
+@@ -21,6 +38,7 @@
+ 
+ 	CSD_FLAG_TYPE_MASK	= 0xF0,
+ };
++#endif /* native call/IRQ-work flag layout */
+ 
+ /*
+  * struct __call_single_node is the primary type on

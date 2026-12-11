@@ -3,7 +3,8 @@
 """Run actual ARCH=k3 configuration/prepare in an isolated upstream shadow tree.
 
 The source tree remains read-only. Unchanged directories are symlinked; include,
-init and scripts are copied before applying explicit native compiler patches.
+init, scripts, lib and the RNG provider file are copied before applying explicit
+native compiler patches.
 The report preserves real failure status, without substituting successful output.
 """
 from pathlib import Path
@@ -36,10 +37,23 @@ def main():
         source=workdir/'source';source.mkdir();output=workdir/'out';output.mkdir()
         report['upstream']=str(upstream)
         report['upstream_makefile_sha256']=hashlib.sha256((upstream/'Makefile').read_bytes()).hexdigest()
-        report['source_strategy']='read-only upstream links; isolated include/init/scripts/lib and native arch overlay'
+        report['source_strategy']='read-only upstream links; isolated include/init/scripts/lib, RNG provider source and native arch overlay'
         for path in upstream.iterdir():
             if path.name in ('.git','.config','arch'):continue
-            if path.name in ('include','init','scripts','lib'):shutil.copytree(path,source/path.name)
+            if path.name=='drivers':
+                # Only the crypto-octet entrypoint is patched. Never write
+                # through the original upstream drivers symlink.
+                (source/'drivers').mkdir()
+                for driver in path.iterdir():
+                    target=source/'drivers'/driver.name
+                    if driver.name!='char':
+                        target.symlink_to(driver,target_is_directory=driver.is_dir())
+                        continue
+                    target.mkdir()
+                    for item in driver.iterdir():
+                        if item.name=='random.c':shutil.copy2(item,target/item.name)
+                        else:(target/item.name).symlink_to(item,target_is_directory=item.is_dir())
+            elif path.name in ('include','init','scripts','lib'):shutil.copytree(path,source/path.name)
             elif path.name in ('Makefile','.gitattributes'):shutil.copy2(path,source/path.name)
             else:(source/path.name).symlink_to(path,target_is_directory=path.is_dir())
         (source/'arch').mkdir()
@@ -50,7 +64,7 @@ def main():
         for name in ('control.c','atomic.c','page.c','string.c','uaccess.c'):
             shutil.copyfile(ROOT/'linux/native/lib'/name,source/'arch/k3/lib/native'/name)
         report['patches']=[]
-        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch','0009-native-bitops-selection.patch','0010-bounds-enum-dependencies.patch','0011-native-signal-math-dependencies.patch','0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch','0019-native-bitmap-operations.patch'):
+        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch','0009-native-bitops-selection.patch','0010-bounds-enum-dependencies.patch','0011-native-signal-math-dependencies.patch','0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch','0019-native-bitmap-operations.patch','0020-native-random-interface.patch','0021-native-call-irq-flags.patch'):
             patch=ROOT/'linux/native/patches'/name
             for options in (['--check'],['--whitespace=error']):
                 subprocess.run(['git','apply',*options,str(patch)],cwd=source,check=True,capture_output=True)

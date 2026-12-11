@@ -8,6 +8,9 @@
 #ifndef _ASM_K3_CMPXCHG_H
 #define _ASM_K3_CMPXCHG_H
 
+#ifdef __K3_NATIVE_T27__
+#include <asm/k3_cmpxchg.h>
+#else
 #include <asm/irqflags.h>
 
 static inline unsigned long __k3_cmpxchg(volatile void *ptr, unsigned long old,
@@ -29,4 +32,5 @@ static inline unsigned long __k3_cmpxchg(volatile void *ptr, unsigned long old,
 #define cmpxchg(ptr, o, n) \
     __k3_cmpxchg((ptr), (unsigned long)(o), (unsigned long)(n), sizeof(*(ptr)))
 
+#endif /* native exchange / historical host implementation */
 #endif /* _ASM_K3_CMPXCHG_H */

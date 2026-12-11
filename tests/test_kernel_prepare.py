@@ -23,9 +23,14 @@ def main():
     if bounds.get('NR_PAGEFLAGS')!=20 or bounds.get('MAX_NR_ZONES')!=2 or bounds.get('SPINLOCK_SIZE')!=0:raise ValueError('unexpected minimal-config upstream bounds')
     for stage in report['kernel_objects']:
         if stage['exit'] or not stage['objects']:raise ValueError('architecture stage incomplete: '+stage['stage'])
+    adapter=report['rng_provider_adapter']
+    if adapter['exit']:raise ValueError('native RNG adapter did not compile')
+    references=adapter.get('external_references',[])
+    if 'fn_k3_get_random_octets' not in references or 'fn_get_random_bytes' in references:
+        raise ValueError('native storage bytes and binary crypto octets are not separated')
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
         text+='int '+name+'['+str(len(values))+']={'+','.join(map(str,values))+'};\n'
     text+='''atomic_t counter;atomic_long_t wide;unsigned long flags[3];
@@ -114,11 +119,40 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  unsigned long tail_map[1]={5083731656659UL},tail_index,total_indices=0;
  for_each_set_bit(tail_index,tail_map,1){total_indices+=tail_index+1;}
  if(total_indices!=1 || find_next_and_bit(tail_map,tail_map,1,0)!=0)return -64;
+ unsigned char random_octets[6]={0,0,0,0,0,0};unsigned long random_value=123;
+ if(k3_random_word_candidate(random_octets,&random_value)!=1 || random_value!=0)return -65;
+ random_octets[0]=186;random_octets[1]=127;random_octets[2]=7;random_octets[3]=121;random_octets[4]=239;random_octets[5]=6;
+ if(k3_random_word_candidate(random_octets,&random_value)!=1 || random_value!=7625597484986UL)return -66;
+ random_octets[0]=187;random_value=123;
+ if(k3_random_word_candidate(random_octets,&random_value)!=0 || random_value!=123)return -67;
+ if(k3_random_below_candidate(7625597484986UL,3812798742494UL,&random_value)!=1 || random_value!=3812798742492UL)return -68;
+ random_value=123;if(k3_random_below_candidate(3812798742492UL,3812798742494UL,&random_value)!=0 || random_value!=123)return -69;
+ unsigned long exchange=7625597484986UL,expected_word=1;
+ arch_local_irq_disable();if(try_cmpxchg(&exchange,&expected_word,42UL) || expected_word!=7625597484986UL || exchange!=7625597484986UL || !arch_irqs_disabled())return -70;
+ arch_local_irq_enable();if(!try_cmpxchg(&exchange,&expected_word,42UL) || expected_word!=7625597484986UL || exchange!=42UL || arch_irqs_disabled())return -71;
+ if(xchg(&exchange,7625597484986UL)!=42UL || exchange!=7625597484986UL || cmpxchg(&exchange,7625597484986UL,43UL)!=7625597484986UL || exchange!=43UL)return -72;
+ int *pointer=(int *)7625597484986UL,*expected_pointer=(int *)3812798742494UL;
+ if(try_cmpxchg(&pointer,&expected_pointer,(int *)1) || (unsigned long)expected_pointer!=7625597484986UL)return -73;
+ if(!try_cmpxchg(&pointer,&expected_pointer,(int *)3812798742494UL) || (unsigned long)pointer!=3812798742494UL || (unsigned long)xchg(&pointer,(int *)1)!=3812798742494UL || pointer!=(int *)1)return -74;
+ unsigned char tryte_octets[2]={168,230},tryte_value=0;
+ if(k3_random_tryte_candidate(tryte_octets,&tryte_value)!=1 || tryte_value!=19682)return -75;
+ tryte_octets[0]=86;tryte_octets[1]=25;tryte_value=123;
+ if(k3_random_tryte_candidate(tryte_octets,&tryte_value)!=0 || tryte_value!=123)return -76;
  return 42;}
 '''
     unit=source/'arch/k3/lib/k3-verify.c';unit.write_text(text)
     base=[arg for arg in report['kernel_objects'][0]['command'] if not str(arg).endswith('.o')]
     cmd=[*base,'arch/k3/lib/k3-verify.o'];run(cmd,'guest-kbuild')
+    # This is a separate compile-only metadata check: llist runtime providers
+    # are not yet linkable. Do not count this object as a runtime verifier.
+    constants=source/'arch/k3/lib/k3-call-irq-constants.c'
+    constants.write_text('#include <linux/smp_types.h>\n'
+        '_Static_assert(IRQ_WORK_CLAIMED==4,"native claim flags");\n'
+        '_Static_assert((IRQ_WORK_CLAIMED&IRQ_WORK_BUSY)==3,"native query");\n'
+        '_Static_assert((CSD_TYPE_TTWU&CSD_FLAG_TYPE_MASK)==CSD_TYPE_TTWU,"native type field");\n'
+        '_Static_assert((CSD_FLAG_LOCK&CSD_FLAG_TYPE_MASK)==0,"distinct flag fields");\n'
+        '_Static_assert(sizeof(struct __call_single_node)==2,"native shared layout");\n')
+    run([*base,'arch/k3/lib/k3-call-irq-constants.o'],'call-irq-constants-kbuild')
     entry=work/'guest-entry.s';entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
     asm=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));vm=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
     start=work/'guest-entry.o';run([asm,'-r',entry,'-o',start],'guest-entry')
@@ -129,7 +163,7 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
         r=run([vm,'--control','--stack','2000000','-s','100000000','-d',image],'guest-run-'+str(address))
         if 'r0 = 42\n' not in r.stdout or 'r7 = 2000000\n' not in r.stdout:raise ValueError('native guest result/frame mismatch: '+r.stdout)
         executions.append({'base':address,'exit':0})
-    result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_bitmap_operations_verified':True,'native_bitmap_scans_verified':True,'native_perf_wire_verified':True,'native_allocation_metadata_verified':True,'native_mmio_page_irq_verified':True,'native_alignment_size_swab_verified':True,'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
+    result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_random_rejection_math_verified':True,'rng_adapter_compile_exit':adapter['exit'],'rng_provider_integrated':False,'native_word_pointer_exchange_verified':True,'native_call_irq_constants_compile_checked':True,'irq_work_runtime_verified':False,'native_bitmap_operations_verified':True,'native_bitmap_scans_verified':True,'native_perf_wire_verified':True,'native_allocation_metadata_verified':True,'native_mmio_page_irq_verified':True,'native_alignment_size_swab_verified':True,'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
     (work/'verified-stages.json').write_text(json.dumps(result,indent=2)+'\n')
     print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' real architecture objects, 49 atomic oracle pairs, native perf/allocator/MMIO/page/IRQ/codec and division/signal/uaccess checks, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))
     return 0

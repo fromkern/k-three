@@ -2,6 +2,7 @@
 #ifndef K3_LINUX_ATOMIC_H
 #define K3_LINUX_ATOMIC_H
 #include <asm/atomic.h>
+#include <asm/k3_cmpxchg.h>
 /* Strong ordering is retained even for acquire/release/relaxed aliases on UP. */
 typedef atomic_t atomic_long_t;
 #define atomic_read k3_atomic_read

@@ -68,9 +68,8 @@ and checks native storage, ranges, aliases, packed values and binary-record
 round trips at two addresses, including the upper natural address half.
 Independent Python Boolean-list oracles cover the broader operation set.
 
-Actual rq-offsets and prepare still fail. The next captured failure is the
-binary `u32`/`u64` random helper code in `linux/random.h`, including `~0U` and
-binary multiply/shift assumptions. A native randomness interface must preserve
-its source and range contracts; binary-format values and native entropy words
-must be distinguished. Remaining `BITS_PER_LONG` consumers also need review.
-No upstream vmlinux or Linux boot is claimed.
+Follow-up: [native randomness](27-native-randomness.md) adds full-domain
+rejection sampling and explicit binary-record interfaces. The closed Kbuild
+primitive group now has 23 objects. The upstream RNG provider is still not
+linked, and actual rq-offsets/prepare/vmlinux remain blocked by native task
+flag and other compiler/subsystem adaptations. No Linux boot is claimed.
