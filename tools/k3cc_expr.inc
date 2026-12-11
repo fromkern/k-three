@@ -177,6 +177,7 @@ static int parse_postfix_node(void)
                 n=new_expression(EX_FUNCTION,declared_function_type(f),-1,-1);
                 snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
             } else {
+                if(local>=0) g_locals[local].used=true;
                 int type=local>=0 ? g_locals[local].type : g_global_types[global];
                 n=new_expression(EX_VARIABLE,type,-1,-1);
                 g_nodes[n].local=local>=0;g_nodes[n].reference=local>=0 ? local : global;
@@ -417,6 +418,43 @@ static void emit_unsigned_operation(FILE *out,token_type op)
     fprintf(out,"    push r6\n    push r3\n    call fn___k3u_%s\n    pop r3\n    pop r6\n",name);
 }
 /* Operands are r0=left and r1=right. */
+static bool diagnostic_literal(int n,int64_t *value)
+{
+    expression *e=&g_nodes[n];
+    if(type_is_unsigned_word(value_type(n))) return false;
+    if(e->kind==EX_NUMBER) { *value=e->value;return true; }
+    if(e->kind==EX_UNARY && e->op==TOK_MINUS && g_nodes[e->left].kind==EX_NUMBER) {
+        *value=-g_nodes[e->left].value;return true;
+    }
+    return false;
+}
+static bool diagnostic_compare(token_type op,int64_t a,int64_t b)
+{
+    switch(op) {
+    case TOK_LT:return a<b;case TOK_LE:return a<=b;case TOK_GT:return a>b;
+    case TOK_GE:return a>=b;case TOK_EQ:return a==b;case TOK_NEQ:return a!=b;
+    default:return false;
+    }
+}
+static void diagnose_binary(int n)
+{
+    expression *e=&g_nodes[n];int64_t value;
+    if(e->op==TOK_SHL && diagnostic_literal(e->left,&value) && value<0)
+        native_diagnostic("shift-negative-value",e->line,"negative native operand in a ternary left shift");
+    if(e->op!=TOK_LT && e->op!=TOK_LE && e->op!=TOK_GT && e->op!=TOK_GE && e->op!=TOK_EQ && e->op!=TOK_NEQ) return;
+    int left=value_type(e->left),right=value_type(e->right);
+    if(type_is_integer(left) && type_is_integer(right) && type_is_unsigned_word(left)!=type_is_unsigned_word(right))
+        native_diagnostic("sign-compare",e->line,"comparison mixes signed and natural native word domains");
+    enum type_kind kind=g_types[value_type(e->left)].kind;
+    int64_t min,max;
+    if(kind==TY_CHAR) { min=-9841;max=9841; }
+    else if(kind==TY_UCHAR) { min=0;max=19682; }
+    else if(kind==TY_SHORT) { min=-193710244;max=193710244; }
+    else if(kind==TY_USHORT) { min=0;max=387420488; }
+    else return;
+    if(diagnostic_literal(e->right,&value) && diagnostic_compare(e->op,min,value)==diagnostic_compare(e->op,max,value))
+        native_diagnostic("type-limits",e->line,"comparison has a constant result over the native narrow-type range");
+}
 static void emit_binary_value(FILE *out,token_type op,int left_type,int right_type)
 {
     bool ap=type_is_pointer(left_type),bp=type_is_pointer(right_type);
@@ -597,6 +635,7 @@ static void emit_value(FILE *out,int n)
         fprintf(out,"    jmp .L%d\n.L%d:\n",done,no);emit_value(out,e->third);fprintf(out,".L%d:\n",done);break;
     }
     case EX_BINARY:
+        diagnose_binary(n);
         emit_value(out,e->left);
         if(e->op==TOK_COMMA) { emit_value(out,e->right);break; }
         if(e->op==TOK_ANDAND || e->op==TOK_OROR) {

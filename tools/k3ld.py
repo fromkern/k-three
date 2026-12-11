@@ -45,8 +45,12 @@ def read_object(path):
     else:
         with path.open(encoding='utf-8') as stream:
             obj=json.load(stream,object_pairs_hook=unique_object)
-    fields(obj,('format','version','word_trits','alignment','words','symbols','relocations'))
-    require(obj['format']=='K3O' and type(obj['version']) is int and obj['version']==1 and
+    return validate_object(obj)
+
+def validate_object(obj):
+    version=obj.get('version') if type(obj) is dict else None
+    fields(obj,('format','version','word_trits','alignment','words','symbols','relocations')+ (('sections',) if version==2 else ()))
+    require(obj['format']=='K3O' and type(obj['version']) is int and obj['version'] in (1,2) and
             type(obj['word_trits']) is int and obj['word_trits']==27,'unsupported object format/architecture')
     alignment=obj['alignment']
     require(integer(alignment,1,R),'invalid object alignment')
@@ -78,6 +82,19 @@ def read_object(path):
         require(relocation['symbol']=='' if kind=='BASE27' else symbol_name(relocation['symbol']),
                 'invalid relocation symbol')
         if kind=='REL17': require((words[offset]+40)%81 in (18,19,20,21),'REL17 site is not a branch')
+    if version==2:
+        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=4,'invalid native sections')
+        position=0;seen=set()
+        for section in sections:
+            fields(section,('name','offset','size'));name=section['name']
+            require(type(name) is str and name in ('.text','.rodata','.data','.bss') and name not in seen,'invalid/repeated native section')
+            seen.add(name)
+            require(integer(section['offset'],position,position) and integer(section['size'],0,len(words)-position),'invalid section word extent')
+            position+=section['size']
+            if name=='.bss':
+                require(not any(words[section['offset']:position]),'nonzero .bss word')
+                require(not any(section['offset']<=r['offset']<position for r in relocations),'relocation in .bss')
+        require(position==len(words),'sections do not cover object')
     return obj
 
 def encode_address(address):

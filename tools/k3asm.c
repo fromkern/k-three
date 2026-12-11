@@ -90,6 +90,9 @@ typedef struct assembler {
     relocation_t *relocations;
     size_t nrelocations, relocation_capacity;
     uint64_t alignment;
+    char section_names[4][16];
+    int64_t section_offsets[4];
+    int nsections;
     equ_t equs[K3_MAX_EQUS];
     int nequs;
     bt_word words[K3_MAX_WORDS];
@@ -1248,6 +1251,25 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             continue;
         }
 
+        if (strcmp(in.mnem, ".SECTION") == 0) {
+            if (!need_operands(as, lineno, &in, 1)) continue;
+            const char *name=in.ops[0];
+            if (strcmp(name,".text") && strcmp(name,".rodata") && strcmp(name,".data") && strcmp(name,".bss")) {
+                report(as,lineno,"unsupported native section");continue;
+            }
+            if (pass==2) {
+                if(as->nsections && strcmp(name,as->section_names[as->nsections-1])==0) continue;
+                bool duplicate=false;
+                for(int i=0;i<as->nsections;i++) if(strcmp(name,as->section_names[i])==0) duplicate=true;
+                if(duplicate || as->nsections==4 || (!as->nsections && pc!=(int64_t)g_load_base)) {
+                    report(as,lineno,"sections must be contiguous, unique and cover the whole object");continue;
+                }
+                safe_strcpy(as->section_names[as->nsections],name,16);
+                as->section_offsets[as->nsections++]=pc-(int64_t)g_load_base;
+            }
+            continue;
+        }
+
         /* Check for .EQU / .SET */
         if (strcmp(in.mnem, ".EQU") == 0 || strcmp(in.mnem, ".SET") == 0) {
             if (in.nops == 2) {
@@ -1384,9 +1406,18 @@ static bool run_pass(assembler_t *as, const char *filepath, int pass, int64_t *p
 
 static bool write_object(const char *path, const assembler_t *as)
 {
+    for(int section=0;section<as->nsections;section++) if(strcmp(as->section_names[section],".bss")==0) {
+        int64_t start=as->section_offsets[section],end=section+1<as->nsections ? as->section_offsets[section+1] : as->nwords;
+        for(int64_t i=start;i<end;i++) if(bt_word_value(&as->words[i])!=0) {
+            fprintf(stderr,"nonzero word in native .bss\n");return false;
+        }
+        for(size_t i=0;i<as->nrelocations;i++) if(as->relocations[i].offset>=(uint64_t)start && as->relocations[i].offset<(uint64_t)end) {
+            fprintf(stderr,"relocation in native .bss\n");return false;
+        }
+    }
     FILE *out = fopen(path, "w");
     if (!out) { fprintf(stderr, "%s: cannot write object\n", path); return false; }
-    fprintf(out, "{\"format\":\"K3O\",\"version\":1,\"word_trits\":27,\"alignment\":%" PRIu64 ",\"words\":[", as->alignment);
+    fprintf(out, "{\"format\":\"K3O\",\"version\":%d,\"word_trits\":27,\"alignment\":%" PRIu64 ",\"words\":[", as->nsections ? 2 : 1, as->alignment);
     for (int64_t i = 0; i < as->nwords; ++i)
         fprintf(out, "%s%" PRId64, i ? "," : "", bt_word_value(&as->words[i]));
     fputs("],\"symbols\":[", out);
@@ -1402,7 +1433,16 @@ static bool write_object(const char *path, const assembler_t *as)
         fprintf(out, "%s{\"offset\":%" PRIu64 ",\"type\":\"%s\",\"symbol\":\"%s\",\"addend\":%" PRId64 "}",
                 i ? "," : "", r->offset, r->type, r->symbol, r->addend);
     }
-    fputs("]}\n", out);
+    fputs("]",out);
+    if(as->nsections) {
+        fputs(",\"sections\":[",out);
+        for(int i=0;i<as->nsections;i++) {
+            int64_t end=i+1<as->nsections ? as->section_offsets[i+1] : as->nwords;
+            fprintf(out,"%s{\"name\":\"%s\",\"offset\":%" PRId64 ",\"size\":%" PRId64 "}",i ? "," : "",as->section_names[i],as->section_offsets[i],end-as->section_offsets[i]);
+        }
+        fputs("]",out);
+    }
+    fputs("}\n", out);
     bool ok = !ferror(out);
     if (fclose(out) != 0) ok = false;
     if (!ok) fprintf(stderr, "%s: object write failed\n", path);

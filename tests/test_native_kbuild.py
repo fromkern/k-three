@@ -168,7 +168,7 @@ def main():
                 'srcroot='+str(source),'VPATH='+str(source),'building_out_of_srctree=1','objtree=.','obj=scripts/mod',
                 'CC='+str(driver),'HOSTCC='+os.environ.get('HOSTCC','cc'),'CONFIG_SHELL=/bin/sh',
                 'KBUILD_HOSTCFLAGS=-O2 -std=gnu11 -I'+str(source/'scripts/include'),
-                'KBUILD_CFLAGS=--k3-object-format=elf -O0 -ffreestanding -fno-builtin',
+                'KBUILD_CFLAGS=--k3-object-format=elf-sections -O0 -ffreestanding -fno-builtin',
                 'KBUILD_CPPFLAGS=-D__KERNEL__',
                 'LINUXINCLUDE=-I'+str(source/'include')+' -I'+str(source/'arch/k3/include')+
                 ' -I'+str(scratch/'native/include')+' -I'+str(source/'include/uapi')+' -I'+str(source/'arch/k3/include/uapi'),'scripts/mod/elfconfig.h','V=1']
@@ -177,6 +177,10 @@ def main():
             if not empty.read_bytes().startswith(b'\x7fELF') or elfconfig.read_text().strip()!='#define KERNEL_ELFCLASS ELFCLASS64':
                 raise ValueError('actual upstream ELF class generation mismatch')
             shutil.copyfile(empty,args.output/'empty.elf.o');shutil.copyfile(elfconfig,args.output/'elfconfig.h')
+            sys.path.insert(0,str(ROOT/'tools'))
+            from k3ld import read_object
+            empty_object=read_object(empty)
+            if empty_object['version']!=2 or not empty_object['sections']:raise ValueError('Kbuild did not emit real native ELF sections')
             rejected=subprocess.run([str(scratch/'scripts/mod/mk_elfconfig')],input=b'{"format":"K3O"}'+b' '*32,
                 capture_output=True,timeout=30,check=False)
             if rejected.returncode==0:raise ValueError('upstream mk_elfconfig accepted a non-ELF object')
@@ -205,7 +209,13 @@ def main():
             module_probe=subprocess.run([str(scratch/'scripts/mod/modpost'),'-o',str(scratch/'Module.symvers'),str(empty)],
                 capture_output=True,text=True,timeout=30,check=False)
             (args.output/'modpost-transport.log').write_text(module_probe.stdout+module_probe.stderr)
-            if not module_probe.returncode or 'K3 transport v1 requires native module sections and device-table decoding' not in module_probe.stderr:
+            legacy=scratch/'legacy-empty.o'
+            run([driver,'--k3-object-format=elf','-c',source/'scripts/mod/empty.c','-o',legacy],name='legacy-transport')
+            legacy_probe=subprocess.run([str(scratch/'scripts/mod/modpost'),str(legacy)],capture_output=True,text=True,timeout=30,check=False)
+            (args.output/'modpost-legacy-transport.log').write_text(legacy_probe.stdout+legacy_probe.stderr)
+            if not legacy_probe.returncode or 'K3 transport requires native module sections and device-table decoding' not in legacy_probe.stderr:
+                raise ValueError('legacy transport ABI guard failed')
+            if not module_probe.returncode or 'K3 transport requires native module sections and device-table decoding' not in module_probe.stderr:
                 raise ValueError('modpost did not enforce the incomplete native module ABI boundary')
 
             for name in names:
@@ -263,7 +273,8 @@ def main():
                 'native_device_layout_patch_sha256':hashlib.sha256(device_patch.read_bytes()).hexdigest(),
                 'modpost_transport_patch_sha256':hashlib.sha256(modpost_patch.read_bytes()).hexdigest(),
                 'native_device_offset_markers':device_values,'independent_device_layout_checks':selected,
-                'modpost_transport_rejection_exit':module_probe.returncode,'native_module_abi_complete':False,
+                'modpost_transport_rejection_exit':module_probe.returncode,'native_module_abi_complete':False,'module_object_format':'ELF64-K3-sections-v2',
+                'module_sections':empty_object['sections'],'legacy_transport_rejection_exit':legacy_probe.returncode,
                 'patch_reverse_byte_exact':True,'existing_host_tool_identity_preserved':True,'object_format':'K3O-v1','abi':'t27-word-v1',
                 'patched_cc_version_exit':identity.returncode,'patched_cc_version_output':identity.stdout.strip(),
                 'patched_as_version_output':as_identity.stdout.strip(),'patched_ld_version_output':ld_identity.stdout.strip(),

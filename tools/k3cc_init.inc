@@ -3,7 +3,12 @@
  * .field[index] = value continues at the following subobject, including when
  * the source elides inner braces. All offsets are native logical word units. */
 #define MAX_INIT_DEPTH 64
-typedef struct { FILE *out; int local; size_t start; bool static_storage; } initializer_target;
+typedef struct { FILE *out; int local; size_t start; bool static_storage; bool written[K3_MAX_WORDS]; } initializer_target;
+static void diagnose_initializer_write(initializer_target *target,int offset)
+{
+    if(target->written[offset]) native_diagnostic("override-init",cur_tok()->line,"explicit initializer replaces an earlier native cell value");
+    target->written[offset]=true;
+}
 static bool aggregate_type(int type)
 {
     return g_types[type].kind==TY_ARRAY || g_types[type].kind==TY_STRUCT;
@@ -86,6 +91,7 @@ static void parse_object_initializer(initializer_target *target,int type,int off
             else { parse_object_initializer(target,type,offset,nesting+1);(void)match_tok(TOK_COMMA); }
             expect_tok(TOK_RBRACE,"'}' after scalar initializer");return;
         }
+        diagnose_initializer_write(target,offset);
         if(target->static_storage) {
             size_t slot=target->start+(size_t)offset;
             g_init_pool[slot]=0;g_init_references[slot][0]='\0';
@@ -105,11 +111,13 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         parse_string_initializer(target,type,offset);(void)match_tok(TOK_COMMA);
         expect_tok(TOK_RBRACE,"'}' after character array initializer");return;
     }
+    bool had_elements=cur_tok()->type!=TOK_RBRACE,used_designator=false;
+    bool zero_initializer=cur_tok()->type==TOK_NUM && cur_tok()->val==0 && g_tokens[g_token_pos+1].type==TOK_RBRACE;
     int path[MAX_INIT_DEPTH]={0},depth=1;
     while(cur_tok()->type!=TOK_RBRACE) {
         bool designated=cur_tok()->type==TOK_DOT || cur_tok()->type==TOK_LBRACKET;
         if(designated) {
-            depth=0;int current=type;
+            used_designator=true;depth=0;int current=type;
             do {
                 if(depth==MAX_INIT_DEPTH) type_error("initializer designator is too deeply nested");
                 int index;
@@ -143,5 +151,9 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         if(!match_tok(TOK_COMMA)) break;
     }
     expect_tok(TOK_RBRACE,"'}' after aggregate initializer");
+    if(g_types[type].kind==TY_STRUCT && had_elements && !used_designator && !zero_initializer && depth>0) {
+        int next=path[0]+(depth>1 ? 1 : 0);
+        if(next<initializer_children(type)) native_diagnostic("missing-field-initializers",cur_tok()->line,"trailing native struct fields are implicitly zero-initialized");
+    }
 }
 #undef MAX_INIT_DEPTH

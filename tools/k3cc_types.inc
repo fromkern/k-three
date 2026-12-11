@@ -123,7 +123,14 @@ static bool type_assignable(int destination,int source)
     /* Historical native word views may inspect a struct's contiguous cells.
      * Preserve qualification checks above and do not generalize this to T**. */
     if((db.kind==TY_WORD && (sb.kind==TY_STRUCT || type_is_integer(s.base))) ||
-       (sb.kind==TY_WORD && (db.kind==TY_STRUCT || type_is_integer(d.base)))) return true;
+       (sb.kind==TY_WORD && (db.kind==TY_STRUCT || type_is_integer(d.base)))) {
+        bool ds= db.kind==TY_WORD || db.kind==TY_CHAR || db.kind==TY_SHORT;
+        bool ss= sb.kind==TY_WORD || sb.kind==TY_CHAR || sb.kind==TY_SHORT;
+        bool du= db.kind==TY_UNSIGNED_WORD || db.kind==TY_UCHAR || db.kind==TY_USHORT;
+        bool su= sb.kind==TY_UNSIGNED_WORD || sb.kind==TY_UCHAR || sb.kind==TY_USHORT;
+        if((ds && su) || (ss && du)) native_diagnostic("pointer-sign",cur_tok()->line,"native word-view pointer conversion changes integer signedness");
+        return true;
+    }
     /* Only the immediate referent may gain qualifiers. Allowing T** to become
      * const T** would let a caller overwrite a pointer to immutable storage. */
     return unqualified_type(d.base)==unqualified_type(s.base);

@@ -6,11 +6,11 @@
  	hdr->e_phoff     = TO_NATIVE(hdr->e_phoff);
  	hdr->e_shoff     = TO_NATIVE(hdr->e_shoff);
  	hdr->e_flags     = TO_NATIVE(hdr->e_flags);
-+	/* K3 transport v1 serializes native cells, not Linux module sections or
++	/* K3 transports serialize native cells, not Linux module sections or
 +	 * binary device-table fields. Do not interpret it with file2alias's
 +	 * ordinary ELF byte-offset and integer assumptions. */
-+	if (hdr->e_machine == EM_NONE && hdr->e_flags == 0x4b330001)
-+		fatal("%s: K3 transport v1 requires native module sections and device-table decoding\n",
++	if (hdr->e_machine == EM_NONE && (hdr->e_flags == 0x4b330001 || hdr->e_flags == 0x4b330002))
++		fatal("%s: K3 transport requires native module sections and device-table decoding\n",
 +		      filename);
  	hdr->e_ehsize    = TO_NATIVE(hdr->e_ehsize);
  	hdr->e_phentsize = TO_NATIVE(hdr->e_phentsize);

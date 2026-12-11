@@ -89,4 +89,5 @@ The actual host modpost executable now builds, using 219 real native device-tabl
 markers from upstream devicetable-offsets.c. Native module ingestion remains
 incomplete: the executable explicitly rejects experimental K3 transport before
 applying binary module/device-table assumptions. Top-level prepare stops at
-unsupported `-Wall`. See [native types and modpost](20-native-types-modpost.md).
+the legacy bitops header's missing `stdbool.h`. Actual sectioned ELF v2 and native
+diagnostics are documented in [diagnostics and sections](21-native-diagnostics-sections.md).

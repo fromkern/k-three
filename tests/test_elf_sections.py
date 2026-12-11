@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Real allocated ELF sections/NOBITS, cross-section relocations and guest execution."""
+from pathlib import Path
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'tools'))
+from k3ld import read_object
+from k3elf import EH,SH
+ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
+class Sections(unittest.TestCase):
+    def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)
+    def tearDown(self):self.tmp.cleanup()
+    def run_tool(self,args,good=True):
+        r=subprocess.run(list(map(str,args)),capture_output=True,text=True,timeout=90)
+        self.assertEqual(r.returncode==0,good,(args,r.stdout,r.stderr));return r
+    def compile(self):
+        source=self.path/'unit.c';obj=self.path/'unit.o'
+        source.write_text('''const int readonly=1;int value=41;int *pointer=&value;int zero[9];
+int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return zero[2];}''')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]);return obj
+    def test_actual_sections_cross_relocations_and_nobits_execute(self):
+        obj=self.compile();native=read_object(obj)
+        self.assertEqual(native['version'],2);self.assertEqual([s['name'] for s in native['sections']],['.text','.rodata','.data','.bss'])
+        readelf=self.run_tool(['readelf','-SW',obj]).stdout
+        for name in ['.text','.rodata','.data','.bss','.rela.text','.rela.data']:self.assertIn(name,readelf)
+        self.assertIn('NOBITS',readelf)
+        bss=native['sections'][-1];self.assertEqual(bss['size'],9)
+        entry=self.path/'entry.s';startup=self.path/'entry.o'
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',startup])
+        # Compare actual sectioned ELF and its native K3O representation.
+        import json
+        raw=self.path/'unit.k3o';raw.write_text(json.dumps(native))
+        for base in [1000000,(3**27-1)//2+1000]:
+            images=[]
+            for candidate in [obj,raw]:
+                image=self.path/(candidate.suffix+'.k3b')
+                self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
+                result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
+            self.assertEqual(images[0],images[1])
+    def test_invalid_section_metadata_never_publishes(self):
+        original=self.compile().read_bytes();h=EH.unpack_from(original);table=h[6];count=h[12]
+        changes=[]
+        def mutate(index,field,value):
+            data=bytearray(original);s=list(SH.unpack_from(data,table+index*SH.size));s[field]=value;SH.pack_into(data,table+index*SH.size,*s);changes.append(bytes(data))
+        mutate(1,2,3) # executable text cannot silently become writable data
+        mutate(4,1,1) # BSS must retain NOBITS identity
+        mutate(4,5,0) # serialization extent must match native cells
+        mutate(6,6,0) # symbol string-table link
+        mutate(7,7,2) # relocation target section
+        mutate(count-2,4,0) # native note bounds/identity
+        changes.extend([original[:-1],original+b'junk'])
+        bad=self.path/'bad.o';out=self.path/'out.k3b'
+        for data in changes:
+            bad.write_bytes(data);out.write_bytes(b'preserved')
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,bad,'-o',out],False)
+            self.assertEqual(out.read_bytes(),b'preserved')
+    def test_raw_native_caller_observes_short_parameter_conversion(self):
+        source=self.path/'callee.c';obj=self.path/'callee.o'
+        source.write_text('int answer(short value){if(value!=-193710244)return -1;return 42;}')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj])
+        entry=self.path/'entry.s';startup=self.path/'entry.o';image=self.path/'image.k3b'
+        entry.write_text('.global _start\n.extern fn_answer\n_start: li r7,#2000000\nli r0,#193710245\ncall fn_answer\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',startup])
+        self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',4294967296,startup,obj,'-o',image])
+        result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
+    def test_unclassified_external_runtime_rejects_before_publication(self):
+        source=self.path/'unit.c';source.write_text('int main(void){return 42;}')
+        runtime=self.path/'runtime.s';runtime.write_text('nop\n')
+        out=self.path/'unit.s';out.write_bytes(b'preserved')
+        self.run_tool([os.environ.get('K3CC',str(ROOT/'build/k3cc')),'--sections','--u32-runtime',runtime,source,'-o',out],False)
+        self.assertEqual(out.read_bytes(),b'preserved')
+    def test_assembler_rejects_invalid_section_payloads(self):
+        source=self.path/'bad.s';out=self.path/'bad.o'
+        for text in ['.section .bss\n.word 1\n','.word 0\n.section .data\n.word 0\n',
+                     '.section .text\nnop\n.section .data\n.word 0\n.section .text\nnop\n',
+                     '.section .unknown\n.word 0\n']:
+            source.write_text(text);out.write_bytes(b'preserved')
+            self.run_tool([ASM,'-r',source,'-o',out],False);self.assertEqual(out.read_bytes(),b'preserved')
+if __name__=='__main__':unittest.main(verbosity=2)

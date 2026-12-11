@@ -4,7 +4,7 @@
 
 EM_NONE plus a mandatory K3 ABI note prevents masquerading as another ISA.
 ELF octet offsets describe serialization only; native addends stay word counts.
-This transport does not implement independent kernel sections or a module ABI.
+Version 2 adds native sections; neither version establishes a Linux module ABI.
 """
 from pathlib import Path
 import argparse
@@ -33,6 +33,9 @@ def need(condition,message):
 def align(value,boundary=8):return (value+boundary-1)//boundary*boundary
 
 def encode(obj):
+    if obj.get("version")==2:
+        from k3elf_sections import encode as encode_sections
+        return encode_sections(obj)
     # Callers validate K3O semantic limits before encoding.
     strings=bytearray(b'\0')
     def string(name):
@@ -73,6 +76,9 @@ def encode(obj):
 
 def decode(data):
     need(EH.size<=len(data)<=LIMIT,'invalid file size')
+    if EH.unpack_from(data)[7]==0x4b330002:
+        from k3elf_sections import decode as decode_sections
+        return decode_sections(data)
     header=EH.unpack_from(data)
     ident,kind,machine,version,entry,phoff,shoff,flags,ehsize,phsize,phnum,shsize,shnum,shstr=header
     need(ident==b'\x7fELF\x02\x01\x01'+b'\0'*9 and kind==1 and machine==0 and version==1 and flags==FLAGS,'wrong native transport identity')

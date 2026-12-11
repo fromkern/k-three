@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: EUPL-1.2
-"""Native T27 compiler driver. K3O objects, not ELF or a GCC implementation."""
+"""Native T27 compiler driver for K3O and explicit native ELF transports."""
 from pathlib import Path
 import json
 import os
@@ -34,7 +34,7 @@ BEHAVIOR_FLAGS={
     '-fno-PIC','-fno-PIE','-fno-stack-protector','-fno-unwind-tables',
     '-fno-asynchronous-unwind-tables','-fno-omit-frame-pointer',
     '-fno-optimize-sibling-calls','-fno-delete-null-pointer-checks',
-    '-fno-strict-aliasing','-fno-stack-check','-fno-lto','-g0','-Werror',
+    '-fno-strict-aliasing','-fno-stack-check','-fno-lto','-g0',
     '-O0','-O1','-O2','-O3','-Os','-Og',
 }
 
@@ -72,7 +72,7 @@ def main(arguments):
     if arguments==['--k3-capabilities']:
         print(json.dumps({'target':TARGET,'abi':'t27-word-v1','word_trits':27,
             'address_words':3**27,'object_format':'K3O-v1','elf':True,'elf_kernel_abi':False,
-            'object_formats':['K3O-v1','ELF64-K3-transport-v1'],
+            'object_formats':['K3O-v1','ELF64-K3-transport-v1','ELF64-K3-sections-v2'],
             'gnu_compatible':False,'kernel_ready':False,'optimizer':False,
             'modes':['preprocess','native-assembly','native-object'],
             'host_preprocessor_only':True,'preprocessor_arithmetic':'host C; radix-sensitive directives need adaptation'},sort_keys=True));return 0
@@ -117,7 +117,15 @@ def main(arguments):
                 else:raise ValueError('unsupported preprocessor forwarding: '+arg)
             elif arg.startswith('--k3-object-format='):
                 object_format=arg.split('=',1)[1]
-                if object_format not in ('k3o','elf'):raise ValueError('unsupported native object transport')
+                if object_format not in ('k3o','elf','elf-sections'):raise ValueError('unsupported native object transport')
+            elif arg in ('-Wall','-Wextra','-Wno-all','-Wno-extra','-Wunused','-Wno-unused','-Werror','-Wno-error') or any(
+                    arg==prefix+name for prefix in ('-W','-Wno-','-Werror=','-Wno-error=')
+                    for name in ('unused-variable','unused-parameter','return-type','implicit-function-declaration',
+                                 'strict-prototypes','missing-prototypes','missing-declarations','implicit-int','main','pointer-sign','override-init','missing-field-initializers','type-limits','shift-negative-value','sign-compare')) or arg.startswith('-Wframe-larger-than='):
+                backend_options.append(arg)
+                if arg in ('-Wall','-Wextra','-Werror','-Wno-error'):cpp.append(arg)
+            elif arg=='-Wno-format-security' or any(arg==prefix+name for prefix in ('-W','-Wno-','-Werror=','-Wno-error=') for name in ('undef','date-time','trigraphs')):
+                cpp.append(arg)
             elif arg in ('-fverbose-asm','-fno-strict-overflow','-fstrict-overflow','-fwrapv','-fno-wrapv','-fwrapv-pointer','-fno-wrapv-pointer'):
                 backend_options.append(arg)
             elif arg=='-Wa,--version':assembler_version=True
@@ -171,12 +179,12 @@ def main(arguments):
             result=unit
             if mode!='preprocess':
                 if language in ('assembler','assembler-with-cpp'):assembly.write_bytes(unit.read_bytes())
-                else:run([os.environ.get('K3CC',str(ROOT/'build/k3cc')),'--no-startup','--link-symbols',*backend_options,str(unit),'-o',str(assembly)])
+                else:run([os.environ.get('K3CC',str(ROOT/'build/k3cc')),'--no-startup','--link-symbols',*backend_options,*(['--sections'] if object_format=='elf-sections' else []),str(unit),'-o',str(assembly)])
                 result=assembly
                 if mode=='object':
                     run([os.environ.get('K3ASM',str(ROOT/'build/k3asm')),'-r',str(assembly),'-o',str(obj)])
                     result=obj
-                    if object_format=='elf':
+                    if object_format in ('elf','elf-sections'):
                         result=scratch/'unit.elf'
                         run([sys.executable,str(ROOT/'tools/k3elf.py'),str(obj),'-o',str(result)])
             # Stage and validate all compiler products before publication.

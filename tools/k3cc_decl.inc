@@ -118,6 +118,16 @@ static void emit_local_store(FILE *out,int local,int offset)
     fprintf(out,"    pop r0\n    store r0, [r1]\n");
 }
 #include "k3cc_init.inc"
+static void diagnose_locals(size_t first)
+{
+    for(size_t i=first;i<g_local_count;i++) {
+        var_symbol *local=&g_locals[i];
+        if(local->diagnosed || local->used) continue;
+        char detail[160];snprintf(detail,sizeof(detail),"unused %s '%s'",local->parameter ? "parameter" : "variable",local->name);
+        native_diagnostic(local->parameter ? "unused-parameter" : "unused-variable",local->line,detail);
+        local->diagnosed=true;
+    }
+}
 static void parse_typedef_declaration(void)
 {
     expect_tok(TOK_TYPEDEF,"typedef");int base=parse_type_specifier();
@@ -144,7 +154,7 @@ static void parse_declaration(FILE *out)
         if(g_frame_words>K3_MAX_WORDS-(size_t)words) type_error("local frame exceeds compiler capacity");
         int index=(int)g_local_count++;
         var_symbol *local=&g_locals[index];
-        *local=(var_symbol){.index=(int)g_frame_words,.size=words,.type=type,
+        *local=(var_symbol){.line=name->line,.index=(int)g_frame_words,.size=words,.type=type,
                            .is_array=g_types[type].kind==TY_ARRAY,
                            .struct_idx=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1};
         snprintf(local->name,MAX_IDENT,"%s",name->text);g_frame_words+=(size_t)words;
@@ -230,6 +240,7 @@ static void parse_external_declaration(FILE *out)
     int saved_parameter_enums=g_enum_value_count;
     g_local_count=0;g_frame_words=0;
     int count=0,parameters[MAX_ARGS];bool named[MAX_ARGS];
+    if(cur_tok()->type==TOK_RPAREN) native_diagnostic("strict-prototypes",name->line,"empty parameter list; use (void) for a zero-argument prototype");
     if(cur_tok()->type==TOK_VOID && g_tokens[g_token_pos+1].type==TOK_RPAREN) advance_tok();
     else if(cur_tok()->type!=TOK_RPAREN) do {
         if(count==MAX_ARGS) type_error("parameter capacity exceeded");
@@ -241,7 +252,7 @@ static void parse_external_declaration(FILE *out)
         if(g_types[parameter].kind==TY_VOID || g_types[parameter].kind==TY_STRUCT)
             type_error("parameter requires a scalar or pointer type");
         var_symbol *local=&g_locals[g_local_count++];
-        *local=(var_symbol){.index=count,.size=1,.struct_idx=-1,.type=parameter};
+        *local=(var_symbol){.line=pn ? pn->line : name->line,.parameter=true,.index=count,.size=1,.struct_idx=-1,.type=parameter};
         if(named[count]) {
             for(int i=0;i<count;i++) if(strcmp(g_locals[i].name,pn->text)==0) type_error("duplicate parameter name");
             snprintf(local->name,MAX_IDENT,"%s",pn->text);
@@ -250,6 +261,10 @@ static void parse_external_declaration(FILE *out)
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_RPAREN,"')' after parameters");
     bool declaration=match_tok(TOK_SEMI);
+    if(!declaration && !internal && find_function(function_name)<0) {
+        native_diagnostic("missing-prototypes",name->line,"external function definition has no previous prototype");
+        native_diagnostic("missing-declarations",name->line,"external function definition has no previous declaration");
+    }
     record_function(function_name,count,!declaration,internal,type,parameters,name->line);
     if(declaration) {
         if(g_link_symbols) fprintf(out,".extern fn_%s\n",function_name);
@@ -273,7 +288,7 @@ static void parse_external_declaration(FILE *out)
     fprintf(out,"    li r1, #%d\n    add r3, r7, r1\n",count);
     for(int i=0;i<count;i++) {
         enum type_kind kind=g_types[parameters[i]].kind;
-        if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_BOOL) {
+        if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_SHORT || kind==TY_USHORT || kind==TY_BOOL) {
             gen_local_addr(out,i);fprintf(out,"    load r0, [r1]\n");
             emit_conversion(out,parameters[i]);gen_local_addr(out,i);fprintf(out,"    store r0, [r1]\n");
         }
@@ -281,7 +296,11 @@ static void parse_external_declaration(FILE *out)
     g_current_return_type=type;g_frame_max=g_frame_words;g_frame_label=++g_label_counter;
     g_in_function=true;
     FILE *body=compiler_stage();
-    parse_block(body);emit_function_return(body);g_in_function=false;
+    parse_block(body);
+    if(g_last_statement_falls && g_types[type].kind!=TY_VOID) native_diagnostic("return-type",name->line,"control may reach the end of a non-void native function");
+    diagnose_locals(0);
+    if(g_frame_max>g_frame_warning) native_diagnostic("frame-larger-than",name->line,"native frame exceeds requested word-cell limit");
+    emit_function_return(body);g_in_function=false;
     fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)count);
     fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
     if(g_verbose_asm) {

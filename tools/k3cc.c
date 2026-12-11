@@ -119,7 +119,7 @@ static bool g_uses_char_conversion,g_uses_short_conversion;
 static bool g_uses_unsigned_runtime,g_parsing_unsigned_runtime;
 static bool g_no_startup;
 static bool g_wrap_signed,g_wrap_pointers,g_verbose_asm;
-static bool g_link_symbols;
+static bool g_link_symbols,g_sections;
 static const char *g_u32_runtime_path;
 static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
@@ -130,6 +130,8 @@ static FILE *g_stages[MAX_STAGES];
 static char *g_fragments[MAX_FRAGMENTS];
 static int g_fragment_count;
 static size_t g_fragment_bytes;
+
+#include "k3cc_diag.inc"
 
 typedef struct {
     char name[MAX_IDENT];
@@ -171,6 +173,8 @@ static bool type_signature_equal(int first, int second);
 static void record_function(const char *name, int arity, bool defined, bool internal,
                             int result_type, const int *parameters, int line)
 {
+    if(defined && strcmp(name,"main")==0 && (arity!=0 || result_type!=1))
+        native_diagnostic("main",line,"native main entry requires int result and zero parameters");
     int found=find_function(name);
     if (found>=0) {
         function_symbol *f=&g_functions[found];
@@ -194,6 +198,7 @@ static void record_function(const char *name, int arity, bool defined, bool inte
 static void record_call(const char *name, int arity, const int *arguments, bool unknown, int line)
 {
     if (g_call_count==MAX_TOKENS) { fprintf(stderr,"k3cc:%d: error: too many function calls\n",line); exit(1); }
+    if(unknown) native_diagnostic("implicit-function-declaration",line,"native function call precedes its declaration");
     function_call *call=&g_calls[g_call_count++];
     snprintf(call->name,sizeof(call->name),"%s",name);
     call->arity=arity;call->line=line;call->result_was_unknown=unknown;
@@ -276,6 +281,8 @@ typedef struct {
     bool is_array;
     int struct_idx; /* -1 for non-struct, >=0 index into g_structs */
     int type;
+    int line;
+    bool used,diagnosed,parameter;
 } var_symbol;
 
 static var_symbol g_locals[MAX_VARS];
@@ -284,7 +291,7 @@ static size_t g_frame_words = 0; /* scoped slot extent, not runtime SP */
 static size_t g_frame_max,g_scope_local_start;
 static int g_frame_label,g_statement_parse_depth,g_statement_marker=-1;
 static int g_loop_markers[MAX_LOOP_DEPTH];
-static bool g_in_function;
+static bool g_in_function,g_last_statement_falls=true;
 static int g_block_depth;
 
 static char g_globals[MAX_VARS][MAX_IDENT];
@@ -1011,6 +1018,7 @@ static void parse_switch(FILE *out)
 
 static void parse_statement(FILE *out)
 {
+    bool falls=true;
     if (cur_tok()->type==TOK_STATIC) {
         fprintf(stderr,"k3cc:%d: error: static local storage is not implemented\n",cur_tok()->line);
         exit(1);
@@ -1029,11 +1037,13 @@ static void parse_statement(FILE *out)
 
         emit_cond_jump(out, "brnz", lbl_else);
         parse_statement(out);
+        bool then_falls=g_last_statement_falls;
 
         if (match_tok(TOK_ELSE)) {
             fprintf(out, "    jmp .L%d\n", lbl_end);
             fprintf(out, ".L%d:\n", lbl_else);
             parse_statement(out);
+            falls=then_falls || g_last_statement_falls;
             fprintf(out, ".L%d:\n", lbl_end);
         } else {
             fprintf(out, ".L%d:\n", lbl_else);
@@ -1161,6 +1171,7 @@ static void parse_statement(FILE *out)
         emit_control_stack_restore(out,g_loop_markers[frame]);
         fprintf(out, "    jmp .L%d\n", g_continue_labels[frame]);
     } else if (match_tok(TOK_RETURN)) {
+        falls=false;
         if (cur_tok()->type != TOK_SEMI) {
             parse_expression(out);
             if (!type_assignable(g_current_return_type,g_last_expression_type))
@@ -1174,12 +1185,13 @@ static void parse_statement(FILE *out)
     } else if (match_tok(TOK_SEMI)) {
         /* Empty loop bodies and statements have no effect. */
     } else if (cur_tok()->type == TOK_LBRACE) {
-        parse_block(out);
+        parse_block(out);falls=g_last_statement_falls;
     } else {
         /* Expression statement */
         parse_expression(out);
         expect_tok(TOK_SEMI, "';' after expression");
     }
+    g_last_statement_falls=falls;
 }
 
 static void parse_block(FILE *out)
@@ -1191,11 +1203,13 @@ static void parse_block(FILE *out)
     int saved_aliases = g_alias_count;
     int saved_enum_values = g_enum_value_count;
 
+    bool falls=true;
     expect_tok(TOK_LBRACE, "'{' to start block");
     while (cur_tok()->type != TOK_RBRACE && cur_tok()->type != TOK_EOF) {
-        parse_statement(out);
+        parse_statement(out);falls=falls && g_last_statement_falls;
     }
     expect_tok(TOK_RBRACE, "'}' to end block");
+    diagnose_locals(saved_locals);g_last_statement_falls=falls;
 
     /* Block scoping: release the locals declared in this block. */
     g_scope_local_start=saved_scope;g_block_depth--;
@@ -1205,9 +1219,26 @@ static void parse_block(FILE *out)
     g_enum_value_count = saved_enum_values;
 }
 
+static void emit_literal_pool(FILE *out)
+{
+    /* String literals (null-terminated) for puts(). */
+    if (g_string_count > 0) {
+        if(g_sections) fprintf(out,".section .rodata\n");
+        fprintf(out, "; --- string literals ---\n");
+        for (int i = 0; i < g_string_count; ++i) {
+            fprintf(out, "__str_%d:\n", i);
+            for(int c=0;c<g_string_lengths[i];c++)
+                fprintf(out,"    .word %lld\n",(long long)g_string_values[i][c]);
+            fprintf(out,"    .word 0\n");
+        }
+        fprintf(out, "\n");
+    }
+}
+
 /* Parse Functions and Globals */
 static void parse_program(FILE *out)
 {
+    if(g_sections) fprintf(out,".section .text\n");
     /* Entry point jump to main */
     fprintf(out, "; Generated by k3cc (K-Three C Compiler)\n");
     fprintf(out, "; Native C ABI t27-word-v1: object sizes and alignments are word units.\n");
@@ -1381,12 +1412,26 @@ static void parse_program(FILE *out)
             "    pop r4\n    pop r2\n    ret\n\n");
     }
 
+    if(g_sections) emit_literal_pool(out);
     /* Data section for global variables (emitted after all code so that the
      * instruction stream is never interrupted by data words). */
     if (g_global_count > 0) {
         fprintf(out, "; --- global variables ---\n");
+        for(int section=0;section<(g_sections ? 3 : 1);section++)
         for (size_t g = 0; g < g_global_count; ++g) {
             if (g_global_external[g]) continue;
+            if(g_sections) {
+                int type=g_global_types[g];while(g_types[type].kind==TY_ARRAY) type=g_types[type].base;
+                bool readonly=(g_types[type].qualifiers&T_CONST)!=0;
+                bool zero=g_global_values[g]==0 && !g_global_references[g][0];
+                for(int i=0;i<g_global_init_counts[g];i++) {
+                    size_t at=g_global_init_start[g]+(size_t)i;
+                    if(g_init_pool[at]!=0 || g_init_references[at][0]) zero=false;
+                }
+                int kind=readonly ? 0 : zero ? 2 : 1;
+                if(kind!=section) continue;
+                fprintf(out,".section %s\n",kind==0 ? ".rodata" : kind==1 ? ".data" : ".bss");
+            }
             if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
             if (g_global_references[g][0]) {
                 fprintf(out,"g_%s: .word %s%s%+lld%s\n",g_globals[g],g_wrap_pointers ? "wrap(" : "",g_global_references[g],(long long)g_global_values[g],g_wrap_pointers ? ")" : "");
@@ -1415,17 +1460,8 @@ static void parse_program(FILE *out)
         fprintf(out, "\n");
     }
 
-    /* String literals (null-terminated) for puts(). */
-    if (g_string_count > 0) {
-        fprintf(out, "; --- string literals ---\n");
-        for (int i = 0; i < g_string_count; ++i) {
-            fprintf(out, "__str_%d:\n", i);
-            for(int c=0;c<g_string_lengths[i];c++)
-                fprintf(out,"    .word %lld\n",(long long)g_string_values[i][c]);
-            fprintf(out,"    .word 0\n");
-        }
-        fprintf(out, "\n");
-    }
+    if(!g_sections) emit_literal_pool(out);
+
 }
 
 int main(int argc, char **argv)
@@ -1436,6 +1472,8 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             out_path = argv[++i];
+        } else if (strncmp(argv[i], "-W",2)==0) {
+            if(!warning_option(argv[i])) { fprintf(stderr,"k3cc: error: unsupported native diagnostic option: %s\n",argv[i]);return 1; }
         } else if (strcmp(argv[i], "-fverbose-asm") == 0) {
             g_verbose_asm=true;
         } else if (strcmp(argv[i], "-fno-strict-overflow") == 0) {
@@ -1450,6 +1488,8 @@ int main(int argc, char **argv)
             g_wrap_pointers=true;
         } else if (strcmp(argv[i], "-fno-wrapv-pointer") == 0) {
             g_wrap_pointers=false;
+        } else if (strcmp(argv[i], "--sections") == 0) {
+            g_sections=true;
         } else if (strcmp(argv[i], "--no-startup") == 0) {
             g_no_startup = true;
         } else if (strcmp(argv[i], "--link-symbols") == 0) {
@@ -1471,6 +1511,10 @@ int main(int argc, char **argv)
         } else if (in_path == NULL) {
             in_path = argv[i];
         }
+    }
+
+    if(g_sections && g_u32_runtime_path) {
+        fprintf(stderr,"k3cc: error: external assembly runtime lacks a native section contract\n");return 1;
     }
 
     if (in_path == NULL) {
@@ -1535,6 +1579,7 @@ int main(int argc, char **argv)
     if (!g_codegen_file) { fprintf(stderr, "k3cc: cannot stage assembly output\n"); return 1; }
     parse_program(g_codegen_file);
     validate_calls();
+    if(g_diagnostic_errors) return 1;
     bool failed = false;
     if (g_uses_u32) {
         char chunk[4096]; size_t count;

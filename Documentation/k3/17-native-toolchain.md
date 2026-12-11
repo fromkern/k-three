@@ -77,13 +77,14 @@ The real `defconfig` and `prepare` commands use native CC and LD. Logs and a JSO
 report retain the actual stage exits. No failure is converted into boot evidence.
 
 Native tool version/Kconfig registration allows actual ARCH=k3 defconfig to
-complete. The current full prepare probe stops at unsupported `-Wall`, after
-resolving native overflow and wcslen flags. In the isolated module-tool probe,
-unchanged devicetable-offsets.c produces 219 native layout markers and the actual
-host modpost executable builds. Module ingestion still rejects the experimental
-transport until native sections and device-table decoding exist. See
-[native types and modpost](20-native-types-modpost.md) for the implemented
-contracts, validation and remaining limitations.
+complete. Native diagnostics now pass the -Wall and related option stage.
+Top-level prepare builds actual module-tool prerequisites and reaches
+kernel/bounds.s, then stops on the legacy bitops header's missing stdbool.h.
+The isolated module-tool probe builds modpost, verifies 219 native device-table
+markers and actual sectioned ELF v2 output. Module ingestion still rejects both
+experimental transports pending native module readers and metadata contracts.
+See [diagnostics and sections](21-native-diagnostics-sections.md) for the
+implemented profile and its limitations.
 
 The generic patches add native compiler selection and separate native tool
 version/configuration identities. Other compiler paths and upstream license

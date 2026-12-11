@@ -41,5 +41,5 @@ sizeof, fabricated offsets or substituted kernel headers provide these values.
 The isolated module-tool probe now builds the complete actual host modpost
 executable and generates 219 native device-table markers. Full native module
 ABI support remains incomplete, and transport v1 is explicitly rejected at
-module ingestion. Top-level prepare stops at unsupported `-Wall`. See
-[native types and modpost](20-native-types-modpost.md).
+module ingestion. Top-level prepare now reaches kernel/bounds.s and stops at the legacy bitops
+header. See [diagnostics and sections](21-native-diagnostics-sections.md).

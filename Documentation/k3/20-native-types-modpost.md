@@ -69,8 +69,9 @@ the real executable against real native ELF and checks that diagnostic. Native
 ELF sections, symbol extents, module metadata, relocation semantics and native
 device-table readers remain unfinished. No module acceptance is claimed.
 
-The fresh top-level probe at `/tmp/k3-native-prepare-modpost` passes defconfig;
-prepare now stops at unsupported `-Wall`. Native diagnostic policy and compiler
-coverage need explicit integration, rather than silently accepting all GCC
-warning switches. There is still no upstream kernel build, start_kernel, native
-Linux userspace or systemd boot.
+Native diagnostics and sectioned ELF v2 now advance top-level prepare through
+the real module-tool prerequisites to kernel/bounds.s. The current blocker is
+the legacy architecture bitops header, not -Wall. See
+[diagnostics and sections](21-native-diagnostics-sections.md) for current evidence.
+There is still no completed upstream kernel build, start_kernel, native Linux
+userspace or systemd boot.
