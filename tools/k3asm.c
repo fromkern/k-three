@@ -699,7 +699,7 @@ static int instruction_size(assembler_t *as, const instr_t *in)
     }
     if (strcmp(mnem, ".SPACE") == 0 || strcmp(mnem, ".ZERO") == 0) {
         int64_t count = 0;
-        if (in->nops > 0 && parse_integer(as, in->ops[0], &count) && count > 0 && count <= K3_MAX_WORDS) {
+        if (in->nops > 0 && parse_integer(as, in->ops[0], &count) && count >= 0 && count <= K3_MAX_WORDS) {
             return (int)count;
         }
         return 1;

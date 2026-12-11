@@ -308,7 +308,13 @@ int main(void){
         for base in (10000,(3**27-1)//2+1000):
             with self.subTest(base=base):self.execute(source,base=base)
     def test_capacity_and_lexical_failures_preserve_output(self):
-        cases=[('int main(){return 42;}'+('; '*17000),'token capacity exceeded'),
+        # Native kernel macro expansions now use the bounded 65,536-token pool.
+        accepted=self.path/'extended-tokens.c';accepted.write_text('int main(){return 42;}'+('; '*17000))
+        accepted_output=self.path/'extended-tokens.s'
+        result=self.run_tool([CC,str(accepted),'-o',str(accepted_output)])
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('fn_main:',accepted_output.read_text())
+        cases=[('int main(){return 42;}'+('; '*66000),'token capacity exceeded'),
                ('int main(){int x=0;return '+('x='*150)+'0;}','too deeply nested'),
                ('int '+('a'*80)+';int main(){return 0;}','identifier exceeds'),
                ('int main(){return 0;} /* unfinished','unterminated block comment'),

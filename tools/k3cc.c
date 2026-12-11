@@ -25,7 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_TOKENS 16384
+#define MAX_TOKENS 65536 /* real kernel macro expansions; bounded host resource */
 #define MAX_VARS 256
 #define MAX_FUNCS 64
 #define MAX_IDENT 64
@@ -1433,7 +1433,8 @@ static void parse_program(FILE *out)
                 fprintf(out,".section %s\n",kind==0 ? ".rodata" : kind==1 ? ".data" : ".bss");
             }
             if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
-            if (g_global_references[g][0]) {
+            if(g_global_sizes[g]==0) fprintf(out,"g_%s: .space 0\n",g_globals[g]);
+            else if (g_global_references[g][0]) {
                 fprintf(out,"g_%s: .word %s%s%+lld%s\n",g_globals[g],g_wrap_pointers ? "wrap(" : "",g_global_references[g],(long long)g_global_values[g],g_wrap_pointers ? ")" : "");
             } else if (g_global_is_array[g] || g_global_sizes[g] > 1 || g_global_init_counts[g] > 0) {
                 int n = g_global_init_counts[g];

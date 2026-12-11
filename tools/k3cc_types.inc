@@ -361,7 +361,7 @@ static int parse_type_specifier(void)
                 expect_tok(TOK_SEMI,"';' after field declaration");
             }
             expect_tok(TOK_RBRACE,"'}' after aggregate definition");
-            if(g_structs[si].field_count==0) type_error("empty aggregates are unsupported");
+            /* GNU empty aggregates have zero storage; incomplete tags remain errors. */
             g_structs[si].complete=true;
         }
     } else if(cur_tok()->type==TOK_IDENT && find_alias(cur_tok()->text)>=0) {

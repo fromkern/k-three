@@ -20,6 +20,8 @@ static int parse_assignment_node(void);
 static int parse_comma_node(void);
 static void emit_value(FILE *out,int node);
 static void emit_address(FILE *out,int node);
+static bool constant_query(int node);
+static bool evaluate_constant(int node,int64_t *value);
 
 static int new_expression(enum expression_kind kind,int type,int left,int right)
 {
@@ -146,12 +148,12 @@ static int parse_postfix_node(void)
             } while(match_tok(TOK_COMMA));
             expect_tok(TOK_RPAREN,"')' after function arguments");
             int f=find_function(name);
-            if(strcmp(name,"print")==0 || strcmp(name,"putc")==0 || strcmp(name,"puts")==0 || strcmp(name,"halt")==0) {
-                int count=strcmp(name,"halt")==0 ? 0 : 1;
+            if(strcmp(name,"print")==0 || strcmp(name,"putc")==0 || strcmp(name,"puts")==0 || strcmp(name,"halt")==0 || strcmp(name,"__builtin_trap")==0 || strcmp(name,"__builtin_k3_compiler_barrier")==0 || strcmp(name,"__builtin_constant_p")==0) {
+                int count=(strcmp(name,"print")==0 || strcmp(name,"putc")==0 || strcmp(name,"puts")==0 || strcmp(name,"__builtin_constant_p")==0) ? 1 : 0;
                 if(g_nodes[n].argc!=count) type_error("builtin argument count mismatch");
                 if(strcmp(name,"puts")==0 && !type_is_pointer(value_type(g_nodes[n].arguments[0])))
                     type_error("puts() expects a string literal or pointer");
-                g_nodes[n].type=2;
+                g_nodes[n].type=strcmp(name,"__builtin_constant_p")==0 ? 1 : 2;
             } else {
                 const char *label=NULL;
                 int arity=u32_builtin(name,&label);
@@ -467,6 +469,7 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
     } else if((op==TOK_PLUS || op==TOK_MINUS) && (ap || bp)) {
         int pointer=ap ? left_type : right_type;
         int size=type_words(g_types[pointer].base);
+        if(ap && bp && !size) type_error("pointer difference requires a nonzero element extent");
         if(ap) fprintf(out,"    mov r2, r0\n    mov r0, r1\n    mov r1, r2\n");
         if(op==TOK_MINUS) fprintf(out,"    neg r0, r0\n");
         if(!(ap && bp) && size!=1) {
@@ -524,6 +527,9 @@ static void emit_stack_arguments(FILE *out,int count)
 }
 static void emit_call_value(FILE *out,expression *e)
 {
+    if(strcmp(e->name,"__builtin_constant_p")==0) {
+        fprintf(out,"    li r0, #%d\n",constant_query(e->arguments[0]));return;
+    }
     for(int i=0;i<e->argc;i++) {
         emit_value(out,e->arguments[i]);
         int f=find_function(e->name);
@@ -536,6 +542,13 @@ static void emit_call_value(FILE *out,expression *e)
         return;
     }
     if(strcmp(e->name,"halt")==0) { fprintf(out,"    halt\n");return; }
+    if(strcmp(e->name,"__builtin_k3_compiler_barrier")==0) {
+        fprintf(out,"    nop ; native ordered compiler barrier\n");return;
+    }
+    if(strcmp(e->name,"__builtin_trap")==0) {
+        int label=++g_label_counter;
+        fprintf(out,".L%d:\n    trap #-1\n    jmp .L%d\n",label,label);return;
+    }
     const char *label=NULL;
     if(u32_builtin(e->name,&label)>=0) g_uses_u32=true;
     static const int registers[5]={0,1,2,4,5};
@@ -629,6 +642,11 @@ static void emit_value(FILE *out,int n)
         emit_conversion(out,e->type);
         fprintf(out,"    pop r1\n    store r0, [r1]\n");break;
     case EX_CONDITIONAL: {
+        int64_t folded;
+        if(constant_query(e->left) && evaluate_constant(e->left,&folded)) {
+            emit_value(out,folded ? (e->omitted_middle ? e->left : e->right) : e->third);
+            break;
+        }
         int no=++g_label_counter,done=++g_label_counter;
         emit_value(out,e->left);emit_cond_jump(out,"brnz",no);
         if(!e->omitted_middle) emit_value(out,e->right);

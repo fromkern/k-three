@@ -77,7 +77,7 @@ def main(arguments):
             'modes':['preprocess','native-assembly','native-object'],
             'host_preprocessor_only':True,'preprocessor_arithmetic':'host C; radix-sensitive directives need adaptation'},sort_keys=True));return 0
     try:
-        mode=None;output=None;source=None;language='c';standard='gnu11';object_format='k3o';cpp=[]
+        mode=None;output=None;source=None;language=None;standard='gnu11';object_format='k3o';cpp=[];cpp_warnings=[]
         dependency=False;depfile=None;deptarget=None;depphony=False;assembler_version=False;backend_options=[]
         index=0
         while index<len(arguments):
@@ -123,9 +123,9 @@ def main(arguments):
                     for name in ('unused-variable','unused-parameter','return-type','implicit-function-declaration',
                                  'strict-prototypes','missing-prototypes','missing-declarations','implicit-int','main','pointer-sign','override-init','missing-field-initializers','type-limits','shift-negative-value','sign-compare')) or arg.startswith('-Wframe-larger-than='):
                 backend_options.append(arg)
-                if arg in ('-Wall','-Wextra','-Werror','-Wno-error'):cpp.append(arg)
+                if arg in ('-Wall','-Wextra','-Werror','-Wno-error'):cpp_warnings.append(arg)
             elif arg=='-Wno-format-security' or any(arg==prefix+name for prefix in ('-W','-Wno-','-Werror=','-Wno-error=') for name in ('undef','date-time','trigraphs')):
-                cpp.append(arg)
+                cpp_warnings.append(arg)
             elif arg in ('-fverbose-asm','-fno-strict-overflow','-fstrict-overflow','-fwrapv','-fno-wrapv','-fwrapv-pointer','-fno-wrapv-pointer'):
                 backend_options.append(arg)
             elif arg=='-Wa,--version':assembler_version=True
@@ -142,6 +142,8 @@ def main(arguments):
                 source=arg
         if mode is None:raise ValueError('link mode is unavailable; use -E, -S or -c and the native linker explicitly')
         if source is None:raise ValueError('missing source')
+        if language is None:
+            language={'.S':'assembler-with-cpp','.s':'assembler','.i':'cpp-output'}.get(Path(source).suffix,'c')
         if language not in ('c','cpp-output','assembler','assembler-with-cpp'):raise ValueError('unsupported source language: '+language)
         if any(x in cpp for x in ('-dM','-dD')) and mode!='preprocess':raise ValueError('macro dumps require -E')
         if output is None:
@@ -170,7 +172,7 @@ def main(arguments):
                 command += ['-U'+name for name in UNDEFINES]
                 command += ['-D'+name+'='+value for name,value in DEFINES.items()]
                 if mode!='preprocess':command.append('-P')
-                command+=cpp
+                command+=cpp_warnings+cpp
                 if dependency:
                     command+=['-MMD','-MF',str(dependencies),*(deptarget or ('-MQ',str(output)))]
                     if depphony:command.append('-MP')
@@ -184,6 +186,9 @@ def main(arguments):
                 if mode=='object':
                     run([os.environ.get('K3ASM',str(ROOT/'build/k3asm')),'-r',str(assembly),'-o',str(obj)])
                     result=obj
+                    if object_format=='elf-sections':
+                        from k3ld import read_object
+                        if read_object(obj)['version']!=2:raise ValueError('sectioned ELF assembly requires explicit native section directives')
                     if object_format in ('elf','elf-sections'):
                         result=scratch/'unit.elf'
                         run([sys.executable,str(ROOT/'tools/k3elf.py'),str(obj),'-o',str(result)])

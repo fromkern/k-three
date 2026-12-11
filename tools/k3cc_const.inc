@@ -23,9 +23,11 @@ static int64_t constant_product(int64_t first,int64_t second)
     }
     return result;
 }
+static bool g_constant_probe;
 static bool evaluate_constant(int n,int64_t *value)
 {
     expression *e=&g_nodes[n];int64_t first,second;
+    if(e->kind==EX_CALL && strcmp(e->name,"__builtin_constant_p")==0) { *value=constant_query(e->arguments[0]);return true; }
     if(e->kind==EX_NUMBER) { *value=e->value;return true; }
     if(e->kind==EX_CAST) {
         if(!type_is_integer(e->type) || !evaluate_constant(e->left,&first)) return false;
@@ -58,12 +60,12 @@ static bool evaluate_constant(int n,int64_t *value)
             int64_t magnitude_first=first<0 ? -first : first;
             int64_t magnitude_second=second<0 ? -second : second;
             if(magnitude_first && magnitude_second>C_WORD_MAX/magnitude_first)
-                type_error("signed constant multiplication overflows native word");
+                { if(g_constant_probe) return false;type_error("signed constant multiplication overflows native word"); }
             *value=first*second;
         }
         break;
     case TOK_SLASH:case TOK_PERCENT:
-        if(!second) type_error("division by zero in constant expression");
+        if(!second) { if(g_constant_probe) return false;type_error("division by zero in constant expression"); }
         *value=e->op==TOK_SLASH ? a/b : a%b;
         if(natural && *value>C_WORD_MAX) *value-=C_WORD_RANGE;
         break;
@@ -72,7 +74,7 @@ static bool evaluate_constant(int n,int64_t *value)
         bool unsigned_left=type_is_unsigned_word(left);
         if(count<0 || count>=27) {
             if(unsigned_left) { *value=0;return true; }
-            type_error("constant shift count outside native 0..26 range");
+            { if(g_constant_probe) return false;type_error("constant shift count outside native 0..26 range"); }
         }
         int64_t scale=1;
         for(int64_t i=0;i<count;i++) scale*=3;
@@ -82,7 +84,7 @@ static bool evaluate_constant(int n,int64_t *value)
                 for(int64_t i=0;i<count;i++) *value=constant_wrap(*value*3);
             } else {
                 int64_t magnitude=first<0 ? -first : first;
-                if(magnitude>C_WORD_MAX/scale) type_error("signed constant shift overflows native word");
+                if(magnitude>C_WORD_MAX/scale) { if(g_constant_probe) return false;type_error("signed constant shift overflows native word"); }
                 *value=first*scale;
             }
         } else if(unsigned_left) {
@@ -103,9 +105,16 @@ static bool evaluate_constant(int n,int64_t *value)
     case TOK_OROR:*value=first!=0 || second!=0;break;
     default:return false;
     }
-    if(*value< -C_WORD_MAX || *value>C_WORD_MAX) type_error("signed constant outside native 27-trit range");
+    if(*value< -C_WORD_MAX || *value>C_WORD_MAX) { if(g_constant_probe) return false;type_error("signed constant outside native 27-trit range"); }
     return true;
 }
+static bool constant_query(int node)
+{
+    bool saved=g_constant_probe;g_constant_probe=true;
+    int64_t value;bool result=evaluate_constant(node,&value);
+    g_constant_probe=saved;return result;
+}
+
 static int64_t parse_integer_constant_expression(const char *what,int *type)
 {
     if(g_expression_depth==0) g_node_count=0;

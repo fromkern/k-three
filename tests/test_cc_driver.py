@@ -74,6 +74,15 @@ __SIZE_TYPE__ native;
         self.assertIn('#define __K3_WORD_TRITS__ 27',macros)
         self.assertNotIn('#define __GNUC__',macros)
         self.cc('-c','-x','c','-','-o',os.devnull,input='int valid(void){return 42;}')
+    def test_infers_native_assembly_and_preprocessed_c_extensions(self):
+        source=self.path/'unit.S';source.write_text('#define ANSWER 42\n.section .text\n.global answer\nanswer: li r0,#ANSWER\nret\n')
+        obj=self.path/'unit.o';self.cc('-c','--k3-object-format=elf-sections',source,'-o',obj)
+        self.assertTrue(obj.read_bytes().startswith(b'\x7fELF'))
+        source=self.path/'unit.s';source.write_text('.global answer\nanswer: li r0,#42\nret\n')
+        self.cc('-c',source,'-o',obj);self.assertEqual(json.loads(obj.read_text())['words'][1],42)
+        source=self.path/'unit.i';source.write_text('int answer(void){return 42;}')
+        self.cc('-c','-Wall','-Werror',source,'-o',obj)
+        self.assertEqual(json.loads(obj.read_text())['format'],'K3O')
     def test_failures_preserve_objects_and_dependency_outputs(self):
         source=self.path/'unit.c';obj=self.path/'unit.o';dep=self.path/'unit.d'
         for options,text in [(['-fsanitize=address'],'int f(void){return 42;}'),

@@ -83,7 +83,8 @@ static void constant_pointer_node(int n,int64_t *value,char *reference)
             type_error("static address index exceeds native signed word range");
         int stride=type_words(g_types[value_type(pointer)].base);
         const int64_t limit=INT64_C(3812798742493);
-        if(g_wrap_pointers) delta=constant_product(delta,stride);
+        if(!stride) delta=0;
+        else if(g_wrap_pointers) delta=constant_product(delta,stride);
         else {
             if(delta>limit/stride || delta< -limit/stride)
                 type_error("static address stride exceeds native signed word range");
