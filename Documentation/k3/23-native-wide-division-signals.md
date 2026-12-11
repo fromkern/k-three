@@ -96,3 +96,8 @@ selecting an invented binary word size or a placeholder function.
 
 The patch preserves other architectures and is checked for byte-exact reversal.
 The progress journal and validation artifacts remain local and ignored.
+
+The next [MMIO/page/IRQ stage](24-native-mmio-page-irq.md) replaces the legacy
+I/O and geometry blockers, builds eighteen objects and removes the false binary
+CPU byte-order selection. Actual prepare now reports unsupported perf binary
+bitfield layout; it remains incomplete.

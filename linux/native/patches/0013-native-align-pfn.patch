@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Real native PFN/alignment operations and no fake NOMMU map success.
+--- a/include/linux/pfn.h
++++ b/include/linux/pfn.h
+@@ -6,10 +6,20 @@
+ #include <linux/types.h>
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/page.h>
++#define PFN_ALIGN(x) PAGE_ALIGN(x)
++#define PFN_UP(x) (__builtin_constant_p(x) ? ((unsigned long)(x)/729UL+((unsigned long)(x)%729UL!=0)) : k3_pfn_up(x))
++#define PFN_DOWN(x) ((unsigned long)(x)/729UL)
++#define PFN_PHYS(x) (__builtin_constant_p(x) && (unsigned long)(x)<10460353203UL ? (unsigned long)(x)*729UL : k3_pfn_phys(x))
++#define PHYS_PFN(x) ((unsigned long)(x)/729UL)
++#else
+ #define PFN_ALIGN(x)	(((unsigned long)(x) + (PAGE_SIZE - 1)) & PAGE_MASK)
+ #define PFN_UP(x)	(((x) + PAGE_SIZE-1) >> PAGE_SHIFT)
+ #define PFN_DOWN(x)	((x) >> PAGE_SHIFT)
+ #define PFN_PHYS(x)	((phys_addr_t)(x) << PAGE_SHIFT)
+ #define PHYS_PFN(x)	((unsigned long)((x) >> PAGE_SHIFT))
+ 
++#endif /* native PFN arithmetic */
++
+ #endif
+--- a/include/uapi/linux/const.h
++++ b/include/uapi/linux/const.h
+@@ -45,8 +45,14 @@
+ #define _BIT128(x)	((unsigned __int128)(1) << (x))
+ #endif
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(__ASSEMBLY__)
++#include <asm/k3_align.h>
++#define __ALIGN_KERNEL(x,a) ((__typeof__(x))K3_ALIGN_UP(x,a))
++#define __ALIGN_KERNEL_MASK(x,mask) __ALIGN_KERNEL(x,((unsigned long)(mask)+1UL))
++#else
+ #define __ALIGN_KERNEL(x, a)		__ALIGN_KERNEL_MASK(x, (__typeof__(x))(a) - 1)
+ #define __ALIGN_KERNEL_MASK(x, mask)	(((x) + (mask)) & ~(mask))
++#endif /* native alignment */
+ 
+ #define __KERNEL_DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
+ 
+--- a/include/vdso/align.h
++++ b/include/vdso/align.h
+@@ -4,6 +4,15 @@
+ 
+ #include <vdso/const.h>
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(__ASSEMBLY__)
++#include <asm/k3_align.h>
++#define ALIGN(x,a) ((__typeof__(x))K3_ALIGN_UP(x,a))
++#define ALIGN_DOWN(x,a) ((__typeof__(x))K3_ALIGN_DOWN(x,a))
++#define __ALIGN_MASK(x,mask) __ALIGN_KERNEL_MASK(x,mask)
++#define PTR_ALIGN(p,a) ((__typeof__(p))K3_ALIGN_UP((unsigned long)(p),a))
++#define PTR_ALIGN_DOWN(p,a) ((__typeof__(p))K3_ALIGN_DOWN((unsigned long)(p),a))
++#define IS_ALIGNED(x,a) K3_IS_ALIGNED(x,a)
++#else
+ /* @a is a power of 2 value */
+ #define ALIGN(x, a)		__ALIGN_KERNEL((x), (a))
+ #define ALIGN_DOWN(x, a)	__ALIGN_KERNEL((x) - ((a) - 1), (a))
+@@ -12,4 +21,5 @@
+ #define PTR_ALIGN_DOWN(p, a)	((typeof(p))ALIGN_DOWN((unsigned long)(p), (a)))
+ #define IS_ALIGNED(x, a)		(((x) & ((typeof(x))(a) - 1)) == 0)
+ 
++#endif /* native alignment */
+ #endif	/* __VDSO_ALIGN_H */
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -219,7 +219,9 @@
+ #endif
+ 
+ /* to align the pointer to the (next) page boundary */
++#ifndef __K3_NATIVE_T27__
+ #define PAGE_ALIGN(addr) ALIGN(addr, PAGE_SIZE)
++#endif
+ 
+ /* to align the pointer to the (prev) page boundary */
+ #define PAGE_ALIGN_DOWN(addr) ALIGN_DOWN(addr, PAGE_SIZE)
+--- a/include/linux/io.h
++++ b/include/linux/io.h
+@@ -24,7 +24,8 @@
+ void __iowrite64_copy(void __iomem *to, const void *from, size_t count);
+ #endif
+ 
+-#ifdef CONFIG_MMU
++#if defined(CONFIG_MMU) || defined(__K3_NATIVE_T27__)
++/* Native mapping must never select the NOMMU success-without-mapping stub. */
+ int ioremap_page_range(unsigned long addr, unsigned long end,
+ 		       phys_addr_t phys_addr, pgprot_t prot);
+ int vmap_page_range(unsigned long addr, unsigned long end,

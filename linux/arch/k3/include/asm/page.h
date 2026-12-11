@@ -1,31 +1,22 @@
-/*
- * arch/k3/include/asm/page.h
- *
- * Reference simulator page definitions. This is not a Linux page ABI.
- */
-
+/* Native page geometry; the historical host reference is separate. */
 #ifndef _ASM_K3_PAGE_H
 #define _ASM_K3_PAGE_H
-
-/*
- * Ternary Page Size: 3^6 = 729 words (2187 trytes).
- *
- * Historical bootstrap layout (not an execution or memory limit):
- *   Page 0: 0000..0728 (Kernel Code & Drivers)
- *   Page 1: 0729..1457 (Kernel Data & Kernel Stack)
- *   Pages 2..8: 1458..6560 (Userspace Process Space)
- */
-#define K3_PAGE_TRITS       6 /* log base 3, not a C bit shift */
-#define K3_PAGE_SIZE        729     /* 3^6 words */
-#define K3_PAGE_DOWN(addr)   ((addr) / K3_PAGE_SIZE * K3_PAGE_SIZE)
-
-#define K3_TOTAL_PAGES      (K3_VM_MEMORY_WORDS / K3_PAGE_SIZE) /* 9 pages in base mode */
-#define K3_EXT_TOTAL_PAGES  (K3_ADDRESS_SPACE_WORDS / K3_PAGE_SIZE)
-
-#define PAGE_SIZE           K3_PAGE_SIZE
-/* No binary PAGE_SHIFT/PAGE_MASK can express a 729-word page. Upstream Linux
- * needs a separate C byte/page ABI; using this header there is incomplete. */
-
-#define PAGE_ALIGN(addr)    ((((addr) + K3_PAGE_SIZE - 1) / K3_PAGE_SIZE) * K3_PAGE_SIZE)
-
-#endif /* _ASM_K3_PAGE_H */
+#ifndef __K3_NATIVE_T27__
+#include "host/page.h"
+#else
+#define K3_PAGE_TRITS 6
+#define K3_PAGE_SIZE 729UL
+#define PAGE_SIZE K3_PAGE_SIZE
+#define K3_EXT_TOTAL_PAGES 10460353203UL
+#define K3_TOTAL_PAGES K3_EXT_TOTAL_PAGES
+#define K3_PAGE_DOWN(address) (((unsigned long)(address)/729UL)*729UL)
+unsigned long k3_page_align(unsigned long address);
+int k3_get_order(unsigned long words);
+unsigned long k3_pfn_up(unsigned long address);
+unsigned long k3_pfn_phys(unsigned long pfn);
+#define PAGE_ALIGN(address) k3_page_align((unsigned long)(address))
+/* No binary PAGE_MASK or PAGE_SHIFT describes 729 native words. */
+#define K3_CONST_PAGE_ORDER(n) ((unsigned long)(n)<=729UL ? 0 : (unsigned long)(n)<=2187UL ? 1 : (unsigned long)(n)<=6561UL ? 2 : (unsigned long)(n)<=19683UL ? 3 : (unsigned long)(n)<=59049UL ? 4 : (unsigned long)(n)<=177147UL ? 5 : (unsigned long)(n)<=531441UL ? 6 : (unsigned long)(n)<=1594323UL ? 7 : (unsigned long)(n)<=4782969UL ? 8 : (unsigned long)(n)<=14348907UL ? 9 : (unsigned long)(n)<=43046721UL ? 10 : (unsigned long)(n)<=129140163UL ? 11 : (unsigned long)(n)<=387420489UL ? 12 : (unsigned long)(n)<=1162261467UL ? 13 : (unsigned long)(n)<=3486784401UL ? 14 : (unsigned long)(n)<=10460353203UL ? 15 : (unsigned long)(n)<=31381059609UL ? 16 : (unsigned long)(n)<=94143178827UL ? 17 : (unsigned long)(n)<=282429536481UL ? 18 : (unsigned long)(n)<=847288609443UL ? 19 : (unsigned long)(n)<=2541865828329UL ? 20 : 21)
+#define get_order(n) (__builtin_constant_p(n) && (unsigned long)(n)!=0 ? K3_CONST_PAGE_ORDER(n) : k3_get_order(n))
+#endif
+#endif

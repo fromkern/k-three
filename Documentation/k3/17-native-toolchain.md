@@ -78,12 +78,12 @@ report retain the actual stage exits. No failure is converted into boot evidence
 
 Native tool version/Kconfig registration allows actual ARCH=k3 defconfig to
 complete. Real bounds.s/bounds.h and architecture asm-offsets now generate.
-Twelve architecture/runtime objects build through configured upstream Kbuild recipes and
+Eighteen architecture/runtime objects build through configured upstream Kbuild recipes and
 execute in an independent native primitive harness. Full prepare still fails in
-kernel/sched/rq-offsets.s on legacy I/O headers and native page/IRQ assumptions. The
+kernel/sched/rq-offsets.s on unadapted binary perf bitfields and remaining generic binary assumptions. The
 modpost/219 device-marker checks remain valid; module ingestion still rejects
 experimental transports until native metadata/readers exist. See
-[native wide division, signals and user copies](23-native-wide-division-signals.md).
+[native MMIO, page geometry and IRQ contexts](24-native-mmio-page-irq.md).
 
 The generic patches add native compiler selection and separate native tool
 version/configuration identities. Other compiler paths and upstream license

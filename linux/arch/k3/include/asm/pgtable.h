@@ -1,30 +1,34 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/*
- * arch/k3/include/asm/pgtable.h
- *
- * Page table definitions for K-Three (NOMMU / Flat Linear Architecture).
- */
-
 #ifndef _ASM_K3_PGTABLE_H
 #define _ASM_K3_PGTABLE_H
-
-#include <asm-generic/pgtable-nopud.h>
-#include <asm-generic/pgtable-nop4d.h>
-
-#define PAGE_NONE       __pgprot(0)
-#define PAGE_SHARED     __pgprot(0)
-#define PAGE_COPY       __pgprot(0)
-#define PAGE_READONLY   __pgprot(0)
-#define PAGE_KERNEL     __pgprot(0)
-
+#ifndef __K3_NATIVE_T27__
+#include "host/pgtable.h"
+#else
+#ifdef CONFIG_MMU
+#error Linux page-table traversal is not integrated with the native reference MMU
+#endif
+/* Protection values are the explicitly defined MMU-control protocol, not native
+ * logical-flag masks. A leaf descriptor stores PFN*729 + 16 + permissions;
+ * zero denotes absence. No binary PAGE_SHIFT/mask or folded walker is implied.
+ */
+typedef unsigned long pgprot_t;
+typedef struct { unsigned long native; } pte_t;
+/* Reference roots identify a hardware-managed ASID, not a fabricated flat map. */
+typedef struct { unsigned long asid; } pgd_t;
+typedef struct k3_p4d p4d_t;
+typedef struct k3_pud pud_t;
+typedef struct k3_pmd pmd_t;
+#define pgprot_val(prot) (prot)
+#define __pgprot(value) ((unsigned long)(value))
+#define PAGE_NONE 0UL
+#define PAGE_SHARED 11UL
+#define PAGE_COPY 9UL
+#define PAGE_READONLY 9UL
+#define PAGE_KERNEL 3UL
+/* The sequential cacheless reference executor needs no memory-type conversion. */
 #define pgprot_noncached(prot) (prot)
-
-typedef struct { unsigned long pgprot; } pgprot_t;
-#define pgprot_val(x)   ((x).pgprot)
-#define __pgprot(x)     ((pgprot_t) { (x) })
-
-#define swapper_pg_dir  ((pgd_t *)0)
-
-#include <asm-generic/pgtable.h>
-
-#endif /* _ASM_K3_PGTABLE_H */
+int k3_pte_make(unsigned long pfn,pgprot_t protection,pte_t *out);
+int k3_pte_apply(unsigned long asid,unsigned long address,const pte_t *entry);
+int k3_pte_remove(unsigned long asid,unsigned long address);
+#endif
+#endif

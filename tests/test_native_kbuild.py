@@ -26,6 +26,7 @@ EXPECTED['include/linux/kbuild.h']='a54a367e1316f26d7db2ea6d80eaea9e380e2fe0398c
 EXPECTED.update({'include/linux/uuid.h': 'a7c5418fa73f15fc23a1c04a1580fbe48559a9394254c8b396ec2df6924e029e', 'include/linux/mod_devicetable.h': '557c5bf1c421783f41af9b5e0e1527505d7cc63a95a22de394aa5db381a443ad', 'include/linux/types.h': 'a03b3d471b24744121f708d536649d93beede2e7990864e7d2c452b3583ec9e2', 'include/uapi/linux/types.h': 'f22c5bf977c0bb939577ce7aaa3f69c74e2f5cfa4cd42ff6fb768ce119c9c6fd', 'include/uapi/linux/posix_types.h': 'bc68636a383418f235d3457e4b21cf27cefc7c7f3edea4c1f6706f1018db196f'})
 EXPECTED.update({'include/linux/bitops.h': '227976be35dcb5dbd33ec602c9b5affbb678e1c8c0ce8465b1bc7dd5fcd32801', 'include/linux/log2.h': '7d9ebbffb69b781e5cb75fc768f44dfcf743bbcbafc0e7d12139c3d71e61bfb5', 'include/linux/atomic.h': '4d53d1ce680486a9b9bd97ad529c2382509827784e8afee4835c2bfffa1691ad', 'include/linux/page-flags.h': '1b9097d3f1a12d18c851b1d0b3ebd48934ef36be4e26708bb0a9cf3139601bae', 'include/linux/spinlock_types_up.h': '26eed04f00f6f6df75c31e9200791b48554ea8034393594e08e8b17a49673931'})
 EXPECTED.update({'include/uapi/asm-generic/signal.h': '936247c76acb82e5c82c58c2cddfe45fcb71230465f6c137966a8a285a3dc04c', 'include/uapi/asm-generic/signal-defs.h': '6b3e6cb49936df8565f3adce214586d423cc9e5cba4af5ba29b90d3e1f9d9c31', 'include/linux/signal_types.h': 'cb4773aeeaf5521855e63b4449bc41a09d00f59650cf678868ac96755c2f5dba', 'include/uapi/linux/signal.h': '4744021d82b90e0dd5bbad5283c98361aad73510127d19c2bd4103c7d21234d8', 'include/linux/math.h': 'b5438e316556c1c62286f066117ffad8f0117f222a751ce4aa37d724123b740d', 'include/linux/minmax.h': 'b8238217810a9f69b0f44961fba61f346b6fd9d7037a4c083ee65afd5264a777'})
+EXPECTED.update({'include/linux/preempt.h': '9cc25405f07889e8e221b98b4944e6038a791fb1ab4238bca272df75c2defb26', 'include/linux/mm_types_task.h': 'dbe5d4b227842a1c54f23ac3278adf0a30cc749237eb134a184ac4b3c312a615', 'include/linux/pfn.h': '3b9a212b275177f0cabbf6d33378c0a5eb2251b78755861f89c123edf59171c8', 'include/uapi/linux/const.h': '7c7e4ca1e5b509688d5cd246c23271c12824b43abc40ef5cbbda24c40d5ddfd9', 'include/vdso/align.h': '8e7ce9486c193d4a46395d4f14d56c01a0f9e06e95fd4d5bdd9b35a236d98ff8', 'include/linux/mm.h': '506351dfd7b61246fdc94794bd3ce7cf7fae0a723603cef4e7a51a464841c130', 'include/linux/io.h': 'f29a80797eefafbac9a9a63365d1fe1df01b78be1e23ef908f27425dda93dae5', 'include/linux/overflow.h': 'b802da0ae323a3e428e2e535fa65838c276a4eac256d0d7ef3b380c671933a2a', 'include/linux/limits.h': '0ed7dfdba324e0ce1fc732cd580338a2535727cc6a2103af9fbe027601092e33', 'include/vdso/limits.h': '653708a73389bd7a9ef4dd85acf45f19227ac60f2dc133d6285af29cff774544', 'include/uapi/linux/swab.h': 'ff86981a34dd0092b9ac98549e133f725eef9e6021e0ddf98759e7fe2575207a'})
 HARNESS='''#include <linux/mod_devicetable.h>
 #include <k3/math.h>
 #include <k3/page.h>
@@ -87,6 +88,7 @@ def main():
         bitops_patch=ROOT/'linux/native/patches/0009-native-bitops-selection.patch'
         bounds_patch=ROOT/'linux/native/patches/0010-bounds-enum-dependencies.patch'
         native_deps_patch=ROOT/'linux/native/patches/0011-native-signal-math-dependencies.patch'
+        geometry_patches=[ROOT/'linux/native/patches'/name for name in ['0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch']]
         with tempfile.TemporaryDirectory(prefix='k3-kbuild-') as directory:
             scratch=Path(directory);source=scratch/'source';source.mkdir()
             shutil.copytree(upstream/'include',source/'include')
@@ -110,7 +112,7 @@ def main():
             run(['git','apply','--whitespace=error',device_patch],cwd=source)
             run(['git','apply','--check',modpost_patch],cwd=source)
             run(['git','apply','--whitespace=error',modpost_patch],cwd=source)
-            for patch_extra in (bitops_patch,bounds_patch,native_deps_patch):
+            for patch_extra in (bitops_patch,bounds_patch,native_deps_patch,*geometry_patches):
                 run(['git','apply','--check',patch_extra],cwd=source)
                 run(['git','apply','--whitespace=error',patch_extra],cwd=source)
             component=scratch/'component';component.mkdir()
@@ -241,10 +243,10 @@ def main():
                 after=subprocess.run(['sh',str(source/'scripts'/script),tool],capture_output=True,text=True,timeout=30,check=False)
                 if (before.returncode,before.stdout)!=(after.returncode,after.stdout):
                     raise ValueError('existing host tool identity changed: '+script)
-            for patch_extra in (native_deps_patch,bounds_patch,bitops_patch):
+            for patch_extra in (*reversed(geometry_patches),native_deps_patch,bounds_patch,bitops_patch):
                 run(['git','apply','--reverse','--check',patch_extra],cwd=source)
                 run(['git','apply','--reverse',patch_extra],cwd=source)
-            for relative in ['include/linux/bitops.h','include/linux/log2.h','include/linux/atomic.h','include/linux/page-flags.h','include/uapi/asm-generic/signal.h','include/uapi/asm-generic/signal-defs.h','include/linux/signal_types.h','include/uapi/linux/signal.h','include/linux/math.h','include/linux/minmax.h']:
+            for relative in ['include/linux/bitops.h','include/linux/log2.h','include/linux/atomic.h','include/linux/page-flags.h','include/uapi/asm-generic/signal.h','include/uapi/asm-generic/signal-defs.h','include/linux/signal_types.h','include/uapi/linux/signal.h','include/linux/math.h','include/linux/minmax.h','include/linux/preempt.h','include/linux/mm_types_task.h','include/linux/pfn.h','include/uapi/linux/const.h','include/vdso/align.h','include/linux/mm.h','include/linux/io.h','include/linux/overflow.h','include/linux/limits.h','include/vdso/limits.h','include/uapi/linux/swab.h']:
                 if (source/relative).read_bytes()!=(upstream/relative).read_bytes():raise ValueError('native flag patch reverse mismatch')
             run(['git','apply','--reverse','--check',modpost_patch],cwd=source)
             run(['git','apply','--reverse',modpost_patch],cwd=source)

@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native word geometry and numeric preemption fields; preserve other targets.
+--- a/include/linux/preempt.h
++++ b/include/linux/preempt.h
+@@ -1,6 +1,9 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+ #ifndef __LINUX_PREEMPT_H
+ #define __LINUX_PREEMPT_H
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_preempt.h>
++#else
+ 
+ /*
+  * include/linux/preempt.h - macros for accessing and manipulating
+@@ -519,4 +522,5 @@
+ 	return preempt_model_full() || preempt_model_lazy() || preempt_model_rt();
+ }
+ 
++#endif /* native reference preemption selection */
+ #endif /* __LINUX_PREEMPT_H */
+--- a/include/linux/mm_types_task.h
++++ b/include/linux/mm_types_task.h
+@@ -17,7 +17,11 @@
+ #include <asm/tlbbatch.h>
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#define ALLOC_SPLIT_PTLOCKS (SPINLOCK_SIZE > 1)
++#else
+ #define ALLOC_SPLIT_PTLOCKS	(SPINLOCK_SIZE > BITS_PER_LONG/8)
++#endif
+ 
+ /*
+  * When updating this, please also update struct resident_page_types[] in
+@@ -35,7 +39,10 @@
+ 
+ struct page_frag {
+ 	struct page *page;
+-#if (BITS_PER_LONG > 32) || (PAGE_SIZE >= 65536)
++#ifdef __K3_NATIVE_T27__
++	unsigned long offset;
++	unsigned long size;
++#elif (BITS_PER_LONG > 32) || (PAGE_SIZE >= 65536)
+ 	__u32 offset;
+ 	__u32 size;
+ #else
+@@ -44,18 +51,33 @@
+ #endif
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#define PAGE_FRAG_CACHE_MAX_SIZE (((32768UL + PAGE_SIZE - 1) / PAGE_SIZE) * PAGE_SIZE)
++#else
+ #define PAGE_FRAG_CACHE_MAX_SIZE	__ALIGN_MASK(32768, ~PAGE_MASK)
++#endif
+ #define PAGE_FRAG_CACHE_MAX_ORDER	get_order(PAGE_FRAG_CACHE_MAX_SIZE)
+ struct page_frag_cache {
+ 	/* encoded_page consists of the virtual address, pfmemalloc bit and
+ 	 * order of a page.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* Full native addresses have no spare tag bits. Runtime users must use
++	 * these explicit fields instead of a binary encoded_page mask. */
++	unsigned long page_address;
++	unsigned int order;
++	_Bool pfmemalloc;
++#else
+ 	unsigned long encoded_page;
++#endif
+ 
+ 	/* we maintain a pagecount bias, so that we dont dirty cache line
+ 	 * containing page->_refcount every time we allocate a fragment.
+ 	 */
+-#if (PAGE_SIZE < PAGE_FRAG_CACHE_MAX_SIZE) && (BITS_PER_LONG <= 32)
++#ifdef __K3_NATIVE_T27__
++	unsigned long offset;
++	unsigned long pagecnt_bias;
++#elif (PAGE_SIZE < PAGE_FRAG_CACHE_MAX_SIZE) && (BITS_PER_LONG <= 32)
+ 	__u16 offset;
+ 	__u16 pagecnt_bias;
+ #else

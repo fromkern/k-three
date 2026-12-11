@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Explicit binary-field codecs; no binary CPU ABI or by-value aggregate fallback.
+--- a/include/uapi/linux/swab.h
++++ b/include/uapi/linux/swab.h
+@@ -1,6 +1,9 @@
+ /* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
+ #ifndef _UAPI_LINUX_SWAB_H
+ #define _UAPI_LINUX_SWAB_H
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_swab.h>
++#else
+ 
+ #include <linux/types.h>
+ #include <linux/stddef.h>
+@@ -302,4 +305,5 @@
+ }
+ 
+ 
++#endif /* native external-field codec selection */
+ #endif /* _UAPI_LINUX_SWAB_H */

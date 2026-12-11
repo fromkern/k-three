@@ -1,17 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/*
- * arch/k3/include/asm/hardirq.h
- *
- * Hardware and software interrupt tracking for K-Three.
- */
-
 #ifndef _ASM_K3_HARDIRQ_H
 #define _ASM_K3_HARDIRQ_H
-
+#ifndef __K3_NATIVE_T27__
+#include "host/hardirq.h"
+#else
 #include <asm/irq.h>
-
-#define HARDIRQ_BITS 8
-
-#include <asm-generic/hardirq.h>
-
-#endif /* _ASM_K3_HARDIRQ_H */
+/* Single-executor softirq flag cell; hardware IRQ masks are a separate
+ * controller protocol. No conflicting binary HARDIRQ_BITS definition. */
+typedef struct { unsigned int __softirq_pending; } irq_cpustat_t;
+extern irq_cpustat_t irq_stat;
+void ack_bad_irq(unsigned int irq);
+#endif
+#endif

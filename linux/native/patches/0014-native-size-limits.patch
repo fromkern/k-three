@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native checked-size arithmetic and symmetric native bounds, not binary masks.
+--- a/include/linux/overflow.h
++++ b/include/linux/overflow.h
+@@ -1,6 +1,9 @@
+ /* SPDX-License-Identifier: GPL-2.0 OR MIT */
+ #ifndef __LINUX_OVERFLOW_H
+ #define __LINUX_OVERFLOW_H
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_size.h>
++#else
+ 
+ #include <linux/compiler.h>
+ #include <linux/limits.h>
+@@ -540,4 +543,5 @@
+ 	(__member_size((name)->array) / sizeof(*(name)->array) +			\
+ 						__must_be_array((name)->array))
+ 
++#endif /* native checked-size selection */
+ #endif /* __LINUX_OVERFLOW_H */
+--- a/include/linux/limits.h
++++ b/include/linux/limits.h
+@@ -6,11 +6,19 @@
+ #include <linux/types.h>
+ #include <vdso/limits.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#define SIZE_MAX 7625597484986UL
++#define SSIZE_MAX 3812798742493L
++#define PHYS_ADDR_MAX 7625597484986UL
++#define RESOURCE_SIZE_MAX 7625597484986UL
++#else
+ #define SIZE_MAX	(~(size_t)0)
+ #define SSIZE_MAX	((ssize_t)(SIZE_MAX >> 1))
+ #define PHYS_ADDR_MAX	(~(phys_addr_t)0)
+ 
+ #define RESOURCE_SIZE_MAX	((resource_size_t)~0)
++
++#endif
+ 
+ #define U8_MAX		((u8)~0U)
+ #define S8_MAX		((s8)(U8_MAX >> 1))
+--- a/include/vdso/limits.h
++++ b/include/vdso/limits.h
+@@ -2,6 +2,18 @@
+ #ifndef __VDSO_LIMITS_H
+ #define __VDSO_LIMITS_H
+ 
++#ifdef __K3_NATIVE_T27__
++#define USHRT_MAX 387420488U
++#define SHRT_MAX 193710244
++#define SHRT_MIN (-193710244)
++#define INT_MAX 3812798742493
++#define INT_MIN (-3812798742493)
++#define UINT_MAX 7625597484986U
++#define LONG_MAX 3812798742493L
++#define LONG_MIN (-3812798742493L)
++#define ULONG_MAX 7625597484986UL
++/* Multiword C long long is not implemented; no false limit is published. */
++#else
+ #define USHRT_MAX	((unsigned short)~0U)
+ #define SHRT_MAX	((short)(USHRT_MAX >> 1))
+ #define SHRT_MIN	((short)(-SHRT_MAX - 1))
+@@ -14,6 +26,7 @@
+ #define LLONG_MAX	((long long)(~0ULL >> 1))
+ #define LLONG_MIN	(-LLONG_MAX - 1)
+ #define ULLONG_MAX	(~0ULL)
++#endif
+ #define UINTPTR_MAX	ULONG_MAX
+ 
+ #endif /* __VDSO_LIMITS_H */
