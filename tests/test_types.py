@@ -369,6 +369,35 @@ if(__builtin_k3_type_max(_Bool)!=1 || __builtin_k3_type_min(_Bool)!=0)return -4;
             self.assertNotEqual(result.returncode,0)
             self.assertIn('integer type',result.stderr)
             self.assertEqual(output.read_text(),'preserve')
+    def test_flexible_array_layout_and_backed_tail_access(self):
+        self.execute('''struct Tail{int count;int values[];};
+int cells[4];int main(void){struct Tail *tail=(struct Tail *)cells;
+if(sizeof(struct Tail)!=1 || __builtin_offsetof(struct Tail,values)!=1)return -1;
+tail->count=3;tail->values[0]=40;tail->values[1]=41;tail->values[2]=42;
+if(cells[0]!=3 || cells[1]!=40 || cells[2]!=41 || cells[3]!=42)return -2;return 42;}
+''')
+        for source in [
+            'struct Bad{int data[];};int main(void){return 42;}',
+            'struct Bad{int count;int data[];int after;};int main(void){return 42;}',
+            'union Bad{int count;int data[];};int main(void){return 42;}',
+            'struct Tail{int count;int data[];};int main(void){struct Tail x;return sizeof(x.data);}',
+            'int data[];int main(void){return 42;}',
+            'struct Bad{int count;int data[3][];};int main(void){return 42;}']:
+            unit=self.path/'flex-invalid.c';out=self.path/'flex-invalid.s'
+            unit.write_text(source);out.write_text('preserve')
+            result=self.run_tool([CC,str(unit),'-o',str(out)])
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(out.read_text(),'preserve')
+    def test_extended_aggregate_field_capacity_remains_bounded(self):
+        fields=''.join('int field'+str(i)+';' for i in range(128))
+        self.execute('struct Large{'+fields+'};int main(void){struct Large x;x.field127=42;'
+            'if(sizeof(x)!=128 || __builtin_offsetof(struct Large,field127)!=127)return -1;return x.field127;}')
+        unit=self.path/'too-many-fields.c';out=self.path/'too-many-fields.s'
+        unit.write_text('struct Large{'+fields+'int extra;};int main(void){return 42;}');out.write_text('preserve')
+        result=self.run_tool([CC,str(unit),'-o',str(out)])
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('too many aggregate fields',result.stderr)
+        self.assertEqual(out.read_text(),'preserve')
     def test_capacity_and_lexical_failures_preserve_output(self):
         # Native kernel macro expansions now use the bounded 65,536-token pool.
         accepted=self.path/'extended-tokens.c';accepted.write_text('int main(){return 42;}'+('; '*17000))

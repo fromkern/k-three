@@ -211,20 +211,25 @@ static int parse_pointer_declarator(int type)
     }
     return type;
 }
-static int parse_array_declarator(int type)
+static int parse_array_declarator_mode(int type,bool flexible_member)
 {
     int counts[16],depth=0;
     while(match_tok(TOK_LBRACKET)) {
         if(depth==16) type_error("array declarator is too deep");
         int bound_type;
-        int64_t bound=parse_integer_constant_expression("array bound",&bound_type);
-        if(bound<=0 || bound>K3_MAX_WORDS) type_error("array size must be a positive constant within compiler capacity");
+        int64_t bound;
+        if(flexible_member && depth==0 && cur_tok()->type==TOK_RBRACKET) bound=0;
+        else {
+            bound=parse_integer_constant_expression("array bound",&bound_type);
+            if(bound<=0 || bound>K3_MAX_WORDS) type_error("array size must be a positive constant within compiler capacity");
+        }
         counts[depth++]=(int)bound;
         expect_tok(TOK_RBRACKET,"']' after array size");
     }
     while(depth) type=intern_type(TY_ARRAY,type,counts[--depth],0);
     return type;
 }
+static int parse_array_declarator(int type) { return parse_array_declarator_mode(type,false); }
 static int parse_declarator_head(int base,token **name,bool abstract);
 static int function_type_suffix(int result)
 {
@@ -350,12 +355,13 @@ static int parse_type_specifier(void)
                 do {
                     token *name=NULL;
                     int member=parse_declarator_head(base,&name,false);
-                    member=parse_array_declarator(member);
+                    member=parse_array_declarator_mode(member,true);
                     parse_word_layout_attributes();
                     if(find_field(si,name->text)>=0) type_error("duplicate aggregate field");
                     struct_def *structure=&g_structs[si];
                     if(structure->field_count==MAX_FIELDS) type_error("too many aggregate fields");
-                    int words=type_words(member),origin=structure->is_union ? 0 : structure->total_size;
+                    int words=(g_types[member].kind==TY_ARRAY && g_types[member].count==0) ? 0 : type_words(member);
+                    int origin=structure->is_union ? 0 : structure->total_size;
                     if(words>K3_MAX_WORDS-origin) type_error("aggregate exceeds compiler capacity");
                     field_def *field=&structure->fields[structure->field_count++];
                     snprintf(field->name,MAX_IDENT,"%s",name->text);
@@ -365,6 +371,12 @@ static int parse_type_specifier(void)
                 expect_tok(TOK_SEMI,"';' after field declaration");
             }
             expect_tok(TOK_RBRACE,"'}' after aggregate definition");
+            for(int i=0;i<g_structs[si].field_count;i++) {
+                native_type field=g_types[g_structs[si].fields[i].type];
+                if(field.kind==TY_ARRAY && field.count==0 &&
+                   (g_structs[si].is_union || i==0 || i!=g_structs[si].field_count-1))
+                    type_error("flexible array requires a final member after named storage in a struct");
+            }
             /* GNU empty aggregates have zero storage; incomplete tags remain errors. */
             g_structs[si].complete=true;
         }

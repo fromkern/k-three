@@ -320,7 +320,7 @@ static char g_init_references[K3_MAX_WORDS][MAX_IDENT+16];
  * Each struct occupies (sum of member sizes) words in the frame/global data.
  */
 #define MAX_STRUCTS  256 /* real kernel device-table declarations */
-#define MAX_FIELDS   16
+#define MAX_FIELDS   128 /* real perf UAPI aggregates; bounded metadata */
 
 typedef struct {
     char name[MAX_IDENT];       /* field name */
