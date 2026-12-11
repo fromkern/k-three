@@ -397,10 +397,12 @@ static void emit_conversion(FILE *out,int type)
     if(kind==TY_BOOL) {
         int zero=++g_label_counter,done=++g_label_counter;
         fprintf(out,"    brz r0, .L%d\n    ldi r0, #1\n    jmp .L%d\n.L%d:\n    ldi r0, #0\n.L%d:\n",zero,done,zero,done);
-    } else if(kind==TY_CHAR || kind==TY_UCHAR) {
-        g_uses_char_conversion=true;g_uses_divmod=true;
-        fprintf(out,"    push r2\n    push r5\n    push r6\n    ldi r2, #%d\n",kind==TY_UCHAR ? 1 : 0);
-        fprintf(out,"    call __k3_char_convert\n    pop r6\n    pop r5\n    pop r2\n");
+    } else if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_SHORT || kind==TY_USHORT) {
+        bool narrow_short=kind==TY_SHORT || kind==TY_USHORT;
+        if(narrow_short) g_uses_short_conversion=true;else g_uses_char_conversion=true;
+        g_uses_divmod=true;
+        fprintf(out,"    push r2\n    push r5\n    push r6\n    ldi r2, #%d\n",(kind==TY_UCHAR || kind==TY_USHORT) ? 1 : 0);
+        fprintf(out,"    call %s\n    pop r6\n    pop r5\n    pop r2\n",narrow_short ? "__k3_short_convert" : "__k3_char_convert");
     }
 }
 static void emit_unsigned_operation(FILE *out,token_type op)

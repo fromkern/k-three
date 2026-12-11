@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Share actual UUID layouts/constants without inline string/overflow functions.
+--- a/include/linux/uuid.h
++++ b/include/linux/uuid.h
+@@ -10,15 +10,7 @@
+ 
+ #include <linux/string.h>
+ 
+-#define UUID_SIZE 16
+-
+-typedef struct {
+-	__u8 b[UUID_SIZE];
+-} guid_t;
+-
+-typedef struct {
+-	__u8 b[UUID_SIZE];
+-} uuid_t;
++#include <linux/uuid_types.h>
+ 
+ #define GUID_INIT(a, b, c, d0, d1, d2, d3, d4, d5, d6, d7)			\
+ ((guid_t)								\
+@@ -33,12 +25,6 @@
+    ((b) >> 8) & 0xff, (b) & 0xff,					\
+    ((c) >> 8) & 0xff, (c) & 0xff,					\
+    (d0), (d1), (d2), (d3), (d4), (d5), (d6), (d7) }})
+-
+-/*
+- * The length of a UUID string ("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+- * not including trailing NUL.
+- */
+-#define	UUID_STRING_LEN		36
+ 
+ extern const guid_t guid_null;
+ extern const uuid_t uuid_null;
+--- /dev/null
++++ b/include/linux/uuid_types.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* UUID/GUID type declarations, split from linux/uuid.h.
++ * Copyright (C) 2010, 2016 Intel Corp.
++ * Huang Ying <ying.huang@intel.com>
++ */
++#ifndef _LINUX_UUID_TYPES_H_
++#define _LINUX_UUID_TYPES_H_
++#include <linux/types.h>
++#define UUID_SIZE 16
++
++typedef struct {
++	__u8 b[UUID_SIZE];
++} guid_t;
++
++typedef struct {
++	__u8 b[UUID_SIZE];
++} uuid_t;
++
++/*
++ * The length of a UUID string ("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
++ * not including trailing NUL.
++ */
++#define	UUID_STRING_LEN		36
++
++#endif
+--- a/include/linux/mod_devicetable.h
++++ b/include/linux/mod_devicetable.h
+@@ -11,7 +11,7 @@
+ #ifdef __KERNEL__
+ #include <linux/mei.h>
+ #include <linux/types.h>
+-#include <linux/uuid.h>
++#include <linux/uuid_types.h>
+ typedef unsigned long kernel_ulong_t;
+ #endif
+ 

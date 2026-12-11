@@ -6,7 +6,7 @@
 #define T_CONST 1u
 #define T_VOLATILE 2u
 
-enum type_kind { TY_INVALID, TY_WORD, TY_UNSIGNED_WORD, TY_CHAR, TY_UCHAR, TY_BOOL, TY_VOID, TY_POINTER, TY_ARRAY, TY_FUNCTION, TY_ENUM, TY_STRUCT };
+enum type_kind { TY_INVALID, TY_WORD, TY_UNSIGNED_WORD, TY_CHAR, TY_UCHAR, TY_SHORT, TY_USHORT, TY_BOOL, TY_VOID, TY_POINTER, TY_ARRAY, TY_FUNCTION, TY_ENUM, TY_STRUCT };
 typedef struct { enum type_kind kind; int base, count; unsigned qualifiers; } native_type;
 static native_type g_types[MAX_TYPES] = {{TY_INVALID,0,0,0},{TY_WORD,0,0,0},{TY_VOID,0,0,0},
     {TY_CHAR,0,0,0},{TY_UCHAR,0,0,0},{TY_BOOL,0,0,0},{TY_UNSIGNED_WORD,0,0,0}};
@@ -69,7 +69,7 @@ static int pointer_type(int base) { return intern_type(TY_POINTER,base,0,0); }
 static bool type_is_integer(int type)
 {
     enum type_kind k=g_types[type].kind;
-    return k==TY_WORD || k==TY_UNSIGNED_WORD || k==TY_ENUM || k==TY_CHAR || k==TY_UCHAR || k==TY_BOOL;
+    return k==TY_WORD || k==TY_UNSIGNED_WORD || k==TY_ENUM || k==TY_CHAR || k==TY_UCHAR || k==TY_SHORT || k==TY_USHORT || k==TY_BOOL;
 }
 static bool type_is_unsigned_word(int type) { return g_types[type].kind==TY_UNSIGNED_WORD; }
 static int integer_result_type(int a,int b)
@@ -136,7 +136,7 @@ static int find_alias(const char *name)
 static bool is_type_start(void)
 {
     token_type k=cur_tok()->type;
-    return k==TOK_ENUM || k==TOK_TYPEOF || k==TOK_CHAR || k==TOK_UNSIGNED || k==TOK_SIGNED || k==TOK_LONG || k==TOK_BOOL || k==TOK_INT || k==TOK_VOID || k==TOK_STRUCT || k==TOK_UNION || k==TOK_CONST || k==TOK_VOLATILE ||
+    return k==TOK_ENUM || k==TOK_TYPEOF || k==TOK_CHAR || k==TOK_SHORT || k==TOK_UNSIGNED || k==TOK_SIGNED || k==TOK_LONG || k==TOK_BOOL || k==TOK_INT || k==TOK_VOID || k==TOK_STRUCT || k==TOK_UNION || k==TOK_CONST || k==TOK_VOLATILE ||
            (k==TOK_IDENT && find_alias(cur_tok()->text)>=0);
 }
 static unsigned parse_qualifiers(void)
@@ -170,6 +170,28 @@ static int declared_function_type(int index)
 {
     function_symbol *f=&g_functions[index];
     return function_type(f->result_type,f->arity,f->parameter_types);
+}
+/* Native objects already have word alignment and no inter-field padding.
+ * Accept only attributes whose actual layout is implemented. */
+static void parse_word_layout_attributes(void)
+{
+    while(cur_tok()->type==TOK_IDENT &&
+          (strcmp(cur_tok()->text,"__attribute__")==0 || strcmp(cur_tok()->text,"__attribute")==0)) {
+        advance_tok();expect_tok(TOK_LPAREN,"'(' after attribute");
+        expect_tok(TOK_LPAREN,"'(' before attribute list");
+        do {
+            token *name=cur_tok();expect_tok(TOK_IDENT,"native layout attribute");
+            if(strcmp(name->text,"aligned")==0 || strcmp(name->text,"__aligned__")==0) {
+                expect_tok(TOK_LPAREN,"'(' after aligned");int type;
+                int64_t alignment=parse_integer_constant_expression("native word alignment",&type);
+                expect_tok(TOK_RPAREN,"')' after alignment");
+                if(alignment!=1) type_error("only one-word aligned attributes are implemented");
+            } else if(strcmp(name->text,"packed")!=0 && strcmp(name->text,"__packed__")!=0)
+                type_error("unsupported native layout attribute");
+        } while(match_tok(TOK_COMMA));
+        expect_tok(TOK_RPAREN,"')' after attribute list");
+        expect_tok(TOK_RPAREN,"')' after attribute");
+    }
 }
 static int parse_type_specifier(void);
 static int parse_pointer_declarator(int type)
@@ -252,6 +274,7 @@ static int parse_type_specifier(void)
     else if(match_tok(TOK_TYPEOF)) type=parse_typeof_type();
     else if(match_tok(TOK_UNSIGNED)) {
         if(match_tok(TOK_CHAR)) type=4;
+        else if(match_tok(TOK_SHORT)) { (void)match_tok(TOK_INT);type=intern_type(TY_USHORT,0,0,0); }
         else {
             bool wide=match_tok(TOK_LONG);
             if(cur_tok()->type==TOK_LONG) type_error("multiword long long ABI is not implemented");
@@ -259,6 +282,7 @@ static int parse_type_specifier(void)
         }
     } else if(match_tok(TOK_SIGNED)) {
         if(match_tok(TOK_CHAR)) type=3;
+        else if(match_tok(TOK_SHORT)) { (void)match_tok(TOK_INT);type=intern_type(TY_SHORT,0,0,0); }
         else {
             bool wide=match_tok(TOK_LONG);
             if(cur_tok()->type==TOK_LONG) type_error("multiword long long ABI is not implemented");
@@ -268,6 +292,10 @@ static int parse_type_specifier(void)
         bool natural=match_tok(TOK_UNSIGNED);
         if(cur_tok()->type==TOK_LONG) type_error("multiword long long ABI is not implemented");
         (void)match_tok(TOK_INT);type=intern_type(natural ? TY_UNSIGNED_WORD : TY_WORD,0,1,0);
+    } else if(match_tok(TOK_SHORT)) {
+        bool natural=match_tok(TOK_UNSIGNED);
+        if(!natural) (void)match_tok(TOK_SIGNED);
+        (void)match_tok(TOK_INT);type=intern_type(natural ? TY_USHORT : TY_SHORT,0,0,0);
     } else if(match_tok(TOK_CHAR)) type=3;
     else if(match_tok(TOK_BOOL)) type=5;
     else if(match_tok(TOK_INT)) type=1;
@@ -312,6 +340,7 @@ static int parse_type_specifier(void)
                     token *name=NULL;
                     int member=parse_declarator_head(base,&name,false);
                     member=parse_array_declarator(member);
+                    parse_word_layout_attributes();
                     if(find_field(si,name->text)>=0) type_error("duplicate aggregate field");
                     struct_def *structure=&g_structs[si];
                     if(structure->field_count==MAX_FIELDS) type_error("too many aggregate fields");
@@ -332,6 +361,7 @@ static int parse_type_specifier(void)
         type=g_aliases[find_alias(cur_tok()->text)].type;
         advance_tok();
     } else type_error("type specifier (int, void, struct or declared typedef)");
+    parse_word_layout_attributes();
     qualifiers|=parse_qualifiers();
     return qualify_type(type,qualifiers);
 }

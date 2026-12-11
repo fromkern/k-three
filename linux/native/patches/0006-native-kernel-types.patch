@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native kernel identities/addresses and large-value storage; preserve other targets.
+--- a/include/linux/types.h
++++ b/include/linux/types.h
+@@ -15,14 +15,22 @@
+ typedef __u128 u128;
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++typedef unsigned long __kernel_dev_t;
++#else
+ typedef u32 __kernel_dev_t;
++#endif
+ 
+ typedef __kernel_fd_set		fd_set;
+ typedef __kernel_dev_t		dev_t;
+ typedef __kernel_ulong_t	ino_t;
+ typedef __kernel_mode_t		mode_t;
+ typedef unsigned short		umode_t;
++#ifdef __K3_NATIVE_T27__
++typedef unsigned long nlink_t;
++#else
+ typedef u32			nlink_t;
++#endif
+ typedef __kernel_off_t		off_t;
+ typedef __kernel_pid_t		pid_t;
+ typedef __kernel_daddr_t	daddr_t;
+@@ -92,7 +100,11 @@
+ typedef unsigned short		ushort;
+ typedef unsigned int		uint;
+ typedef unsigned long		ulong;
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u54 ullong;
++#else
+ typedef unsigned long long	ullong;
++#endif
+ 
+ #ifndef __BIT_TYPES_DEFINED__
+ #define __BIT_TYPES_DEFINED__
+@@ -123,7 +135,11 @@
+ #define aligned_le64		__aligned_le64
+ 
+ /* Nanosecond scalar representation for kernel time values */
++#ifdef __K3_NATIVE_T27__
++typedef __k3_s54 ktime_t;
++#else
+ typedef s64	ktime_t;
++#endif
+ 
+ /**
+  * The type used for indexing onto a disc or disc partition.
+@@ -133,8 +149,13 @@
+  *
+  * blkcnt_t is the type of the inode's block count.
+  */
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u54 sector_t;
++typedef __k3_u54 blkcnt_t;
++#else
+ typedef u64 sector_t;
+ typedef u64 blkcnt_t;
++#endif
+ 
+ /* generic data direction definitions */
+ #define READ			0
+@@ -154,7 +175,9 @@
+  * but drivers do memory-mapped I/O to ioremapped kernel virtual addresses,
+  * so they don't care about the size of the actual bus addresses.
+  */
+-#ifdef CONFIG_ARCH_DMA_ADDR_T_64BIT
++#if defined(__K3_NATIVE_T27__)
++typedef unsigned long dma_addr_t;
++#elif defined(CONFIG_ARCH_DMA_ADDR_T_64BIT)
+ typedef u64 dma_addr_t;
+ #else
+ typedef u32 dma_addr_t;
+@@ -164,7 +187,9 @@
+ typedef unsigned int __bitwise slab_flags_t;
+ typedef unsigned int __bitwise fmode_t;
+ 
+-#ifdef CONFIG_PHYS_ADDR_T_64BIT
++#if defined(__K3_NATIVE_T27__)
++typedef unsigned long phys_addr_t;
++#elif defined(CONFIG_PHYS_ADDR_T_64BIT)
+ typedef u64 phys_addr_t;
+ #else
+ typedef u32 phys_addr_t;
+--- a/include/uapi/linux/posix_types.h
++++ b/include/uapi/linux/posix_types.h
+@@ -23,7 +23,12 @@
+ #define __FD_SETSIZE	1024
+ 
+ typedef struct {
++	#ifdef __K3_NATIVE_T27__
++	/* One 0/1 flag per native trit, not eight binary bits per C byte. */
++	unsigned long fds_bits[(__FD_SETSIZE + 26) / 27];
++#else
+ 	unsigned long fds_bits[__FD_SETSIZE / (8 * sizeof(long))];
++#endif
+ } __kernel_fd_set;
+ 
+ /* Type of a signal handler.  */

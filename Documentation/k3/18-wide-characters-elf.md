@@ -85,15 +85,8 @@ The same tool rejects K3O JSON input. No synthetic elfconfig header is supplied.
 The existing `native-kbuild-test` / `native-kbuild-debug` targets exercise this
 step and record the real subsequent modpost build status separately.
 
-Full modpost is not yet built. The isolated module-tool probe reaches the
-upstream device-table includes, where the native architecture still lacks
-`asm/types.h`. Its host modpost.o compilation and actual mk_elfconfig run pass;
-these do not establish a complete modpost executable or kernel module ABI.
-Native constant-input assembly and real Kbuild offset-marker extraction now
-pass separately, using unchanged upstream linux/kbuild.h and actual native
-layouts. Top-level ARCH=k3 defconfig passes; the recorded prepare attempt now
-fails at unsupported `-fno-builtin-wcslen`.
-
-Signed and pointer wrapping are implemented in the native ternary domain;
-see [overflow and offset code generation](19-overflow-offset-codegen.md).
-No failed stage is reported as a kernel build or boot.
+The actual host modpost executable now builds, using 219 real native device-table
+markers from upstream devicetable-offsets.c. Native module ingestion remains
+incomplete: the executable explicitly rejects experimental K3 transport before
+applying binary module/device-table assumptions. Top-level prepare stops at
+unsupported `-Wall`. See [native types and modpost](20-native-types-modpost.md).

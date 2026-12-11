@@ -2,3 +2,6 @@
 # Preserve the official license attachment byte for byte, including CRLF/BOM.
 LICENSE -text -whitespace
 LICENSES/EUPL-1.2.txt -text -whitespace
+# Unified-diff context includes blank-space and space/tab prefixes. Integration
+# tests check actual added source lines with git apply --whitespace=error.
+linux/native/patches/*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

@@ -32,7 +32,7 @@
 #define MAX_FUNCTIONS 1024
 #define MAX_ARGS 16 /* r0/r1/r2/r4, followed by native stack words */
 #define K3_MAX_WORDS 6561 /* aggregate/initializer resource cap, not an address limit */
-#define MAX_STRINGS 256
+#define MAX_STRINGS 2048 /* kernel offset templates contain hundreds of literals */
 #define MAX_STR 1024 /* native character units, including the terminator */
 #define MAX_SWITCH_CASES 128
 
@@ -40,7 +40,7 @@ typedef enum {
     TOK_EOF = 0,
     TOK_INT,
     TOK_VOID, TOK_CONST, TOK_VOLATILE, TOK_EXTERN, TOK_ARROW,
-    TOK_CHAR, TOK_UNSIGNED, TOK_SIGNED, TOK_LONG, TOK_BOOL, TOK_TYPEOF,
+    TOK_CHAR, TOK_SHORT, TOK_UNSIGNED, TOK_SIGNED, TOK_LONG, TOK_BOOL, TOK_TYPEOF,
     TOK_STATIC, TOK_ASM,
     TOK_IDENT,
     TOK_NUM,
@@ -115,7 +115,7 @@ static int g_label_counter = 0;
 static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
 static bool g_uses_index_addr;
-static bool g_uses_char_conversion;
+static bool g_uses_char_conversion,g_uses_short_conversion;
 static bool g_uses_unsigned_runtime,g_parsing_unsigned_runtime;
 static bool g_no_startup;
 static bool g_wrap_signed,g_wrap_pointers,g_verbose_asm;
@@ -312,7 +312,7 @@ static char g_init_references[K3_MAX_WORDS][MAX_IDENT+16];
  * Member access:  var.field  (load)  or  var.field = expr  (store)
  * Each struct occupies (sum of member sizes) words in the frame/global data.
  */
-#define MAX_STRUCTS  32
+#define MAX_STRUCTS  256 /* real kernel device-table declarations */
 #define MAX_FIELDS   16
 
 typedef struct {
@@ -707,6 +707,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             if (strcmp(tok->text, "int") == 0) tok->type = TOK_INT;
             else if (strcmp(tok->text, "static") == 0) tok->type = TOK_STATIC;
             else if (strcmp(tok->text, "char") == 0) tok->type = TOK_CHAR;
+            else if (strcmp(tok->text, "short") == 0) tok->type = TOK_SHORT;
             else if (strcmp(tok->text, "unsigned") == 0) tok->type = TOK_UNSIGNED;
             else if (strcmp(tok->text, "signed") == 0) tok->type = TOK_SIGNED;
             else if (strcmp(tok->text, "long") == 0) tok->type = TOK_LONG;
@@ -1328,6 +1329,19 @@ static void parse_program(FILE *out)
             ".Lchar_low:\n    li r1, #19683\n    add r0, r0, r1\n    jmp .Lchar_done\n"
             ".Lchar_unsigned:\n    brn r0, .Lchar_low\n"
             ".Lchar_done:\n    pop r6\n    pop r5\n    pop r4\n    pop r3\n    pop r2\n    pop r1\n    ret\n");
+    }
+    if (g_uses_short_conversion) {
+        fprintf(out,
+            "\n__k3_short_convert:\n"
+            "    push r1\n    push r2\n    push r3\n    push r4\n    push r5\n    push r6\n"
+            "    push r2\n    li r1, #387420489\n    call __k3_divmod\n    mov r0, r1\n    pop r2\n"
+            "    brnz r2, .Lshort_unsigned\n"
+            "    li r1, #193710244\n    cmp r3, r0, r1\n    brp r3, .Lshort_high\n"
+            "    neg r1, r1\n    cmp r3, r0, r1\n    brn r3, .Lshort_low\n    jmp .Lshort_done\n"
+            ".Lshort_high:\n    li r1, #387420489\n    sub r0, r0, r1\n    jmp .Lshort_done\n"
+            ".Lshort_low:\n    li r1, #387420489\n    add r0, r0, r1\n    jmp .Lshort_done\n"
+            ".Lshort_unsigned:\n    brn r0, .Lshort_low\n"
+            ".Lshort_done:\n    pop r6\n    pop r5\n    pop r4\n    pop r3\n    pop r2\n    pop r1\n    ret\n");
     }
 
     /* Address formation is modulo 3^27; this does not change signed integer

@@ -23,10 +23,23 @@ EXPECTED.update({'scripts/as-version.sh': '431def986dc25a7228c54f0be86bb6e787bf0
 EXPECTED.update({'scripts/mod/empty.c': '9a2fad63f50d07687241e8cecbfcce91deea91d9ae908410c363347731f5c6e1', 'scripts/mod/Makefile': 'fcc2e332ab0779d2cde0ea4a2236818c090d87e26a81c1d5ef79e42f914d1287', 'scripts/mod/mk_elfconfig.c': '60e4fc325ff1b035e614e42246a507383679154eea4cd8ec7902e9ff6a459359', 'scripts/mod/modpost.c': '669dc2916360744bf1c7bb8c478b6774e3e3e6084b993afe872876daf339927b', 'scripts/mod/modpost.h': '380a674864c5729ae81f802e486bc0c257137a78458fccd49443f7eddab3d2ce', 'scripts/mod/file2alias.c': 'a498965061e8c93156225412b047165561a81e776d7c7a06068c409761f3c3fe', 'scripts/mod/symsearch.c': 'f3a9410d9892b8fa7d96dd3c6a135168eb8dc65e5f83dcadd73a871e5347a190', 'scripts/mod/sumversion.c': '5d87b4a90d49573edd17f9d7dba4b0730f5cdbf7842a4fdbe13508c10cf9213d', 'scripts/mod/devicetable-offsets.c': '1280e082e21fa00490d9470398d8bdf17b675804fbf901113b35f13a5b5dfb46'})
 EXPECTED['Makefile']='4a0497e1e4cc3facbfdbe6ab4696cad579a8678321e899668abe15c42c12af6f'
 EXPECTED['include/linux/kbuild.h']='a54a367e1316f26d7db2ea6d80eaea9e380e2fe0398c50e36a84ffd4c2c49ac7'
-HARNESS='''#include <k3/math.h>
+EXPECTED.update({'include/linux/uuid.h': 'a7c5418fa73f15fc23a1c04a1580fbe48559a9394254c8b396ec2df6924e029e', 'include/linux/mod_devicetable.h': '557c5bf1c421783f41af9b5e0e1527505d7cc63a95a22de394aa5db381a443ad', 'include/linux/types.h': 'a03b3d471b24744121f708d536649d93beede2e7990864e7d2c452b3583ec9e2', 'include/uapi/linux/types.h': 'f22c5bf977c0bb939577ce7aaa3f69c74e2f5cfa4cd42ff6fb768ce119c9c6fd', 'include/uapi/linux/posix_types.h': 'bc68636a383418f235d3457e4b21cf27cefc7c7f3edea4c1f6706f1018db196f'})
+HARNESS='''#include <linux/mod_devicetable.h>
+#include <k3/math.h>
 #include <k3/page.h>
 #include <k3/bitmap.h>
 int main(void){
+ struct pci_device_id pci;
+ pci.vendor.octets[0]=255;pci.driver_data=7625597484986UL;
+ if(sizeof(pci)!=29 || pci.vendor.octets[0]!=255 || pci.driver_data!=7625597484986UL)return -12;
+ struct usb_device_id usb;usb.idVendor.octets[1]=171;usb.bDeviceClass.octets[0]=42;
+ if(sizeof(usb)!=18 || usb.idVendor.octets[1]!=171 || usb.bDeviceClass.octets[0]!=42)return -13;
+ struct dmi_strmatch match;match.slot=127;match.exact_match=42;
+ if(sizeof(match)!=81 || match.slot!=127 || match.exact_match!=1)return -14;
+ struct input_device_id input;input.evbit[0]=0;input.evbit[1]=0;int state=0;
+ if(sizeof(input)!=56 || !k3t_map_set((int *)input.evbit,54,31,1) || !k3t_map_get((int *)input.evbit,54,31,&state) || state!=1 || k3t_map_count((int *)input.evbit,54,1)!=1)return -15;
+ phys_addr_t physical=7625597484986UL;dma_addr_t dma=4294967296UL;
+ if(sizeof(physical)!=1 || sizeof(dma)!=1 || sizeof(fd_set)!=38 || physical!=7625597484986UL || dma!=4294967296UL)return -16;
  struct ftrace_branch_data trace;
  trace.correct=20;trace.incorrect=22;
  if(sizeof(trace)!=5 || trace.miss+trace.hit!=42)return -10;
@@ -65,6 +78,10 @@ def main():
         patch=ROOT/'linux/native/patches/0002-native-compiler-selector.patch'
         version_patch=ROOT/'linux/native/patches/0003-native-compiler-version.patch'
         abi_patch=ROOT/'linux/native/patches/0004-native-character-abi.patch'
+        uuid_patch=ROOT/'linux/native/patches/0005-uuid-type-dependencies.patch'
+        types_patch=ROOT/'linux/native/patches/0006-native-kernel-types.patch'
+        device_patch=ROOT/'linux/native/patches/0007-native-device-layout.patch'
+        modpost_patch=ROOT/'linux/native/patches/0008-modpost-transport-contract.patch'
         with tempfile.TemporaryDirectory(prefix='k3-kbuild-') as directory:
             scratch=Path(directory);source=scratch/'source';source.mkdir()
             shutil.copytree(upstream/'include',source/'include')
@@ -80,6 +97,14 @@ def main():
             run(['git','apply','--whitespace=error',version_patch],cwd=source)
             run(['git','apply','--check',abi_patch],cwd=source)
             run(['git','apply','--whitespace=error',abi_patch],cwd=source)
+            run(['git','apply','--check',uuid_patch],cwd=source)
+            run(['git','apply','--whitespace=error',uuid_patch],cwd=source)
+            run(['git','apply','--check',types_patch],cwd=source)
+            run(['git','apply','--whitespace=error',types_patch],cwd=source)
+            run(['git','apply','--check',device_patch],cwd=source)
+            run(['git','apply','--whitespace=error',device_patch],cwd=source)
+            run(['git','apply','--check',modpost_patch],cwd=source)
+            run(['git','apply','--whitespace=error',modpost_patch],cwd=source)
             component=scratch/'component';component.mkdir()
             names=['gcd','page','bitmap','harness']
             for name in names[:-1]:
@@ -98,7 +123,7 @@ def main():
                 'srcroot=.','objtree=.','obj=component','CC='+str(driver),'CONFIG_SHELL=/bin/sh',
                 'KBUILD_CFLAGS=-O0 -ffreestanding -fno-builtin','KBUILD_CPPFLAGS=-D__KERNEL__',
                 'LINUXINCLUDE=-I'+str(source/'include')+' -I'+str(source/'arch/k3/include')+
-                ' -I'+str(scratch/'native/include'),*('component/'+name+'.o' for name in names),'V=1']
+                ' -I'+str(scratch/'native/include')+' -I'+str(source/'include/uapi')+' -I'+str(source/'arch/k3/include/uapi'),*('component/'+name+'.o' for name in names),'V=1']
             run(command,cwd=scratch,name='build')
             objects=[component/(name+'.o') for name in names]
             for obj in objects:
@@ -159,6 +184,30 @@ def main():
             modpost_command[modpost_command.index('scripts/mod/elfconfig.h')]='scripts/mod/modpost'
             modpost=subprocess.run(modpost_command,cwd=scratch,capture_output=True,text=True,timeout=180,check=False)
             (args.output/'modpost-build.log').write_text(modpost.stdout+modpost.stderr)
+            if modpost.returncode or not (scratch/'scripts/mod/modpost').is_file():
+                raise ValueError('real upstream modpost build failed: '+modpost.stdout+modpost.stderr)
+            device_header=(scratch/'scripts/mod/devicetable-offsets.h').read_text()
+            device_values={name:int(value) for name,value in re.findall(r'^#define ((?:SIZE|OFF)_\w+) (-?\d+)',device_header,re.M)}
+            definitions=(source/'scripts/mod/devicetable-offsets.c').read_text()
+            marker_count=len(re.findall(r'^\s*DEVID(?:_FIELD)?\(',definitions,re.M))
+            if len(device_values)!=marker_count:raise ValueError('missing or duplicate upstream device markers')
+            selected={'SIZE_usb_device_id':18,'OFF_usb_device_id_idVendor':2,
+                'OFF_usb_device_id_bDeviceClass':10,'OFF_usb_device_id_bInterfaceNumber':16,
+                'SIZE_pci_device_id':29,'OFF_pci_device_id_override_only':25,
+                'SIZE_ssb_device_id':6,'OFF_ssb_device_id_revision':4,
+                'SIZE_bcma_device_id':6,'SIZE_input_device_id':56,
+                'OFF_input_device_id_evbit':9,'OFF_input_device_id_keybit':11,
+                'SIZE_dmi_system_id':327,'OFF_dmi_system_id_matches':2}
+            for name,value in selected.items():
+                if device_values.get(name)!=value:raise ValueError('wrong native device-table layout: '+name)
+            for name in ['devicetable-offsets.s','devicetable-offsets.h']:
+                shutil.copyfile(scratch/'scripts/mod'/name,args.output/name)
+            module_probe=subprocess.run([str(scratch/'scripts/mod/modpost'),'-o',str(scratch/'Module.symvers'),str(empty)],
+                capture_output=True,text=True,timeout=30,check=False)
+            (args.output/'modpost-transport.log').write_text(module_probe.stdout+module_probe.stderr)
+            if not module_probe.returncode or 'K3 transport v1 requires native module sections and device-table decoding' not in module_probe.stderr:
+                raise ValueError('modpost did not enforce the incomplete native module ABI boundary')
+
             for name in names:
                 shutil.copyfile(component/(name+'.o'),args.output/(name+'.o'))
                 shutil.copyfile(component/('.'+name+'.o.cmd'),args.output/('.'+name+'.o.cmd'))
@@ -174,6 +223,19 @@ def main():
                 after=subprocess.run(['sh',str(source/'scripts'/script),tool],capture_output=True,text=True,timeout=30,check=False)
                 if (before.returncode,before.stdout)!=(after.returncode,after.stdout):
                     raise ValueError('existing host tool identity changed: '+script)
+            run(['git','apply','--reverse','--check',modpost_patch],cwd=source)
+            run(['git','apply','--reverse',modpost_patch],cwd=source)
+            if (source/'scripts/mod/modpost.c').read_bytes()!=(upstream/'scripts/mod/modpost.c').read_bytes():raise ValueError('modpost patch reverse mismatch')
+            run(['git','apply','--reverse','--check',device_patch],cwd=source)
+            run(['git','apply','--reverse',device_patch],cwd=source)
+            run(['git','apply','--reverse','--check',types_patch],cwd=source)
+            run(['git','apply','--reverse',types_patch],cwd=source)
+            for relative in ['include/linux/types.h','include/uapi/linux/posix_types.h']:
+                if (source/relative).read_bytes()!=(upstream/relative).read_bytes():raise ValueError('native types patch reverse mismatch')
+            run(['git','apply','--reverse','--check',uuid_patch],cwd=source)
+            run(['git','apply','--reverse',uuid_patch],cwd=source)
+            for relative in ['include/linux/uuid.h','include/linux/mod_devicetable.h']:
+                if (source/relative).read_bytes()!=(upstream/relative).read_bytes():raise ValueError('UUID dependency patch reverse mismatch')
             run(['git','apply','--reverse','--check',abi_patch],cwd=source)
             run(['git','apply','--reverse',abi_patch],cwd=source)
             if (source/'Makefile').read_bytes()!=(upstream/'Makefile').read_bytes():raise ValueError('native ABI flag patch reverse mismatch')
@@ -196,6 +258,12 @@ def main():
                 'compiler_selector_patch_sha256':hashlib.sha256(patch.read_bytes()).hexdigest(),
                 'tool_version_patch_sha256':hashlib.sha256(version_patch.read_bytes()).hexdigest(),
                 'native_abi_patch_sha256':hashlib.sha256(abi_patch.read_bytes()).hexdigest(),
+                'uuid_dependency_patch_sha256':hashlib.sha256(uuid_patch.read_bytes()).hexdigest(),
+                'native_types_patch_sha256':hashlib.sha256(types_patch.read_bytes()).hexdigest(),
+                'native_device_layout_patch_sha256':hashlib.sha256(device_patch.read_bytes()).hexdigest(),
+                'modpost_transport_patch_sha256':hashlib.sha256(modpost_patch.read_bytes()).hexdigest(),
+                'native_device_offset_markers':device_values,'independent_device_layout_checks':selected,
+                'modpost_transport_rejection_exit':module_probe.returncode,'native_module_abi_complete':False,
                 'patch_reverse_byte_exact':True,'existing_host_tool_identity_preserved':True,'object_format':'K3O-v1','abi':'t27-word-v1',
                 'patched_cc_version_exit':identity.returncode,'patched_cc_version_output':identity.stdout.strip(),
                 'patched_as_version_output':as_identity.stdout.strip(),'patched_ld_version_output':ld_identity.stdout.strip(),
@@ -207,7 +275,7 @@ def main():
             (args.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
         print('Actual upstream Kbuild object rule: 4 native objects, tracked header rebuild, 2 executions passed')
         print('Actual upstream mk_elfconfig passed; full modpost build exit:',modpost.returncode)
-        print('Three upstream compiler headers compiled with a native selector; no configured kernel, ELF or boot claimed.')
+        print('Three upstream compiler headers compiled with a native selector; experimental ELF transport only; no kernel/module ABI or boot claimed.')
         print('Patched native compiler identity:',identity.stdout.strip(),'; unpatched identity exit:',unpatched_identity.returncode)
         return 0
     except (OSError,ValueError,subprocess.SubprocessError) as error:

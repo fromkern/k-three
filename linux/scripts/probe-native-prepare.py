@@ -47,7 +47,7 @@ def main():
             if path.name!='k3':(source/'arch'/path.name).symlink_to(path,target_is_directory=path.is_dir())
         shutil.copytree(ROOT/'linux/arch/k3',source/'arch/k3')
         report['patches']=[]
-        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch'):
+        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch'):
             patch=ROOT/'linux/native/patches'/name
             for options in (['--check'],['--whitespace=error']):
                 subprocess.run(['git','apply',*options,str(patch)],cwd=source,check=True,capture_output=True)

@@ -108,3 +108,10 @@ The first implemented common-code adaptations are
 2,192-vector guest oracle covers the signed representation cut, architectural
 namespace ends and ternary allocation orders. Host preprocessing supplies
 header/macro expansion only; k3cc still generates the native T27 instructions.
+
+Native short now has 18 trits in one word cell. Architecture type headers
+separate native arithmetic from explicit binary field aggregates; the real
+upstream host modpost executable builds, while native module ingestion remains
+incomplete. See [native types and modpost](20-native-types-modpost.md) for the
+current contracts and verified stages; earlier prerequisite blockers above
+describe historical steps.

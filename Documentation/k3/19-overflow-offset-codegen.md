@@ -38,8 +38,8 @@ upstream sed-offsets extracts ten checked constants, including pointer size 1,
 ftrace sizes 5 and 6, and the native signed maximum 3812798742493. No host
 sizeof, fabricated offsets or substituted kernel headers provide these values.
 
-The isolated module-tool probe builds host modpost.o and runs upstream
-mk_elfconfig on real native ELF transport. Full modpost still stops at the
-missing native `asm/types.h` contract. The recorded top-level prepare attempt
-stops at unsupported `-fno-builtin-wcslen`. Sections, full module ABI, further
-kernel type/attribute support and native boot remain incomplete.
+The isolated module-tool probe now builds the complete actual host modpost
+executable and generates 219 native device-table markers. Full native module
+ABI support remains incomplete, and transport v1 is explicitly rejected at
+module ingestion. Top-level prepare stops at unsupported `-Wall`. See
+[native types and modpost](20-native-types-modpost.md).

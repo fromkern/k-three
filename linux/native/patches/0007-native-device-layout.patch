@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native trit flags, word alignment and DMI cells; preserve binary targets.
+--- a/include/linux/mod_devicetable.h
++++ b/include/linux/mod_devicetable.h
+@@ -331,6 +331,14 @@
+ #define PCMCIA_DEV_ID_MATCH_ANONYMOUS	0x0400
+ 
+ /* Input */
++#ifdef __K3_NATIVE_T27__
++/* Native input flags use 0/1 trits, with 27 flags per word cell. */
++#define INPUT_ID_CELLS(maximum) ((maximum) / 27 + 1)
++#define DEVID_SHORT_ALIGNMENT 1
++#else
++#define INPUT_ID_CELLS(maximum) ((maximum) / BITS_PER_LONG + 1)
++#define DEVID_SHORT_ALIGNMENT 2
++#endif
+ #define INPUT_DEVICE_ID_EV_MAX		0x1f
+ #define INPUT_DEVICE_ID_KEY_MIN_INTERESTING	0x71
+ #define INPUT_DEVICE_ID_KEY_MAX		0x2ff
+@@ -368,16 +376,16 @@
+ 	__u16 product;
+ 	__u16 version;
+ 
+-	kernel_ulong_t evbit[INPUT_DEVICE_ID_EV_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t keybit[INPUT_DEVICE_ID_KEY_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t relbit[INPUT_DEVICE_ID_REL_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t absbit[INPUT_DEVICE_ID_ABS_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t mscbit[INPUT_DEVICE_ID_MSC_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t ledbit[INPUT_DEVICE_ID_LED_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t sndbit[INPUT_DEVICE_ID_SND_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t ffbit[INPUT_DEVICE_ID_FF_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t swbit[INPUT_DEVICE_ID_SW_MAX / BITS_PER_LONG + 1];
+-	kernel_ulong_t propbit[INPUT_DEVICE_ID_PROP_MAX / BITS_PER_LONG + 1];
++	kernel_ulong_t evbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_EV_MAX)];
++	kernel_ulong_t keybit[INPUT_ID_CELLS(INPUT_DEVICE_ID_KEY_MAX)];
++	kernel_ulong_t relbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_REL_MAX)];
++	kernel_ulong_t absbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_ABS_MAX)];
++	kernel_ulong_t mscbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_MSC_MAX)];
++	kernel_ulong_t ledbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_LED_MAX)];
++	kernel_ulong_t sndbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_SND_MAX)];
++	kernel_ulong_t ffbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_FF_MAX)];
++	kernel_ulong_t swbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_SW_MAX)];
++	kernel_ulong_t propbit[INPUT_ID_CELLS(INPUT_DEVICE_ID_PROP_MAX)];
+ 
+ 	kernel_ulong_t driver_info;
+ };
+@@ -423,7 +431,7 @@
+ 	__u16	coreid;
+ 	__u8	revision;
+ 	__u8	__pad;
+-} __attribute__((packed, aligned(2)));
++} __attribute__((packed, aligned(DEVID_SHORT_ALIGNMENT)));
+ #define SSB_DEVICE(_vendor, _coreid, _revision)  \
+ 	{ .vendor = _vendor, .coreid = _coreid, .revision = _revision, }
+ 
+@@ -437,7 +445,7 @@
+ 	__u16	id;
+ 	__u8	rev;
+ 	__u8	class;
+-} __attribute__((packed,aligned(2)));
++} __attribute__((packed,aligned(DEVID_SHORT_ALIGNMENT)));
+ #define BCMA_CORE(_manuf, _id, _rev, _class)  \
+ 	{ .manuf = _manuf, .id = _id, .rev = _rev, .class = _class, }
+ 
+@@ -579,8 +587,14 @@
+ };
+ 
+ struct dmi_strmatch {
++#ifdef __K3_NATIVE_T27__
++	/* Native fields occupy separate cells; no binary bitfield ABI. */
++	unsigned char slot;
++	_Bool exact_match;
++#else
+ 	unsigned char slot:7;
+ 	unsigned char exact_match:1;
++#endif
+ 	char substr[79];
+ };
+ 

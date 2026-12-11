@@ -42,6 +42,14 @@ int main(void){asm volatile("\\n.ascii \\"->SIZE %0 sizeof(Outer)\\"" : : "i" (s
         image=self.path/'nested.k3b';subprocess.run([ASM,'--base','1000000',str(assembly),'-o',str(image)],check=True,capture_output=True)
         result=subprocess.run([VM,'--stack','2000000','-d',str(image)],capture_output=True,text=True,timeout=30)
         self.assertEqual(result.returncode,0,result.stdout);self.assertIn('r0 = 42\n',result.stdout)
+    def test_large_offset_template_pool_and_capacity_rejection(self):
+        # Real offset generators exceed the former 256-literal lexer limit.
+        body=''.join('asm("; offset %0" : : "i" ('+str(i)+'));' for i in range(300))
+        assembly=self.compile('int main(void){'+body+'return 0;}')
+        text=assembly.read_text()
+        for i in range(300):self.assertIn('; offset '+str(i)+'\n',text)
+        too_many='asm("; unused");'*2049
+        self.compile('int main(void){'+too_many+'return 0;}',False)
     def test_unsupported_operands_and_invalid_offsets_preserve_output(self):
         cases=['asm("nop" : "=r"(n));','asm("nop" : : "r"(42));','asm("nop" : : "i"(n));',
                'asm("nop" : : : "memory");','asm("%1" : : "i"(42));','asm("%z0" : : "i"(42));',

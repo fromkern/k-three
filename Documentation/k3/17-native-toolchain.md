@@ -76,19 +76,14 @@ are read-only links; patched directories and `arch/k3` are isolated copies.
 The real `defconfig` and `prepare` commands use native CC and LD. Logs and a JSON
 report retain the actual stage exits. No failure is converted into boot evidence.
 
-Native tool version/Kconfig registration allows actual `ARCH=k3 defconfig` to
-complete. The verified prepare attempt reaches `scripts/mod/empty.o` and fails
-on the unsupported `-fno-builtin-wcslen` flag. Native signed/pointer overflow
-flags now use modulo 3^27 arithmetic, and `-fverbose-asm` emits actual frame
-metadata; see [overflow and offset code generation](19-overflow-offset-codegen.md). Native wchar/char and frame-pointer
-policies replace incompatible generic flags explicitly. The real Kbuild module
-rule now produces ELF empty.o and runs upstream mk_elfconfig. Full modpost and
-native device-table offset generation remain incomplete. The isolated
-module-tool probe currently stops at missing native `asm/types.h` in upstream
-device-table includes.
-Independent kernel sections, full kernel ELF relocation semantics, archives,
-linker scripts and the native
-architecture's entry/header contracts remain unfinished.
+Native tool version/Kconfig registration allows actual ARCH=k3 defconfig to
+complete. The current full prepare probe stops at unsupported `-Wall`, after
+resolving native overflow and wcslen flags. In the isolated module-tool probe,
+unchanged devicetable-offsets.c produces 219 native layout markers and the actual
+host modpost executable builds. Module ingestion still rejects the experimental
+transport until native sections and device-table decoding exist. See
+[native types and modpost](20-native-types-modpost.md) for the implemented
+contracts, validation and remaining limitations.
 
 The generic patches add native compiler selection and separate native tool
 version/configuration identities. Other compiler paths and upstream license

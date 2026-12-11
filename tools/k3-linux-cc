@@ -18,7 +18,7 @@ DEFINES={
     '__SIZE_TYPE__':'unsigned long','__PTRDIFF_TYPE__':'long',
     '__INTPTR_TYPE__':'long','__UINTPTR_TYPE__':'unsigned long',
     '__INT_MAX__':'3812798742493','__LONG_MAX__':'3812798742493L',
-    '__SCHAR_MAX__':'9841','__SIZEOF_INT__':'1','__SIZEOF_LONG__':'1',
+    '__SCHAR_MAX__':'9841','__SHRT_MAX__':'193710244','__SIZEOF_SHORT__':'1','__K3_SHORT_TRITS__':'18','__SIZEOF_INT__':'1','__SIZEOF_LONG__':'1',
     '__SIZEOF_POINTER__':'1','__WCHAR_TYPE__':'int','__WCHAR_MAX__':'3812798742493',
     '__WCHAR_MIN__':'(-3812798742493)','__SIZEOF_WCHAR_T__':'1','__K3_WCHAR_TRITS__':'27',
     '__STDC_NO_ATOMICS__':'1','__STDC_NO_COMPLEX__':'1','__STDC_NO_THREADS__':'1','__STDC_NO_VLA__':'1',
@@ -29,7 +29,8 @@ RESERVED={name.split('(')[0] for name in DEFINES}|set(UNDEFINES)|{'__GNUC__','__
 # These options describe existing behavior or request optional optimization.
 # No optimizer, debug metadata, sanitizing guest backend or binary ABI is claimed.
 BEHAVIOR_FLAGS={
-    '-pipe','-ffreestanding','-fno-builtin','-fno-common','-fno-pic','-fno-pie',
+    # wcslen has no builtin lowering: ordinary calls retain their native ABI.
+    '-pipe','-ffreestanding','-fno-builtin','-fno-builtin-wcslen','-fno-common','-fno-pic','-fno-pie',
     '-fno-PIC','-fno-PIE','-fno-stack-protector','-fno-unwind-tables',
     '-fno-asynchronous-unwind-tables','-fno-omit-frame-pointer',
     '-fno-optimize-sibling-calls','-fno-delete-null-pointer-checks',

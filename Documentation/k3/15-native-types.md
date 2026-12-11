@@ -94,7 +94,7 @@ with native word offsets. See [overflow and offset code generation](19-overflow-
 ## Limits
 
 This is not a complete ISO C or GNU C compiler. Multiword integers,
-attributes and general register/memory/output/clobber inline asm,
+general attributes and register/memory/output/clobber inline asm,
 variadic calls, VLA, inferred array bounds, GNU range designators and complete
 recursive C declarators are not implemented. Non-int return types require an earlier
 function declaration. Calls support at most sixteen scalar arguments; aggregate
@@ -150,3 +150,6 @@ The separate [Kbuild object probe](17-native-toolchain.md) compiles three actual
 upstream compiler headers with a native selector, tracks their dependencies and
 executes the resulting native component objects. This broader header evidence
 does not change the isolated ABI scope of the three upstream library tests above.
+
+Native 18-trit short types, checked word-layout attributes and architecture
+type headers are documented in [native types and modpost](20-native-types-modpost.md).

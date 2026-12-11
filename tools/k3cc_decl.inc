@@ -12,11 +12,12 @@ static int64_t convert_constant(int64_t value,int type)
 {
     enum type_kind kind=g_types[type].kind;
     if(kind==TY_BOOL) return value!=0;
-    if(kind==TY_CHAR || kind==TY_UCHAR) {
-        value%=19683;
-        if(kind==TY_UCHAR) { if(value<0) value+=19683; }
-        else if(value>9841) value-=19683;
-        else if(value< -9841) value+=19683;
+    if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_SHORT || kind==TY_USHORT) {
+        int64_t range=(kind==TY_SHORT || kind==TY_USHORT) ? 387420489 : 19683;
+        int64_t limit=(range-1)/2;value%=range;
+        if(kind==TY_UCHAR || kind==TY_USHORT) { if(value<0) value+=range; }
+        else if(value>limit) value-=range;
+        else if(value< -limit) value+=range;
     }
     return value;
 }
