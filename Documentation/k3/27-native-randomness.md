@@ -100,3 +100,8 @@ selection replaces that operation. Three constant assertions verify the
 identity and invalid digits trap. Test vectors, instruction budgets and
 subprocess timeouts are unchanged. Full test exits and any failed sanitizer
 run remain recorded separately in the persistent progress document.
+
+Follow-up: [native task flags](28-native-task-flags.md) replaces per-task scalar
+masks and advances the closed Kbuild group to 26 objects. Prepare now reaches
+Maple Tree metadata; complete task-layout compilation still needs genuine
+variadic support. The actual upstream RNG provider remains unlinked.

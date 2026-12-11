@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Separate native job-control flags and numeric signal storage.
+--- a/include/linux/sched/jobctl.h
++++ b/include/linux/sched/jobctl.h
+@@ -9,7 +9,13 @@
+ /*
+  * task->jobctl flags
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++/* Use task->jobctl.stop_signal; a numeric field is not a flag mask. */
++#define JOBCTL_STOP_SIGMASK ({ _Static_assert(0,"native job control has explicit stop_signal storage"); 0; })
++#else
+ #define JOBCTL_STOP_SIGMASK	0xffff	/* signr of the last group stop */
++#endif
+ 
+ #define JOBCTL_STOP_DEQUEUED_BIT 16	/* stop signal dequeued */
+ #define JOBCTL_STOP_PENDING_BIT	17	/* task should stop for group stop */
+@@ -24,6 +30,24 @@
+ #define JOBCTL_STOPPED_BIT	26	/* do_signal_stop() */
+ #define JOBCTL_TRACED_BIT	27	/* ptrace_stop() */
+ 
++#ifdef __K3_NATIVE_T27__
++#define JOBCTL_STOP_DEQUEUED (k3_pf_masks[JOBCTL_STOP_DEQUEUED_BIT])
++#define JOBCTL_STOP_PENDING (k3_pf_masks[JOBCTL_STOP_PENDING_BIT])
++#define JOBCTL_STOP_CONSUME (k3_pf_masks[JOBCTL_STOP_CONSUME_BIT])
++#define JOBCTL_TRAP_STOP (k3_pf_masks[JOBCTL_TRAP_STOP_BIT])
++#define JOBCTL_TRAP_NOTIFY (k3_pf_masks[JOBCTL_TRAP_NOTIFY_BIT])
++#define JOBCTL_TRAPPING (k3_pf_masks[JOBCTL_TRAPPING_BIT])
++#define JOBCTL_LISTENING (k3_pf_masks[JOBCTL_LISTENING_BIT])
++#define JOBCTL_TRAP_FREEZE (k3_pf_masks[JOBCTL_TRAP_FREEZE_BIT])
++#define JOBCTL_PTRACE_FROZEN (k3_pf_masks[JOBCTL_PTRACE_FROZEN_BIT])
++#define JOBCTL_STOPPED (k3_pf_masks[JOBCTL_STOPPED_BIT])
++#define JOBCTL_TRACED (k3_pf_masks[JOBCTL_TRACED_BIT])
++extern bool task_set_jobctl_pending(struct task_struct *task,const struct k3_task_flags *mask);
++extern void task_clear_jobctl_trapping(struct task_struct *task);
++extern void task_clear_jobctl_pending(struct task_struct *task,const struct k3_task_flags *mask);
++#define JOBCTL_TRAP_MASK (k3_jobctl_trap_mask)
++#define JOBCTL_PENDING_MASK (k3_jobctl_pending_mask)
++#else
+ #define JOBCTL_STOP_DEQUEUED	(1UL << JOBCTL_STOP_DEQUEUED_BIT)
+ #define JOBCTL_STOP_PENDING	(1UL << JOBCTL_STOP_PENDING_BIT)
+ #define JOBCTL_STOP_CONSUME	(1UL << JOBCTL_STOP_CONSUME_BIT)
+@@ -44,4 +68,6 @@
+ extern void task_clear_jobctl_trapping(struct task_struct *task);
+ extern void task_clear_jobctl_pending(struct task_struct *task, unsigned long mask);
+ 
++#endif /* native job control */
++
+ #endif /* _LINUX_SCHED_JOBCTL_H */

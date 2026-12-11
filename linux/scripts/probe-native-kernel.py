@@ -28,7 +28,7 @@ def main():
           'CC='+str(ROOT/'tools/k3-linux-cc'),'HOSTCC='+os.environ.get('HOSTCC','cc'),'AWK=awk','CONFIG_SHELL=/bin/sh',
           'KBUILD_CPPFLAGS=-D__KERNEL__','KBUILD_CFLAGS='+cflags,'KBUILD_AFLAGS=--k3-object-format=elf-sections',
           'LINUXINCLUDE='+includes,'V=1']
-    stages=[('arch-primitives','arch/k3/lib',['random_math.o','bitmap_native.o','find_native.o','alloc_math.o','wire_bits.o','swab_native.o','size_native.o','pgtable_native.o','mmio.o','page_linux.o','preempt.o','bitops.o','math.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
+    stages=[('arch-primitives','arch/k3/lib',['rcu_identity.o','prandom_binary.o','task_flags.o','random_math.o','bitmap_native.o','find_native.o','alloc_math.o','wire_bits.o','swab_native.o','size_native.o','pgtable_native.o','mmio.o','page_linux.o','preempt.o','bitops.o','math.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
             ('arch-native-runtime','arch/k3/lib/native',['control.o','atomic.o','page.o','string.o','uaccess.o']),
             ('arch-entry-object','arch/k3/kernel',['entry.o'])]
     for name,directory,targets in stages:
@@ -43,6 +43,19 @@ def main():
                 entry['objects'].append({'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'word_count':len(obj['words']),'sections':obj['sections']})
         report['kernel_objects'].append(entry)
         print(name+': exit '+str(r.returncode),flush=True)
+    # Probe the complete canonical task type as well as the closed primitives.
+    # COMPILE_OFFSETS is the upstream mode used by rq-offsets.c itself. Failure
+    # here is retained independently of isolated component/metadata checks.
+    task_source=source/'arch/k3/lib/k3-task-layout.c'
+    task_source.write_text('#define COMPILE_OFFSETS\n#include <linux/sched.h>\n'
+        '_Static_assert(sizeof(((struct task_struct *)0)->flags)==2,"native task flags");\n'
+        '_Static_assert(sizeof(((struct task_struct *)0)->jobctl)==3,"native job control");\n')
+    task_command=[*base,'obj=arch/k3/lib','arch/k3/lib/k3-task-layout.o']
+    task_log=work/'task-layout-kbuild.log'
+    with task_log.open('w') as stream:
+        result=subprocess.run(task_command,cwd=out,stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+    report['full_task_layout']={'command':task_command,'exit':result.returncode,'log':str(task_log)}
+    print('Canonical task_struct layout: exit '+str(result.returncode),flush=True)
     # Compile the actual upstream provider through Kbuild too. Compilation of
     # the adapter alone is never proof that crypto/entropy/lifecycle is ported.
     provider=[*base,'obj=drivers/char','drivers/char/random.o']

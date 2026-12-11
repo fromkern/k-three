@@ -1,0 +1,293 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Multiword allocation scopes, notify snapshots and job-control flag queries.
+--- a/include/linux/sched/mm.h
++++ b/include/linux/sched/mm.h
+@@ -249,6 +249,16 @@
+  */
+ static inline gfp_t current_gfp_context(gfp_t flags)
+ {
++#ifdef __K3_NATIVE_T27__
++    struct k3_task_flags pflags;
++    k3_task_flags_copy(&pflags,&current->flags);
++    if (k3_task_flags_test(&pflags,&PF_MEMALLOC_NOIO))
++        flags = k3_flags_word_clear(flags,__GFP_IO | __GFP_FS);
++    else if (k3_task_flags_test(&pflags,&PF_MEMALLOC_NOFS))
++        flags = k3_flags_word_clear(flags,__GFP_FS);
++    if (k3_task_flags_test(&pflags,&PF_MEMALLOC_PIN))
++        flags = k3_flags_word_clear(flags,__GFP_MOVABLE);
++#else
+ 	unsigned int pflags = READ_ONCE(current->flags);
+ 
+ 	if (unlikely(pflags & (PF_MEMALLOC_NOIO | PF_MEMALLOC_NOFS | PF_MEMALLOC_PIN))) {
+@@ -264,6 +274,7 @@
+ 		if (pflags & PF_MEMALLOC_PIN)
+ 			flags &= ~__GFP_MOVABLE;
+ 	}
++#endif
+ 	return flags;
+ }
+ 
+@@ -328,6 +339,16 @@
+  * This allows PF_* flags to be conveniently added, irrespective of current
+  * value, and then the old version restored with memalloc_flags_restore().
+  */
++#ifdef __K3_NATIVE_T27__
++static inline void memalloc_flags_save(const struct k3_task_flags *mask,struct k3_task_flags *added)
++{
++    k3_task_flags_save_set(&current->flags,mask,added);
++}
++static inline void memalloc_flags_restore(const struct k3_task_flags *added)
++{
++    k3_task_flags_clear(&current->flags,added);
++}
++#else
+ static inline unsigned memalloc_flags_save(unsigned flags)
+ {
+ 	unsigned oldflags = ~current->flags & flags;
+@@ -339,6 +360,8 @@
+ {
+ 	current->flags &= ~flags;
+ }
++
++#endif
+ 
+ /**
+  * memalloc_noio_save - Marks implicit GFP_NOIO allocation scope.
+@@ -354,7 +377,11 @@
+  */
+ static inline unsigned int memalloc_noio_save(void)
+ {
++#ifdef __K3_NATIVE_T27__
++    return k3_task_flag_scope_save(&current->flags,&PF_MEMALLOC_NOIO);
++#else
+ 	return memalloc_flags_save(PF_MEMALLOC_NOIO);
++#endif
+ }
+ 
+ /**
+@@ -367,7 +394,11 @@
+  */
+ static inline void memalloc_noio_restore(unsigned int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++    k3_task_flag_scope_restore(&current->flags,&PF_MEMALLOC_NOIO,flags);
++#else
+ 	memalloc_flags_restore(flags);
++#endif
+ }
+ 
+ /**
+@@ -384,7 +415,11 @@
+  */
+ static inline unsigned int memalloc_nofs_save(void)
+ {
++#ifdef __K3_NATIVE_T27__
++    return k3_task_flag_scope_save(&current->flags,&PF_MEMALLOC_NOFS);
++#else
+ 	return memalloc_flags_save(PF_MEMALLOC_NOFS);
++#endif
+ }
+ 
+ /**
+@@ -397,7 +432,11 @@
+  */
+ static inline void memalloc_nofs_restore(unsigned int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++    k3_task_flag_scope_restore(&current->flags,&PF_MEMALLOC_NOFS,flags);
++#else
+ 	memalloc_flags_restore(flags);
++#endif
+ }
+ 
+ /**
+@@ -425,7 +464,11 @@
+  */
+ static inline unsigned int memalloc_noreclaim_save(void)
+ {
++#ifdef __K3_NATIVE_T27__
++    return k3_task_flag_scope_save(&current->flags,&PF_MEMALLOC);
++#else
+ 	return memalloc_flags_save(PF_MEMALLOC);
++#endif
+ }
+ 
+ /**
+@@ -438,7 +481,11 @@
+  */
+ static inline void memalloc_noreclaim_restore(unsigned int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++    k3_task_flag_scope_restore(&current->flags,&PF_MEMALLOC,flags);
++#else
+ 	memalloc_flags_restore(flags);
++#endif
+ }
+ 
+ /**
+@@ -453,7 +500,11 @@
+  */
+ static inline unsigned int memalloc_pin_save(void)
+ {
++#ifdef __K3_NATIVE_T27__
++    return k3_task_flag_scope_save(&current->flags,&PF_MEMALLOC_PIN);
++#else
+ 	return memalloc_flags_save(PF_MEMALLOC_PIN);
++#endif
+ }
+ 
+ /**
+@@ -466,7 +517,11 @@
+  */
+ static inline void memalloc_pin_restore(unsigned int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++    k3_task_flag_scope_restore(&current->flags,&PF_MEMALLOC_PIN,flags);
++#else
+ 	memalloc_flags_restore(flags);
++#endif
+ }
+ 
+ #ifdef CONFIG_MEMCG
+--- a/include/linux/sched/signal.h
++++ b/include/linux/sched/signal.h
+@@ -258,17 +258,41 @@
+ /*
+  * Bits in flags field of signal_struct.
+  */
++#ifdef __K3_NATIVE_T27__
++#define SIGNAL_STOP_STOPPED	1 /* job control stop in effect */
++#else
+ #define SIGNAL_STOP_STOPPED	0x00000001 /* job control stop in effect */
++#endif
++#ifdef __K3_NATIVE_T27__
++#define SIGNAL_STOP_CONTINUED	3 /* SIGCONT since WCONTINUED reap */
++#else
+ #define SIGNAL_STOP_CONTINUED	0x00000002 /* SIGCONT since WCONTINUED reap */
++#endif
++#ifdef __K3_NATIVE_T27__
++#define SIGNAL_GROUP_EXIT	9 /* group exit in progress */
++#else
+ #define SIGNAL_GROUP_EXIT	0x00000004 /* group exit in progress */
++#endif
+ /*
+  * Pending notifications to parent.
+  */
++#ifdef __K3_NATIVE_T27__
++#define SIGNAL_CLD_STOPPED	81
++#else
+ #define SIGNAL_CLD_STOPPED	0x00000010
++#endif
++#ifdef __K3_NATIVE_T27__
++#define SIGNAL_CLD_CONTINUED	243
++#else
+ #define SIGNAL_CLD_CONTINUED	0x00000020
++#endif
+ #define SIGNAL_CLD_MASK		(SIGNAL_CLD_STOPPED|SIGNAL_CLD_CONTINUED)
+ 
++#ifdef __K3_NATIVE_T27__
++#define SIGNAL_UNKILLABLE	729 /* for init: ignore fatal signals */
++#else
+ #define SIGNAL_UNKILLABLE	0x00000040 /* for init: ignore fatal signals */
++#endif
+ 
+ #define SIGNAL_STOP_MASK (SIGNAL_CLD_MASK | SIGNAL_STOP_STOPPED | \
+ 			  SIGNAL_STOP_CONTINUED)
+@@ -277,7 +301,11 @@
+ 					 unsigned int flags)
+ {
+ 	WARN_ON(sig->flags & SIGNAL_GROUP_EXIT);
++#ifdef __K3_NATIVE_T27__
++    sig->flags = k3_flags_word_clear(sig->flags,SIGNAL_STOP_MASK) | flags;
++#else
+ 	sig->flags = (sig->flags & ~SIGNAL_STOP_MASK) | flags;
++#endif
+ }
+ 
+ extern void flush_signals(struct task_struct *);
+@@ -302,8 +330,16 @@
+ static inline void kernel_signal_stop(void)
+ {
+ 	spin_lock_irq(&current->sighand->siglock);
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->jobctl.flags,&JOBCTL_STOP_DEQUEUED)) {
++#else
+ 	if (current->jobctl & JOBCTL_STOP_DEQUEUED) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&current->jobctl.flags,&JOBCTL_STOPPED);
++#else
+ 		current->jobctl |= JOBCTL_STOPPED;
++#endif
+ 		set_special_state(TASK_STOPPED);
+ 	}
+ 	spin_unlock_irq(&current->sighand->siglock);
+@@ -387,16 +423,26 @@
+ /* Prevent TIF_NOTIFY_SIGNAL from interrupting this task. */
+ static inline unsigned int no_notify_signal_save(void)
+ {
++#ifdef __K3_NATIVE_T27__
++    unsigned int was_set = !k3_task_flag_scope_save(&current->flags,&PF_NO_NOTIFY_SIGNAL);
++    return was_set;
++#else
+ 	unsigned int flags = current->flags;
+ 
+ 	current->flags |= PF_NO_NOTIFY_SIGNAL;
+ 	return flags;
++#endif
+ }
+ 
+ /* Restore the previous PF_NO_NOTIFY_SIGNAL state. */
+ static inline void no_notify_signal_restore(unsigned int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++    if (flags > 1) __builtin_trap();
++    k3_task_flags_assign(&current->flags,&PF_NO_NOTIFY_SIGNAL,flags != 0);
++#else
+ 	current_restore_flags(flags, PF_NO_NOTIFY_SIGNAL);
++#endif
+ }
+ 
+ DEFINE_LOCK_GUARD_0(no_notify_signal,
+@@ -413,7 +459,11 @@
+ 	 * that asked not to be interrupted by it, see no_notify_signal_save().
+ 	 */
+ 	if (unlikely(test_tsk_thread_flag(p, TIF_NOTIFY_SIGNAL)) &&
++#ifdef __K3_NATIVE_T27__
++        likely(!k3_task_flags_test(&p->flags,&PF_NO_NOTIFY_SIGNAL)))
++#else
+ 	    likely(!(READ_ONCE(p->flags) & PF_NO_NOTIFY_SIGNAL)))
++#endif
+ 		return 1;
+ 	return task_sigpending(p);
+ }
+@@ -466,8 +516,17 @@
+ static inline void signal_wake_up(struct task_struct *t, bool fatal)
+ {
+ 	unsigned int state = 0;
++#ifdef __K3_NATIVE_T27__
++	if (fatal && !k3_task_flags_test(&t->jobctl.flags,&JOBCTL_PTRACE_FROZEN)) {
++#else
+ 	if (fatal && !(t->jobctl & JOBCTL_PTRACE_FROZEN)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_clear(&t->jobctl.flags,&JOBCTL_STOPPED);
++		k3_task_flags_clear(&t->jobctl.flags,&JOBCTL_TRACED);
++#else
+ 		t->jobctl &= ~(JOBCTL_STOPPED | JOBCTL_TRACED);
++#endif
+ 		state = TASK_WAKEKILL | __TASK_TRACED;
+ 	}
+ 	signal_wake_up_state(t, state);
+@@ -476,7 +535,11 @@
+ {
+ 	unsigned int state = 0;
+ 	if (resume) {
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_clear(&t->jobctl.flags,&JOBCTL_TRACED);
++#else
+ 		t->jobctl &= ~JOBCTL_TRACED;
++#endif
+ 		state = __TASK_TRACED;
+ 	}
+ 	signal_wake_up_state(t, state);

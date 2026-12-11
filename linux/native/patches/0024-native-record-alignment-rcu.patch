@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native record alignment and a real callback identity, not an invalid address.
+--- a/include/uapi/linux/types.h
++++ b/include/uapi/linux/types.h
+@@ -52,10 +52,19 @@
+  * aligned_64 values have the same alignment on 32-bit and 64-bit architectures.
+  * No conversions are necessary between 32-bit user-space and a 64-bit kernel.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Explicit octet records have native word alignment. External record offsets
++ * are codec/layout contracts, not binary CPU alignment requirements. */
++#define __aligned_u64 __u64 __attribute__((aligned(1)))
++#define __aligned_s64 __s64 __attribute__((aligned(1)))
++#define __aligned_be64 __be64 __attribute__((aligned(1)))
++#define __aligned_le64 __le64 __attribute__((aligned(1)))
++#else
+ #define __aligned_u64 __u64 __attribute__((aligned(8)))
+ #define __aligned_s64 __s64 __attribute__((aligned(8)))
+ #define __aligned_be64 __be64 __attribute__((aligned(8)))
+ #define __aligned_le64 __le64 __attribute__((aligned(8)))
++#endif
+ 
+ typedef unsigned __bitwise __poll_t;
+ 
+--- a/include/linux/rcupdate.h
++++ b/include/linux/rcupdate.h
+@@ -1159,9 +1159,15 @@
+  * allocating that structure.  Calls to this function must not race with
+  * calls to call_rcu(), rcu_head_after_call_rcu(), or callback invocation.
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_rcu.h>
++#define K3_RCU_UNQUEUED_CALLBACK k3_rcu_head_unqueued
++#else
++#define K3_RCU_UNQUEUED_CALLBACK ((rcu_callback_t)~0L)
++#endif
+ static inline void rcu_head_init(struct rcu_head *rhp)
+ {
+-	rhp->func = (rcu_callback_t)~0L;
++	rhp->func = K3_RCU_UNQUEUED_CALLBACK;
+ }
+ 
+ /**
+@@ -1184,7 +1190,7 @@
+ 
+ 	if (func == f)
+ 		return true;
+-	WARN_ON_ONCE(func != (rcu_callback_t)~0L);
++	WARN_ON_ONCE(func != K3_RCU_UNQUEUED_CALLBACK);
+ 	return false;
+ }
+ 

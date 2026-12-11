@@ -1,0 +1,256 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native task storage and state metadata; no binary ABI alias.
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -14,6 +14,9 @@
+ #include <linux/thread_info.h>
+ #include <linux/preempt.h>
+ #include <linux/cpumask_types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
+ 
+ #include <linux/cache.h>
+ #include <linux/irqflags_types.h>
+@@ -101,6 +104,33 @@
+  * mistake.
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++/* Used in tsk->__state: */
++#define TASK_RUNNING			0
++#define TASK_INTERRUPTIBLE		1
++#define TASK_UNINTERRUPTIBLE		3
++#define __TASK_STOPPED			9
++#define __TASK_TRACED			27
++/* Used in tsk->exit_state: */
++#define EXIT_DEAD			81
++#define EXIT_ZOMBIE			243
++#define EXIT_TRACE			(EXIT_ZOMBIE | EXIT_DEAD)
++/* Used in tsk->__state again: */
++#define TASK_PARKED			729
++#define TASK_DEAD			2187
++#define TASK_WAKEKILL			6561
++#define TASK_WAKING			19683
++#define TASK_NOLOAD			59049
++#define TASK_NEW			177147
++#define TASK_RTLOCK_WAIT		531441
++#define TASK_FREEZABLE			1594323
++#define __TASK_FREEZABLE_UNSAFE	       (4782969 * IS_ENABLED(CONFIG_LOCKDEP))
++#define TASK_FROZEN			14348907
++#define TASK_STATE_MAX			43046721
++
++#define TASK_ANY			((TASK_STATE_MAX-1)/2)
++
++#else
+ /* Used in tsk->__state: */
+ #define TASK_RUNNING			0x00000000
+ #define TASK_INTERRUPTIBLE		0x00000001
+@@ -126,6 +156,8 @@
+ 
+ #define TASK_ANY			(TASK_STATE_MAX-1)
+ 
++#endif
++
+ /*
+  * DO NOT ADD ANY NEW USERS !
+  */
+@@ -149,9 +181,21 @@
+ 
+ #define task_is_running(task)		(READ_ONCE((task)->__state) == TASK_RUNNING)
+ 
++#ifdef __K3_NATIVE_T27__
++#define task_is_traced(task) k3_task_flags_test(&(task)->jobctl.flags,&JOBCTL_TRACED)
++#else
+ #define task_is_traced(task)		((READ_ONCE(task->jobctl) & JOBCTL_TRACED) != 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define task_is_stopped(task) k3_task_flags_test(&(task)->jobctl.flags,&JOBCTL_STOPPED)
++#else
+ #define task_is_stopped(task)		((READ_ONCE(task->jobctl) & JOBCTL_STOPPED) != 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++#define task_is_stopped_or_traced(task) k3_task_flags_test2(&(task)->jobctl.flags,&JOBCTL_STOPPED,&JOBCTL_TRACED)
++#else
+ #define task_is_stopped_or_traced(task)	((READ_ONCE(task->jobctl) & (JOBCTL_STOPPED | JOBCTL_TRACED)) != 0)
++#endif
+ 
+ /*
+  * Special states are those that do not use the normal wait-loop pattern. See
+@@ -657,7 +701,11 @@
+ 	 */
+ 	s64				runtime;	/* Remaining runtime for this instance	*/
+ 	u64				deadline;	/* Absolute deadline for this instance	*/
+-	unsigned int			flags;		/* Specifying the scheduler behaviour	*/
++#ifdef __K3_NATIVE_T27__
++	struct k3_task_flags		flags;
++#else
++	unsigned int			flags;
++#endif		/* Specifying the scheduler behaviour	*/
+ 
+ 	/*
+ 	 * Some bool flags:
+@@ -967,7 +1015,11 @@
+ 	/* The signal sent when the parent dies: */
+ 	int				pdeath_signal;
+ 	/* JOBCTL_*, siglock protected: */
++#ifdef __K3_NATIVE_T27__
++	struct k3_jobctl		jobctl;
++#else
+ 	unsigned long			jobctl;
++#endif
+ 
+ 	/* Used for emulating ABI behavior of previous Linux versions: */
+ 	unsigned int			personality;
+@@ -1679,7 +1731,11 @@
+ 	 * they are included in the randomized portion of task_struct.
+ 	 */
+ 	randomized_struct_fields_end
++#ifdef __K3_NATIVE_T27__
++} __attribute__ ((aligned (1)));
++#else
+ } __attribute__ ((aligned (64)));
++#endif
+ 
+ #ifdef CONFIG_SCHED_PROXY_EXEC
+ DECLARE_STATIC_KEY_TRUE(__sched_proxy_exec);
+@@ -1694,7 +1750,11 @@
+ }
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#define TASK_REPORT_IDLE 2187
++#else
+ #define TASK_REPORT_IDLE	(TASK_REPORT + 1)
++#endif
+ #define TASK_REPORT_MAX		(TASK_REPORT_IDLE << 1)
+ 
+ static inline unsigned int __task_state_index(unsigned int tsk_state,
+@@ -1702,7 +1762,11 @@
+ {
+ 	unsigned int state = (tsk_state | tsk_exit_state) & TASK_REPORT;
+ 
++#ifdef __K3_NATIVE_T27__
++	_Static_assert(TASK_REPORT_MAX == 6561,"native report sentinel");
++#else
+ 	BUILD_BUG_ON_NOT_POWER_OF_2(TASK_REPORT_MAX);
++#endif
+ 
+ 	if ((tsk_state & TASK_IDLE) == TASK_IDLE)
+ 		state = TASK_REPORT_IDLE;
+@@ -1724,15 +1788,29 @@
+ 	return __task_state_index(READ_ONCE(tsk->__state), tsk->exit_state);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static const char k3_task_state_chars[sizeof("RSDTtXZPI")] = "RSDTtXZPI";
+ static inline char task_index_to_char(unsigned int state)
+ {
++    _Static_assert(TASK_REPORT_MAX * 3 == 1 << (sizeof(k3_task_state_chars)-1),"native task report table");
++    return k3_task_state_chars[state];
++}
++#else
++static inline char task_index_to_char(unsigned int state)
++{
+ 	static const char state_char[] = "RSDTtXZPI";
+ 
++#ifdef __K3_NATIVE_T27__
++	_Static_assert(TASK_REPORT_MAX * 3 == 1 << (sizeof(state_char) - 1),"native task report table");
++#else
+ 	BUILD_BUG_ON(TASK_REPORT_MAX * 2 != 1 << (sizeof(state_char) - 1));
++#endif
+ 
+ 	return state_char[state];
+ }
+ 
++#endif
++
+ static inline char task_state_to_char(struct task_struct *tsk)
+ {
+ 	return task_index_to_char(task_state_index(tsk));
+@@ -1743,6 +1821,7 @@
+ /*
+  * Per process flags
+  */
++#ifndef __K3_NATIVE_T27__
+ #define PF_VCPU			0x00000001	/* I'm a virtual CPU */
+ #define PF_IDLE			0x00000002	/* I am an IDLE thread */
+ #define PF_EXITING		0x00000004	/* Getting shut down */
+@@ -1778,6 +1857,8 @@
+ #define PF__HOLE__40000000	0x40000000
+ #define PF_SUSPEND_TASK		0x80000000      /* This thread called freeze_processes() and should not be frozen */
+ 
++#endif
++
+ /*
+  * Only the _current_ task can read/write to tsk->flags, but other
+  * tasks can access tsk->flags in readonly mode for example
+@@ -1789,6 +1870,26 @@
+  * child is not running and in turn not changing child->flags
+  * at the same time the parent does it.
+  */
++#ifdef __K3_NATIVE_T27__
++#define clear_stopped_child_used_math(child) k3_task_flags_clear(&(child)->flags,&PF_USED_MATH)
++#define set_stopped_child_used_math(child) k3_task_flags_set(&(child)->flags,&PF_USED_MATH)
++#define clear_used_math() clear_stopped_child_used_math(current)
++#define set_used_math() set_stopped_child_used_math(current)
++#define conditional_stopped_child_used_math(condition,child) k3_task_flags_assign(&(child)->flags,&PF_USED_MATH,!!(condition))
++#define conditional_used_math(condition) conditional_stopped_child_used_math(condition,current)
++#define copy_to_stopped_child_used_math(child) k3_task_flags_assign(&(child)->flags,&PF_USED_MATH,k3_task_flags_test(&current->flags,&PF_USED_MATH))
++/* Native query is a predicate, not a scalar binary mask. */
++#define tsk_used_math(p) k3_task_flags_test(&(p)->flags,&PF_USED_MATH)
++#define used_math() tsk_used_math(current)
++static __always_inline bool is_percpu_thread(void)
++{
++    return k3_task_flags_test(&current->flags,&PF_NO_SETAFFINITY) && current->nr_cpus_allowed == 1;
++}
++static __always_inline bool is_user_task(struct task_struct *task)
++{
++    return task->mm && !k3_task_flags_test2(&task->flags,&PF_KTHREAD,&PF_USER_WORKER);
++}
++#else
+ #define clear_stopped_child_used_math(child)	do { (child)->flags &= ~PF_USED_MATH; } while (0)
+ #define set_stopped_child_used_math(child)	do { (child)->flags |= PF_USED_MATH; } while (0)
+ #define clear_used_math()			clear_stopped_child_used_math(current)
+@@ -1816,6 +1917,8 @@
+ {
+ 	return task->mm && !(task->flags & (PF_KTHREAD | PF_USER_WORKER));
+ }
++
++#endif
+ 
+ /* Per-process atomic flags. */
+ #define PFA_NO_NEW_PRIVS		0	/* May not gain new privileges. */
+@@ -1868,12 +1971,20 @@
+ TASK_PFA_TEST(SPEC_IB_FORCE_DISABLE, spec_ib_force_disable)
+ TASK_PFA_SET(SPEC_IB_FORCE_DISABLE, spec_ib_force_disable)
+ 
++#ifdef __K3_NATIVE_T27__
++static inline void current_restore_flags(const struct k3_task_flags *orig_flags,const struct k3_task_flags *mask)
++{
++    k3_task_flags_restore(&current->flags,orig_flags,mask);
++}
++#else
+ static inline void
+ current_restore_flags(unsigned long orig_flags, unsigned long flags)
+ {
+ 	current->flags &= ~flags;
+ 	current->flags |= orig_flags & flags;
+ }
++
++#endif
+ 
+ extern int cpuset_cpumask_can_shrink(const struct cpumask *cur, const struct cpumask *trial);
+ extern int task_can_attach(struct task_struct *p);
+@@ -1932,7 +2043,11 @@
+  */
+ static __always_inline bool is_idle_task(const struct task_struct *p)
+ {
++#ifdef __K3_NATIVE_T27__
++    return k3_task_flags_test(&p->flags,&PF_IDLE);
++#else
+ 	return !!(p->flags & PF_IDLE);
++#endif
+ }
+ 
+ extern struct task_struct *curr_task(int cpu);
