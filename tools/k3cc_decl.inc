@@ -119,6 +119,25 @@ static void emit_local_store(FILE *out,int local,int offset)
     if(offset) { fprintf(out,"    li r0, #%d\n",offset);gen_index_addr(out); }
     fprintf(out,"    pop r0\n    store r0, [r1]\n");
 }
+/* r1 addresses the source. r2 addresses a disjoint caller-frame
+ * destination. Source objects can straddle the balanced address cut. */
+static void emit_record_copy(FILE *out,int type)
+{
+    if(type_words(type)<=0) type_error("empty aggregate copy is unsupported");
+    int loop=++g_label_counter,done=++g_label_counter;
+    fprintf(out,"    li r4, #%d\n.L%d:\n",type_words(type),loop);
+    fprintf(out,"    load r0, [r1]\n    store r0, [r2]\n    addi r4, #-1\n    brz r4, .L%d\n",done);
+    fprintf(out,"    addi r2, #1\n    ldi r0, #1\n");
+    gen_index_addr(out);
+    fprintf(out,"    jmp .L%d\n.L%d:\n",loop,done);
+}
+
+static void record_source(FILE *out,int type,int node)
+{
+    if(unqualified_type(type)!=unqualified_type(g_nodes[node].type))
+        type_error("incompatible aggregate result");
+    emit_address(out,node);
+}
 #include "k3cc_init.inc"
 static void diagnose_locals(size_t first)
 {
@@ -281,8 +300,8 @@ static void parse_external_declaration(FILE *out)
     if(!g_parsing_unsigned_runtime && strncmp(name->text,"__k3u_",6)==0)
         type_error("reserved native unsigned runtime identifier");
     if(find_global(name->text)>=0 || find_enum_value(name->text)>=0) type_error("function conflicts with ordinary identifier");
-    if(!type_is_integer(type) && g_types[type].kind!=TY_POINTER && g_types[type].kind!=TY_VOID)
-        type_error("function result must be a scalar, pointer or void");
+    if(!type_is_integer(type) && g_types[type].kind!=TY_POINTER && g_types[type].kind!=TY_VOID &&
+       g_types[type].kind!=TY_STRUCT) type_error("invalid function result type");
     char function_name[MAX_IDENT];snprintf(function_name,MAX_IDENT,"%s",name->text);
     int saved_parameter_enums=g_enum_value_count;
     g_local_count=0;g_frame_words=0;
@@ -313,6 +332,11 @@ static void parse_external_declaration(FILE *out)
     expect_tok(TOK_RPAREN,"')' after parameters");
     function_attributes(&contract,false);
     bool declaration=match_tok(TOK_SEMI);
+    if(g_types[type].kind==TY_STRUCT) {
+        if(!strcmp(function_name,"main")) type_error("main cannot return an aggregate");
+        if(variadic) type_error("variadic aggregate returns are unsupported");
+        if(!declaration && !type_words(type)) type_error("empty aggregate return is unsupported");
+    }
     if(!declaration && !internal && find_function(function_name)<0) {
         native_diagnostic("missing-prototypes",name->line,"external function definition has no previous prototype");
         native_diagnostic("missing-declarations",name->line,"external function definition has no previous declaration");
@@ -388,6 +412,8 @@ static void parse_external_declaration(FILE *out)
     g_in_function=true;
     FILE *body=compiler_stage();
     parse_block(body);
+    if(g_types[type].kind==TY_STRUCT && g_last_statement_falls)
+        type_error("possible fallthrough in aggregate return function");
     if(g_current_noreturn && g_last_statement_falls) type_error("possible fallthrough in noreturn function");
     if(g_last_statement_falls && g_types[type].kind!=TY_VOID) native_diagnostic("return-type",name->line,"control may reach the end of a non-void native function");
     diagnose_locals(0);

@@ -40,7 +40,8 @@ static int value_type(int node) { return decay_type(g_nodes[node].type); }
 static bool is_lvalue(int n)
 {
     enum expression_kind k=g_nodes[n].kind;
-    return k==EX_VARIABLE || k==EX_DEREFERENCE || k==EX_MEMBER || (k==EX_STATEMENT && g_nodes[n].statement_lvalue);
+    if(k==EX_MEMBER) return is_lvalue(g_nodes[n].left);
+    return k==EX_VARIABLE || k==EX_DEREFERENCE || (k==EX_STATEMENT && g_nodes[n].statement_lvalue);
 }
 static void require_value(int n)
 {
@@ -580,6 +581,9 @@ static void emit_address(FILE *out,int n)
     if(e->kind==EX_VARIABLE) {
         if(e->local) fprintf(out,"    li r1, #%lld\n    add r1, r3, r1\n",(long long)e->value);
         else fprintf(out,"    li r1, g_%s\n",g_globals[e->reference]);
+    } else if(e->kind==EX_CALL && g_types[e->type].kind==TY_STRUCT) {
+        emit_value(out,n);
+        fprintf(out,"    mov r1, r0\n");
     } else if(e->kind==EX_STATEMENT && e->statement_lvalue) fputs(g_fragments[e->reference],out);
     else if(e->kind==EX_STRING) fprintf(out,"    li r1, __str_%lld\n",(long long)e->value);
     else if(e->kind==EX_FUNCTION) fprintf(out,"    li r1, fn_%s\n",e->name);
@@ -605,6 +609,18 @@ static void emit_call_value(FILE *out,expression *e)
 {
     if(strcmp(e->name,"__builtin_constant_p")==0) {
         fprintf(out,"    li r0, #%d\n",constant_query(e->arguments[0]));return;
+    }
+    /* A fixed direct aggregate return takes one caller-owned address
+     * immediately beyond the existing stack arguments. Push it first so
+     * all scalar registers and the SP+2 overflow convention stay intact. */
+    bool aggregate=g_types[e->type].kind==TY_STRUCT;
+    if(aggregate) {
+        int words=type_words(e->type);
+        if(!g_in_function || words<=0 || g_frame_words>K3_MAX_WORDS-(size_t)words)
+            type_error("invalid aggregate return slot");
+        g_frame_words+=(size_t)words;
+        if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
+        fprintf(out,"    li r1, #-%zu\n    add r1, r3, r1\n    push r1\n",g_frame_words);
     }
     for(int i=0;i<e->argc;i++) {
         emit_value(out,e->arguments[i]);
@@ -652,6 +668,7 @@ static void emit_call_value(FILE *out,expression *e)
     }
     fprintf(out,"    pop r3\n    pop r6\n");
     if(e->argc>=5) fprintf(out,"    addi r7, #%d\n",e->argc-4);
+    if(aggregate) fprintf(out,"    pop r0\n");
 }
 static void emit_value(FILE *out,int n)
 {

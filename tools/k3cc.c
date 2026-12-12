@@ -1294,7 +1294,14 @@ static void parse_statement(FILE *out)
         if(g_forcing_inline) type_error("explicit return in forced inline body");
         if(g_current_noreturn) type_error("return statement in noreturn function");
         falls=false;
-        if (cur_tok()->type != TOK_SEMI) {
+        if(g_types[g_current_return_type].kind==TY_STRUCT) {
+            reset_expression_arena();
+            int node=parse_comma_node();
+            record_source(out,g_current_return_type,node);
+            int slot=2+(g_current_named_count>4 ? g_current_named_count-4 : 0);
+            fprintf(out,"    mov r2, r3\n    addi r2, #%d\n    load r2, [r2]\n",slot);
+            emit_record_copy(out,g_current_return_type);
+        } else if (cur_tok()->type != TOK_SEMI) {
             parse_expression(out);
             if (!type_assignable(g_current_return_type,g_last_expression_type))
                 type_error("incompatible return value");

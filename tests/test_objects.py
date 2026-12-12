@@ -54,6 +54,48 @@ class NativeObjects(unittest.TestCase):
         self.assertIn('r0 = 42\n',result.stdout)
         self.assertIn('r7 = 2000000\n',result.stdout)
         return metadata
+    def test_native_record_returns_across_units(self):
+        common="""struct Pair{int x;int y;int *p;};
+struct Pair make(int a,int b,int c,int d,int e,int f);
+struct Pair fetch(struct Pair *p);
+"""
+        units=[common+"""
+struct Pair storage;
+struct Pair forward(void){return make(1,2,3,4,5,6);}
+int main(void){
+ struct Pair a=forward();
+ struct Pair b=make(2,4,6,8,10,12);
+ if(a.x!=6 || a.y!=15 || b.x!=12 || b.y!=30 || *a.p!=42)return -1;
+ if(make(0,0,1,0,0,9).y!=9)return -2;
+ struct Pair *remote=&storage;
+ remote->x=12;remote->y=30;remote->p=a.p;
+ struct Pair c=fetch(remote);
+ if(c.p!=a.p)return -3;
+ return c.x+c.y;
+}""",common+"""
+int state=42;
+struct Pair make(int a,int b,int c,int d,int e,int f){
+ struct Pair r={a+b+c,d+e+f,&state};return r;
+}
+struct Pair fetch(struct Pair *p){return *p;}
+"""]
+        objects=[]
+        for i,source in enumerate(units):
+            unit=self.path/f'ret{i}.c';unit.write_text(source)
+            asm=unit.with_suffix('.s')
+            cmd=[CC,'--link-symbols','--stack','2000000',str(unit),'-o',str(asm)]
+            if i:cmd.append('--no-startup')
+            self.run_tool(cmd)
+            objects.append(self.assemble(f'result{i}',asm.read_text()))
+        delta=self.execute(objects,1000000)['exports']['g_storage']-1000000
+        self.assertEqual(self.execute(objects,MAX-delta)['exports']['g_storage'],MAX)
+        self.execute(objects,MAX+1000)
+        for bad in ['struct Pair main(void){struct Pair a;return a;}', 'struct Pair f(void){return 1;}','struct Pair f(int n,...){struct Pair a;return a;}',
+                    'struct Pair f(void){}','int f(void){make(1,2,3,4,5,6).x=1;return 0;}']:
+            unit.write_text(common+bad);asm.write_text('preserve')
+            self.run_tool(cmd,False)
+            self.assertEqual(asm.read_text(),'preserve')
+
     def test_external_arrays_resolve_storage_across_objects(self):
         objects=[]
         for i,source in enumerate([

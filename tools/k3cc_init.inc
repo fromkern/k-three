@@ -105,6 +105,17 @@ static void parse_object_initializer(initializer_target *target,int type,int off
     if(character_array(type) && cur_tok()->type==TOK_STR) {
         parse_string_initializer(target,type,offset);return;
     }
+    if(g_types[type].kind==TY_STRUCT && !nesting && !target->static_storage &&
+       cur_tok()->type!=TOK_LBRACE) {
+        reset_expression_arena();
+        int node=parse_assignment_node();
+        record_source(target->out,type,node);
+        fprintf(target->out,"    push r1\n");
+        gen_local_addr(target->out,target->local);
+        fprintf(target->out,"    mov r2, r1\n    pop r1\n");
+        emit_record_copy(target->out,type);
+        return;
+    }
     expect_tok(TOK_LBRACE,"brace-enclosed aggregate initializer");
     clear_initializer_object(target,type,offset);
     if(character_array(type) && cur_tok()->type==TOK_STR) {
