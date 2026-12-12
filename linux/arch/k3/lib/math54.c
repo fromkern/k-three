@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+#include <asm/k3_math54.h>
+#define CHUNK 19683
+#define HALF_CHUNK 9841
+#define QUOTIENT_RADIX 387420489
+
+/* Three natural 9-trit chunks per limb. Signed SHR rounds to nearest; the
+ * residual adjustment recovers floor division without an overflowing natural
+ * word temporary. R is divisible by CHUNK, so a negative encoded word adds
+ * R/CHUNK to the remaining quotient. All signed intermediate products fit. */
+static void unpack_word(unsigned long word,int *digits)
+{
+    int value=(int)word,i=0;
+    while(i<3) {
+        int quotient=value>>9;
+        int digit=value-quotient*CHUNK;
+        if(digit<0) { digit+=CHUNK;quotient--; }
+        if(value<0) quotient+=QUOTIENT_RADIX;
+        digits[i]=digit;value=quotient;i++;
+    }
+}
+static void unpack(const __k3_u54 *value,int *digits)
+{
+    unpack_word(value->low,digits);unpack_word(value->high,digits+3);
+}
+static unsigned long pack_word(const int *digits)
+{
+    int balanced[3],carry=0,i=0;
+    while(i<3) {
+        int digit=digits[i]+carry;carry=0;
+        if(digit>HALF_CHUNK) { digit-=CHUNK;carry=1; }
+        balanced[i]=digit;i++;
+    }
+    return (unsigned long)((balanced[2]*CHUNK+balanced[1])*CHUNK+balanced[0]);
+}
+static void product(const int *a,const int *b,const int *add,int *digits)
+{
+    int i=0;
+    while(i<12) { digits[i]=0;i++; }
+    i=0;
+    while(i<6) {
+        int j=0;
+        while(j<6) { digits[i+j]+=a[i]*b[j];j++; }
+        digits[i]+=add[i];i++;
+    }
+    int carry=0;i=0;
+    while(i<12) {
+        int value=digits[i]+carry;
+        carry=value>>9;
+        int digit=value-carry*CHUNK;
+        if(digit<0) { digit+=CHUNK;carry--; }
+        digits[i]=digit;i++;
+    }
+    if(carry) __builtin_trap();
+}
+_Bool k3_u54_muladd_shr(const __k3_u54 *a,const __k3_u54 *b,
+                       const __k3_u54 *add,unsigned long shift,__k3_u54 *out)
+{
+    int left[6],right[6],extra[6],digits[12],result[6];
+    unpack(a,left);unpack(b,right);unpack(add,extra);
+    product(left,right,extra,digits);
+    if(shift>=108UL) { out->low=0;out->high=0;return 1; }
+    int offset=0,bits=(int)shift;
+    while(bits>=9) { bits-=9;offset++; }
+    int scale=1,j=0;
+    while(j<bits) { scale*=3;j++; }
+    int upper_scale=CHUNK>>bits;
+    int i=0;
+    while(i<12-offset) {
+        int value=digits[i+offset];
+        int low=value>>bits;
+        if(low*scale>value) low--;
+        int tail=0;
+        if(i+offset+1<12) {
+            int next=digits[i+offset+1],quotient=next>>bits;
+            if(quotient*scale>next) quotient--;
+            tail=(next-quotient*scale)*upper_scale;
+        }
+        int digit=low+tail;
+        if(i>=6) { if(digit) return 0; }
+        else result[i]=digit;
+        i++;
+    }
+    while(i<6) { result[i]=0;i++; }
+    unsigned long low=pack_word(result),high=pack_word(result+3);
+    out->low=low;out->high=high;return 1;
+}

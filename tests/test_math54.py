@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Native wide arithmetic against Python integers, without binary ABI helpers."""
+from pathlib import Path
+import os,random,subprocess,sys,tempfile,unittest
+ROOT=Path(__file__).resolve().parents[1];R=3**27;M=(R-1)//2;W=R*R
+ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
+class Math54(unittest.TestCase):
+    def tool(self,args,good=True):
+        p=subprocess.run(list(map(str,args)),capture_output=True,text=True,timeout=180)
+        self.assertEqual(p.returncode==0,good,(args,p.stdout,p.stderr));return p
+    def execute(self,source,good=True):
+        with tempfile.TemporaryDirectory(prefix='k3-math54-') as directory:
+            work=Path(directory);unit=work/'probe.c';unit.write_text('#include <asm/k3_math54.h>\n'+source);objects=[]
+            for i,path in enumerate([unit,ROOT/'linux/arch/k3/lib/math54.c',ROOT/'linux/arch/k3/lib/div54.c']):
+                obj=work/f'unit{i}.o';self.tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections','-I'+str(ROOT/'linux/arch/k3/include'),path,'-o',obj]);objects.append(obj)
+            entry=work/'entry.s';entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n');start=work/'entry.o';self.tool([ASM,'-r',entry,'-o',start])
+            for base in [1000000,M+1000]:
+                image=work/'guest.k3b';self.tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,*objects,'-o',image])
+                p=self.tool([VM,'--stack','2000000','-s','100000000','-d',image],good)
+                if good:self.assertIn('r0 = 42\n',p.stdout);self.assertIn('r7 = 2000000\n',p.stdout)
+                else:self.assertEqual(p.returncode,2);self.assertIn('reason=explicit',p.stdout)
+    def multiply_vectors(self,vectors):
+        code='__k3_u54 a,b,c,out;int main(void){'
+        for a,b,c,s in vectors:
+            for name,n in [('a',a),('b',b),('c',c)]:code+=f'{name}.low={n%R}UL;{name}.high={n//R}UL;'
+            value=(a*b+c)//3**s if s<108 else 0;fits=value<W
+            code+='out.low=17;out.high=19;'
+            code+=f'if(k3_u54_muladd_shr(&a,&b,&c,{s}UL,&out)!={int(fits)})return -1;'
+            lo,hi=(value%R,value//R) if fits else (17,19)
+            code+=f'if(out.low!={lo}UL || out.high!={hi}UL)return -2;'
+        self.execute(code+'return 42;}')
+    def test_full_product_add_and_truncating_ternary_shifts(self):
+        rng=random.Random(540108)
+        values=[0,1,2,M,R-1,R,R+1,W-1]
+        vectors=[(a,b,0,s) for a,b,s in [(W-1,W-1,0),(W-1,W-1,54),(W-1,W-1,53),(W-1,W-1,108),(1,1,0),(R-1,R-1,0),(R,R,1)]]
+        vectors += [(rng.choice(values),rng.choice(values),rng.randrange(W),s) for s in [0,1,8,9,10,26,27,28,53,54,55,80,81,107,108,R-1]]
+        self.multiply_vectors(vectors)
+    def test_round_trip_all_chunk_carries_and_operand_aliasing(self):
+        values=[0,1,9841,9842,19682,19683,M,M+1,R-1,R,R+1,W-1]
+        code='__k3_u54 a,b,c;int main(void){b.low=1;b.high=0;c.low=0;c.high=0;'
+        for n in values:
+            code+=f'a.low={n%R}UL;a.high={n//R}UL;if(!k3_u54_muladd_shr(&a,&b,&c,0,&a))return -1;'
+            code+=f'if(a.low!={n%R}UL || a.high!={n//R}UL)return -2;'
+        code+=f'a.low={R-1}UL;a.high={R-1}UL;b.low=1;b.high=0;c.low=1;c.high=0;'
+        code+='if(k3_u54_muladd_shr(&a,&b,&c,0,&a))return -3;'
+        code+=f'if(a.low!={R-1}UL || a.high!={R-1}UL)return -4;'
+        code+='if(!k3_u54_muladd_shr(&a,&b,&c,1,&c))return -5;'
+        code+=f'if(c.low!=0 || c.high!={R//3}UL)return -6;return 42;}}'
+        self.execute(code)
+if __name__=='__main__':unittest.main(verbosity=2)
