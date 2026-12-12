@@ -35,6 +35,7 @@ def main():
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
     text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n#include <linux/cpumask.h>\n#include <linux/smp.h>\n'
+    text+='#include <linux/ktime.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
         text+='int '+name+'['+str(len(values))+']={'+','.join(map(str,values))+'};\n'
     text+='''atomic_t counter;atomic_long_t wide;unsigned long flags[3];
@@ -233,6 +234,30 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(class_k3probe_lock_err(&token)!=-EBUSY || !__GUARD_IS_ERR(token))return -105;
  token=(void *)7625597484986UL;
  if(class_k3probe_lock_err(&token) || class_k3probe_lock_ptr(&token)!=token || __GUARD_IS_ERR(token))return -106;
+ if(sizeof(struct __kernel_timex)!=49 || sizeof(struct old_timex32)!=128)return -120;
+ if(ADJ_ADJTIME!=14348907U || ADJ_OFFSET_READONLY!=1594323U || STA_CLK!=14348907U)return -121;
+ if(((STA_CLK|STA_PLL)&STA_CLK)!=STA_CLK || (STA_CLK&STA_PLL))return -122;
+ cycles_t first=get_cycles(),second=get_cycles();
+ if(first>=K3_CYCLE_MODULUS || second>=K3_CYCLE_MODULUS || first==second)return -123;
+ if(msecs_to_jiffies(-1)!=MAX_JIFFY_OFFSET || msecs_to_jiffies(11)!=2)return -124;
+ if(usecs_to_jiffies(7625597484986UL)!=762559749UL || jiffies_delta_to_msecs(-1)!=0)return -125;
+ ma=jiffies_to_nsecs(7625597484986UL);
+ if(ma.high!=9999999 || ma.low!=7625587484987UL)return -126;
+ mb=nsecs_to_jiffies64(ma);
+ if(mb.low!=7625597484986UL || mb.high!=0)return -127;
+ ma.low=0;ma.high=0;mb.high=7625597484986UL;
+ if(!time_after64(ma,mb) || time_before64(ma,mb) || !time_after_eq64(ma,ma))return -128;
+ jiffies_to_timespec64(201,&stamp);
+ if(stamp.tv_sec.low!=2 || stamp.tv_nsec!=10000000 || timespec64_to_jiffies(&stamp)!=201)return -129;
+ stamp.tv_nsec++;
+ if(timespec64_to_jiffies(&stamp)!=202)return -130;
+ stamp.tv_sec.low=-2;stamp.tv_nsec=999999999;
+ instant=timespec64_to_ktime(stamp);
+ if(instant.low!=-1000000001 || instant.high || ktime_divns(instant,1000000000).low!=-1)return -131;
+ stamp=ktime_to_timespec64(instant);
+ if(stamp.tv_sec.low!=-2 || stamp.tv_nsec!=999999999 || timespec64_to_jiffies(&stamp)!=MAX_JIFFY_OFFSET)return -132;
+ ma=k3_ktime_unsigned_ns(instant);
+ if(ma.high!=7625597484986UL || ma.low!=7624597484986UL)return -133;
  return 42;}
 '''
     unit=source/'arch/k3/lib/k3-verify.c';unit.write_text(text)
@@ -249,7 +274,7 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
         '_Static_assert(sizeof(struct __call_single_node)==2,"native shared layout");\n')
     run([*base,'arch/k3/lib/k3-call-irq-constants.o'],'call-irq-constants-kbuild')
     # Execute the actual stateless reporting bodies, isolated from unrelated
-    # task_struct declarations requiring unsupported function attributes. This
+    # task_struct dependencies. This
     # component proof is explicitly not a full sched.h/type-layout build.
     sched=(source/'include/linux/sched.h').read_text()
     states=sched[sched.index('#ifdef __K3_NATIVE_T27__\n/* Used in tsk->__state: */'):sched.index('#define task_is_running')]

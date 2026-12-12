@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/maple_tree.h
++++ b/include/linux/maple_tree.h
+@@ -11,6 +11,9 @@
+ #include <linux/kernel.h>
+ #include <linux/rcupdate.h>
+ #include <linux/spinlock.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/string.h>
++#endif
+ /* #define CONFIG_MAPLE_RCU_DISABLED */
+ 
+ /*
+--- a/include/linux/spinlock_types.h
++++ b/include/linux/spinlock_types.h
+@@ -34,8 +34,14 @@
+ 	SPIN_DEBUG_INIT(lockname)		\
+ 	SPIN_DEP_MAP_INIT(lockname) }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Designate the promoted member directly, without a positional union. */
++#define __SPIN_LOCK_INITIALIZER(lockname) \
++	{ .rlock = ___SPIN_LOCK_INITIALIZER(lockname) }
++#else
+ #define __SPIN_LOCK_INITIALIZER(lockname) \
+ 	{ { .rlock = ___SPIN_LOCK_INITIALIZER(lockname) } }
++#endif
+ 
+ #define __SPIN_LOCK_UNLOCKED(lockname) \
+ 	(spinlock_t) __SPIN_LOCK_INITIALIZER(lockname)

@@ -3,6 +3,9 @@
 #define K3_CPUTIME_H
 #include <asm/k3_math54.h>
 
+/* Serial number order for deadlines less than half a cycle apart. */
+_Bool k3_deadline_before(const __k3_u54 *a, const __k3_u54 *b);
+
 /* All values count native nanoseconds. The caller holds the accounting lock.
  * The two distinct previous totals are updated together on success. An
  * unrepresentable input total returns false and preserves both outputs. */

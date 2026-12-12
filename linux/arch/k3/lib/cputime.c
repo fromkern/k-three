@@ -7,12 +7,27 @@ static _Bool less(const __k3_u54 *a, const __k3_u54 *b)
     return a->low < b->low;
 }
 
-static void difference(const __k3_u54 *a, const __k3_u54 *b, __k3_u54 *out)
+static void difference_wrap(const __k3_u54 *a, const __k3_u54 *b, __k3_u54 *out)
 {
-    if (less(a, b)) __builtin_trap();
     unsigned int borrow = a->low < b->low;
     out->low = a->low - b->low;
     out->high = a->high - b->high - borrow;
+}
+
+static void difference(const __k3_u54 *a, const __k3_u54 *b, __k3_u54 *out)
+{
+    if (less(a, b)) __builtin_trap();
+    difference_wrap(a, b, out);
+}
+
+_Bool k3_deadline_before(const __k3_u54 *a, const __k3_u54 *b)
+{
+    /* The odd modulus has no ambiguous antipode. A negative balanced
+     * distance has a natural residue above (3^54 - 1) / 2. */
+    const __k3_u54 half = {3812798742493UL, 3812798742493UL};
+    __k3_u54 delta;
+    difference_wrap(a, b, &delta);
+    return less(&half, &delta);
 }
 
 _Bool k3_cputime_adjust(const __k3_u54 *user, const __k3_u54 *system,

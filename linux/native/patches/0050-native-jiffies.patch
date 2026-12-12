@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/jiffies.h
++++ b/include/linux/jiffies.h
+@@ -11,7 +11,9 @@
+ #include <linux/timex.h>
+ #include <vdso/jiffies.h>
+ #include <asm/param.h>			/* for HZ */
++#ifndef __K3_NATIVE_T27__
+ #include <generated/timeconst.h>
++#endif
+ 
+ /*
+  * The following defines establish the engineering parameters of the PLL
+@@ -82,6 +84,16 @@
+  * (i.e., at address @jiffies_64 + 4).
+  * See arch/ARCH/kernel/vmlinux.lds.S
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_cputime.h>
++extern __k3_u54 jiffies_64;
++extern volatile unsigned long jiffies;
++__k3_u54 get_jiffies_64(void);
++static inline bool k3_tick_before(__k3_u54 a, __k3_u54 b)
++{
++	return k3_deadline_before(&a, &b);
++}
++#else
+ extern u64 __cacheline_aligned_in_smp jiffies_64;
+ extern unsigned long volatile __cacheline_aligned_in_smp __jiffy_arch_data jiffies;
+ 
+@@ -100,6 +112,7 @@
+ {
+ 	return (u64)jiffies;
+ }
++#endif
+ #endif
+ 
+ /**
+@@ -195,10 +208,14 @@
+  *
+  * Return: %true is time a is after time b, otherwise %false.
+  */
++#ifdef __K3_NATIVE_T27__
++#define time_after64(a,b) k3_tick_before((b), (a))
++#else
+ #define time_after64(a,b)	\
+ 	(typecheck(__u64, a) &&	\
+ 	 typecheck(__u64, b) && \
+ 	 ((__s64)((b) - (a)) < 0))
++#endif
+ /**
+  * time_before64 - returns true if the time a is before time b.
+  * @a: first comparable as __u64
+@@ -221,10 +238,14 @@
+  *
+  * Return: %true is time a is after or the same as time b, otherwise %false.
+  */
++#ifdef __K3_NATIVE_T27__
++#define time_after_eq64(a,b) (!k3_tick_before((a), (b)))
++#else
+ #define time_after_eq64(a,b)	\
+ 	(typecheck(__u64, a) && \
+ 	 typecheck(__u64, b) && \
+ 	 ((__s64)((a) - (b)) >= 0))
++#endif
+ /**
+  * time_before_eq64 - returns true if the time a is before or the same as time b.
+  * @a: first comparable as __u64
+@@ -331,10 +352,17 @@
+  * at _least_ "jiffies" - so "jiffies+1" had better still
+  * be positive.
+  */
++#ifdef __K3_NATIVE_T27__
++#define MAX_JIFFY_OFFSET (LONG_MAX / 2 - 1)
++#else
+ #define MAX_JIFFY_OFFSET ((LONG_MAX >> 1)-1)
++#endif
+ 
+ extern unsigned long preset_lpj;
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_jiffies.h>
++#else
+ /*
+  * We want to do realistic conversions of time so we need to use the same
+  * values the update wall clock code uses as the jiffies size.  This value
+@@ -608,6 +636,7 @@
+ extern u64 nsec_to_clock_t(u64 x);
+ extern u64 nsecs_to_jiffies64(u64 n);
+ extern unsigned long nsecs_to_jiffies(u64 n);
++#endif
+ 
+ #define TIMESTAMP_SIZE	30
+ 
+--- a/kernel/time/time.c
++++ b/kernel/time/time.c
+@@ -365,6 +365,7 @@
+ }
+ #endif
+ 
++#ifndef __K3_NATIVE_T27__ /* asm/k3_jiffies.h supplies the native conversions */
+ /**
+  * jiffies_to_msecs - Convert jiffies to milliseconds
+  * @j: jiffies value
+@@ -416,6 +417,7 @@
+ #endif
+ }
+ EXPORT_SYMBOL(jiffies_to_usecs);
++#endif
+ 
+ /**
+  * mktime64 - Converts date to seconds.
+@@ -542,6 +544,7 @@
+ }
+ EXPORT_SYMBOL(ns_to_timespec64);
+ 
++#ifndef __K3_NATIVE_T27__ /* asm/k3_jiffies.h supplies the native conversions */
+ /**
+  * __msecs_to_jiffies: - convert milliseconds to jiffies
+  * @m:	time in milliseconds
+@@ -831,6 +834,7 @@
+ 	return (unsigned long)nsecs_to_jiffies64(n);
+ }
+ EXPORT_SYMBOL_GPL(nsecs_to_jiffies);
++#endif
+ 
+ /**
+  * timespec64_add_safe - Add two timespec64 values and do a safety check

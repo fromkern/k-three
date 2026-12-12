@@ -10,6 +10,17 @@ class CPUTime(WideGuest):
     header = 'k3_cputime'
     sources = WideGuest.sources + ['cputime.c']
 
+    def test_deadline_rollover(self):
+        rng = random.Random(540027)
+        code = '__k3_u54 a,b;int main(void){'
+        for a in [0, R-1, R, W//2, W-1, rng.randrange(W)]:
+            for delta in [0, 1, -1, W//2, -W//2, rng.randrange(W)]:
+                b = (a+delta) % W
+                for name,val in [('a',a),('b',b)]:
+                    code += f'{name}.low={val%R}UL;{name}.high={val//R}UL;'
+                code += f'if(k3_deadline_before(&a,&b)!={int(0 < delta%W <= W//2)})return -1;'
+        self.execute(code+'return 42;}')
+
     def test_monotonic_split(self):
         rng = random.Random(270054)
         cases = [(0,0,9,0,0),(0,2,100,0,0),(1,0,100,7,11),(2,8,50,42,1),

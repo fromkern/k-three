@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/ktime.h
++++ b/include/linux/ktime.h
+@@ -26,7 +26,7 @@
+ #include <linux/time.h>
+ #include <linux/types.h>
+ #ifdef __K3_NATIVE_T27__
+-#include <asm/k3_ktime.h>
++#include <asm/k3_ktime_value.h>
+ #include <vdso/ktime.h>
+ #else
+ 
+--- a/include/linux/timekeeping.h
++++ b/include/linux/timekeeping.h
+@@ -134,24 +134,31 @@
+ 	return timespec64_to_ktime(ts);
+ }
+ 
+-static inline u64 ktime_get_coarse_ns(void)
+-{
+-	return ktime_to_ns(ktime_get_coarse());
+-}
+-
+-static inline u64 ktime_get_coarse_real_ns(void)
+-{
+-	return ktime_to_ns(ktime_get_coarse_real());
+-}
+-
+-static inline u64 ktime_get_coarse_boottime_ns(void)
+-{
+-	return ktime_to_ns(ktime_get_coarse_boottime());
+-}
+-
+-static inline u64 ktime_get_coarse_clocktai_ns(void)
+-{
+-	return ktime_to_ns(ktime_get_coarse_clocktai());
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u54 k3_clock_count_t;
++#define __clock_count_ns(kt) k3_ktime_unsigned_ns(kt)
++#else
++typedef u64 k3_clock_count_t;
++#define __clock_count_ns(kt) ktime_to_ns(kt)
++#endif
++static inline k3_clock_count_t ktime_get_coarse_ns(void)
++{
++	return __clock_count_ns(ktime_get_coarse());
++}
++
++static inline k3_clock_count_t ktime_get_coarse_real_ns(void)
++{
++	return __clock_count_ns(ktime_get_coarse_real());
++}
++
++static inline k3_clock_count_t ktime_get_coarse_boottime_ns(void)
++{
++	return __clock_count_ns(ktime_get_coarse_boottime());
++}
++
++static inline k3_clock_count_t ktime_get_coarse_clocktai_ns(void)
++{
++	return __clock_count_ns(ktime_get_coarse_clocktai());
+ }
+ 
+ /**
+@@ -170,9 +177,9 @@
+  *
+  * Returns: current time converted to nanoseconds
+  */
+-static inline u64 ktime_get_ns(void)
+-{
+-	return ktime_to_ns(ktime_get());
++static inline k3_clock_count_t ktime_get_ns(void)
++{
++	return __clock_count_ns(ktime_get());
+ }
+ 
+ /**
+@@ -180,9 +187,9 @@
+  *
+  * Returns: current real time converted to nanoseconds
+  */
+-static inline u64 ktime_get_real_ns(void)
+-{
+-	return ktime_to_ns(ktime_get_real());
++static inline k3_clock_count_t ktime_get_real_ns(void)
++{
++	return __clock_count_ns(ktime_get_real());
+ }
+ 
+ /**
+@@ -190,9 +197,9 @@
+  *
+  * Returns: current boottime converted to nanoseconds
+  */
+-static inline u64 ktime_get_boottime_ns(void)
+-{
+-	return ktime_to_ns(ktime_get_boottime());
++static inline k3_clock_count_t ktime_get_boottime_ns(void)
++{
++	return __clock_count_ns(ktime_get_boottime());
+ }
+ 
+ /**
+@@ -200,9 +207,9 @@
+  *
+  * Returns: current TAI time converted to nanoseconds
+  */
+-static inline u64 ktime_get_clocktai_ns(void)
+-{
+-	return ktime_to_ns(ktime_get_clocktai());
++static inline k3_clock_count_t ktime_get_clocktai_ns(void)
++{
++	return __clock_count_ns(ktime_get_clocktai());
+ }
+ 
+ /**
+@@ -210,16 +217,17 @@
+  *
+  * Returns: current raw monotonic time converted to nanoseconds
+  */
+-static inline u64 ktime_get_raw_ns(void)
+-{
+-	return ktime_to_ns(ktime_get_raw());
+-}
+-
+-extern u64 ktime_get_mono_fast_ns(void);
+-extern u64 ktime_get_raw_fast_ns(void);
+-extern u64 ktime_get_boot_fast_ns(void);
+-extern u64 ktime_get_tai_fast_ns(void);
+-extern u64 ktime_get_real_fast_ns(void);
++static inline k3_clock_count_t ktime_get_raw_ns(void)
++{
++	return __clock_count_ns(ktime_get_raw());
++}
++
++extern k3_clock_count_t ktime_get_mono_fast_ns(void);
++extern k3_clock_count_t ktime_get_raw_fast_ns(void);
++extern k3_clock_count_t ktime_get_boot_fast_ns(void);
++extern k3_clock_count_t ktime_get_tai_fast_ns(void);
++extern k3_clock_count_t ktime_get_real_fast_ns(void);
++#undef __clock_count_ns
+ 
+ /*
+  * timespec64/time64_t interfaces utilizing the ktime based ones
+@@ -287,7 +295,7 @@
+  * @cs_was_changed_seq:	The sequence number of clocksource change events
+  */
+ struct system_time_snapshot {
+-	u64			cycles;
++	k3_clock_count_t	cycles;
+ 	ktime_t			real;
+ 	ktime_t			boot;
+ 	ktime_t			raw;
+@@ -320,13 +328,13 @@
+  * @use_nsecs:	@cycles is in nanoseconds.
+  */
+ struct system_counterval_t {
+-	u64			cycles;
++	k3_clock_count_t	cycles;
+ 	enum clocksource_ids	cs_id;
+ 	bool			use_nsecs;
+ };
+ 
+ extern bool ktime_real_to_base_clock(ktime_t treal,
+-				     enum clocksource_ids base_id, u64 *cycles);
++				     enum clocksource_ids base_id, k3_clock_count_t *cycles);
+ extern bool timekeeping_clocksource_has_base(enum clocksource_ids id);
+ 
+ /*

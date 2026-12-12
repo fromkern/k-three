@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -720,19 +720,32 @@
+ 	 * during sched_setattr(), they will remain the same until
+ 	 * the next sched_setattr().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				dl_runtime;	/* Maximum runtime for each instance	*/
++	__k3_u54				dl_deadline;	/* Relative deadline of each instance	*/
++	__k3_u54				dl_period;	/* Separation of two instances (period) */
++	__k3_u54				dl_bw;		/* dl_runtime / dl_period		*/
++	__k3_u54				dl_density;	/* dl_runtime / dl_deadline		*/
++#else
+ 	u64				dl_runtime;	/* Maximum runtime for each instance	*/
+ 	u64				dl_deadline;	/* Relative deadline of each instance	*/
+ 	u64				dl_period;	/* Separation of two instances (period) */
+ 	u64				dl_bw;		/* dl_runtime / dl_period		*/
+ 	u64				dl_density;	/* dl_runtime / dl_deadline		*/
++#endif
+ 
+ 	/*
+ 	 * Actual scheduling parameters. Initialized with the values above,
+ 	 * they are continuously updated during task execution. Note that
+ 	 * the remaining runtime could be < 0 in case we are in overrun.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	__k3_s54				runtime;	/* Remaining runtime for this instance	*/
++	__k3_u54				deadline;	/* Absolute deadline for this instance	*/
++#else
+ 	s64				runtime;	/* Remaining runtime for this instance	*/
+ 	u64				deadline;	/* Absolute deadline for this instance	*/
++#endif
+ 	unsigned int			flags;		/* Specifying the scheduler behaviour	*/
+ 
+ 	/*
+--- a/include/linux/sched/deadline.h
++++ b/include/linux/sched/deadline.h
+@@ -24,10 +24,18 @@
+ 	return dl_prio(p->prio);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_cputime.h>
++static inline bool dl_time_before(__k3_u54 a, __k3_u54 b)
++{
++	return k3_deadline_before(&a, &b);
++}
++#else
+ static inline bool dl_time_before(u64 a, u64 b)
+ {
+ 	return (s64)(a - b) < 0;
+ }
++#endif
+ 
+ struct root_domain;
+ extern void dl_add_task_root_domain(struct task_struct *p);
