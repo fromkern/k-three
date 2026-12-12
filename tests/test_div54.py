@@ -51,6 +51,22 @@ class Division54(unittest.TestCase):
         code+=f'k3_{kind}54_divmod(&n,&d,&n,&d);\n'
         code+='if(n.low!=q.low || n.high!=q.high || d.low!=r.low || d.high!=r.high)return -2;i++;}return 42;}\n'
         self.execute(code)
+    def test_full_108_trit_dividend_and_overflow_preservation(self):
+        rng=random.Random(108054);W=R*R;vectors=[(0,0,1),(W-1,W-1,W-1),(W-2,W-1,W-1),(1,0,2),(0,W-1,1)]
+        vectors += [(rng.randrange(W),rng.randrange(W),rng.randrange(1,W)) for _ in range(16)]
+        code='#include <asm/k3_div54.h>\n__k3_u54 h,n,d,q,r;int main(void){'
+        for hi,lo,den in vectors:
+            for name,value in [('h',hi),('n',lo),('d',den)]:code+=f'{name}.low={value%R}UL;{name}.high={value//R}UL;'
+            quot,rem=divmod(hi*W+lo,den);fits=quot<W
+            code+='q.low=17;q.high=19;r.low=23;r.high=29;'
+            code+=f'if(k3_u108_divmod(&h,&n,&d,&q,&r)!={int(fits)})return -1;'
+            qlo,qhi=(quot%R,quot//R) if fits else (17,19)
+            rlo,rhi=(rem%R,rem//R) if fits else (23,29)
+            code+=f'if(q.low!={qlo}UL || q.high!={qhi}UL || r.low!={rlo}UL || r.high!={rhi}UL)return -2;'
+            code+=f'if(k3_u108_divmod(&h,&n,&d,&h,&n)!={int(fits)})return -3;'
+            if fits:code+='if(h.low!=q.low || h.high!=q.high || n.low!=r.low || n.high!=r.high)return -4;'
+        self.execute(code+'return 42;}')
+
     def test_unsigned_full_native_domain_and_aliasing(self):self.vectors(False)
     def test_signed_balanced_limbs_truncate_toward_zero(self):self.vectors(True)
     def test_do_div_evaluates_lvalue_and_divisor_once(self):

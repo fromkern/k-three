@@ -30,13 +30,14 @@ static int shift_limb(unsigned long *word, int digit)
     return carry;
 }
 
-void k3_u54_divmod(const __k3_u54 *n, const __k3_u54 *d,
-                  __k3_u54 *q, __k3_u54 *r)
+_Bool k3_u108_divmod(const __k3_u54 *high,const __k3_u54 *n,
+                    const __k3_u54 *d,__k3_u54 *q,__k3_u54 *r)
 {
     unsigned long nl = n->low, nh = n->high;
     unsigned long dl = d->low, dh = d->high;
-    unsigned long ql = 0, qh = 0, rl = 0, rh = 0;
+    unsigned long ql = 0, qh = 0, rl = high->low, rh = high->high;
     if (!dl && !dh) __builtin_trap();
+    if (rh > dh || (rh == dh && rl >= dl)) return 0;
     int i = 0;
     while (i < 54) {
         int digit;
@@ -60,7 +61,13 @@ void k3_u54_divmod(const __k3_u54 *n, const __k3_u54 *d,
         i++;
     }
     q->low = ql; q->high = qh;
-    r->low = rl; r->high = rh;
+    r->low = rl; r->high = rh;return 1;
+}
+void k3_u54_divmod(const __k3_u54 *n,const __k3_u54 *d,
+                  __k3_u54 *q,__k3_u54 *r)
+{
+    __k3_u54 high;high.low=0;high.high=0;
+    if(!k3_u108_divmod(&high,n,d,q,r)) __builtin_trap();
 }
 
 static int magnitude(const __k3_s54 *in, __k3_u54 *out)
