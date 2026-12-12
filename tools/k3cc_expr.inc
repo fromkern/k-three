@@ -117,6 +117,53 @@ static int binary_node(token_type op,int left,int right)
 static int parse_unary_node(void);
 static void emit_conversion(FILE *out,int type);
 #include "k3cc_va.inc"
+/* C11 generic selection. Check every association, but only generate the
+ * selected expression. Function designators can name forced-inline
+ * templates when the controlling selection is called directly. */
+static int generic_selection(void)
+{
+    size_t first=g_call_count;
+    int control=value_type(parse_assignment_node());
+    expect_tok(TOK_COMMA,"',' after generic control");
+    int selected=-1,fallback=-1,seen[128],count=0;
+    size_t begin=0,end=0,default_begin=0,default_end=0;
+    do {
+        bool other=match_tok(TOK_DEFAULT),match=false;
+        if(other) {
+            if(fallback>=0) type_error("duplicate generic default");
+        } else {
+            token *unused=NULL;
+            int type=parse_declarator_head(parse_type_specifier(),&unused,true);
+            type=parse_array_declarator(type);
+            if(unused || g_types[type].kind==TY_VOID || g_types[type].kind==TY_FUNCTION)
+                type_error("expected complete generic association type");
+            (void)type_words(type);
+            for(int i=0;i<count;i++) if(seen[i]==type) type_error("duplicate generic type");
+            if(count==128) type_error("too many generic associations");
+            seen[count++]=type;
+            match=type==control;
+        }
+        expect_tok(TOK_COLON,"':' after generic association type");
+        size_t start=g_call_count;
+        token *tok=cur_tok();
+        int node;
+        int f=tok->type==TOK_IDENT ? find_function(tok->text) : -1;
+        if(f>=0 && find_local(tok->text)<0 &&
+           (g_tokens[g_token_pos+1].type==TOK_COMMA || g_tokens[g_token_pos+1].type==TOK_RPAREN)) {
+            advance_tok();
+            node=new_expression(EX_FUNCTION,declared_function_type(f),-1,-1);
+            snprintf(g_nodes[node].name,MAX_IDENT,"%s",tok->text);
+        } else node=parse_assignment_node();
+        if(other) { fallback=node;default_begin=start;default_end=g_call_count; }
+        if(match) { selected=node;begin=start;end=g_call_count; }
+    } while(match_tok(TOK_COMMA));
+    expect_tok(TOK_RPAREN,"')' after generic associations");
+    if(selected<0) { selected=fallback;begin=default_begin;end=default_end; }
+    if(selected<0) type_error("no matching generic association");
+    for(size_t i=first;i<g_call_count;i++)
+        if(i<begin || i>=end) g_calls[i].unevaluated=true;
+    return selected;
+}
 static int parse_record_literal(int type);
 static int parse_postfix_node(int n)
 {
@@ -156,6 +203,18 @@ static int parse_postfix_node(int n)
         }
         if(cur_tok()->type==TOK_LPAREN && find_local(name)<0 && find_global(name)<0 && find_enum_value(name)<0) {
             advance_tok();
+            if(!strcmp(name,"_Generic")) {
+                n=generic_selection();
+                if(g_nodes[n].kind==EX_FUNCTION) {
+                    snprintf(name,MAX_IDENT,"%s",g_nodes[n].name);
+                    if(match_tok(TOK_LPAREN)) goto direct_call;
+                    int index=find_function(name);
+                    if(g_functions[index].contract.force_inline)
+                        type_error("cannot take address of forced inline template");
+                    g_functions[index].reachable=true;
+                }
+                goto postfix_tail;
+            }
             if(va_builtin(name)) { n=parse_va_builtin(name);goto postfix_tail; }
             if(strcmp(name,"__builtin_k3_type_min")==0 || strcmp(name,"__builtin_k3_type_max")==0) {
                 token *unused=NULL;
@@ -240,6 +299,7 @@ static int parse_postfix_node(int n)
                 }
                 expect_tok(TOK_RPAREN,"')' after offsetof");return number_node(offset);
             }
+direct_call:
             n=new_expression(EX_CALL,1,-1,-1);
             snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
             int f=find_function(name);

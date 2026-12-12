@@ -52,7 +52,7 @@ static int retain_statement_fragment(FILE *file)
 }
 static bool expression_statement_start(void)
 {
-    if(is_type_start() || (cur_tok()->type==TOK_IDENT && strcmp(cur_tok()->text,"_Static_assert")==0)) return false;
+    if(auto_declaration() || is_type_start() || (cur_tok()->type==TOK_IDENT && strcmp(cur_tok()->text,"_Static_assert")==0)) return false;
     switch(cur_tok()->type) {
     case TOK_ASM:case TOK_IF:case TOK_WHILE:case TOK_DO:case TOK_FOR:case TOK_SWITCH:
     case TOK_BREAK:case TOK_CONTINUE:case TOK_RETURN:case TOK_STATIC:

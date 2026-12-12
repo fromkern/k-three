@@ -179,7 +179,7 @@ typedef struct {
     char name[MAX_IDENT];
     int arity, line, caller, callee;
     int argument_types[MAX_ARGS];
-    bool result_was_unknown;
+    bool result_was_unknown,unevaluated;
 } function_call;
 static function_symbol *g_functions;
 static size_t g_function_capacity;
@@ -1272,7 +1272,7 @@ static void parse_statement(FILE *out,bool block_item)
         expect_tok(TOK_LPAREN, "'(' after for");
 
         /* Initializer: declaration, expression or empty */
-        if (is_type_start()) {
+        if (auto_declaration() || is_type_start()) {
             parse_declaration(out,true);
         } else {
             if (cur_tok()->type != TOK_SEMI) {
@@ -1375,7 +1375,7 @@ static void parse_statement(FILE *out,bool block_item)
         emit_cleanups(out,0);
         if(g_forcing_inline) fprintf(out,"    jmp .Lexit%d\n",g_frame_label);
         else emit_function_return(out);
-    } else if (is_type_start() || cur_tok()->type==TOK_TYPEDEF) {
+    } else if (auto_declaration() || is_type_start() || cur_tok()->type==TOK_TYPEDEF) {
         parse_declaration(out,block_item);
     } else if (match_tok(TOK_SEMI)) {
         /* Empty loop bodies and statements have no effect. */

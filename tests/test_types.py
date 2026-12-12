@@ -611,6 +611,23 @@ if(cells[0]!=3 || cells[1]!=40 || cells[2]!=41 || cells[3]!=42)return -2;return 
         self.assertNotEqual(result.returncode,0)
         self.assertIn('too many aggregate fields',result.stderr)
         self.assertEqual(out.read_text(),'preserve')
+    def test_generic_selection_keeps_type_and_effects(self):
+        self.execute("""
+        struct A{int value;};struct B{int value;};
+        static inline __attribute__((always_inline)) int get(const struct A *p){return p->value;}
+        static inline __attribute__((always_inline)) int other(const struct B *p){return 1;}
+        int main(void){
+            struct A a={40};const struct A *p=&a;int once=0;int data[2];
+            int x=_Generic(*p,struct A:get,struct B:other)(p);
+            _Generic(once++,default:once,int:data[0])=1;
+            int n=_Generic(data,default:once++,int *:data[0]);
+            return x+n+_Generic(p,const struct A *:1,default:0)+once;
+        }""")
+    def test_invalid_generic_associations(self):
+        for expr in ['int:1,int:2','long:1','default:1,default:2','void:1,default:2','int:1,default:missing']:
+            unit=self.path/'generic.c'
+            unit.write_text('int main(void){return _Generic(1,'+expr+');}')
+            self.assertNotEqual(self.run_tool([CC,str(unit),'-o',str(self.path/'g.s')]).returncode,0)
     def test_sectioned_prototypes_survive_table_growth(self):
         unit=self.path/'symbols.c';out=self.path/'symbols.s'
         prefix='struct first;int early(int x);'+''.join(f'int f{i}(void);' for i in range(1200))

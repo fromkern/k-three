@@ -208,15 +208,39 @@ static void emit_cleanups(FILE *out,size_t first)
     fprintf(out,"    pop r1\n    pop r0\n");
 }
 
+static bool auto_declaration(void)
+{
+    return cur_tok()->type==TOK_IDENT && !strcmp(cur_tok()->text,"__auto_type");
+}
+
 static void parse_declaration(FILE *out,bool allow_cleanup)
 {
     if(cur_tok()->type==TOK_TYPEDEF) { parse_typedef_declaration();return; }
-    int base=parse_type_specifier();
-    if(match_tok(TOK_SEMI)) return;
+    bool inferred=auto_declaration();
+    int base=0;
+    if(inferred) advance_tok();
+    else {
+        base=parse_type_specifier();
+        if(match_tok(TOK_SEMI)) return;
+    }
     do {
         token *name=NULL;
-        int type=parse_declarator_head(base,&name,false);
-        type=parse_array_declarator(type);
+        int type,node=-1;
+        if(inferred) {
+            /* GNU __auto_type introduces the name after its initializer.
+             * Parse once, with the enclosing scope and ordinary decay. */
+            name=cur_tok();
+            expect_tok(TOK_IDENT,"identifier after __auto_type");
+            expect_tok(TOK_ASSIGN,"initializer for __auto_type");
+            reset_expression_arena();
+            node=parse_assignment_node();
+            type=value_type(node);
+            if(g_types[type].kind==TY_VOID) type_error("__auto_type requires a value");
+            if(cur_tok()->type!=TOK_SEMI) type_error("__auto_type requires one declarator");
+        } else {
+            type=parse_declarator_head(base,&name,false);
+            type=parse_array_declarator(type);
+        }
         function_contract attr={0};
         int cleanup=0;
         parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL);
@@ -234,6 +258,20 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
                            .struct_idx=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1};
         snprintf(local->name,MAX_IDENT,"%s",name->text);g_frame_words+=(size_t)words;
         if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
+        if(inferred) {
+            if(g_types[type].kind==TY_STRUCT) {
+                emit_address(out,node);
+                fprintf(out,"    push r1\n");
+                gen_local_addr(out,index);
+                fprintf(out,"    mov r2, r1\n    pop r1\n");
+                if(words) emit_record_copy(out,type);
+            } else {
+                emit_value(out,node);
+                emit_conversion(out,type);
+                emit_local_store(out,index,0);
+            }
+            break;
+        }
         if(words==1) { fprintf(out,"    ldi r0, #0\n");emit_local_store(out,index,0); }
         if(match_tok(TOK_ASSIGN)) {
             initializer_target target={.out=out,.local=index};
@@ -580,7 +618,7 @@ static void emit_reachable_inlines(FILE *out)
         changed=false;
         for(size_t i=0;i<g_call_count;i++) {
             function_call *call=&g_calls[i];
-            if(call->callee<0 || g_functions[call->callee].reachable) continue;
+            if(call->unevaluated || call->callee<0 || g_functions[call->callee].reachable) continue;
             if(call->caller<0 || g_functions[call->caller].reachable) {
                 g_functions[call->callee].reachable=true;
                 changed=true;

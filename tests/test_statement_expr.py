@@ -89,6 +89,20 @@ class StatementExpressions(unittest.TestCase):
             }
             return released==3 ? copy.key+copy.value : 0;
         }""")
+    def test_inferred_declarations_keep_outer_scope_and_execute_once(self):
+        self.execute("""
+        struct sample {int x,y;};
+        int main(void){
+            unsigned int n=19;int data[2]={20,21};
+            __auto_type p=data;
+            int v=({__auto_type n=n++; n+1;});
+            __auto_type pair=(struct sample){v,p[1]};
+            __auto_type copy=pair;
+            pair.x=0;
+            for(__auto_type i=0;i<1;i++)copy.y++;
+            if(n!=20 || p!=data)return -1;
+            return copy.x+copy.y;
+        }""")
     def test_compound_record_storage_and_assignment(self):
         self.execute("""
         struct pair {int x,y;};
@@ -214,6 +228,10 @@ int main(void){
 
     def test_invalid_results_scopes_and_limits_preserve_output(self):
         cases=[
+            'int main(void){__auto_type a;return 0;}',
+            'int main(void){__auto_type a=1,b=2;return 0;}',
+            'int main(void){__auto_type a=a;return 0;}',
+            'int main(void){__auto_type a=(void)0;return 0;}',
             'struct A{const int x;};int main(void){struct A a;a=(struct A){1};return 0;}',
             'struct A{int x;};struct B{int x;};int main(void){struct A a;a=(struct B){1};return 0;}',
             'void f(int *p){} int x __attribute__((cleanup(f)));',
