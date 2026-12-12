@@ -33,7 +33,7 @@ def main():
         raise ValueError('native storage bytes and binary crypto octets are not separated')
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n#include <linux/cpumask.h>\n#include <linux/smp.h>\n'
     text+='#include <linux/ktime.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
@@ -177,6 +177,7 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  k3_task_flags_zero(&job.flags);job.stop_signal=65535;k3_task_flags_set(&job.flags,&k3_pf_masks[27]);
  if(sizeof(job)!=3 || job.flags.words[0] || job.flags.words[1]!=1 || job.stop_signal!=65535)return -79;
  if(k3_verify_task_reports()!=42)return -80;
+ if(k3_verify_task_runtime()!=42)return -134;
  struct rnd_state prng;__u64 seed;__u32 sample;int byte=0;
  while(byte<8){seed.octets[byte]=0;byte++;}k3_prandom_seed_state(&prng,&seed);k3_prandom_u32_state(&prng,&sample);
  if(sample.octets[0]!=32 || sample.octets[1]!=8 || sample.octets[2]!=24 || sample.octets[3]!=0)return -81;
@@ -290,10 +291,43 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
     body+='return 42;}\n'
     (source/'arch/k3/lib/k3-task-reports.c').write_text(body)
     run([*base,'arch/k3/lib/k3-task-reports.o'],'task-reports-kbuild')
+    if report['full_task_layout']['exit']:
+        raise ValueError('canonical task_struct probe failed')
+    (source/'arch/k3/lib/k3-task-runtime.c').write_text('''#define COMPILE_OFFSETS
+#include <linux/sched.h>
+static struct task_struct subject;
+#ifndef CONFIG_THREAD_INFO_IN_TASK
+static struct thread_info binding;
+#endif
+int k3_verify_task_runtime(void)
+{
+#ifndef CONFIG_THREAD_INFO_IN_TASK
+    subject.stack=&binding;
+#endif
+    subject.dl.flags=19;
+    k3_task_flags_set(&subject.flags,&PF_IDLE);
+    k3_task_flags_set(&subject.flags,&PF_SUSPEND_TASK);
+    if(subject.flags.words[0]!=3 || subject.flags.words[1]!=81)return -1;
+    k3_task_flags_clear(&subject.flags,&PF_IDLE);
+    if(subject.dl.flags!=19 || !k3_task_flags_test(&subject.flags,&PF_SUSPEND_TASK))return -2;
+    subject.sched_remote_wakeup=1;
+    subject.sched_task_hot=1;
+    subject.sched_task_hot=0;
+    if(!subject.sched_remote_wakeup)return -3;
+    set_tsk_thread_flag(&subject,TIF_SIGPENDING);
+    set_tsk_need_resched(&subject);
+    if(!test_tsk_need_resched(&subject))return -4;
+    clear_tsk_need_resched(&subject);
+    if(test_tsk_need_resched(&subject) || !test_tsk_thread_flag(&subject,TIF_SIGPENDING))return -5;
+    clear_tsk_thread_flag(&subject,TIF_SIGPENDING);
+    return read_ti_thread_flags(task_thread_info(&subject))==0 ? 42 : -6;
+}
+''')
+    run([*base,'arch/k3/lib/k3-task-runtime.o'],'task-runtime-kbuild')
     entry=work/'guest-entry.s';entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
     asm=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));vm=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
     start=work/'guest-entry.o';run([asm,'-r',entry,'-o',start],'guest-entry')
-    objects=[out/'arch/k3/lib/k3-verify.o',out/'arch/k3/lib/k3-task-reports.o']+[Path(obj['path']) for stage in report['kernel_objects'] for obj in stage['objects']]
+    objects=[out/'arch/k3/lib/k3-verify.o',out/'arch/k3/lib/k3-task-reports.o',out/'arch/k3/lib/k3-task-runtime.o']+[Path(obj['path']) for stage in report['kernel_objects'] for obj in stage['objects']]
     executions=[]
     for address in [1000000,M+1000]:
         image=work/'guest.k3b';run([sys.executable,ROOT/'tools/k3ld.py','--assembler',asm,'--base',address,start,*objects,'-o',image],'guest-link-'+str(address))
