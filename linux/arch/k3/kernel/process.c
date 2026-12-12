@@ -4,6 +4,30 @@
  * Process management and context switching (switch_to) for K-Three.
  */
 
+#ifdef __K3_NATIVE_T27__
+#include <linux/sched.h>
+#include <asm/k3_boot_task.h>
+#include <asm/irqflags.h>
+
+/* Publish the upstream idle task before Linux first reads current. */
+void k3_boot_bind_task(struct task_struct *task, struct thread_info *info)
+{
+    if (!arch_irqs_disabled() || !task || !info || task_thread_info(task) != info)
+        __builtin_trap();
+    if (info->task != task || info->cpu || info->preempt_count != INIT_PREEMPT_COUNT)
+        __builtin_trap();
+    if (task->pid || task->thread.mode != K3_MODE_KERNEL || current)
+        __builtin_trap();
+
+    unsigned long base = (unsigned long)info;
+    unsigned long top = base + THREAD_SIZE;
+    if (top <= base)
+        __builtin_trap();
+    task->thread.ksp = top;
+    k3_preempt_bind(info);
+}
+
+#else
 #include <stdio.h>
 #include <string.h>
 #include "vm.h"
@@ -65,3 +89,4 @@ void k3_switch_to(k3_vm *vm, int prev_pid, int next_pid)
 
     g_current_pid = next_pid;
 }
+#endif /* __K3_NATIVE_T27__ */

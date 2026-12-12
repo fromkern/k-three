@@ -5,6 +5,29 @@
  * Preemptive Task Scheduler & Context Switching for K-Three Linux.
  */
 
+#ifdef __K3_NATIVE_T27__
+#include <linux/sched.h>
+#include <linux/start_kernel.h>
+#include <asm/k3_boot_task.h>
+#include <asm/irqflags.h>
+
+extern struct task_struct init_task;
+
+/* Entry must set r7 to the top of init_stack before calling C. */
+void __init k3_boot_start(void)
+{
+    unsigned long base = (unsigned long)init_stack;
+    unsigned long frame = (unsigned long)&base;
+
+    arch_local_irq_disable();
+    if ((unsigned long)&init_thread_info != base ||
+        frame < base + sizeof(struct thread_info) + 1 || frame >= base + THREAD_SIZE)
+        __builtin_trap();
+    k3_boot_bind_task(&init_task, &init_thread_info);
+    start_kernel();
+}
+
+#else
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -195,3 +218,4 @@ void k3_exit_current_task(k3_vm *vm, int exit_code)
     s_tasks[s_current_pid].state = TASK_ZOMBIE;
     k3_schedule(vm);
 }
+#endif /* __K3_NATIVE_T27__ */

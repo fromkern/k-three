@@ -21,6 +21,9 @@
 /* Hardware privilege levels */
 #define K3_MODE_KERNEL      0
 #define K3_MODE_USER        1
+#ifdef __K3_NATIVE_T27__
+#define INIT_THREAD { .mode = K3_MODE_KERNEL }
+#endif
 
 /* Architecture thread context saved during switch_to() */
 struct thread_struct {

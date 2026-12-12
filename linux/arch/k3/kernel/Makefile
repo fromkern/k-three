@@ -5,5 +5,5 @@
 
 extra-y := vmlinux.lds
 
-obj-y := entry.o setup.o process.o sched.o traps.o irq.o signal.o \
-         sys_k3.o init_task.o time.o ptrace.o k3_ksyms.o
+obj-y := head.o entry.o setup.o process.o sched.o traps.o irq.o signal.o \
+         sys_k3.o time.o ptrace.o k3_ksyms.o

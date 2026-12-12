@@ -15,6 +15,8 @@
  * THREAD_SIZE is the stack allocation, separate from saved registers. */
 #define THREAD_SIZE_ORDER 2
 #define THREAD_SIZE (9UL * K3_PAGE_SIZE)
+#define INIT_THREAD_INFO(tsk) { .task = &(tsk), .flags = 0, \
+                                .preempt_count = INIT_PREEMPT_COUNT, .cpu = 0 }
 #endif
 
 struct task_struct;
