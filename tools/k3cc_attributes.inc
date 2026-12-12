@@ -12,8 +12,8 @@ static bool section_literal(int index,const char *name)
 static int format_index(void)
 {
     token *number=cur_tok();
-    expect_tok(TOK_NUM,"integer printf parameter index");
-    if(number->val<0 || number->val>MAX_ARGS+1) type_error("invalid printf parameter index");
+    expect_tok(TOK_NUM,"integer format parameter index");
+    if(number->val<0 || number->val>MAX_ARGS+1) type_error("invalid format parameter index");
     return (int)number->val;
 }
 
@@ -27,6 +27,8 @@ static void function_attributes(function_contract *contract,bool internal_inline
             token *name=cur_tok();
             expect_tok(TOK_IDENT,"function attribute");
             if(!strcmp(name->text,"__unused__") || !strcmp(name->text,"unused")) contract->maybe_unused=true;
+            else if(!strcmp(name->text,"__malloc__") || !strcmp(name->text,"malloc"))
+                contract->alloc_result=true;
             else if(!strcmp(name->text,"__noinline__") || !strcmp(name->text,"noinline"))
                 contract->no_inline=true;
             else if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
@@ -47,16 +49,18 @@ static void function_attributes(function_contract *contract,bool internal_inline
                 expect_tok(TOK_LPAREN,"'(' before format family");
                 token *family=cur_tok();
                 expect_tok(TOK_IDENT,"format family");
-                if(strcmp(family->text,"printf") && strcmp(family->text,"__printf__"))
+                bool scan=!strcmp(family->text,"scanf") || !strcmp(family->text,"__scanf__");
+                if(!scan && strcmp(family->text,"printf") && strcmp(family->text,"__printf__"))
                     type_error("unsupported format family");
                 expect_tok(TOK_COMMA,"',' before format position");
                 int position=format_index();
                 expect_tok(TOK_COMMA,"',' before first argument position");
                 int first=format_index();
                 expect_tok(TOK_RPAREN,"')' after format positions");
-                if(!position) type_error("invalid printf parameter index");
-                if(contract->format && (position!=contract->format || first!=contract->first))
-                    type_error("conflicting printf attributes");
+                if(!position) type_error("invalid format parameter index");
+                if(contract->format && (contract->scan_format!=scan || position!=contract->format || first!=contract->first))
+                    type_error("conflicting format attributes");
+                contract->scan_format=scan;
                 contract->format=position;
                 contract->first=first;
             } else if(internal_inline && (!strcmp(name->text,"__always_inline__") ||
@@ -81,13 +85,20 @@ static bool char_pointer(int type)
 static void merge_contract(function_symbol *symbol,function_contract contract)
 {
     function_contract *old=&symbol->contract;
+    if(contract.alloc_result) {
+        int result=symbol->result_type;
+        if(!type_is_pointer(result) || g_types[g_types[result].base].kind==TY_FUNCTION)
+            type_error("malloc attribute requires an object or void pointer result");
+        old->alloc_result=true;
+    }
     if(contract.format) {
         if(contract.format>symbol->arity || !char_pointer(symbol->parameter_types[contract.format-1]))
-            type_error("printf format must name a char pointer parameter");
+            type_error("format must name a char pointer parameter");
         if(contract.first && (!symbol->variadic || contract.first!=symbol->arity+1))
-            type_error("printf arguments must start at the variadic boundary");
-        if(old->format && (old->format!=contract.format || old->first!=contract.first))
-            type_error("conflicting printf attributes");
+            type_error("format arguments must start at the variadic boundary");
+        if(old->format && (old->scan_format!=contract.scan_format || old->format!=contract.format || old->first!=contract.first))
+            type_error("conflicting format attributes");
+        old->scan_format=contract.scan_format;
         old->format=contract.format;
         old->first=contract.first;
     }
@@ -101,6 +112,82 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     old->cold |= contract.cold;
     if(contract.init_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
+}
+
+/* scanf stores through the original pointers. Default scalar promotions
+ * do not change their pointee types. */
+static bool scan_destination(int type,int conversion,int rank)
+{
+    if(!type_is_pointer(type)) return false;
+    native_type destination=g_types[g_types[type].base];
+    if(destination.qualifiers&T_CONST) return false;
+    if(conversion=='p')
+        return destination.kind==TY_POINTER && g_types[destination.base].kind==TY_VOID;
+    if(conversion=='s' || conversion=='c' || conversion=='[')
+        return destination.kind==TY_CHAR;
+    bool natural=strchr("uoxX",conversion)!=NULL;
+    if(rank==-2) return destination.kind==(natural ? TY_UCHAR : TY_CHAR);
+    if(rank==-1) return destination.kind==(natural ? TY_USHORT : TY_SHORT);
+    return destination.kind==(natural ? TY_UNSIGNED_WORD : TY_WORD) && destination.count==rank;
+}
+
+static void check_scanf_call(expression *call,function_contract contract)
+{
+    if(call->argc<contract.format) return;
+    expression *fmt=&g_nodes[call->arguments[contract.format-1]];
+    if(fmt->kind!=EX_STRING) return;
+    int literal=(int)fmt->value;
+    int64_t *text=g_string_values[literal];
+    int length=g_string_lengths[literal],arg=contract.first-1;
+    for(int i=0;i<length && text[i];i++) {
+        if(text[i]!='%') continue;
+        i++;
+        if(i<length && text[i]=='%') continue;
+        bool suppress=i<length && text[i]=='*';
+        if(suppress) i++;
+        int width=i;
+        bool positive=false;
+        while(i<length && text[i]>='0' && text[i]<='9') {
+            if(text[i]!='0') positive=true;
+            i++;
+        }
+        if(i!=width && !positive) {
+            native_diagnostic("format",call->line,"zero scanf width");
+            return;
+        }
+        int rank=0;
+        if(i<length && text[i]=='l') { rank=1;i++; }
+        else if(i<length && text[i]=='h') {
+            rank=-1;i++;
+            if(i<length && text[i]=='h') { rank=-2;i++; }
+        }
+        if(i>=length || text[i]<=0 || text[i]>=128 || !strchr("diuoxXcspn[",(int)text[i]) ||
+           (rank && strchr("csp[",(int)text[i]))) {
+            native_diagnostic("format",call->line,"invalid or unsupported native scanf conversion");
+            return;
+        }
+        int conversion=(int)text[i];
+        if(conversion=='[') {
+            i++;
+            if(i<length && text[i]=='^') i++;
+            if(i<length && text[i]==']') i++;
+            while(i<length && text[i] && text[i]!=']') i++;
+            if(i>=length || text[i]!=']') {
+                native_diagnostic("format",call->line,"unterminated scanf scanset");
+                return;
+            }
+        }
+        if(suppress || !contract.first) continue;
+        if(arg>=call->argc) {
+            native_diagnostic("format",call->line,"missing scanf destination");
+            return;
+        }
+        int node=call->arguments[arg++];
+        if(g_nodes[node].kind==EX_STRING || !scan_destination(value_type(node),conversion,rank))
+            native_diagnostic("format",call->line,"scanf requires a writable destination of the matching type");
+    }
+    if(contract.first && arg<call->argc)
+        native_diagnostic("format",call->line,"extra scanf argument");
 }
 
 /* Literal-only checking. A runtime format has no statically knowable

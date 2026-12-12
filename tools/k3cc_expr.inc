@@ -220,7 +220,11 @@ static int parse_postfix_node(void)
                 } else {
                     int arguments[MAX_ARGS];
                     for(int i=0;i<g_nodes[n].argc;i++) arguments[i]=value_type(g_nodes[n].arguments[i]);
-                    if(f>=0) check_printf_call(&g_nodes[n],g_functions[f].contract);
+                    if(f>=0) {
+                        function_contract contract=g_functions[f].contract;
+                        if(contract.scan_format) check_scanf_call(&g_nodes[n],contract);
+                        else check_printf_call(&g_nodes[n],contract);
+                    }
                     record_call(name,g_nodes[n].argc,arguments,f<0,tok->line);
                     g_nodes[n].type=f<0 ? 1 : g_functions[f].result_type;
                 }

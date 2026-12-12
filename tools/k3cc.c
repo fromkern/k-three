@@ -163,7 +163,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool cold,maybe_unused,no_return,warn_unused,force_inline,no_inline,init_text,init_data; int format,first; } function_contract;
+typedef struct { bool cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data; int format,first; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];

@@ -31,6 +31,26 @@ class Diagnostics(unittest.TestCase):
         for bad in ['1,3','2,2','0,3','2,17']:
             self.compile(decl.replace('2, 3',bad),[],False)
 
+    def test_scanf_writable_destination_diagnostics(self):
+        decl='__attribute__((format(scanf,1,2))) int read(char *fmt,...);'
+        self.compile(decl+'void f(void){int n;unsigned long u;short k;char s[8];void *p;'
+                     'read("%d %lu %hd %7[^,] %% %*x %p",&n,&u,&k,s,&p);}', ['-Wall','-Werror'])
+        for args,reason in [('"%d",1','writable'),('"%u",&n','writable'),('"%d",&c','writable'),
+                            ('"%s","literal"','writable'),('"%ld",&n','writable'),
+                            ('"%0d",&n','zero'),('"%d"','missing'),('"%*d",&n','extra'),
+                            ('"%[abc",&n','unterminated'),('"%lld",&n','unsupported')]:
+            msg=self.compile(decl+'void f(void){int n;const int c=0;read('+args+');}', ['-Werror=format'],False)
+            self.assertIn(reason,msg)
+        self.compile(decl+decl.replace('scanf','printf'),[],False)
+        self.compile('int scanv(char *fmt,__builtin_va_list ap) __attribute__((format(scanf,1,0)));'
+                     'void v(__builtin_va_list ap){scanv("%d",ap);}', ['-Wall','-Werror'])
+
+    def test_allocator_attribute_requires_pointer_result(self):
+        self.compile('__attribute__((__malloc__)) char *alloc(int size);'
+                     'char *f(void){return alloc(42);}', ['-Wall','-Werror'])
+        for decl in ('int alloc(int n);','int n;','void alloc(void);'):
+            self.compile('__attribute__((malloc)) '+decl,[],False)
+
     def test_unused_storage_attributes_keep_other_checks(self):
         self.compile('static __attribute__((__unused__)) const int key=2;'
                      'int f(void){int *p __attribute__((unused))=0;return 42;}',

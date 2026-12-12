@@ -171,7 +171,7 @@ static void parse_declaration(FILE *out)
         type=parse_array_declarator(type);
         function_contract attr={0};
         function_attributes(&attr,false);
-        if(attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
+        if(attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
            attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -274,7 +274,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     int first_base=parse_pointer_declarator(base);
     function_attributes(&contract,false);
-    bool annotated=contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
+    bool annotated=contract.alloc_result || contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
         if(annotated || contract.init_data) type_error("attribute requires a declarator");
         return;
