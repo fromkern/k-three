@@ -82,7 +82,7 @@ static void constant_pointer_node(int n,int64_t *value,char *reference)
         if(!evaluate_constant(index,&delta)) type_error("static address index is not constant");
         if(!g_wrap_pointers && type_is_unsigned_word(value_type(index)) && delta<0)
             type_error("static address index exceeds native signed word range");
-        int stride=type_words(g_types[value_type(pointer)].base);
+        int stride=pointer_stride(value_type(pointer));
         const int64_t limit=INT64_C(3812798742493);
         if(!stride) delta=0;
         else if(g_wrap_pointers) delta=constant_product(delta,stride);

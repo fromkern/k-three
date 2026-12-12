@@ -181,7 +181,9 @@ def main(arguments):
             result=unit
             if mode!='preprocess':
                 if language in ('assembler','assembler-with-cpp'):assembly.write_bytes(unit.read_bytes())
-                else:run([os.environ.get('K3CC',str(ROOT/'build/k3cc')),'--no-startup','--link-symbols',*backend_options,*(['--sections'] if object_format=='elf-sections' else []),str(unit),'-o',str(assembly)])
+                else:
+                    if standard.startswith('gnu'):backend_options.append('--gnu-void-arithmetic')
+                    run([os.environ.get('K3CC',str(ROOT/'build/k3cc')),'--no-startup','--link-symbols',*backend_options,*(['--sections'] if object_format=='elf-sections' else []),str(unit),'-o',str(assembly)])
                 result=assembly
                 if mode=='object':
                     run([os.environ.get('K3ASM',str(ROOT/'build/k3asm')),'-r',str(assembly),'-o',str(obj)])

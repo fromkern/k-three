@@ -55,11 +55,19 @@ static void require_writable(int n)
         type_error("assignment requires a scalar lvalue");
     if(t.qualifiers&T_CONST) type_error("assignment to const-qualified object");
 }
+/* GNU void offsets count addressable T27 cells. Never give void objects
+ * storage or allow dereferences as a side effect of that extension. */
+static int pointer_stride(int pointer)
+{
+    int base=g_types[pointer].base;
+    if(g_gnu_void_arithmetic && g_types[base].kind==TY_VOID) return 1;
+    return type_words(base);
+}
 static void require_incrementable(int n)
 {
     require_writable(n);
     int type=value_type(n);
-    if(type_is_pointer(type)) (void)type_words(g_types[type].base);
+    if(type_is_pointer(type)) (void)pointer_stride(type);
 }
 static int number_node(int64_t value)
 {
@@ -76,11 +84,11 @@ static int binary_node(token_type op,int left,int right)
         if(ap && bp) {
             if(op==TOK_PLUS || unqualified_type(g_types[a].base)!=unqualified_type(g_types[b].base))
                 type_error("invalid pointer arithmetic");
-            (void)type_words(g_types[a].base);
+            (void)pointer_stride(a);
         } else if(ap || bp) {
             if(bp && op==TOK_MINUS) type_error("integer minus pointer is invalid");
             type=ap ? a : b;
-            (void)type_words(g_types[type].base);
+            (void)pointer_stride(type);
         }
     } else if(op!=TOK_EQ && op!=TOK_NEQ && op!=TOK_LT && op!=TOK_LE && op!=TOK_GT &&
               op!=TOK_GE && op!=TOK_ANDAND && op!=TOK_OROR && op!=TOK_COMMA && (ap || bp))
@@ -548,7 +556,7 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
         emit_unsigned_operation(out,op);
     } else if((op==TOK_PLUS || op==TOK_MINUS) && (ap || bp)) {
         int pointer=ap ? left_type : right_type;
-        int size=type_words(g_types[pointer].base);
+        int size=pointer_stride(pointer);
         if(ap && bp && !size) type_error("pointer difference requires a nonzero element extent");
         if(ap) fprintf(out,"    mov r2, r0\n    mov r0, r1\n    mov r1, r2\n");
         if(op==TOK_MINUS) fprintf(out,"    neg r0, r0\n");
@@ -753,7 +761,7 @@ static void emit_value(FILE *out,int n)
         emit_address(out,e->left);fprintf(out,"    push r1\n    load r0, [r1]\n");
         if(e->postfix) fprintf(out,"    push r0\n");
         if(type_is_pointer(e->type) || type_is_unsigned_word(e->type) || g_wrap_signed) {
-            int step=(type_is_pointer(e->type) ? type_words(g_types[e->type].base) : 1)*(e->op==TOK_INC ? 1 : -1);
+            int step=(type_is_pointer(e->type) ? pointer_stride(e->type) : 1)*(e->op==TOK_INC ? 1 : -1);
             fprintf(out,"    mov r1, r0\n    li r0, #%d\n",step);gen_index_addr(out);fprintf(out,"    mov r0, r1\n");
         } else fprintf(out,"    addi r0, #%d\n",e->op==TOK_INC ? 1 : -1);
         emit_conversion(out,e->type);

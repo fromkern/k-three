@@ -144,7 +144,7 @@ static bool g_uses_index_addr;
 static bool g_uses_char_conversion,g_uses_short_conversion;
 static bool g_uses_unsigned_runtime,g_parsing_unsigned_runtime;
 static bool g_no_startup;
-static bool g_wrap_signed,g_wrap_pointers,g_verbose_asm;
+static bool g_gnu_void_arithmetic,g_wrap_signed,g_wrap_pointers,g_verbose_asm;
 static bool g_link_symbols,g_sections;
 static const char *g_u32_runtime_path;
 static FILE *g_u32_runtime_file;
@@ -1680,6 +1680,8 @@ int main(int argc, char **argv)
             out_path = argv[++i];
         } else if (strncmp(argv[i], "-W",2)==0) {
             if(!warning_option(argv[i])) { fprintf(stderr,"k3cc: error: unsupported native diagnostic option: %s\n",argv[i]);return 1; }
+        } else if (strcmp(argv[i], "--gnu-void-arithmetic") == 0) {
+            g_gnu_void_arithmetic=true;
         } else if (strcmp(argv[i], "-fverbose-asm") == 0) {
             g_verbose_asm=true;
         } else if (strcmp(argv[i], "-fno-strict-overflow") == 0) {

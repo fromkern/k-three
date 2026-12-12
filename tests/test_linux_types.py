@@ -101,6 +101,18 @@ if(data[0]!=1 || data[3]!=256 || out[0]!=41 || out[1]!=42)return -4;return 42;}
         source+=f'unsigned short top={radix-1};top++;if(top!=0 || (unsigned short)-1!={radix-1})return -5;'
         source+='short promoted=-1;unsigned short positive=1;if(promoted+positive!=0)return -6;return 42;}'
         self.execute([source])
+    def test_gnu_void_offsets_use_native_cells(self):
+        source="""int main(void){
+ void *p=(void *)3812798742493;const void *base=p;
+ if((int)++p!=-3812798742493 || p-base!=1)return -1;
+ if(p-1!=base || 2+base!=p+1)return -2;
+ return 42;
+}"""
+        self.execute([source],['-std=gnu11'])
+        self.execute([source],['-std=gnu17'])
+        for standard in ['c11','c17']:
+            self.run_tool([sys.executable,DRIVER,'-S','-std='+standard,'-xc','-','-o',self.path/'bad.s'],
+                          False,input=source)
     def test_native_once_and_posix_layouts(self):
         self.execute(['''#include <asm/posix_types.h>
 #include <asm/rwonce.h>
