@@ -78,20 +78,26 @@ report retain the actual stage exits. No failure is converted into boot evidence
 
 Native tool version/Kconfig registration allows actual ARCH=k3 defconfig to
 complete. Real bounds.s/bounds.h and architecture asm-offsets now generate.
-Twenty-seven architecture/runtime objects build through configured upstream Kbuild recipes and
+Thirty architecture/runtime objects build through configured upstream Kbuild recipes and
 execute in an independent native primitive harness. Full prepare still fails in
 kernel/sched/rq-offsets.s. Maple Boolean flags now use native trit positions;
 height is a separate native ordinal, initialized/copied/reset with the tree.
-Native 54/108-trit arithmetic and explicit header selection pass the former
-vdso/math64.h binary arithmetic failure. Real rq-offsets next encounters
-time64.h binary timestamp limits. See [native wide math](30-native-wide-math.md). Maple pointer tags, node alignment/allocator contracts
+[Native wide arithmetic](30-native-wide-math.md) and [native timestamps](31-native-time.md)
+replace the former binary limit calculations. The fixed lexer window can now
+recycle complete declarations. Real rq-offsets stops at the aggregate u32
+return of log_buf_len_get in printk.h before parsing the full timekeeping path.
+Maple pointer tags, node alignment/allocator contracts
 and full RCU traversal remain unported; flag metadata success is not a working tree. See [Maple metadata](29-native-maple-metadata.md).
 Native multiword task flags and stateless reporting components are verified.
 Initial-task constants, fork, kthread and selected scheduler consumers use
 explicit flag records; the complete caller audit remains open. Native scalar
 variadic calls and all five va_list operations are implemented and tested across
-register/stack and ELF translation-unit boundaries. Full task-layout compilation
-now reaches unsupported printf/noreturn/cold attributes in panic declarations.
+register/stack and ELF translation-unit boundaries. The compiler checks ordinary literal
+printf conversions on direct calls with visible attributes, stages cold bodies
+after normal code, and guards noreturn calls against a returning callee.
+Sectioned objects preserve .init.text and .init.data with distinct ELF flags.
+GNU case ranges split at the natural word encoding cut when necessary.
+The full task layout is still unavailable.
 See [native task flags](28-native-task-flags.md).
 The native random.h adapter compiles but its real upstream entropy-provider
 link remains incomplete. See [native randomness](27-native-randomness.md).

@@ -44,9 +44,7 @@ products, carries, trit/chunk/limb shift boundaries, quotient overflow, output
 aliasing, zero divisors and rounding. Existing signed/unsigned division tests
 retain their original coverage and limits.
 
-The old math64 binary-literal lexer failure is passed. Real prepare/rq-offsets
-next reaches `time64.h`'s binary limits and unsigned-long-long assumptions.
-That requires a coherent native time representation; merely reducing timestamp
-width would change clock range and rollover behavior. Complete task-layout
-compilation still rejects unsupported function attributes. These checks do not
-establish a complete kernel build, native timekeeping or Linux boot.
+Signed magnitude conversions and checked limb addition with a final carry
+are now shared with [native time](31-native-time.md). The original math64
+and time64 binary expressions are absent from the selected native headers.
+Full prepare still stops in printk declarations.

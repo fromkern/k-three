@@ -71,9 +71,10 @@ scheduler execution are not verified.
 
 Actual rq-offsets, prepare and vmlinux remain unsuccessful. Maple Boolean flag
 metadata and height have a native representation; tagged pointers, alignment
-and full RCU traversal remain open. Native wide math passes the math64 lexer failure; the next lexer failure is
-binary timestamp limits in time64.h. Complete sched.h compilation passes the implemented native
-variadic type and now rejects unsupported printf/noreturn/cold attributes.
+and full RCU traversal remain open. [Native time](31-native-time.md) replaces the
+binary timestamp limits. Panic declarations now parse with their function
+attributes. Upstream printk still returns a binary u32 record for the log
+buffer length, blocking full task layout.
 No reduced task_struct or fabricated offsets are supplied. Actual upstream RNG
 provider compilation still requires generated rq-offsets.h; its real provider
 link remains unresolved. No complete kernel build, start_kernel or Linux boot
