@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/ratelimit.h
++++ b/include/linux/ratelimit.h
+@@ -4,4 +4,7 @@
+ 
+ #include <linux/ratelimit_types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
+ #include <linux/sched.h>
+ #include <linux/spinlock.h>
+@@ -44,5 +47,9 @@
+ 	raw_spin_lock_irqsave(&rs->lock, flags);
+ 	rs->interval = interval_init;
++#ifdef __K3_NATIVE_T27__
++	rs->flags = k3_flags_word_clear(rs->flags, RATELIMIT_INITIALIZED);
++#else
+ 	rs->flags &= ~RATELIMIT_INITIALIZED;
++#endif
+ 	atomic_set(&rs->rs_n_left, rs->burst);
+ 	ratelimit_state_reset_miss(rs);
+--- a/lib/ratelimit.c
++++ b/lib/ratelimit.c
+@@ -48,5 +48,9 @@
+ 
+ 		/* Force re-initialization once re-enabled. */
++#ifdef __K3_NATIVE_T27__
++		rs->flags = k3_flags_word_clear(rs->flags, RATELIMIT_INITIALIZED);
++#else
+ 		rs->flags &= ~RATELIMIT_INITIALIZED;
++#endif
+ 		goto unlock_ret;
+ 	}
+--- a/include/linux/posix-timers_types.h
++++ b/include/linux/posix-timers_types.h
+@@ -7,4 +7,24 @@
+ #include <linux/types.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <vdso/limits.h>
++/* Linux exposes eight numeric clock selectors per owner at the syscall
++ * boundary. Decode the signed ordinal without shifting negative values. */
++static inline int k3_clock_selector(clockid_t id)
++{
++	int rem = id % 8;
++	return rem < 0 ? rem + 8 : rem;
++}
++
++static inline pid_t k3_clock_owner(clockid_t id)
++{
++	return id < 0 ? -(id + 1) / 8 : -(id / 8) - 1;
++}
++
++#define CPUCLOCK_PID(clock) k3_clock_owner(clock)
++#define CPUCLOCK_PERTHREAD(clock) (k3_clock_selector(clock) >= 4)
++#define CPUCLOCK_PERTHREAD_MASK 4
++#define CPUCLOCK_WHICH(clock) (k3_clock_selector(clock) % 4)
++#else
+ /*
+  * Bit fields within a clockid:
+@@ -24,4 +44,5 @@
+ #define CPUCLOCK_PERTHREAD_MASK	4
+ #define CPUCLOCK_WHICH(clock)	((clock) & (clockid_t) CPUCLOCK_CLOCK_MASK)
++#endif
+ #define CPUCLOCK_CLOCK_MASK	3
+ #define CPUCLOCK_PROF		0
+@@ -30,5 +51,36 @@
+ #define CPUCLOCK_MAX		3
+ #define CLOCKFD			CPUCLOCK_MAX
++#ifdef __K3_NATIVE_T27__
++#define CLOCKFD_MASK 7
++
++static inline clockid_t make_process_cpuclock(const unsigned int pid,
++		const clockid_t clock)
++{
++	/* -1 is the reserved invalid selector. Check before multiplying. */
++	if (clock < 0 || clock >= 7 || pid > (INT_MAX - (8 - clock)) / 8)
++		return -1;
++	return -(int)pid * 8 - (8 - clock);
++}
++static inline clockid_t make_thread_cpuclock(const unsigned int tid,
++		const clockid_t clock)
++{
++	if (clock < 0 || clock >= CPUCLOCK_MAX)
++		return -1;
++	return make_process_cpuclock(tid, clock + CPUCLOCK_PERTHREAD_MASK);
++}
++
++static inline clockid_t fd_to_clockid(const int fd)
++{
++	return make_process_cpuclock((unsigned int) fd, CLOCKFD);
++}
++
++static inline int clockid_to_fd(const clockid_t clk)
++{
++	return CPUCLOCK_PID(clk);
++}
++#else
+ #define CLOCKFD_MASK		(CPUCLOCK_PERTHREAD_MASK|CPUCLOCK_CLOCK_MASK)
++
++#endif
+ 
+ #ifdef CONFIG_POSIX_TIMERS
+--- a/include/linux/posix-timers.h
++++ b/include/linux/posix-timers.h
+@@ -17,4 +17,5 @@
+ struct k_itimer;
+ 
++#ifndef __K3_NATIVE_T27__
+ static inline clockid_t make_process_cpuclock(const unsigned int pid,
+ 		const clockid_t clock)
+@@ -37,4 +38,5 @@
+ 	return ~(clk >> 3);
+ }
++#endif
+ 
+ static inline bool clockid_aux_valid(clockid_t id)
+--- a/kernel/time/posix-timers.c
++++ b/kernel/time/posix-timers.c
+@@ -1549,5 +1549,9 @@
+ 
+ 	if (id < 0) {
++#ifdef __K3_NATIVE_T27__
++		return k3_clock_selector(id) == CLOCKFD ?
++#else
+ 		return (id & CLOCKFD_MASK) == CLOCKFD ?
++#endif
+ 			&clock_posix_dynamic : &clock_posix_cpu;
+ 	}
