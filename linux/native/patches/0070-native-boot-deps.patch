@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/local_lock_internal.h
++++ b/include/linux/local_lock_internal.h
+@@ -21,7 +21,11 @@
+ 	struct lockdep_map	dep_map;
+ 	struct task_struct	*owner;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	bool		acquired;
++#else
+ 	u8		acquired;
++#endif
+ } local_trylock_t;
+ 
+ #ifdef CONFIG_DEBUG_LOCK_ALLOC
+--- a/init/do_mounts.c
++++ b/init/do_mounts.c
+@@ -20,9 +20,11 @@
+ #include <linux/shmem_fs.h>
+ #include <linux/ktime.h>
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_ROOT_NFS)
+ #include <linux/nfs_fs.h>
+ #include <linux/nfs_fs_sb.h>
+ #include <linux/nfs_mount.h>
++#endif
+ #include <linux/raid/detect.h>
+ #include <uapi/linux/mount.h>
+ 
+--- a/include/linux/mmzone.h
++++ b/include/linux/mmzone.h
+@@ -1056,7 +1056,9 @@
+ 	CACHELINE_PADDING(_pad3_);
+ 	/* Zone statistics */
+ 	atomic_long_t		vm_stat[NR_VM_ZONE_STAT_ITEMS];
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NUMA)
+ 	atomic_long_t		vm_numa_event[NR_VM_NUMA_EVENT_ITEMS];
++#endif
+ } ____cacheline_internodealigned_in_smp;
+ 
+ enum pgdat_flags {
+--- a/include/linux/vmstat.h
++++ b/include/linux/vmstat.h
+@@ -136,7 +136,9 @@
+  */
+ extern atomic_long_t vm_zone_stat[NR_VM_ZONE_STAT_ITEMS];
+ extern atomic_long_t vm_node_stat[NR_VM_NODE_STAT_ITEMS];
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NUMA)
+ extern atomic_long_t vm_numa_event[NR_VM_NUMA_EVENT_ITEMS];
++#endif
+ 
+ #ifdef CONFIG_NUMA
+ static inline void zone_numa_event_add(long x, struct zone *zone,
+--- a/mm/vmstat.c
++++ b/mm/vmstat.c
+@@ -164,7 +164,9 @@
+  */
+ atomic_long_t vm_zone_stat[NR_VM_ZONE_STAT_ITEMS] __cacheline_aligned_in_smp;
+ atomic_long_t vm_node_stat[NR_VM_NODE_STAT_ITEMS] __cacheline_aligned_in_smp;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NUMA)
+ atomic_long_t vm_numa_event[NR_VM_NUMA_EVENT_ITEMS] __cacheline_aligned_in_smp;
++#endif
+ EXPORT_SYMBOL(vm_zone_stat);
+ EXPORT_SYMBOL(vm_node_stat);
+ 
+--- a/include/linux/codetag.h
++++ b/include/linux/codetag.h
+@@ -30,7 +30,11 @@
+ 	const char *modname;
+ 	const char *function;
+ 	const char *filename;
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_CODE_TAGGING) && !defined(CONFIG_MEM_ALLOC_PROFILING)
++}; /* No tag section or tagged references in this configuration. */
++#else
+ } __aligned(8);
++#endif
+ 
+ union codetag_ref {
+ 	struct codetag *ct;
+--- a/include/linux/alloc_tag.h
++++ b/include/linux/alloc_tag.h
+@@ -28,7 +28,11 @@
+ struct alloc_tag {
+ 	struct codetag			ct;
+ 	struct alloc_tag_counters __percpu	*counters;
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_CODE_TAGGING) && !defined(CONFIG_MEM_ALLOC_PROFILING)
++}; /* No tag section or tagged references in this configuration. */
++#else
+ } __aligned(8);
++#endif
+ 
+ struct alloc_tag_kernel_section {
+ 	struct alloc_tag *first_tag;

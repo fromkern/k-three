@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/preempt.h
++++ b/include/linux/preempt.h
+@@ -3,6 +3,7 @@
+ #define __LINUX_PREEMPT_H
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_preempt.h>
++#include <linux/cleanup.h>
+ #else
+ 
+ /*
+@@ -460,10 +461,10 @@
+ 		preempt_enable();
+ }
+ 
++#endif /* native reference preemption selection */
++
+ DEFINE_LOCK_GUARD_0(preempt, preempt_disable(), preempt_enable())
+ DEFINE_LOCK_GUARD_0(preempt_notrace, preempt_disable_notrace(), preempt_enable_notrace())
+-
+-#endif /* native reference preemption selection */
+ 
+ #define preempt_set_need_resched() \
+ do { \

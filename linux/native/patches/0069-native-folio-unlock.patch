@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/page-flags.h
++++ b/include/linux/page-flags.h
+@@ -753,6 +753,11 @@
+ 
+ u64 stable_page_flags(const struct page *page);
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_folio_unlock.h>
++_Static_assert(PG_waiters == 7, "native folio waiters trit");
++#endif
++
+ /**
+  * folio_xor_flags_has_waiters - Change some folio flags.
+  * @folio: The folio.
+@@ -769,7 +774,11 @@
+ static inline bool folio_xor_flags_has_waiters(struct folio *folio,
+ 		unsigned long mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_folio_unlock_flags(mask, folio_flags(folio, 0));
++#else
+ 	return xor_unlock_is_negative_byte(mask, folio_flags(folio, 0));
++#endif
+ }
+ 
+ /**

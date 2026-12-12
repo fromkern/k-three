@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/vtime.h
++++ b/include/linux/vtime.h
+@@ -4,6 +4,38 @@
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_VIRT_CPU_ACCOUNTING_GEN)
+ #include <linux/context_tracking_state.h>
++#endif
+ #include <linux/sched.h>
++
++/* Keep the transition inside the caller's accounting and seqcount
++ * boundaries. PF_VCPU occupies one flag in the full native task record.
++ */
++static __always_inline void vtime_set_vcpu(struct task_struct *tsk)
++{
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&tsk->flags, &PF_VCPU);
++#else
++	tsk->flags |= PF_VCPU;
++#endif
++}
++
++static __always_inline void vtime_clear_vcpu(struct task_struct *tsk)
++{
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_clear(&tsk->flags, &PF_VCPU);
++#else
++	tsk->flags &= ~PF_VCPU;
++#endif
++}
++
++static __always_inline bool vtime_is_vcpu(const struct task_struct *tsk)
++{
++#ifdef __K3_NATIVE_T27__
++	return k3_task_flags_test(&tsk->flags, &PF_VCPU);
++#else
++	return tsk->flags & PF_VCPU;
++#endif
++}
+ 
+ /*
+  * Common vtime APIs
+@@ -56,13 +86,13 @@
+ static __always_inline void vtime_account_guest_enter(void)
+ {
+ 	vtime_account_kernel(current);
+-	current->flags |= PF_VCPU;
++	vtime_set_vcpu(current);
+ }
+ 
+ static __always_inline void vtime_account_guest_exit(void)
+ {
+ 	vtime_account_kernel(current);
+-	current->flags &= ~PF_VCPU;
++	vtime_clear_vcpu(current);
+ }
+ 
+ #elif defined(CONFIG_VIRT_CPU_ACCOUNTING_GEN)
+@@ -101,7 +131,7 @@
+ 	if (vtime_accounting_enabled_this_cpu())
+ 		vtime_guest_enter(current);
+ 	else
+-		current->flags |= PF_VCPU;
++		vtime_set_vcpu(current);
+ }
+ 
+ static __always_inline void vtime_account_guest_exit(void)
+@@ -109,7 +139,7 @@
+ 	if (vtime_accounting_enabled_this_cpu())
+ 		vtime_guest_exit(current);
+ 	else
+-		current->flags &= ~PF_VCPU;
++		vtime_clear_vcpu(current);
+ }
+ 
+ #else /* !CONFIG_VIRT_CPU_ACCOUNTING */
+@@ -119,12 +149,12 @@
+ 
+ static __always_inline void vtime_account_guest_enter(void)
+ {
+-	current->flags |= PF_VCPU;
++	vtime_set_vcpu(current);
+ }
+ 
+ static __always_inline void vtime_account_guest_exit(void)
+ {
+-	current->flags &= ~PF_VCPU;
++	vtime_clear_vcpu(current);
+ }
+ 
+ #endif
+--- a/kernel/sched/cputime.c
++++ b/kernel/sched/cputime.c
+@@ -5,6 +5,7 @@
+ #include <linux/sched/cputime.h>
+ #include <linux/tsacct_kern.h>
+ #include "sched.h"
++#include <linux/vtime.h>
+ 
+ #ifdef CONFIG_VIRT_CPU_ACCOUNTING_NATIVE
+  #include <asm/cputime.h>
+@@ -190,7 +191,7 @@
+ {
+ 	int index;
+ 
+-	if ((p->flags & PF_VCPU) && (irq_count() - hardirq_offset == 0)) {
++	if (vtime_is_vcpu(p) && (irq_count() - hardirq_offset == 0)) {
+ 		account_guest_time(p, cputime);
+ 		return;
+ 	}
+@@ -442,7 +443,7 @@
+ 		account_user_time(p, cputime);
+ 	} else if (p == this_rq()->idle) {
+ 		account_idle_time(cputime);
+-	} else if (p->flags & PF_VCPU) { /* System time or guest time */
++	} else if (vtime_is_vcpu(p)) { /* System time or guest time */
+ 		account_guest_time(p, cputime);
+ 	} else {
+ 		account_system_index_time(p, cputime, CPUTIME_SYSTEM);
+@@ -822,7 +823,7 @@
+ 	 */
+ 	write_seqcount_begin(&vtime->seqcount);
+ 	vtime_account_system(tsk, vtime);
+-	tsk->flags |= PF_VCPU;
++	vtime_set_vcpu(tsk);
+ 	vtime->state = VTIME_GUEST;
+ 	write_seqcount_end(&vtime->seqcount);
+ }
+@@ -834,7 +835,7 @@
+ 
+ 	write_seqcount_begin(&vtime->seqcount);
+ 	vtime_account_guest(tsk, vtime);
+-	tsk->flags &= ~PF_VCPU;
++	vtime_clear_vcpu(tsk);
+ 	vtime->state = VTIME_SYS;
+ 	write_seqcount_end(&vtime->seqcount);
+ }
+@@ -863,7 +864,7 @@
+ 	write_seqcount_begin(&vtime->seqcount);
+ 	if (is_idle_task(current))
+ 		vtime->state = VTIME_IDLE;
+-	else if (current->flags & PF_VCPU)
++	else if (vtime_is_vcpu(current))
+ 		vtime->state = VTIME_GUEST;
+ 	else
+ 		vtime->state = VTIME_SYS;
