@@ -54,6 +54,18 @@ static void require_value(int n)
     enum type_kind k=g_types[value_type(n)].kind;
     if(!type_is_integer(value_type(n)) && k!=TY_POINTER) type_error("scalar value required (void or aggregate value used)");
 }
+static bool contains_const(int type)
+{
+    native_type t=g_types[type];
+    if(t.qualifiers&T_CONST) return true;
+    if(t.kind==TY_ARRAY) return contains_const(t.base);
+    if(t.kind==TY_STRUCT) {
+        struct_def *record=&g_structs[t.base];
+        for(int i=0;i<record->field_count;i++)
+            if(contains_const(record->fields[i].type)) return true;
+    }
+    return false;
+}
 static void require_writable(int n)
 {
     native_type t=g_types[g_nodes[n].type];
@@ -105,9 +117,10 @@ static int binary_node(token_type op,int left,int right)
 static int parse_unary_node(void);
 static void emit_conversion(FILE *out,int type);
 #include "k3cc_va.inc"
-static int parse_postfix_node(void)
+static int parse_record_literal(int type);
+static int parse_postfix_node(int n)
 {
-    int n=-1;
+    if(n>=0) goto postfix_tail;
     token *tok=cur_tok();
     if(match_tok(TOK_NUM)) {
         n=number_node(tok->val);
@@ -365,6 +378,7 @@ postfix_tail:
     }
     return n;
 }
+static unsigned g_typeof_depth;
 static int parse_unary_node(void)
 {
     if(++g_expression_depth>128) type_error("expression is too deeply nested");
@@ -401,7 +415,7 @@ static int parse_unary_node(void)
                 if(!type_is_integer(type)) type_error("dereference requires a pointer");
                 type=pointer_type(1);
             }
-            if(g_types[g_types[type].base].kind==TY_VOID) type_error("cannot dereference void pointer");
+            if(!g_typeof_depth && g_types[g_types[type].base].kind==TY_VOID) type_error("cannot dereference void pointer");
             n=new_expression(EX_DEREFERENCE,g_types[type].base,child,-1);
         } else if(op==TOK_INC || op==TOK_DEC) {
             require_incrementable(child);n=new_expression(EX_INCREMENT,value_type(child),child,-1);g_nodes[n].op=op;
@@ -417,12 +431,17 @@ static int parse_unary_node(void)
             int type=parse_declarator_head(parse_type_specifier(),&unused,true);
             if(unused) type_error("identifier in cast type");
             expect_tok(TOK_RPAREN,"')' after native cast");
+            if(g_types[type].kind==TY_STRUCT && cur_tok()->type==TOK_LBRACE) {
+                n=parse_postfix_node(parse_record_literal(type));
+                g_expression_depth--;
+                return n;
+            }
             int child=parse_unary_node();
             if(g_types[type].kind==TY_STRUCT || g_types[type].kind==TY_ARRAY) type_error("aggregate cast is unsupported");
             if(g_types[type].kind!=TY_VOID) require_value(child);
             n=new_expression(EX_CAST,type,child,-1);
-        } else { g_token_pos=saved;n=parse_postfix_node(); }
-    } else n=parse_postfix_node();
+        } else { g_token_pos=saved;n=parse_postfix_node(-1); }
+    } else n=parse_postfix_node(-1);
     g_expression_depth--;return n;
 }
 static int operator_precedence(token_type op)
@@ -469,8 +488,13 @@ static int parse_assignment_node(void)
     }
     token_type op=cur_tok()->type;
     if(op==TOK_ASSIGN || op==TOK_PLUSEQ || op==TOK_MINUSEQ || op==TOK_STAREQ || op==TOK_SLASHEQ || op==TOK_PERCENTEQ || op==TOK_ANDEQ || op==TOK_OREQ) {
-        advance_tok();require_writable(left);int right=parse_assignment_node();
-        if(!type_assignable(g_nodes[left].type,value_type(right))) type_error("incompatible assignment");
+        advance_tok();
+        int dest=g_nodes[left].type;
+        if(op==TOK_ASSIGN && g_types[dest].kind==TY_STRUCT) {
+            if(!is_lvalue(left) || contains_const(dest)) type_error("record assignment requires a modifiable lvalue");
+        } else require_writable(left);
+        int right=parse_assignment_node();
+        if(!direct_argument_matches(dest,value_type(right))) type_error("incompatible assignment");
         if(op!=TOK_ASSIGN) {
             if(type_is_pointer(value_type(left)) && !type_is_integer(value_type(right)))
                 type_error("pointer compound assignment requires an integer offset");
@@ -522,7 +546,12 @@ static int parse_typeof_type(void)
         token *unused=NULL;type=parse_declarator_head(parse_type_specifier(),&unused,true);
         if(unused) type_error("identifier in typeof type");
         type=parse_array_declarator(type);
-    } else type=g_nodes[parse_comma_node()].type;
+    } else {
+        /* typeof(*p) can recover void without issuing a load from p. */
+        g_typeof_depth++;
+        type=g_nodes[parse_comma_node()].type;
+        g_typeof_depth--;
+    }
     expect_tok(TOK_RPAREN,"')' after typeof");
     g_expression_depth--;return type;
 }
@@ -647,7 +676,7 @@ static void emit_address(FILE *out,int n)
         if(e->local) fprintf(out,"    li r1, #%lld\n    add r1, r3, r1\n",(long long)e->value);
         else fprintf(out,"    li r1, g_%s\n",g_globals[e->reference]);
         if(e->record_parameter) fprintf(out,"    load r1, [r1]\n");
-    } else if(e->kind==EX_CALL && g_types[e->type].kind==TY_STRUCT) {
+    } else if((e->kind==EX_CALL || e->kind==EX_ASSIGN) && g_types[e->type].kind==TY_STRUCT) {
         emit_value(out,n);
         fprintf(out,"    mov r1, r0\n");
     } else if(e->kind==EX_STATEMENT && (e->statement_lvalue || g_types[e->type].kind==TY_STRUCT)) fputs(g_fragments[e->reference],out);
@@ -790,7 +819,7 @@ static void emit_value(FILE *out,int n)
         break;
     case EX_STATEMENT:
         fputs(g_fragments[e->reference],out);
-        if(e->statement_lvalue) {
+        if(e->statement_lvalue && g_types[e->type].kind!=TY_STRUCT) {
             if(g_types[e->type].kind==TY_ARRAY || g_types[e->type].kind==TY_FUNCTION) fprintf(out,"    mov r0, r1\n");
             else { fprintf(out,"    load r0, [r1]\n");emit_conversion(out,e->type); }
         }
@@ -842,6 +871,14 @@ static void emit_value(FILE *out,int n)
         break;
     case EX_ASSIGN:
         emit_address(out,e->left);fprintf(out,"    push r1\n");
+        if(g_types[e->type].kind==TY_STRUCT) {
+            /* Both operands execute even for GNU empty structures. */
+            emit_address(out,e->right);
+            fprintf(out,"    pop r2\n    push r2\n");
+            if(type_words(e->type)) emit_record_copy(out,e->type);
+            fprintf(out,"    pop r0\n");
+            break;
+        }
         if(e->op!=TOK_ASSIGN) fprintf(out,"    load r0, [r1]\n    push r0\n");
         emit_value(out,e->right);
         if(e->op!=TOK_ASSIGN) {

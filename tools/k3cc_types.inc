@@ -95,6 +95,19 @@ static int decay_type(int type)
 }
 /* Kernel records can be much larger than a flat program record.
  * Share the existing translation-unit budget among records on demand. */
+static int new_record(void)
+{
+    /* Every record needs a distinct type. Keep the descriptors stable
+     * through nested declarations, including incomplete forward tags. */
+    int limit=g_sections ? MAX_TYPES : MAX_STRUCTS;
+    if(g_struct_count==limit) type_error("too many aggregate definitions");
+    if(!g_structs) {
+        g_structs=calloc((size_t)limit,sizeof(*g_structs));
+        if(!g_structs) type_error("cannot allocate aggregate table");
+    }
+    return g_struct_count++;
+}
+
 static void reserve_field(struct_def *record)
 {
     if(record->field_count<record->field_capacity) return;
@@ -172,8 +185,7 @@ static int find_alias(const char *name)
 static int native_va_type(void)
 {
     if(!g_va_record_type) {
-        if(g_struct_count==MAX_STRUCTS) type_error("native aggregate table exhausted");
-        int si=g_struct_count++;
+        int si=new_record();
         g_structs[si]=(struct_def){.complete=true,.total_size=3};
         snprintf(g_structs[si].name,MAX_IDENT,".native.va.cursor");
         g_va_record_type=intern_type(TY_STRUCT,si,0,0);
@@ -378,8 +390,7 @@ static int parse_type_specifier(void)
         int si=named ? find_struct(tag->text) : -1;
         if(si<0) {
             if(!named && cur_tok()->type!=TOK_LBRACE) type_error("anonymous aggregate requires a definition");
-            if(g_struct_count==MAX_STRUCTS) type_error("too many aggregate definitions");
-            si=g_struct_count++;
+            si=new_record();
             if(named) snprintf(g_structs[si].name,MAX_IDENT,"%s",tag->text);
             g_structs[si].is_union=is_union;
         } else if(g_structs[si].is_union!=is_union) type_error("struct and union tag conflict");
@@ -405,7 +416,8 @@ static int parse_type_specifier(void)
                         outer->fields[outer->field_count++]=field;
                     }
                     if(origin+words>outer->total_size) outer->total_size=origin+words;
-                    outer->anonymous_union|=inner->is_union || inner->anonymous_union;
+                    /* A single promoted member has no overlapping alternative. */
+                    outer->anonymous_union|=(inner->is_union && inner->field_count!=1) || inner->anonymous_union;
                     continue;
                 }
                 do {

@@ -611,6 +611,22 @@ if(cells[0]!=3 || cells[1]!=40 || cells[2]!=41 || cells[3]!=42)return -2;return 
         self.assertNotEqual(result.returncode,0)
         self.assertIn('too many aggregate fields',result.stderr)
         self.assertEqual(out.read_text(),'preserve')
+    def test_sectioned_prototypes_survive_table_growth(self):
+        unit=self.path/'symbols.c';out=self.path/'symbols.s'
+        prefix='struct first;int early(int x);'+''.join(f'int f{i}(void);' for i in range(1200))
+        prefix+=''.join(f'struct tag{i}{{int x;}};' for i in range(320))
+        prefix+='struct first{struct tag319 late;};_Static_assert(sizeof(struct first)==1);'
+        unit.write_text(prefix+'int late(void){return early(42);}int early(int x){return x;}')
+        cmd=[CC,'--no-startup','--sections',str(unit),'-o',str(out)]
+        result=self.run_tool(cmd)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('call fn_early',out.read_text())
+        unit.write_text(prefix+'int early(int *p);')
+        out.write_text('preserve')
+        result=self.run_tool(cmd)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('conflicting declaration',result.stderr)
+        self.assertEqual(out.read_text(),'preserve')
     def test_sectioned_aggregate_field_pool(self):
         fields=''.join(f'int field{i};' for i in range(192))
         unit=self.path/'layout.c';out=self.path/'layout.s'

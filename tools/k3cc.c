@@ -181,7 +181,8 @@ typedef struct {
     int argument_types[MAX_ARGS];
     bool result_was_unknown;
 } function_call;
-static function_symbol g_functions[MAX_FUNCTIONS];
+static function_symbol *g_functions;
+static size_t g_function_capacity;
 static size_t g_function_count;
 static int g_inline_caller=-1;
 static FILE *g_inline_code;
@@ -193,6 +194,7 @@ static void release_record_fields(void);
 static void close_compiler_files(void)
 {
     release_record_fields();
+    free(g_functions);
     free(g_source);
     if (g_u32_runtime_file) fclose(g_u32_runtime_file);
     g_u32_runtime_file = NULL;
@@ -230,8 +232,27 @@ static void record_function(const char *name, int arity, bool defined, bool inte
         if (defined) f->defined=true;
         return;
     }
-    if (g_function_count==MAX_FUNCTIONS) { fprintf(stderr,"k3cc:%d: error: too many functions\n",line); exit(1); }
+    /* Sectioned translation units keep prototypes across token windows.
+     * Calls and reachability store indices. No pointer into this table may
+     * survive the start of another top-level declaration. */
+    if (g_function_count==g_function_capacity) {
+        size_t limit=g_sections ? MAX_TOKENS : MAX_FUNCTIONS;
+        if(g_function_count==limit) {
+            fprintf(stderr,"k3cc:%d: error: too many functions\n",line);
+            exit(1);
+        }
+        size_t capacity=g_function_capacity ? 2*g_function_capacity : 64;
+        if(capacity>limit) capacity=limit;
+        function_symbol *grown=realloc(g_functions,capacity*sizeof(*grown));
+        if(!grown) {
+            fprintf(stderr,"k3cc:%d: error: cannot allocate function table\n",line);
+            exit(1);
+        }
+        g_functions=grown;
+        g_function_capacity=capacity;
+    }
     function_symbol *f=&g_functions[g_function_count++];
+    *f=(function_symbol){0};
     snprintf(f->name,sizeof(f->name),"%s",name);
     f->variadic=variadic;f->arity=arity;f->defined=defined;f->internal=internal;f->result_type=result_type;
     for (int i=0;i<arity;i++) f->parameter_types[i]=parameters[i];
@@ -386,13 +407,14 @@ typedef struct {
     bool      complete, is_union, anonymous_union;
 } struct_def;
 
-static struct_def g_structs[MAX_STRUCTS];
+static struct_def *g_structs;
 static int        g_struct_count = 0;
 
 static int g_field_capacity;
 static void release_record_fields(void)
 {
     for(int i=0;i<g_struct_count;i++) free(g_structs[i].fields);
+    free(g_structs);
 }
 
 /* Look up a struct by name; returns index or -1. */

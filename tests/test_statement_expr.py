@@ -89,6 +89,33 @@ class StatementExpressions(unittest.TestCase):
             }
             return released==3 ? copy.key+copy.value : 0;
         }""")
+    def test_compound_record_storage_and_assignment(self):
+        self.execute("""
+        struct pair {int x,y;};
+        struct wrap {union {struct pair data;};};
+        struct pair get(int x){return (struct pair){x,22};}
+        int main(void){
+            struct pair a[2]; struct pair b; int i=0;
+            struct wrap w;
+            w=(struct wrap){.data={.x=19,.y=21}};
+            struct pair *p=&(struct pair){w.data.x+1,22};
+            int result=(a[i++]=b=get(p->x)).x;
+            b.y=0;
+            if(i!=1 || result!=20 || a[0].y!=22 || p->x!=20)return -1;
+            return result+(struct pair){.y=p->y}.y;
+        }""")
+    def test_empty_record_assignment_preserves_both_effects(self):
+        self.execute("""
+        struct empty {};
+        struct outer {struct empty x;};
+        int hits;
+        struct outer object;
+        struct outer *touch(void){hits++;return &object;}
+        int main(void){
+            *touch()=*touch();
+            *touch()=(struct outer){.x={}};
+            return sizeof(object)==0 && hits==3 ? 42 : 0;
+        }""")
     def test_live_outer_temporaries_nested_locals_and_shadowing(self):
         self.execute('''int main(void){int x=1;
  int result=x+({int x=40;int array[3]={x,2,3};array[0]+({int x=1;x;});});
@@ -187,6 +214,8 @@ int main(void){
 
     def test_invalid_results_scopes_and_limits_preserve_output(self):
         cases=[
+            'struct A{const int x;};int main(void){struct A a;a=(struct A){1};return 0;}',
+            'struct A{int x;};struct B{int x;};int main(void){struct A a;a=(struct B){1};return 0;}',
             'void f(int *p){} int x __attribute__((cleanup(f)));',
             'void f(int p){} int main(void){int x __attribute__((cleanup(f)));return 1;}',
             'int main(void){int x __attribute__((cleanup(missing)));return 1;}',

@@ -71,7 +71,7 @@ static bool character_array(int type)
 static void parse_string_initializer(initializer_target *target,int type,int offset)
 {
     reset_expression_arena();
-    int node=parse_postfix_node();
+    int node=parse_postfix_node(-1);
     if(g_nodes[node].kind!=EX_STRING) type_error("character array requires a string literal");
     int string=(int)g_nodes[node].value,length=g_string_lengths[string],count=g_types[type].count;
     if(length>count) type_error("string initializer exceeds character array");

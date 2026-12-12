@@ -28,6 +28,7 @@
 
 #if defined(__K3_NATIVE_T27__) && !defined(__ASSEMBLY__)
 #include <asm/rwonce.h>
+#define smp_acquire__after_ctrl_dep() smp_rmb()
 
 /* Capture operands before publication. Each shared access must fit one
  * native cell. The VM executes LOAD and STORE in program order. */

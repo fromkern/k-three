@@ -147,6 +147,9 @@ struct item {struct item *next;int data;};
 int main(void){
  struct item a;struct item b;
  struct item *slots[2];int i=0;int j=0;int v=41;
+ void *opaque=&a;
+ __typeof__(*(opaque=0)) *identity=opaque;
+ if(identity!=&a || opaque!=&a)return -3;
  smp_store_release(&slots[i++],&a);
  smp_store_release(&a.next,&b);
  smp_store_release(&b.data,++v);
@@ -154,6 +157,7 @@ int main(void){
  if(i!=1 || j!=1 || v!=42 || p!=&a)return -1;
  struct item *q=smp_load_acquire(&p->next);
  if(q!=&b)return -2;
+ smp_acquire__after_ctrl_dep();
  return smp_load_acquire(&q->data);
 }"""
         self.execute([source])

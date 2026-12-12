@@ -139,6 +139,31 @@ static void record_source(FILE *out,int type,int node)
     emit_address(out,node);
 }
 #include "k3cc_init.inc"
+
+/* A block-scope compound literal owns one slot for the enclosing block.
+ * Re-evaluate its initializer each time control reaches the expression. */
+static int parse_record_literal(int type)
+{
+    if(!g_in_function || !g_block_depth) type_error("compound literal requires block storage");
+    if(g_statement_parse_depth>=64 || g_local_count==MAX_VARS) type_error("compound literal nesting exceeds capacity");
+    int words=type_words(type);
+    if(g_frame_words>K3_MAX_WORDS-(size_t)words) type_error("compound literal exceeds frame capacity");
+    int index=(int)g_local_count++;
+    g_locals[index]=(var_symbol){.used=true,.index=(int)g_frame_words,.size=words,
+                                .type=type,.struct_idx=g_types[type].base};
+    g_frame_words+=(size_t)words;
+    if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
+    FILE *body=compiler_stage();
+    initializer_target target={.out=body,.local=index};
+    g_statement_parse_depth++;
+    parse_object_initializer(&target,type,0,0);
+    g_statement_parse_depth--;
+    gen_local_addr(body,index);
+    int result=new_expression(EX_STATEMENT,type,-1,-1);
+    g_nodes[result].statement_lvalue=true;
+    g_nodes[result].reference=retain_statement_fragment(body);
+    return result;
+}
 static void diagnose_locals(size_t first)
 {
     for(size_t i=first;i<g_local_count;i++) {
