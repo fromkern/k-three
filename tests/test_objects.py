@@ -54,6 +54,24 @@ class NativeObjects(unittest.TestCase):
         self.assertIn('r0 = 42\n',result.stdout)
         self.assertIn('r7 = 2000000\n',result.stdout)
         return metadata
+
+    def test_current_ip_tracks_relocated_instruction(self):
+        source=self.path/'ip.c'
+        source.write_text('int main(void){return (int)__builtin_k3_current_ip();}')
+        asm=source.with_suffix('.s')
+        cmd=[CC,'--link-symbols','--stack','2000000',str(source),'-o',str(asm)]
+        self.run_tool(cmd)
+        obj=self.assemble('ip',asm.read_text())
+        for base in (1000000,MAX+1000):
+            image=self.path/'ip.k3b';mapping=self.path/'ip.json'
+            self.run_tool(LINK+['--base',str(base),'--map',str(mapping),'-o',str(image),str(obj)])
+            symbols=json.loads(mapping.read_text())['modules'][0]['symbols']
+            address,=[v for k,v in symbols.items() if k.startswith('.Lip')]
+            result=self.run_tool([VM,'--stack','2000000','-d',str(image)])
+            self.assertIn(f'r0 = {address if address<=MAX else address-R}\n',result.stdout)
+        source.write_text('int main(void){return __builtin_k3_current_ip(1);}')
+        self.run_tool(cmd,False)
+
     def test_native_record_returns_across_units(self):
         common="""struct Pair{int x;int y;int *p;};
 struct Pair make(int a,int b,int c,int d,int e,int f);

@@ -129,6 +129,13 @@ static int parse_postfix_node(void)
                 if(bound>INT64_C(3812798742493)) bound-=INT64_C(7625597484987);
                 n=number_node(bound);g_nodes[n].type=unqualified_type(type);return n;
             }
+            if(strcmp(name,"__builtin_k3_current_ip")==0) {
+                if(!g_in_function) type_error("instruction address requires function scope");
+                expect_tok(TOK_RPAREN,"')' after current instruction address");
+                n=new_expression(EX_CALL,intern_type(TY_UNSIGNED_WORD,0,1,0),-1,-1);
+                snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
+                return n;
+            }
             if(strcmp(name,"__builtin_k3_pointer_p")==0) {
                 int operand=parse_assignment_node();
                 expect_tok(TOK_RPAREN,"')' after native pointer predicate");
@@ -607,6 +614,11 @@ static void emit_stack_arguments(FILE *out,int count)
 }
 static void emit_call_value(FILE *out,expression *e)
 {
+    if(strcmp(e->name,"__builtin_k3_current_ip")==0) {
+        int label=++g_label_counter;
+        fprintf(out,".Lip%d:\n    li r0, .Lip%d\n",label,label);
+        return;
+    }
     if(strcmp(e->name,"__builtin_constant_p")==0) {
         fprintf(out,"    li r0, #%d\n",constant_query(e->arguments[0]));return;
     }
