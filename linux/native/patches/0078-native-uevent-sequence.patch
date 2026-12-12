@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/kobject.h
++++ b/include/linux/kobject.h
+@@ -39,5 +39,10 @@
+ 
+ /* counter to tag the uevent, read only except for the kobject core */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_uevent.h>
++extern k3_atomic54_t uevent_seqnum;
++#else
+ extern atomic64_t uevent_seqnum;
++#endif
+ 
+ /*
+@@ -71,4 +76,11 @@
+ 	struct kref		kref;
+ 
++#ifdef __K3_NATIVE_T27__
++	bool state_initialized;
++	bool state_in_sysfs;
++	bool state_add_uevent_sent;
++	bool state_remove_uevent_sent;
++	bool uevent_suppress;
++#else
+ 	unsigned int state_initialized:1;
+ 	unsigned int state_in_sysfs:1;
+@@ -76,4 +88,5 @@
+ 	unsigned int state_remove_uevent_sent:1;
+ 	unsigned int uevent_suppress:1;
++#endif
+ 
+ #ifdef CONFIG_DEBUG_KOBJECT_RELEASE
+@@ -214,5 +227,5 @@
+ int kobject_uevent(struct kobject *kobj, enum kobject_action action);
+ int kobject_uevent_env(struct kobject *kobj, enum kobject_action action,
+-			char *envp[]);
++			char **envp);
+ int kobject_synth_uevent(struct kobject *kobj, const char *buf, size_t count);
+ 
+--- a/lib/kobject_uevent.c
++++ b/lib/kobject_uevent.c
+@@ -31,5 +31,9 @@
+ 
+ 
++#ifdef __K3_NATIVE_T27__
++k3_atomic54_t uevent_seqnum;
++#else
+ atomic64_t uevent_seqnum;
++#endif
+ #ifdef CONFIG_UEVENT_HELPER
+ char uevent_helper[UEVENT_HELPER_PATH_LEN] = CONFIG_UEVENT_HELPER_PATH;
+@@ -604,6 +608,15 @@
+ 
+ 	/* we will send an event, so request a new sequence number */
++#ifdef __K3_NATIVE_T27__
++	{
++		char seq[K3_UEVENT_DIGITS];
++
++		k3_uevent_seq(&uevent_seqnum, true, seq);
++		retval = add_uevent_var(env, "SEQNUM=%s", seq);
++	}
++#else
+ 	retval = add_uevent_var(env, "SEQNUM=%llu",
+ 				atomic64_inc_return(&uevent_seqnum));
++#endif
+ 	if (retval)
+ 		goto exit;
+@@ -706,6 +719,15 @@
+ 
+ 	/* bump and prepare sequence number */
++#ifdef __K3_NATIVE_T27__
++	{
++		char seq[K3_UEVENT_DIGITS];
++
++		k3_uevent_seq(&uevent_seqnum, true, seq);
++		ret = snprintf(buf, sizeof(buf), "SEQNUM=%s", seq);
++	}
++#else
+ 	ret = snprintf(buf, sizeof(buf), "SEQNUM=%llu",
+ 		       atomic64_inc_return(&uevent_seqnum));
++#endif
+ 	if (ret < 0 || (size_t)ret >= sizeof(buf))
+ 		return -ENOMEM;
+--- a/kernel/ksysfs.c
++++ b/kernel/ksysfs.c
+@@ -40,5 +40,12 @@
+ 				  struct kobj_attribute *attr, char *buf)
+ {
++#ifdef __K3_NATIVE_T27__
++	char seq[K3_UEVENT_DIGITS];
++
++	k3_uevent_seq(&uevent_seqnum, false, seq);
++	return sysfs_emit(buf, "%s\n", seq);
++#else
+ 	return sysfs_emit(buf, "%llu\n", (u64)atomic64_read(&uevent_seqnum));
++#endif
+ }
+ KERNEL_ATTR_RO(uevent_seqnum);
