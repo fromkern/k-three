@@ -1,0 +1,224 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/printk.h
++++ b/include/linux/printk.h
+@@ -195,7 +195,11 @@
+ extern void wake_up_klogd(void);
+ 
+ char *log_buf_addr_get(void);
++#ifdef __K3_NATIVE_T27__
++unsigned int log_buf_len_get(void);
++#else
+ u32 log_buf_len_get(void);
++#endif
+ void log_buf_vmcoreinfo_setup(void);
+ void __init setup_log_buf(int early);
+ __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...);
+@@ -267,7 +271,11 @@
+ 	return NULL;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned int log_buf_len_get(void)
++#else
+ static inline u32 log_buf_len_get(void)
++#endif
+ {
+ 	return 0;
+ }
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -498,6 +498,20 @@
+ 
+ /* record buffer */
+ #define LOG_ALIGN __alignof__(unsigned long)
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_log.h>
++#if CONFIG_LOG_BUF_SHIFT < 12 || CONFIG_LOG_BUF_SHIFT > 25
++#error Unsupported log size
++#endif
++#define __LOG_BUF_LEN K3_LOG_SIZE(K3_LOG_ORDER(CONFIG_LOG_BUF_SHIFT))
++#define LOG_BUF_LEN_MAX K3_LOG_MAX_REQUEST
++static char __log_buf[__LOG_BUF_LEN] __aligned(LOG_ALIGN);
++static char *log_buf = __log_buf;
++static unsigned int log_buf_len = __LOG_BUF_LEN;
++#define PRB_AVGBITS K3_LOG_AVG_ORDER
++#define LOG_TEXT_ORDER K3_LOG_ORDER(CONFIG_LOG_BUF_SHIFT)
++#define LOG_RING_ORDER(n) k3_log_order(n)
++#else
+ #define __LOG_BUF_LEN (1 << CONFIG_LOG_BUF_SHIFT)
+ #define LOG_BUF_LEN_MAX ((u32)1 << 31)
+ static char __log_buf[__LOG_BUF_LEN] __aligned(LOG_ALIGN);
+@@ -509,12 +523,15 @@
+  * descriptors that will be available. Underestimating is better than
+  * overestimating (too many available descriptors is better than not enough).
+  */
++#define LOG_TEXT_ORDER CONFIG_LOG_BUF_SHIFT
++#define LOG_RING_ORDER(n) ilog2(n)
+ #define PRB_AVGBITS 5	/* 32 character average length */
++#endif
+ 
+ #if CONFIG_LOG_BUF_SHIFT <= PRB_AVGBITS
+ #error CONFIG_LOG_BUF_SHIFT value too small.
+ #endif
+-_DEFINE_PRINTKRB(printk_rb_static, CONFIG_LOG_BUF_SHIFT - PRB_AVGBITS,
++_DEFINE_PRINTKRB(printk_rb_static, LOG_TEXT_ORDER - PRB_AVGBITS,
+ 		 PRB_AVGBITS, &__log_buf[0]);
+ 
+ static struct printk_ringbuffer printk_rb_dynamic;
+@@ -566,7 +583,11 @@
+ }
+ 
+ /* Return log buffer size */
++#ifdef __K3_NATIVE_T27__
++unsigned int log_buf_len_get(void)
++#else
+ u32 log_buf_len_get(void)
++#endif
+ {
+ 	return log_buf_len;
+ }
+@@ -585,7 +606,11 @@
+ 	 * The message should not take the whole buffer. Otherwise, it might
+ 	 * get removed too soon.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	unsigned int max_text_len = log_buf_len / MAX_LOG_TAKE_PART;
++#else
+ 	u32 max_text_len = log_buf_len / MAX_LOG_TAKE_PART;
++#endif
+ 
+ 	if (*text_len > max_text_len)
+ 		*text_len = max_text_len;
+@@ -1038,6 +1063,20 @@
+ /* requested log_buf_len from kernel cmdline */
+ static unsigned long __initdata new_log_buf_len;
+ 
++#ifdef __K3_NATIVE_T27__
++static int __init log_buf_len_setup(char *str)
++{
++	unsigned long requested;
++
++	if (!str || !k3_log_parse_size(str, &requested))
++		return -EINVAL;
++	if (requested > LOG_BUF_LEN_MAX)
++		pr_err("log_buf request over 2G clamped before native rounding.\n");
++	if (requested > log_buf_len)
++		new_log_buf_len = k3_log_capacity(requested);
++	return 0;
++}
++#else
+ /* we practice scaling the ring buffer by powers of 2 */
+ static void __init log_buf_len_update(u64 size)
+ {
+@@ -1066,6 +1105,7 @@
+ 
+ 	return 0;
+ }
++#endif
+ early_param("log_buf_len", log_buf_len_setup);
+ 
+ #ifdef CONFIG_SMP
+@@ -1213,8 +1253,8 @@
+ 	prb_rec_init_rd(&r, &info, &setup_text_buf[0], sizeof(setup_text_buf));
+ 
+ 	prb_init(&printk_rb_dynamic,
+-		 new_log_buf, ilog2(new_log_buf_len),
+-		 new_descs, ilog2(new_descs_count),
++		 new_log_buf, LOG_RING_ORDER(new_log_buf_len),
++		 new_descs, LOG_RING_ORDER(new_descs_count),
+ 		 new_infos);
+ 
+ 	local_irq_save(flags);
+--- a/kernel/printk/printk_ringbuffer.h
++++ b/kernel/printk/printk_ringbuffer.h
+@@ -121,6 +121,14 @@
+ 	desc_reusable	= 0x3,	/* free, not yet used by any writer */
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_log.h>
++#define _DATA_SIZE(order) K3_LOG_SIZE(order)
++#define _DESCS_COUNT(order) K3_LOG_SIZE(order)
++#define DESC_STATE(sv) K3_LOG_STATE(sv)
++#define DESC_SV(id, state) K3_LOG_PACK(id, state)
++#define DESC_ID(sv) K3_LOG_ID(sv)
++#else
+ #define _DATA_SIZE(sz_bits)	(1UL << (sz_bits))
+ #define _DESCS_COUNT(ct_bits)	(1U << (ct_bits))
+ #define DESC_SV_BITS		BITS_PER_LONG
+@@ -131,6 +139,7 @@
+ #define DESC_ID_MASK		(~DESC_FLAGS_MASK)
+ #define DESC_ID(sv)		((sv) & DESC_ID_MASK)
+ 
++#endif
+ /*
+  * Special data block logical position values (for fields of
+  * @prb_desc.text_blk_lpos).
+@@ -145,7 +154,11 @@
+  * details.)
+  */
+ #define FAILED_LPOS		0x1
++#ifdef __K3_NATIVE_T27__
++#define EMPTY_LINE_LPOS 2 /* real positions are divisible by three */
++#else
+ #define EMPTY_LINE_LPOS		0x3
++#endif
+ 
+ #define FAILED_BLK_LPOS	\
+ {				\
+--- a/kernel/printk/printk_ringbuffer.c
++++ b/kernel/printk/printk_ringbuffer.c
+@@ -316,6 +316,12 @@
+ #define DESCS_COUNT(desc_ring)		_DESCS_COUNT((desc_ring)->count_bits)
+ #define DESCS_COUNT_MASK(desc_ring)	(DESCS_COUNT(desc_ring) - 1)
+ 
++#ifdef __K3_NATIVE_T27__
++#define DATA_INDEX(r, pos) K3_LOG_INDEX(pos, DATA_SIZE(r))
++#define DESC_INDEX(r, n) K3_LOG_INDEX(n, DESCS_COUNT(r))
++#define DATA_WRAPS(r, pos) K3_LOG_WRAPS(pos, DATA_SIZE(r))
++#define LPOS_DATALESS(pos) K3_LOG_DATALESS(pos)
++#else
+ /* Determine the data array index from a logical position. */
+ #define DATA_INDEX(data_ring, lpos)	((lpos) & DATA_SIZE_MASK(data_ring))
+ 
+@@ -327,13 +333,20 @@
+ 
+ /* Determine if a logical position refers to a data-less block. */
+ #define LPOS_DATALESS(lpos)		((lpos) & 1UL)
++#endif
+ #define BLK_DATALESS(blk)		(LPOS_DATALESS((blk)->begin) && \
+ 					 LPOS_DATALESS((blk)->next))
+ 
+ /* Get the logical position at index 0 of the current wrap. */
++#ifdef __K3_NATIVE_T27__
++#define DATA_THIS_WRAP_START_LPOS(r, pos) K3_LOG_WRAP_START(pos, DATA_SIZE(r))
++#define PRB_BLOCK_ALIGNMENT(db) K3_LOG_BLOCK_ALIGN
++#else
++#define PRB_BLOCK_ALIGNMENT(db) sizeof((db)->id)
+ #define DATA_THIS_WRAP_START_LPOS(data_ring, lpos) \
+ ((lpos) & ~DATA_SIZE_MASK(data_ring))
+ 
++#endif
+ /* Get the ID for the same index of the previous wrap as the given ID. */
+ #define DESC_ID_PREV_WRAP(desc_ring, id) \
+ DESC_ID((id) - DESCS_COUNT(desc_ring))
+@@ -386,7 +399,7 @@
+ 	struct prb_data_block *db = NULL;
+ 
+ 	size += sizeof(*db);
+-	size = ALIGN(size, sizeof(db->id));
++	size = ALIGN(size, PRB_BLOCK_ALIGNMENT(db));
+ 	return size;
+ }
+ 
+@@ -1268,8 +1281,8 @@
+ 	}
+ 
+ 	/* A valid data block will always be aligned to the ID size. */
+-	if (WARN_ON_ONCE(blk_lpos->begin != ALIGN(blk_lpos->begin, sizeof(db->id))) ||
+-	    WARN_ON_ONCE(blk_lpos->next != ALIGN(blk_lpos->next, sizeof(db->id)))) {
++	if (WARN_ON_ONCE(blk_lpos->begin != ALIGN(blk_lpos->begin, PRB_BLOCK_ALIGNMENT(db))) ||
++	    WARN_ON_ONCE(blk_lpos->next != ALIGN(blk_lpos->next, PRB_BLOCK_ALIGNMENT(db)))) {
+ 		return NULL;
+ 	}
+ 
