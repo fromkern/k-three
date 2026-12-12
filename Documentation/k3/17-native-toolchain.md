@@ -104,3 +104,8 @@ experimental transports until native metadata/readers exist. See
 The generic patches add native compiler selection and separate native tool
 version/configuration identities. Other compiler paths and upstream license
 notices are preserved. Identification is not a claim of kernel readiness.
+
+Host compiler staging honors `TMPDIR` with private files unlinked before use.
+For the complete regression suite, choose a writable temporary directory outside
+both project and upstream trees: installer/patch tests deliberately reject
+in-tree targets. This host scratch placement does not change guest storage or ABI.

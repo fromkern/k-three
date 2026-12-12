@@ -14,7 +14,8 @@ changed. Wide inputs and outputs use explicit pointers.
 
 Checked quotient/product interfaces return false when the result does not fit
 54 trits and leave outputs unchanged. Successful outputs may alias inputs;
-quotient and remainder outputs must be distinct. Zero divisors trap. Nearest
+quotient and remainder outputs must be distinct. Multiword outputs are not
+atomic snapshots; callers serialize shared storage. Zero divisors trap. Nearest
 rounding ties go upward. Rounding uses the remainder comparison `r >= d-r`,
 avoiding overflow-prone additions to the numerator. Scaling by 108 or more
 trits produces zero, including very large unsigned shift counts.

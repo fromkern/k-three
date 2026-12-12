@@ -102,7 +102,8 @@ subprocess timeouts are unchanged. Full test exits and any failed sanitizer
 run remain recorded separately in the persistent progress document.
 
 Follow-up: [native task flags](28-native-task-flags.md) replaces per-task scalar
-masks and advances the closed Kbuild group to 26 objects. Maple flags/height are now native, while tagged pointers remain unported.
-Prepare next stops in binary vdso/math64.h arithmetic. Complete task-layout
+masks and contributes to the closed Kbuild group, now 27 objects with native wide math. Maple flags/height are now native, while tagged pointers remain unported.
+Native math64 arithmetic/header selection passes its former lexer failure;
+prepare now encounters binary time64.h limits. Complete task-layout
 compilation passes native variadic types and stops at unsupported function
 attributes. The actual upstream RNG provider remains unlinked.
