@@ -9,6 +9,14 @@
 #define _ASM_K3_THREAD_INFO_H
 
 
+#ifdef __K3_NATIVE_T27__
+#include <asm/page.h>
+/* Ternary buddy order two gives nine contiguous 729-word pages.
+ * THREAD_SIZE is the stack allocation, separate from saved registers. */
+#define THREAD_SIZE_ORDER 2
+#define THREAD_SIZE (9UL * K3_PAGE_SIZE)
+#endif
+
 struct task_struct;
 
 struct thread_info {

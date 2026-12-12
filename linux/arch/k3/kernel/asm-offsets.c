@@ -24,7 +24,9 @@ int main(void)
     DEFINE(THREAD_PC, __builtin_offsetof(struct thread_struct,pc));
     DEFINE(THREAD_MODE, __builtin_offsetof(struct thread_struct,mode));
     DEFINE(THREAD_REGS, __builtin_offsetof(struct thread_struct,regs));
-    DEFINE(THREAD_SIZE, sizeof(struct thread_struct));
+    DEFINE(THREAD_STRUCT_SIZE, sizeof(struct thread_struct));
+    DEFINE(K3_STACK_WORDS, THREAD_SIZE);
+    DEFINE(K3_STACK_ORDER, THREAD_SIZE_ORDER);
     DEFINE(K3_PAGE_WORDS, K3_PAGE_SIZE);
     return 0;
 }
