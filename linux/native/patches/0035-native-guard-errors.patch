@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/cleanup.h
++++ b/include/linux/cleanup.h
+@@ -353,6 +353,25 @@
+ 	static inline void * class_##_name##_lock_ptr(class_##_name##_t *_T) \
+ 	{ return (void *)1; }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Preserve pointer identity until after error decoding. */
++#define __GUARD_IS_ERR(_ptr) IS_ERR_OR_NULL((const void *)(_ptr))
++#define __DEFINE_GUARD_LOCK_PTR(_name, _exp) \
++	static inline void *class_##_name##_lock_ptr(class_##_name##_t *_T) \
++	{ \
++		void *_ptr = (void *)*(_exp); \
++		if (IS_ERR(_ptr)) \
++			return NULL; \
++		return _ptr; \
++	} \
++	static inline int class_##_name##_lock_err(class_##_name##_t *_T) \
++	{ \
++		void *_ptr = (void *)*(_exp); \
++		if (!_ptr) \
++			return -EBUSY; \
++		return PTR_ERR_OR_ZERO(_ptr); \
++	}
++#else
+ #define __GUARD_IS_ERR(_ptr)                                       \
+ 	({                                                         \
+ 		unsigned long _rc = (__force unsigned long)(_ptr); \
+@@ -380,6 +399,8 @@
+ 		return _rc;                                                 \
+ 	}
+ 
++#endif
++
+ #define DEFINE_CLASS_IS_GUARD(_name) \
+ 	__DEFINE_CLASS_IS_CONDITIONAL(_name, false); \
+ 	__DEFINE_GUARD_LOCK_PTR(_name, _T)
