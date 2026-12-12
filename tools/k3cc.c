@@ -146,6 +146,7 @@ static bool g_uses_unsigned_runtime,g_parsing_unsigned_runtime;
 static bool g_no_startup;
 static bool g_gnu_void_arithmetic,g_wrap_signed,g_wrap_pointers,g_verbose_asm;
 static bool g_link_symbols,g_sections;
+static bool g_group_functions,g_group_data;
 static const char *g_u32_runtime_path;
 static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
@@ -1416,11 +1417,23 @@ static void parse_block(FILE *out)
     g_enum_value_count = saved_enum_values;
 }
 
+/* Ordinary code, inline providers and compiler helpers already share .text.
+ * A grouped data request similarly emits each storage class just once,
+ * including read-only objects following a string literal pool. */
+static void emit_data_section(FILE *out, int kind)
+{
+    static const char *const names[]={".rodata",".data",".bss",".init.data",".data..once"};
+    static int last=-1;
+    if(g_group_data && last==kind) return;
+    fprintf(out,".section %s\n",names[kind]);
+    last=kind;
+}
+
 static void emit_literal_pool(FILE *out)
 {
     /* String literals (null-terminated) for puts(). */
     if (g_string_count > 0) {
-        if(g_sections) fprintf(out,".section .rodata\n");
+        if(g_sections) emit_data_section(out,0);
         fprintf(out, "; --- string literals ---\n");
         for (int i = 0; i < g_string_count; ++i) {
             if(g_section_literal[i]) continue;
@@ -1702,7 +1715,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
                 }
                 int kind=g_once_data[g] ? 4 : g_init_data[g] ? 3 : readonly ? 0 : zero ? 2 : 1;
                 if(kind!=section) continue;
-                fprintf(out,".section %s\n",kind==0 ? ".rodata" : kind==1 ? ".data" : kind==2 ? ".bss" : kind==3 ? ".init.data" : ".data..once");
+                emit_data_section(out,kind);
             }
             if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
             if(g_global_sizes[g]==0) fprintf(out,"g_%s: .space 0\n",g_globals[g]);
@@ -1763,6 +1776,12 @@ int main(int argc, char **argv)
             g_wrap_pointers=true;
         } else if (strcmp(argv[i], "-fno-wrapv-pointer") == 0) {
             g_wrap_pointers=false;
+        } else if (strcmp(argv[i], "-fno-function-sections") == 0) {
+            g_group_functions=true;
+        } else if (strcmp(argv[i], "-fno-data-sections") == 0) {
+            g_group_data=true;
+        } else if (strcmp(argv[i], "-ffunction-sections") == 0 || strcmp(argv[i], "-fdata-sections") == 0) {
+            fprintf(stderr,"k3cc: error: per-symbol sections are unsupported: %s\n",argv[i]);return 1;
         } else if (strcmp(argv[i], "--sections") == 0) {
             g_sections=true;
         } else if (strcmp(argv[i], "--no-startup") == 0) {
@@ -1788,7 +1807,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if(g_sections && g_u32_runtime_path) {
+    if((g_sections || g_group_functions || g_group_data) && g_u32_runtime_path) {
         fprintf(stderr,"k3cc: error: external assembly runtime lacks a native section contract\n");return 1;
     }
 

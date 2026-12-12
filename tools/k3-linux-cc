@@ -126,7 +126,7 @@ def main(arguments):
                 if arg in ('-Wall','-Wextra','-Werror','-Wno-error'):cpp_warnings.append(arg)
             elif any(arg==prefix+name for prefix in ('-W','-Wno-','-Werror=','-Wno-error=') for name in ('undef','date-time','trigraphs','unused-macros')):
                 cpp_warnings.append(arg)
-            elif arg in ('-fverbose-asm','-fno-strict-overflow','-fstrict-overflow','-fwrapv','-fno-wrapv','-fwrapv-pointer','-fno-wrapv-pointer'):
+            elif arg in ('-fno-function-sections','-fno-data-sections','-fverbose-asm','-fno-strict-overflow','-fstrict-overflow','-fwrapv','-fno-wrapv','-fwrapv-pointer','-fno-wrapv-pointer'):
                 backend_options.append(arg)
             elif arg=='-Wa,--version':assembler_version=True
             elif arg=='-Wa,--fatal-warnings':pass

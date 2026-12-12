@@ -44,6 +44,26 @@ static void parse_native_asm(FILE *out)
         }
     }
     expect_tok(TOK_RPAREN,"')' after asm");expect_tok(TOK_SEMI,"';' after asm");
+    /* An inline section change would redirect subsequent functions or data
+     * behind the compiler's back. Only declaration attributes participate
+     * in the grouped layout. The assembler's directive is case insensitive. */
+    if(g_group_functions || g_group_data) {
+        const char directive[]=".section";
+        bool comment=false;
+        for(int i=0;i<g_string_lengths[text];i++) {
+            int64_t c=g_string_values[text][i];
+            if(c=='\n') comment=false;
+            if(c==';') comment=true;
+            if(comment || c!='.' || (i>0 && !isspace((unsigned char)g_string_values[text][i-1]) &&
+                                     g_string_values[text][i-1]!=':')) continue;
+            int j=0;
+            while(directive[j] && i+j<g_string_lengths[text] &&
+                  tolower((unsigned char)g_string_values[text][i+j])==directive[j]) j++;
+            if(!directive[j] && (i+j==g_string_lengths[text] ||
+                                 isspace((unsigned char)g_string_values[text][i+j])))
+                type_error("inline section switch conflicts with grouped sections");
+        }
+    }
     /* Basic assembly can name local functions outside the C call graph. */
     for(int i=0;i+2<g_string_lengths[text];i++)
         if(g_string_values[text][i]=='f' && g_string_values[text][i+1]=='n' &&

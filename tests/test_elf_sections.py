@@ -43,6 +43,44 @@ int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return 
                 self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
                 result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertEqual(images[0],images[1])
+    def test_grouped_section_options_preserve_explicit_placements(self):
+        source=self.path/'groups.c';obj=source.with_suffix('.o')
+        source.write_text("""
+int a=1,b=2,c,d;
+const int e=3,f=4;
+int __attribute__((section(".init.data"))) seed=5;
+int __attribute__((section(".init.text"))) initial(void){return seed;}
+int first(void){return a+b+c;}
+int second(void){return d+e+f;}
+""")
+        grouped=['-fno-function-sections','-fno-data-sections']
+        cc=[ROOT/'tools/k3-linux-cc','--k3-object-format=elf-sections']
+        for flags in (grouped[:1],grouped[1:],grouped):
+            self.run_tool([*cc,*flags,'-c',source,'-o',obj])
+            native=read_object(obj)
+            placement={'.text':['fn_first','fn_second'],'.data':['g_a','g_b'],
+                       '.rodata':['g_e','g_f'],'.bss':['g_c','g_d'],
+                       '.init.text':['fn_initial'],'.init.data':['g_seed']}
+            self.assertCountEqual([s['name'] for s in native['sections']],placement)
+            offsets={s['name']:s['offset'] for s in native['symbols']}
+            for sec in native['sections']:
+                for symbol in placement[sec['name']]:
+                    self.assertIn(offsets[symbol],range(sec['offset'],sec['offset']+sec['size']))
+        assembly=source.with_suffix('.s')
+        self.run_tool([*cc,*grouped,'-S',source,'-o',assembly])
+        self.assertCountEqual([line.split()[1] for line in assembly.read_text().splitlines()
+                               if line.startswith('.section ')],placement)
+        source.write_text('int first(void){asm(".SeCtIoN .init.text");return 1;}')
+        for option in grouped:
+            obj.write_bytes(b'preserved')
+            result=self.run_tool([*cc,option,'-c',source,'-o',obj],False)
+            self.assertIn('inline section switch conflicts',result.stderr)
+            self.assertEqual(obj.read_bytes(),b'preserved')
+        source.write_text('int first(void){return 1;}')
+        for option in ('-ffunction-sections','-fdata-sections'):
+            self.run_tool([*cc,option,'-c',source,'-o',obj],False)
+            self.assertEqual(obj.read_bytes(),b'preserved')
+
     def test_scoped_once_data_and_initialized_static_storage(self):
         source=self.path/'static.c';obj=source.with_suffix('.o')
         source.write_text("""
