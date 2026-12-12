@@ -207,6 +207,7 @@ static int parse_postfix_node(void)
             else if(local<0 && global<0) {
                 int f=find_function(name);
                 if(f<0) { fprintf(stderr,"k3cc:%d: error: undeclared variable '%s'\n",tok->line,name);exit(1); }
+                g_functions[f].reachable=true; /* address taken */
                 n=new_expression(EX_FUNCTION,declared_function_type(f),-1,-1);
                 snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
             } else {

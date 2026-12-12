@@ -43,6 +43,10 @@ static void parse_native_asm(FILE *out)
         }
     }
     expect_tok(TOK_RPAREN,"')' after asm");expect_tok(TOK_SEMI,"';' after asm");
+    /* Basic assembly can name local functions outside the C call graph. */
+    for(int i=0;i+2<g_string_lengths[text];i++)
+        if(g_string_values[text][i]=='f' && g_string_values[text][i+1]=='n' &&
+           g_string_values[text][i+2]=='_') g_asm_function_refs=true;
     for(int i=0;i<g_string_lengths[text];i++) {
         int64_t unit=g_string_values[text][i];
         if(unit<=0 || unit>127) type_error("asm template must contain nonzero ASCII units");

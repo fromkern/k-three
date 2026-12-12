@@ -345,6 +345,28 @@ int main(void){
 '''
         for base in (10000,(3**27-1)//2+1000):
             with self.subTest(base=base):self.execute(source,base=base)
+    def test_static_inline_reachability(self):
+        self.execute("""
+extern int provider(void);
+static inline int orphan(void){return provider();}
+static inline int dead(void){return orphan();}
+static inline int leaf(void){return 40;}
+static int leaf(void) __attribute__((cold));
+static inline int live(void){return leaf()+2;}
+static inline int address(void){return live();}
+int (*cb)(void)=address;
+int main(void){return cb();}
+""")
+        code=(self.path/'unit.s').read_text()
+        for name in ['provider','orphan','dead']:
+            self.assertNotIn('fn_'+name,code)
+        self.assertIn('fn_leaf:',code)
+        unit=self.path/'bad.c'
+        unit.write_text('static inline void unused(void){missing();} int main(void){return 42;}')
+        result=self.run_tool([CC,str(unit),'-o',str(self.path/'bad.s')])
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('undeclared function',result.stderr)
+
     def test_function_typedefs_and_static_inline_annotations(self):
         self.execute('''typedef int Operation(int);
 typedef Operation *Callback;

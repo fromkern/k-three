@@ -325,6 +325,14 @@ static void parse_external_declaration(FILE *out)
         if(!g_cold_code) g_cold_code=compiler_stage();
         out=g_cold_code;
     }
+    if(inline_hint && !symbol->contract.init_text) {
+        if(!g_inline_code) g_inline_code=compiler_stage();
+        out=g_inline_code;
+        symbol->deferred=true;
+        symbol->begin=ftell(out);
+        if(symbol->begin<0) type_error("cannot position inline stage");
+        g_inline_caller=(int)(symbol-g_functions);
+    }
     g_current_noreturn=symbol->contract.no_return;
     for(int i=0;i<count;i++) if(!named[i]) type_error("function definition requires named parameters");
     if(g_link_symbols && !g_functions[find_function(function_name)].internal) fprintf(out,".global fn_%s\n",function_name);
@@ -378,5 +386,52 @@ static void parse_external_declaration(FILE *out)
         for(int i=0;i<count;i++) fprintf(out,"; parameter %s: frame word %d, type %d\n",g_locals[i].name,g_locals[i].index,g_locals[i].type);
     }
     compiler_copy_stage(out,body);fprintf(out,"\n");
+    if(symbol->deferred) {
+        symbol->end=ftell(out);
+        if(symbol->end<=symbol->begin) type_error("cannot measure inline stage");
+        g_inline_caller=-1;
+    }
     g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;
+}
+
+static void close_compiler_stage(FILE *file);
+static void rewind_compiler_stage(FILE *file);
+
+/* Type-check all bodies, but only emit locally reachable static inline code.
+ * Unused Linux header helpers must not import unrelated kernel providers.
+ * Keep address-taken definitions and conservatively retain native asm targets. */
+static void emit_reachable_inlines(FILE *out)
+{
+    if(!g_inline_code) return;
+    for(size_t i=0;i<g_call_count;i++) g_calls[i].callee=find_function(g_calls[i].name);
+    bool changed;
+    do {
+        changed=false;
+        for(size_t i=0;i<g_call_count;i++) {
+            function_call *call=&g_calls[i];
+            if(call->callee<0 || g_functions[call->callee].reachable) continue;
+            if(call->caller<0 || g_functions[call->caller].reachable) {
+                g_functions[call->callee].reachable=true;
+                changed=true;
+            }
+        }
+    } while(changed);
+    rewind_compiler_stage(g_inline_code);
+    for(size_t i=0;i<g_function_count;i++) {
+        function_symbol *f=&g_functions[i];
+        if(!f->deferred || (!f->reachable && !g_asm_function_refs && strcmp(f->name,"main"))) continue;
+        if(f->contract.cold && !g_cold_code) g_cold_code=compiler_stage();
+        FILE *target=f->contract.cold ? g_cold_code : out;
+        if(fseek(g_inline_code,f->begin,SEEK_SET)) type_error("cannot seek inline stage");
+        long left=f->end-f->begin;
+        while(left) {
+            char buffer[4096];
+            size_t size=left>(long)sizeof(buffer) ? sizeof(buffer) : (size_t)left;
+            if(fread(buffer,1,size,g_inline_code)!=size || fwrite(buffer,1,size,target)!=size)
+                type_error("cannot copy inline stage");
+            left-=(long)size;
+        }
+    }
+    close_compiler_stage(g_inline_code);
+    g_inline_code=NULL;
 }

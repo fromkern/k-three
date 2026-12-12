@@ -169,16 +169,21 @@ typedef struct {
     int arity;
     bool defined;
     bool internal, variadic;
+    bool deferred, reachable;
+    long begin,end;
     int result_type, parameter_types[MAX_ARGS];
 } function_symbol;
 typedef struct {
     char name[MAX_IDENT];
-    int arity, line;
+    int arity, line, caller, callee;
     int argument_types[MAX_ARGS];
     bool result_was_unknown;
 } function_call;
 static function_symbol g_functions[MAX_FUNCTIONS];
 static size_t g_function_count;
+static int g_inline_caller=-1;
+static FILE *g_inline_code;
+static bool g_asm_function_refs;
 static function_call g_calls[MAX_TOKENS];
 static size_t g_call_count;
 
@@ -233,6 +238,7 @@ static void record_call(const char *name, int arity, const int *arguments, bool 
     if(unknown) native_diagnostic("implicit-function-declaration",line,"native function call precedes its declaration");
     function_call *call=&g_calls[g_call_count++];
     snprintf(call->name,sizeof(call->name),"%s",name);
+    call->caller=g_inline_caller;
     call->arity=arity;call->line=line;call->result_was_unknown=unknown;
     for (int i=0;i<arity;i++) call->argument_types[i]=arguments[i];
 }
@@ -1371,6 +1377,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         if(g_global_external[i] && type.kind==TY_ARRAY && !type.count)
             type_error("incomplete external array requires a definition or --link-symbols");
     }
+    emit_reachable_inlines(out);
     if(g_uses_unsigned_runtime) append_unsigned_runtime(out);
     if(g_uses_lattice) fputs(
         "__k3_lattice:\n"
