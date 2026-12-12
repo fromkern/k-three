@@ -221,7 +221,10 @@ static void parse_external_declaration(FILE *out)
     if(match_tok(TOK_ASM)) { parse_native_asm(out);return; }
     if(match_tok(TOK_SEMI)) return;
     if(cur_tok()->type==TOK_TYPEDEF) { parse_typedef_declaration();return; }
+    function_contract contract={0};
+    function_attributes(&contract);
     bool internal=match_tok(TOK_STATIC),external=match_tok(TOK_EXTERN);
+    function_attributes(&contract);
     if(internal && external) type_error("conflicting storage classes");
     bool inline_hint=cur_tok()->type==TOK_IDENT &&
         (strcmp(cur_tok()->text,"inline")==0 || strcmp(cur_tok()->text,"__inline__")==0 || strcmp(cur_tok()->text,"__inline")==0);
@@ -244,12 +247,18 @@ static void parse_external_declaration(FILE *out)
         }
     }
     int base=parse_type_specifier();
-    if(match_tok(TOK_SEMI)) return;
+    function_attributes(&contract);
+    bool annotated=contract.cold || contract.no_return || contract.format;
+    if(match_tok(TOK_SEMI)) {
+        if(annotated) type_error("attribute requires a function");
+        return;
+    }
     token *name=NULL;
     int type=parse_declarator_head(base,&name,false);
     if(!g_parsing_unsigned_runtime && strncmp(name->text,"__k3u_",6)==0)
         type_error("reserved native unsigned runtime identifier");
     if(!match_tok(TOK_LPAREN)) {
+        if(annotated) type_error("attribute requires a function");
         if(inline_hint) type_error("inline requires a function declaration");
         for(;;) {
             type=parse_array_declarator(type);
@@ -292,16 +301,24 @@ static void parse_external_declaration(FILE *out)
         parameters[count++]=parameter;g_frame_words++;
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_RPAREN,"')' after parameters");
+    function_attributes(&contract);
     bool declaration=match_tok(TOK_SEMI);
     if(!declaration && !internal && find_function(function_name)<0) {
         native_diagnostic("missing-prototypes",name->line,"external function definition has no previous prototype");
         native_diagnostic("missing-declarations",name->line,"external function definition has no previous declaration");
     }
     record_function(function_name,count,!declaration,internal,type,parameters,variadic,name->line);
+    function_symbol *symbol=&g_functions[find_function(function_name)];
+    merge_contract(symbol,contract);
     if(declaration) {
         if(g_link_symbols) fprintf(out,".extern fn_%s\n",function_name);
         g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;return;
     }
+    if(symbol->contract.cold) {
+        if(!g_cold_code) g_cold_code=compiler_stage();
+        out=g_cold_code;
+    }
+    g_current_noreturn=symbol->contract.no_return;
     for(int i=0;i<count;i++) if(!named[i]) type_error("function definition requires named parameters");
     if(g_link_symbols && !g_functions[find_function(function_name)].internal) fprintf(out,".global fn_%s\n",function_name);
     fprintf(out,"fn_%s:\n",function_name);
@@ -340,10 +357,13 @@ static void parse_external_declaration(FILE *out)
     g_in_function=true;
     FILE *body=compiler_stage();
     parse_block(body);
+    if(g_current_noreturn && g_last_statement_falls) type_error("possible fallthrough in noreturn function");
     if(g_last_statement_falls && g_types[type].kind!=TY_VOID) native_diagnostic("return-type",name->line,"control may reach the end of a non-void native function");
     diagnose_locals(0);
     if(g_frame_max>g_frame_warning) native_diagnostic("frame-larger-than",name->line,"native frame exceeds requested word-cell limit");
-    emit_function_return(body);g_in_function=false;
+    if(!g_current_noreturn) emit_function_return(body);
+    g_current_noreturn=false;
+    g_in_function=false;
     fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)(count+hidden));
     fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
     if(g_verbose_asm) {

@@ -1,0 +1,129 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+/* Function contracts supported by the native scalar ABI. Argument positions
+ * are one-based, with zero denoting a forwarded printf argument list. */
+static int format_index(void)
+{
+    token *number=cur_tok();
+    expect_tok(TOK_NUM,"integer printf parameter index");
+    if(number->val<0 || number->val>MAX_ARGS+1) type_error("invalid printf parameter index");
+    return (int)number->val;
+}
+
+static void function_attributes(function_contract *contract)
+{
+    while(cur_tok()->type==TOK_IDENT && !strcmp(cur_tok()->text,"__attribute__")) {
+        advance_tok();
+        expect_tok(TOK_LPAREN,"'(' after attribute");
+        expect_tok(TOK_LPAREN,"'(' before attribute list");
+        do {
+            token *name=cur_tok();
+            expect_tok(TOK_IDENT,"function attribute");
+            if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
+            else if(!strcmp(name->text,"__noreturn__") || !strcmp(name->text,"noreturn")) contract->no_return=true;
+            else if(!strcmp(name->text,"__format__") || !strcmp(name->text,"format")) {
+                expect_tok(TOK_LPAREN,"'(' before format family");
+                token *family=cur_tok();
+                expect_tok(TOK_IDENT,"format family");
+                if(strcmp(family->text,"printf") && strcmp(family->text,"__printf__"))
+                    type_error("unsupported format family");
+                expect_tok(TOK_COMMA,"',' before format position");
+                int position=format_index();
+                expect_tok(TOK_COMMA,"',' before first argument position");
+                int first=format_index();
+                expect_tok(TOK_RPAREN,"')' after format positions");
+                if(!position) type_error("invalid printf parameter index");
+                if(contract->format && (position!=contract->format || first!=contract->first))
+                    type_error("conflicting printf attributes");
+                contract->format=position;
+                contract->first=first;
+            } else type_error("unsupported native function attribute");
+        } while(match_tok(TOK_COMMA));
+        expect_tok(TOK_RPAREN,"')' after function attribute list");
+        expect_tok(TOK_RPAREN,"')' after function attribute");
+    }
+}
+
+static bool char_pointer(int type)
+{
+    return type_is_pointer(type) && g_types[g_types[type].base].kind==TY_CHAR;
+}
+
+static void merge_contract(function_symbol *symbol,function_contract contract)
+{
+    function_contract *old=&symbol->contract;
+    if(contract.format) {
+        if(contract.format>symbol->arity || !char_pointer(symbol->parameter_types[contract.format-1]))
+            type_error("printf format must name a char pointer parameter");
+        if(contract.first && (!symbol->variadic || contract.first!=symbol->arity+1))
+            type_error("printf arguments must start at the variadic boundary");
+        if(old->format && (old->format!=contract.format || old->first!=contract.first))
+            type_error("conflicting printf attributes");
+        old->format=contract.format;
+        old->first=contract.first;
+    }
+    old->no_return |= contract.no_return;
+    old->cold |= contract.cold;
+}
+
+/* Literal-only checking. A runtime format has no statically knowable
+ * argument list. For vprintf-style declarations validate only the syntax. */
+static void check_printf_call(expression *call, function_contract contract)
+{
+    if(!contract.format || call->argc<contract.format) return;
+    expression *fmt=&g_nodes[call->arguments[contract.format-1]];
+    if(fmt->kind!=EX_STRING) {
+        if(contract.first && call->argc<contract.first)
+            native_diagnostic("format-security",call->line,"nonliteral printf format without arguments");
+        return;
+    }
+    int literal=(int)fmt->value;
+    int64_t *text=g_string_values[literal];
+    int length=g_string_lengths[literal],arg=contract.first-1;
+    for(int i=0;i<length && text[i];i++) {
+        if(text[i]!='%') continue;
+        i++;
+        if(i<length && text[i]=='%') continue;
+        while(i<length && text[i]>0 && text[i]<128 && strchr("#0- +",(int)text[i])) i++;
+        for(int part=0;part<2;part++) {
+            if(part && (i>=length || text[i]!='.')) break;
+            if(part) i++;
+            if(i<length && text[i]=='*') {
+                if(contract.first && (arg>=call->argc ||
+                   integer_promotion_type(value_type(call->arguments[arg++]))!=1)) {
+                    native_diagnostic("format",call->line,"printf width or precision requires int");
+                    return;
+                }
+                i++;
+            } else while(i<length && text[i]>='0' && text[i]<='9') i++;
+        }
+        int rank=0;
+        if(i<length && text[i]=='l') { rank=1;i++; }
+        else if(i<length && text[i]=='h') {
+            rank=-1;i++;
+            if(i<length && text[i]=='h') { rank=-2;i++; }
+        }
+        if(i>=length || text[i]<=0 || text[i]>=128 || !strchr("diuoxXcsp",(int)text[i]) ||
+           (rank && strchr("csp",(int)text[i]))) {
+            native_diagnostic("format",call->line,"invalid or unsupported native printf conversion");
+            return;
+        }
+        if(!contract.first) continue;
+        if(arg>=call->argc) {
+            native_diagnostic("format",call->line,"missing printf argument");
+            return;
+        }
+        int type=integer_promotion_type(value_type(call->arguments[arg++]));
+        int conversion=(int)text[i];
+        bool valid;
+        if(conversion=='s') valid=char_pointer(type);
+        else if(conversion=='p') valid=type_is_pointer(type);
+        else {
+            bool natural=rank>=0 && strchr("uoxX",conversion)!=NULL;
+            valid=g_types[type].kind==(natural ? TY_UNSIGNED_WORD : TY_WORD) &&
+                  g_types[type].count==(rank>0 ? 1 : 0);
+        }
+        if(!valid) native_diagnostic("format",call->line,"printf argument type mismatch");
+    }
+    if(contract.first && arg<call->argc)
+        native_diagnostic("format",call->line,"extra printf argument");
+}

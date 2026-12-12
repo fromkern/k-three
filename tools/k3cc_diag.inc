@@ -2,6 +2,8 @@
 /* Native diagnostics, independent of the host preprocessor's C type model. */
 typedef struct { const char *name; bool all,extra,enabled; int error; } native_warning;
 static native_warning g_warnings[]={
+    {"format-security",false,false,false,-1},
+    {"format",true,false,false,-1},
     {"missing-field-initializers",false,true,false,-1},
     {"sign-compare",false,true,false,-1},
     {"type-limits",false,true,false,-1},

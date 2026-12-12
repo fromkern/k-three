@@ -151,6 +151,8 @@ static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
 static FILE *g_codegen_file;
 static char *g_source;
+static FILE *g_cold_code;
+static bool g_current_noreturn,g_expression_noreturn;
 #define MAX_STAGES 130
 #define MAX_FRAGMENTS 1024
 static FILE *g_stages[MAX_STAGES];
@@ -160,7 +162,9 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
+typedef struct { bool cold,no_return; int format,first; } function_contract;
 typedef struct {
+    function_contract contract;
     char name[MAX_IDENT];
     int arity;
     bool defined;
@@ -1244,6 +1248,7 @@ static void parse_statement(FILE *out)
         emit_control_stack_restore(out,g_loop_markers[frame]);
         fprintf(out, "    jmp .L%d\n", g_continue_labels[frame]);
     } else if (match_tok(TOK_RETURN)) {
+        if(g_current_noreturn) type_error("return statement in noreturn function");
         falls=false;
         if (cur_tok()->type != TOK_SEMI) {
             parse_expression(out);
@@ -1262,6 +1267,7 @@ static void parse_statement(FILE *out)
     } else {
         /* Expression statement */
         parse_expression(out);
+        falls=!g_expression_noreturn;
         expect_tok(TOK_SEMI, "';' after expression");
     }
     g_last_statement_falls=falls;
@@ -1536,6 +1542,10 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
             "    pop r4\n    pop r2\n    ret\n\n");
     }
 
+    if(g_cold_code) {
+        compiler_copy_stage(out,g_cold_code);
+        g_cold_code=NULL;
+    }
     if(g_sections) emit_literal_pool(out);
     /* Data section for global variables (emitted after all code so that the
      * instruction stream is never interrupted by data words). */

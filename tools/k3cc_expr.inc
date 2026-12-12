@@ -36,6 +36,7 @@ static int new_expression(enum expression_kind kind,int type,int left,int right)
     return n;
 }
 static int value_type(int node) { return decay_type(g_nodes[node].type); }
+#include "k3cc_attributes.inc"
 static bool is_lvalue(int n)
 {
     enum expression_kind k=g_nodes[n].kind;
@@ -195,6 +196,7 @@ static int parse_postfix_node(void)
                 } else {
                     int arguments[MAX_ARGS];
                     for(int i=0;i<g_nodes[n].argc;i++) arguments[i]=value_type(g_nodes[n].arguments[i]);
+                    if(f>=0) check_printf_call(&g_nodes[n],g_functions[f].contract);
                     record_call(name,g_nodes[n].argc,arguments,f<0,tok->line);
                     g_nodes[n].type=f<0 ? 1 : g_functions[f].result_type;
                 }
@@ -601,6 +603,12 @@ static void emit_call_value(FILE *out,expression *e)
     else {
         if(g_link_symbols) fprintf(out,"    .extern fn_%s\n",e->name);
         fprintf(out,"    call fn_%s\n",e->name);
+        int target=find_function(e->name);
+        if(target>=0 && g_functions[target].contract.no_return) {
+            int bad=++g_label_counter;
+            fprintf(out,".L%d:\n    trap #-1\n    jmp .L%d\n",bad,bad);
+            return;
+        }
     }
     fprintf(out,"    pop r3\n    pop r6\n");
     if(e->argc>=5) fprintf(out,"    addi r7, #%d\n",e->argc-4);
@@ -713,7 +721,16 @@ static void emit_value(FILE *out,int n)
 static int parse_expression_value(FILE *out)
 {
     reset_expression_arena();int n=parse_comma_node();
-    g_last_expression_type=value_type(n);emit_value(out,n);return g_last_expression_type;
+    g_last_expression_type=value_type(n);
+    g_expression_noreturn=false;
+    if(g_nodes[n].kind==EX_CALL) {
+        const char *name=g_nodes[n].name;
+        int target=find_function(name);
+        g_expression_noreturn=!strcmp(name,"__builtin_trap") || !strcmp(name,"halt") ||
+            (target>=0 && g_functions[target].contract.no_return);
+    }
+    emit_value(out,n);
+    return g_last_expression_type;
 }
 static void parse_expression(FILE *out) { (void)parse_expression_value(out); }
 static int parse_initializer_value(FILE *out,int destination)

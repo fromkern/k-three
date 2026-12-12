@@ -32,6 +32,19 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_cold_variadic_body_uses_the_native_call_frame(self):
+        self.execute("""
+__attribute__((format(printf,1,2))) int cold_value(const char *fmt,...) __attribute__((cold));
+int cold_value(const char *fmt,...){
+    __builtin_va_list ap;
+    __builtin_va_start(ap,fmt);
+    int n=__builtin_va_arg(ap,int);
+    __builtin_va_end(ap);
+    return n;
+}
+int main(void){return cold_value("%d",42);}
+""")
+
     def test_void_and_multilevel_pointer_calls(self):
         self.execute('''typedef int *P;typedef P *PP;
 int state;

@@ -120,11 +120,11 @@ def main(arguments):
                 if object_format not in ('k3o','elf','elf-sections'):raise ValueError('unsupported native object transport')
             elif arg in ('-Wall','-Wextra','-Wno-all','-Wno-extra','-Wunused','-Wno-unused','-Werror','-Wno-error') or any(
                     arg==prefix+name for prefix in ('-W','-Wno-','-Werror=','-Wno-error=')
-                    for name in ('unused-variable','unused-parameter','return-type','implicit-function-declaration',
+                    for name in ('format','format-security','unused-variable','unused-parameter','return-type','implicit-function-declaration',
                                  'strict-prototypes','missing-prototypes','missing-declarations','implicit-int','main','pointer-sign','override-init','missing-field-initializers','type-limits','shift-negative-value','sign-compare')) or arg.startswith('-Wframe-larger-than='):
                 backend_options.append(arg)
                 if arg in ('-Wall','-Wextra','-Werror','-Wno-error'):cpp_warnings.append(arg)
-            elif arg=='-Wno-format-security' or any(arg==prefix+name for prefix in ('-W','-Wno-','-Werror=','-Wno-error=') for name in ('undef','date-time','trigraphs')):
+            elif any(arg==prefix+name for prefix in ('-W','-Wno-','-Werror=','-Wno-error=') for name in ('undef','date-time','trigraphs')):
                 cpp_warnings.append(arg)
             elif arg in ('-fverbose-asm','-fno-strict-overflow','-fstrict-overflow','-fwrapv','-fno-wrapv','-fwrapv-pointer','-fno-wrapv-pointer'):
                 backend_options.append(arg)

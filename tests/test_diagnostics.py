@@ -17,6 +17,32 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(result.returncode==0,good,result.stderr)
         if not good:self.assertEqual(out.read_text(),'preserved')
         return result.stderr
+    def test_format_contract_and_variadic_promotions(self):
+        decl='__attribute__((__format__(printf, 2, 3))) void report(int n,const char *fmt,...);'
+        self.compile(decl+'void f(void){report(0,"%*.*s %ld %u %hhu %%",1,2,"ok",3L,4U,(unsigned char)7);}', ['-Wall','-Werror'])
+        for args,reason in [('"%s",2','mismatch'),('"%d"','missing'),('"%%",3','extra'),
+                            ('"%*d",1L,2','width'),('"%ld",2','mismatch'),('"%f",1','unsupported')]:
+            msg=self.compile(decl+'void f(void){report(0,'+args+');}', ['-Werror=format'],False)
+            self.assertIn(reason,msg)
+        self.compile(decl+'void f(char *s){report(0,s);}', ['-Werror=format-security'],False)
+        self.compile(decl+'void f(char *s){report(0,s);}', ['-Wno-format-security'])
+        self.compile('void logv(char *fmt,__builtin_va_list ap) __attribute__((format(printf,1,0)));'
+                     'void v(__builtin_va_list ap){logv("%d",ap);}', ['-Wall','-Werror'])
+        for bad in ['1,3','2,2','0,3','2,17']:
+            self.compile(decl.replace('2, 3',bad),[],False)
+
+    def test_noreturn_and_cold_contracts(self):
+        decl='void fatal(void) __attribute__((__noreturn__)) __attribute__((__cold__));'
+        self.compile(decl+'void fatal(void){__builtin_trap();} int run(void){fatal();}',
+                     ['-Wall','-Werror'])
+        code=(self.path/'unit.s').read_text()
+        self.assertLess(code.index('fn_run:'),code.index('fn_fatal:'))
+        self.assertIn('trap #-1',code[code.index('call fn_fatal'):code.index('fn_fatal:')])
+        for body in ['return;','int n=1;']:
+            self.assertIn('noreturn',self.compile(decl+'void fatal(void){'+body+'}',[],False))
+        self.compile('__attribute__((cold)) int data;',[],False)
+        self.compile('__attribute__((unknown)) int f(void);',[],False)
+
     def test_wall_uses_native_symbol_and_return_analysis(self):
         message=self.compile('int f(int used){int orphan;{int used=42;putc(used);}if(used)return 42;}', ['-Wall'])
         self.assertIn('unused variable \'orphan\'',message);self.assertIn('[-Wunused-variable]',message)
