@@ -17,6 +17,7 @@ static int asm_string_literal(void)
 }
 static void parse_native_asm(FILE *out)
 {
+    if(g_forcing_inline) type_error("assembly in forced inline body");
     (void)match_tok(TOK_VOLATILE);
     expect_tok(TOK_LPAREN,"'(' after asm");
     reset_expression_arena();

@@ -215,6 +215,8 @@ static int parse_postfix_node(void)
             else if(local<0 && global<0) {
                 int f=find_function(name);
                 if(f<0) { fprintf(stderr,"k3cc:%d: error: undeclared variable '%s'\n",tok->line,name);exit(1); }
+                if(g_functions[f].contract.force_inline)
+                    type_error("cannot take address of forced inline template");
                 g_functions[f].reachable=true; /* address taken */
                 n=new_expression(EX_FUNCTION,declared_function_type(f),-1,-1);
                 snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
@@ -631,7 +633,12 @@ static void emit_call_value(FILE *out,expression *e)
         if(e->argc==5) fprintf(out,"    push r5\n");
     }
     fprintf(out,"    push r6\n    push r3\n");
-    if(label) fprintf(out,"    call %s\n",label);
+    int direct=find_function(e->name);
+    if(direct>=0 && g_functions[direct].contract.force_inline) {
+        int id=g_functions[direct].template_id;
+        if(id<0) type_error("recursive forced inline call");
+        fputs(g_fragments[id],out);
+    } else if(label) fprintf(out,"    call %s\n",label);
     else {
         if(g_link_symbols) fprintf(out,"    .extern fn_%s\n",e->name);
         fprintf(out,"    call fn_%s\n",e->name);

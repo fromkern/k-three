@@ -2,6 +2,7 @@
 static void emit_function_return(FILE *out);
 static void parse_native_asm(FILE *out);
 static FILE *compiler_stage(void);
+static int retain_statement_fragment(FILE *file);
 static void compiler_copy_stage(FILE *out,FILE *stage);
 static int64_t parse_const_int(const char *what)
 {
@@ -243,13 +244,12 @@ static void parse_external_declaration(FILE *out)
     if(inline_hint) {
         advance_tok();
         if(!internal) type_error("external inline linkage semantics are not implemented");
-        /* Static inline permits an internal out-of-line body. These annotations
-         * are true for this uninstrumented backend; forced inlining rejects. */
+        /* Forced definitions use a checked straight-line template below. */
         function_attributes(&contract,true);
     }
     int base=parse_type_specifier();
     function_attributes(&contract,false);
-    base=parse_pointer_declarator(base);
+    int first_base=parse_pointer_declarator(base);
     function_attributes(&contract,false);
     bool annotated=contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
@@ -257,7 +257,7 @@ static void parse_external_declaration(FILE *out)
         return;
     }
     token *name=NULL;
-    int type=parse_declarator_head(base,&name,false);
+    int type=parse_declarator_head(first_base,&name,false);
     if(!g_parsing_unsigned_runtime && strncmp(name->text,"__k3u_",6)==0)
         type_error("reserved native unsigned runtime identifier");
     if(!match_tok(TOK_LPAREN)) {
@@ -310,6 +310,10 @@ static void parse_external_declaration(FILE *out)
         native_diagnostic("missing-prototypes",name->line,"external function definition has no previous prototype");
         native_diagnostic("missing-declarations",name->line,"external function definition has no previous declaration");
     }
+    if(contract.force_inline && (declaration || variadic || !inline_hint ||
+       g_types[type].kind!=TY_VOID || contract.no_return || contract.cold ||
+       contract.init_text || find_function(function_name)>=0))
+        type_error("unsupported static inline contract: expected a first, fixed void definition");
     record_function(function_name,count,!declaration,internal,type,parameters,variadic,name->line);
     function_symbol *symbol=&g_functions[find_function(function_name)];
     merge_contract(symbol,contract);
@@ -325,7 +329,12 @@ static void parse_external_declaration(FILE *out)
         if(!g_cold_code) g_cold_code=compiler_stage();
         out=g_cold_code;
     }
-    if(inline_hint && !symbol->contract.init_text) {
+    if(contract.force_inline) {
+        symbol->contract.force_inline=true;
+        symbol->template_id=-1;
+        g_forcing_inline=true;
+        out=compiler_stage();
+    } else if(inline_hint && !symbol->contract.init_text) {
         if(!g_inline_code) g_inline_code=compiler_stage();
         out=g_inline_code;
         symbol->deferred=true;
@@ -336,7 +345,7 @@ static void parse_external_declaration(FILE *out)
     g_current_noreturn=symbol->contract.no_return;
     for(int i=0;i<count;i++) if(!named[i]) type_error("function definition requires named parameters");
     if(g_link_symbols && !g_functions[find_function(function_name)].internal) fprintf(out,".global fn_%s\n",function_name);
-    fprintf(out,"fn_%s:\n",function_name);
+    if(!g_forcing_inline) fprintf(out,"fn_%s:\n",function_name);
     /* Capture all incoming argument registers before frame construction or
      * narrow named-parameter conversions can clobber them. Fixed calls retain
      * their existing ABI; only variadic callee frames gain four hidden cells. */
@@ -376,16 +385,26 @@ static void parse_external_declaration(FILE *out)
     if(g_last_statement_falls && g_types[type].kind!=TY_VOID) native_diagnostic("return-type",name->line,"control may reach the end of a non-void native function");
     diagnose_locals(0);
     if(g_frame_max>g_frame_warning) native_diagnostic("frame-larger-than",name->line,"native frame exceeds requested word-cell limit");
-    if(!g_current_noreturn) emit_function_return(body);
+    if(g_forcing_inline) fprintf(body,"    mov r7, r3\n");
+    else if(!g_current_noreturn) emit_function_return(body);
     g_current_noreturn=false;
     g_in_function=false;
     fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)(count+hidden));
-    fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
+    if(!g_forcing_inline) fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
     if(g_verbose_asm) {
         fprintf(out,"; native T27 %s: arguments=%d, frame=%zu words, signed_wrap=%d, pointer_wrap=%d\n",function_name,count,g_frame_max,g_wrap_signed,g_wrap_pointers);
         for(int i=0;i<count;i++) fprintf(out,"; parameter %s: frame word %d, type %d\n",g_locals[i].name,g_locals[i].index,g_locals[i].type);
     }
     compiler_copy_stage(out,body);fprintf(out,"\n");
+    if(g_forcing_inline) {
+        /* A repeated template must not define labels or refer to a frame
+         * constant shared between expansions. Only fallthrough is supported. */
+        int id=retain_statement_fragment(out);
+        if(strstr(g_fragments[id],".L") || strstr(g_fragments[id],"__frame_"))
+            type_error("control flow in forced inline body is unsupported");
+        symbol->template_id=id;
+        g_forcing_inline=false;
+    }
     if(symbol->deferred) {
         symbol->end=ftell(out);
         if(symbol->end<=symbol->begin) type_error("cannot measure inline stage");

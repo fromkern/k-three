@@ -345,6 +345,39 @@ int main(void){
 '''
         for base in (10000,(3**27-1)//2+1000):
             with self.subTest(base=base):self.execute(source,base=base)
+    def test_forced_void_templates(self):
+        self.execute("""
+int total;
+void bump(int x){total+=x;}
+static inline __attribute__((__always_inline__)) void add(int *p,int a,int b,int c,int d,int e) {
+  int n=a+b+c+d+e;
+  *p+=n;
+  bump(a);
+}
+static inline __attribute__((__always_inline__)) void touch(int x){}
+int main(void){
+ int n=0;int i=1;
+ add(&n,i++,2,3,4,5);
+ add(&n,i++,2,3,4,5);
+ touch(i++);
+ if(n!=31 || i!=4 || total!=3)return -1;
+ return 42;
+}
+""")
+        code=(self.path/'unit.s').read_text()
+        self.assertNotIn('fn_add',code)
+        self.assertNotIn('fn_touch',code)
+        self.assertEqual(code.count('call fn_bump'),2)
+        for body in ['return;','if(x)putc(x);','f(x);','asm("nop");']:
+            unit=self.path/'force.c'
+            unit.write_text('static inline __attribute__((__always_inline__)) void f(int x){'+body+'}')
+            result=self.run_tool([CC,str(unit),'-o',str(self.path/'force.s')])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('forced inline',result.stderr)
+
+    def test_global_pointer_qualifiers_do_not_spread_across_commas(self):
+        self.execute('int *p,n;int main(void){p=&n;n=41;return *p+1;}')
+
     def test_pointer_predicate_is_unevaluated(self):
         self.execute("""
 int state;

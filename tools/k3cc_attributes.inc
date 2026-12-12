@@ -56,6 +56,9 @@ static void function_attributes(function_contract *contract,bool internal_inline
                     type_error("conflicting printf attributes");
                 contract->format=position;
                 contract->first=first;
+            } else if(internal_inline && (!strcmp(name->text,"__always_inline__") ||
+                                          !strcmp(name->text,"always_inline"))) {
+                contract->force_inline=true;
             } else if(internal_inline) {
                 if(strcmp(name->text,"__gnu_inline__") && strcmp(name->text,"__unused__") &&
                    strcmp(name->text,"__no_instrument_function__"))

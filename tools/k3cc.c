@@ -152,6 +152,7 @@ static bool g_uses_u32;
 static FILE *g_codegen_file;
 static char *g_source;
 static FILE *g_cold_code,*g_init_code;
+static bool g_forcing_inline;
 static bool g_current_noreturn,g_expression_noreturn;
 #define MAX_STAGES 130
 #define MAX_FRAGMENTS 1024
@@ -162,7 +163,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool cold,no_return,warn_unused,init_text,init_data; int format,first; } function_contract;
+typedef struct { bool cold,no_return,warn_unused,force_inline,init_text,init_data; int format,first; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -170,6 +171,7 @@ typedef struct {
     bool defined;
     bool internal, variadic;
     bool deferred, reachable;
+    int template_id;
     long begin,end;
     int result_type, parameter_types[MAX_ARGS];
 } function_symbol;
@@ -1288,6 +1290,7 @@ static void parse_statement(FILE *out)
         emit_control_stack_restore(out,g_loop_markers[frame]);
         fprintf(out, "    jmp .L%d\n", g_continue_labels[frame]);
     } else if (match_tok(TOK_RETURN)) {
+        if(g_forcing_inline) type_error("explicit return in forced inline body");
         if(g_current_noreturn) type_error("return statement in noreturn function");
         falls=false;
         if (cur_tok()->type != TOK_SEMI) {
