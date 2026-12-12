@@ -43,6 +43,22 @@ int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return 
                 self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
                 result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertEqual(images[0],images[1])
+    def test_explicit_data_with_percpu_suffix(self):
+        source=self.path/'percpu.c';obj=source.with_suffix('.o')
+        cc=[ROOT/'tools/k3-linux-cc','--k3-object-format=elf-sections','-c',source,'-o',obj]
+        source.write_text('struct rq; extern __attribute__((section(".data" ""))) __typeof__(struct rq) rq0;'
+                          'struct rq {int pinned;}; struct rq rq0; int plain;')
+        self.run_tool(cc)
+        native=read_object(obj)
+        offsets={s['name']:s['offset'] for s in native['symbols']}
+        for name,symbol in [('.data','g_rq0'),('.bss','g_plain')]:
+            sec=next(s for s in native['sections'] if s['name']==name)
+            self.assertEqual((sec['offset'],sec['size']),(offsets[symbol],1))
+        for bad in ['int __attribute__((section(".data" ".unknown"))) x;',
+                    'int __attribute__((section(".data"))) f(void);',
+                    'extern int __attribute__((section(".data"))) x; int __attribute__((section(".init.data"))) x;']:
+            source.write_text(bad)
+            self.run_tool(cc,False)
     def test_grouped_section_options_preserve_explicit_placements(self):
         source=self.path/'groups.c';obj=source.with_suffix('.o')
         source.write_text("""

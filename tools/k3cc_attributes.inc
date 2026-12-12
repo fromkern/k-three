@@ -1,12 +1,25 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 /* Function contracts supported by the native scalar ABI. Argument positions
  * are one-based, with zero denoting a forwarded printf argument list. */
-static bool section_literal(int index,const char *name)
+/* Linux per-CPU declarations concatenate the base and suffix. Do not
+ * modify token storage, since inline bodies can be parsed more than once. */
+static void parse_section_name(char *name)
 {
-    if(g_string_wide[index] || (size_t)g_string_lengths[index]!=strlen(name)) return false;
-    for(int i=0;i<g_string_lengths[index];i++)
-        if(g_string_values[index][i]!=name[i]) return false;
-    return true;
+    int length=0;
+    if(cur_tok()->type!=TOK_STR) type_error("expected section name");
+    do {
+        int index=(int)cur_tok()->val;
+        if(g_string_wide[index] || g_string_lengths[index]>MAX_STR-1-length)
+            type_error("invalid section literal");
+        g_section_literal[index]=true;
+        for(int i=0;i<g_string_lengths[index];i++) {
+            int64_t c=g_string_values[index][i];
+            if(c<1 || c>127) type_error("invalid section character");
+            name[length++]=(char)c;
+        }
+        advance_tok();
+    } while(cur_tok()->type==TOK_STR);
+    name[length]=0;
 }
 
 static int format_index(void)
@@ -47,12 +60,12 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
             else if(!strcmp(name->text,"__noreturn__") || !strcmp(name->text,"noreturn")) contract->no_return=true;
             else if(!strcmp(name->text,"__section__") || !strcmp(name->text,"section")) {
                 expect_tok(TOK_LPAREN,"'(' before section");
-                token *literal=cur_tok();
-                expect_tok(TOK_STR,"section name");
-                g_section_literal[literal->val]=true;
-                if(section_literal((int)literal->val,".init.text")) contract->init_text=true;
-                else if(section_literal((int)literal->val,".init.data")) contract->init_data=true;
-                else if(section_literal((int)literal->val,".data..once")) contract->once_data=true;
+                char section[MAX_STR];
+                parse_section_name(section);
+                if(!strcmp(section,".init.text")) contract->init_text=true;
+                else if(!strcmp(section,".init.data")) contract->init_data=true;
+                else if(!strcmp(section,".data")) contract->explicit_data=true;
+                else if(!strcmp(section,".data..once")) contract->once_data=true;
                 else type_error("unsupported native section");
                 expect_tok(TOK_RPAREN,"')' after section");
             }
@@ -121,7 +134,7 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
         type_error("warn_unused_result requires a value");
     old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
-    if(contract.init_data || contract.once_data) type_error("data section on a function");
+    if(contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
 }
 

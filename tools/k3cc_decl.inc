@@ -244,7 +244,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
         function_contract attr={0};
         int cleanup=0;
         parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL);
-        if(attr.once_data || attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
+        if(attr.once_data || attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
            attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -293,7 +293,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after variable declaration");
 }
-static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external,bool init_data)
+static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external,bool init_data,bool explicit_data)
 {
     if(find_alias(name)>=0 || find_function(name)>=0 || find_enum_value(name)>=0) type_error("conflicting ordinary identifier");
     /* An extern incomplete tag needs an address/symbol, not storage layout.
@@ -305,9 +305,13 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
     if(external && cur_tok()->type==TOK_ASSIGN) type_error("extern initializers are unsupported");
     int words=(opaque_external || unbounded) ? 0 : type_words(type),index=find_global(name);
     if(index>=0) {
-        if(init_data && !g_global_external[index] && !g_init_data[index])
+        if((init_data && g_explicit_data[index]) || (explicit_data && g_init_data[index]))
+            type_error("conflicting global data sections");
+        if(!g_global_external[index] && ((init_data && !g_init_data[index]) ||
+                                         (explicit_data && !g_explicit_data[index])))
             type_error("section specified after object definition");
         if(init_data) g_init_data[index]=true;
+        if(explicit_data) g_explicit_data[index]=true;
         native_type prior=g_types[g_global_types[index]];
         bool compatible_arrays=prior.kind==TY_ARRAY && g_types[type].kind==TY_ARRAY &&
             prior.base==g_types[type].base && (!prior.count || unbounded);
@@ -320,6 +324,9 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
         index=(int)g_global_count++;
         snprintf(g_globals[index],MAX_IDENT,"%s",name);
     }
+    if(init_data && explicit_data) type_error("conflicting global data sections");
+    g_explicit_data[index] |= explicit_data;
+    if(!external && g_explicit_data[index] && !g_sections) type_error("explicit data requires sectioned output");
     g_init_data[index] |= init_data;
     if(!external && g_init_data[index] && !g_sections) type_error("init data requires sectioned output");
     g_global_types[index]=type;g_global_sizes[index]=words;
@@ -364,7 +371,7 @@ static void parse_static_local(FILE *out)
     type=parse_array_declarator(type);
     function_attributes(&attr,false);
     if(attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused ||
-       attr.no_return || attr.init_data || attr.init_text || attr.format)
+       attr.no_return || attr.init_data || attr.explicit_data || attr.init_text || attr.format)
         type_error("unsupported static local attribute");
     if(attr.once_data && (g_types[type].qualifiers&T_CONST))
         type_error("once data must be writable");
@@ -380,7 +387,7 @@ static void parse_static_local(FILE *out)
     *local=(var_symbol){.is_global=true,.index=global,.line=name->line,.type=type,
                         .size=type_words(type),.used=attr.maybe_unused};
     snprintf(local->name,MAX_IDENT,"%s",name->text);
-    parse_global_variable(out,storage,type,true,false,false);
+    parse_global_variable(out,storage,type,true,false,false,false);
     g_once_data[global]=attr.once_data;
     g_global_used[global]=true; /* unused diagnostics belong to the local binding */
     expect_tok(TOK_SEMI,"';' after static local declaration");
@@ -411,7 +418,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     bool annotated=contract.once_data || contract.alloc_result || contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
-        if(annotated || contract.init_data) type_error("attribute requires a declarator");
+        if(annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
         return;
     }
     token *name=NULL;
@@ -423,7 +430,7 @@ static void parse_external_declaration(FILE *out)
         if(inline_hint) type_error("inline requires a function declaration");
         for(;;) {
             type=parse_array_declarator_mode(type,external);
-            parse_global_variable(out,name->text,type,internal,external,contract.init_data);
+            parse_global_variable(out,name->text,type,internal,external,contract.init_data,contract.explicit_data);
             int object=find_global(name->text);
             g_global_line[object]=name->line;
             g_global_used[object] |= contract.maybe_unused;

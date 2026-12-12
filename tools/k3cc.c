@@ -164,7 +164,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,once_data; int format,first; } function_contract;
+typedef struct { bool cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data; int format,first; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -366,7 +366,7 @@ static char g_globals[MAX_VARS][MAX_IDENT];
 static int64_t g_global_values[MAX_VARS];
 static int g_global_sizes[MAX_VARS];
 static int g_global_types[MAX_VARS];
-static bool g_global_external[MAX_VARS],g_init_data[MAX_VARS],g_once_data[MAX_VARS];
+static bool g_global_external[MAX_VARS],g_init_data[MAX_VARS],g_explicit_data[MAX_VARS],g_once_data[MAX_VARS];
 static bool g_global_is_array[MAX_VARS];
 static bool g_global_internal[MAX_VARS],g_global_used[MAX_VARS];
 static int g_global_line[MAX_VARS];
@@ -1713,7 +1713,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
                     size_t at=g_global_init_start[g]+(size_t)i;
                     if(g_init_pool[at]!=0 || g_init_references[at][0]) zero=false;
                 }
-                int kind=g_once_data[g] ? 4 : g_init_data[g] ? 3 : readonly ? 0 : zero ? 2 : 1;
+                int kind=g_once_data[g] ? 4 : g_init_data[g] ? 3 : g_explicit_data[g] ? 1 : readonly ? 0 : zero ? 2 : 1;
                 if(kind!=section) continue;
                 emit_data_section(out,kind);
             }
