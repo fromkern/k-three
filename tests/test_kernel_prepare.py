@@ -41,7 +41,7 @@ def main():
         raise ValueError('native storage bytes and binary crypto octets are not separated')
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_mm_inherit(void);int k3_verify_rq(void);int k3_signal_ops(void);int k3_cap_ops(void);int k3_vtime_ops(void);int k3_xarray_ops(void);int k3_dev_ops(void);int k3_work_ops(void);int k3_address_ops(void);int k3_rate_ops(void);int k3_clock_ops(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_mm_inherit(void);int k3_verify_rq(void);int k3_signal_ops(void);int k3_cap_ops(void);int k3_vtime_ops(void);int k3_xarray_ops(void);int k3_dev_ops(void);int k3_work_ops(void);int k3_address_ops(void);int k3_rate_ops(void);int k3_clock_ops(void);int k3_radix_ops(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n#include <linux/cpumask.h>\n#include <linux/smp.h>\n'
     text+='#include <linux/ktime.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
@@ -198,6 +198,7 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(k3_address_ops())return -144;
  if(k3_rate_ops())return -145;
  if(k3_clock_ops())return -146;
+ if(k3_radix_ops())return -147;
  struct rnd_state prng;__u64 seed;__u32 sample;int byte=0;
  while(byte<8){seed.octets[byte]=0;byte++;}k3_prandom_seed_state(&prng,&seed);k3_prandom_u32_state(&prng,&sample);
  if(sample.octets[0]!=32 || sample.octets[1]!=8 || sample.octets[2]!=24 || sample.octets[3]!=0)return -81;
@@ -450,7 +451,7 @@ int k3_verify_mm_inherit(void)
 ''')
     run([*base,'arch/k3/lib/k3-mm-inherit.o'],'mm-inherit-kbuild')
     checks=[]
-    for unit in ('signal','cap','vtime','xarray','dev','work','address','rate','clock'):
+    for unit in ('signal','cap','vtime','xarray','dev','work','address','rate','clock','radix'):
         name='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(name+'.c')).write_bytes((ROOT/'tests/linux'/(name+'.c')).read_bytes())
         obj='arch/k3/lib/'+name+'.o'

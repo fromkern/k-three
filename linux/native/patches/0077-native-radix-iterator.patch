@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/radix-tree.h
++++ b/include/linux/radix-tree.h
+@@ -265,4 +265,19 @@
+ 			      unsigned long max);
+ 
++#ifdef __K3_NATIVE_T27__
++/* Reserve two low trits for the ordinal, including tag 2. */
++enum {
++	RADIX_TREE_ITER_TAGGED = 9,
++	RADIX_TREE_ITER_CONTIG = 27,
++};
++#define K3_RADIX_TAGGED(tag) (RADIX_TREE_ITER_TAGGED + (tag))
++#define K3_RADIX_HAS_TAG(f) (((f) / RADIX_TREE_ITER_TAGGED) % 3)
++#define K3_RADIX_CONTIG(f) ((f) >= RADIX_TREE_ITER_CONTIG)
++_Static_assert(RADIX_TREE_MAX_TAGS == 3 && RADIX_TREE_MAP_SIZE == 27,
++		"T27 iterator requires three marks and one cell per mark");
++#else
++#define K3_RADIX_TAGGED(tag) (RADIX_TREE_ITER_TAGGED | (tag))
++#define K3_RADIX_HAS_TAG(f) ((f) & RADIX_TREE_ITER_TAGGED)
++#define K3_RADIX_CONTIG(f) ((f) & RADIX_TREE_ITER_CONTIG)
+ enum {
+ 	RADIX_TREE_ITER_TAG_MASK = 0x0f,	/* tag index in lower nybble */
+@@ -271,4 +286,5 @@
+ };
+ 
++#endif
+ /**
+  * radix_tree_iter_init - initialize radix tree iterator
+@@ -398,4 +414,37 @@
+ 				struct radix_tree_iter *iter, unsigned flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* One tag trit per slot. A retry may pass NULL with no tags or
++	 * only one position left, so never dereference before advancing. */
++	if (K3_RADIX_HAS_TAG(flags)) {
++		unsigned int step = 1;
++
++		iter->tags = iter->tags >> 1;
++		if (!iter->tags)
++			return NULL;
++		if (!(iter->tags & 1UL)) {
++			if (K3_RADIX_CONTIG(flags))
++				return NULL;
++			unsigned int skip = __ffs(iter->tags);
++			iter->tags = iter->tags >> skip;
++			step += skip;
++		}
++		iter->index = __radix_tree_iter_add(iter, step);
++		return slot + step;
++	}
++
++	long count = radix_tree_chunk_size(iter);
++	while (--count > 0) {
++		slot++;
++		iter->index = __radix_tree_iter_add(iter, 1);
++		if (*slot)
++			return slot;
++		if (K3_RADIX_CONTIG(flags)) {
++			iter->next_index = 0;
++			break;
++		}
++	}
++	return NULL;
++#else
+ 	if (flags & RADIX_TREE_ITER_TAGGED) {
+ 		iter->tags >>= 1;
+@@ -435,4 +484,5 @@
+  found:
+ 	return slot;
++#endif
+ }
+ 
+@@ -466,7 +516,7 @@
+ 	for (slot = radix_tree_iter_init(iter, start) ;			\
+ 	     slot || (slot = radix_tree_next_chunk(root, iter,		\
+-			      RADIX_TREE_ITER_TAGGED | tag)) ;		\
++			      K3_RADIX_TAGGED(tag))) ;		\
+ 	     slot = radix_tree_next_slot(slot, iter,			\
+-				RADIX_TREE_ITER_TAGGED | tag))
++				K3_RADIX_TAGGED(tag)))
+ 
+ #endif /* _LINUX_RADIX_TREE_H */
+--- a/lib/radix-tree.c
++++ b/lib/radix-tree.c
+@@ -1113,4 +1113,7 @@
+ 				unsigned tag)
+ {
++#ifdef __K3_NATIVE_T27__
++	iter->tags = node ? node->tags[tag][0] >> offset : 1;
++#else
+ 	unsigned tag_long = offset / BITS_PER_LONG;
+ 	unsigned tag_bit  = offset % BITS_PER_LONG;
+@@ -1132,4 +1135,5 @@
+ 		iter->next_index = __radix_tree_iter_add(iter, BITS_PER_LONG);
+ 	}
++#endif
+ }
+ 
+@@ -1155,9 +1159,13 @@
+ 			     struct radix_tree_iter *iter, unsigned flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned tag = flags % RADIX_TREE_ITER_TAGGED;
++#else
+ 	unsigned tag = flags & RADIX_TREE_ITER_TAG_MASK;
++#endif
+ 	struct radix_tree_node *node, *child;
+ 	unsigned long index, offset, maxindex;
+ 
+-	if ((flags & RADIX_TREE_ITER_TAGGED) && !root_tag_get(root, tag))
++	if ((K3_RADIX_HAS_TAG(flags)) && !root_tag_get(root, tag))
+ 		return NULL;
+ 
+@@ -1195,11 +1203,11 @@
+ 		offset = radix_tree_descend(node, &child, index);
+ 
+-		if ((flags & RADIX_TREE_ITER_TAGGED) ?
++		if ((K3_RADIX_HAS_TAG(flags)) ?
+ 				!tag_get(node, tag, offset) : !child) {
+ 			/* Hole detected */
+-			if (flags & RADIX_TREE_ITER_CONTIG)
++			if (K3_RADIX_CONTIG(flags))
+ 				return NULL;
+ 
+-			if (flags & RADIX_TREE_ITER_TAGGED)
++			if (K3_RADIX_HAS_TAG(flags))
+ 				offset = radix_tree_find_next_bit(node, tag,
+ 						offset + 1);
+@@ -1232,5 +1240,5 @@
+ 	iter->node = node;
+ 
+-	if (flags & RADIX_TREE_ITER_TAGGED)
++	if (K3_RADIX_HAS_TAG(flags))
+ 		set_iter_tags(iter, node, offset, tag);
+ 
+--- a/include/linux/kernfs.h
++++ b/include/linux/kernfs.h
+@@ -270,6 +270,11 @@
+ 
+ 	size_t			atomic_write_len;
++#ifdef __K3_NATIVE_T27__
++	bool mmapped;
++	bool released;
++#else
+ 	bool			mmapped:1;
+ 	bool			released:1;
++#endif
+ 	const struct vm_operations_struct *vm_ops;
+ };
