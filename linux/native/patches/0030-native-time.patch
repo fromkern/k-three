@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/time64.h
++++ b/include/linux/time64.h
+@@ -5,6 +5,12 @@
+ #include <linux/math64.h>
+ #include <vdso/time64.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_time54.h>
++#include <uapi/linux/time.h>
++#define PSEC_PER_NSEC 1000L
++_Static_assert(NSEC_PER_SEC == K3_NS_PER_SEC, "native time scale");
++#else
+ typedef __s64 time64_t;
+ typedef __u64 timeu64_t;
+ 
+@@ -173,4 +179,5 @@
+ extern struct timespec64 timespec64_add_safe(const struct timespec64 lhs,
+ 					 const struct timespec64 rhs);
+ 
++#endif /* native time */
+ #endif /* _LINUX_TIME64_H */
+--- a/include/linux/ktime.h
++++ b/include/linux/ktime.h
+@@ -25,6 +25,10 @@
+ #include <linux/jiffies.h>
+ #include <linux/time.h>
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_ktime.h>
++#include <vdso/ktime.h>
++#else
+ 
+ /**
+  * ktime_set - Set a ktime_t variable from a seconds/nanoseconds value
+@@ -232,6 +236,7 @@
+ 	return ms * NSEC_PER_MSEC;
+ }
+ 
++#endif /* native ktime */
+ # include <linux/timekeeping.h>
+ 
+ #endif
+--- a/include/uapi/linux/time_types.h
++++ b/include/uapi/linux/time_types.h
+@@ -6,7 +6,11 @@
+ 
+ struct __kernel_timespec {
+ 	__kernel_time64_t       tv_sec;                 /* seconds */
++#ifdef __K3_NATIVE_T27__
++	long tv_nsec; /* normalized nanoseconds fit one native word */
++#else
+ 	long long               tv_nsec;                /* nanoseconds */
++#endif
+ };
+ 
+ struct __kernel_itimerspec {

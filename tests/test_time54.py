@@ -20,8 +20,8 @@ def verify(name, sec, ns):
 
 
 class Time54(WideGuest):
-    header = 'k3_time54'
-    sources = WideGuest.sources + ['time54.c']
+    header = 'k3_ktime'
+    sources = WideGuest.sources + ['time54.c', 'ktime.c']
     start = 'struct timespec64 a,b;time64_t s,t;timeu64_t u;int main(void){'
 
     def test_floor_and_saturation(self):
@@ -81,6 +81,21 @@ class Time54(WideGuest):
         for sec in [0,MAX]:
             code += stamp('a',sec,N-1)+stamp('b',0,2)+'k3_timespec64_add_safe(&a,&b,&a);'
             code += verify('a',MAX,0) if sec else verify('a',1,1)
+        self.execute(code+'return 42;}')
+
+    def test_ktime_intervals(self):
+        code = self.start
+        for value in [-MAX,-1000001,-999,0,1000,MAX]:
+            code += assign('s',value)+stamp('a',4,2)
+            code += f'if(k3_ktime_to_timespec64_cond(&s,&a)!={int(value!=0)})return -9;'
+            code += verify('a',*divmod(value,N)) if value else verify('a',4,2)
+            for unit,scale in [('ms',1000000),('us',1000)]:
+                q = (abs(value)//scale)*(-1 if value<0 else 1)
+                code += f'k3_ktime_to_{unit}(&s,&t);'+check('t',q)
+        for a,b in [(MAX,1),(M,1),(-1,2),(0,0)]:
+            code += assign('s',a)+assign('t',b)
+            code += f'if(k3_ktime_after(&s,&t)!={int(a>b)})return -10;'
+            code += 'k3_ktime_add_safe(&s,&t,&s);'+check('s',MAX if a<0 else min(MAX,a+b))
         self.execute(code+'return 42;}')
 
     def test_invalid_fraction_traps(self):
