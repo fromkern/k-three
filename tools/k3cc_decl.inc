@@ -319,8 +319,7 @@ static void parse_external_declaration(FILE *out)
         named[count]=pn!=NULL;
         parameter=parse_array_declarator(parameter);
         if(g_types[parameter].kind==TY_ARRAY) parameter=pointer_type(g_types[parameter].base);
-        if(g_types[parameter].kind==TY_VOID || g_types[parameter].kind==TY_STRUCT)
-            type_error("parameter requires a scalar or pointer type");
+        if(g_types[parameter].kind==TY_VOID) type_error("invalid void parameter");
         var_symbol *local=&g_locals[g_local_count++];
         *local=(var_symbol){.line=pn ? pn->line : name->line,.parameter=true,.index=count,.size=1,.struct_idx=-1,.type=parameter};
         if(named[count]) {
@@ -332,6 +331,11 @@ static void parse_external_declaration(FILE *out)
     expect_tok(TOK_RPAREN,"')' after parameters");
     function_attributes(&contract,false);
     bool declaration=match_tok(TOK_SEMI);
+    for(int i=0;i<count;i++) if(g_types[parameters[i]].kind==TY_STRUCT) {
+        if(variadic || !strcmp(function_name,"main"))
+            type_error("aggregate parameters require a fixed direct function");
+        if(!declaration && !type_words(parameters[i])) type_error("empty aggregate parameter");
+    }
     if(g_types[type].kind==TY_STRUCT) {
         if(!strcmp(function_name,"main")) type_error("main cannot return an aggregate");
         if(variadic) type_error("variadic aggregate returns are unsupported");

@@ -208,6 +208,7 @@ static int find_function(const char *name)
 }
 
 static bool type_assignable(int destination, int source);
+static bool direct_argument_matches(int destination,int source);
 static bool type_signature_equal(int first, int second);
 static void record_function(const char *name, int arity, bool defined, bool internal,
                             int result_type, const int *parameters, bool variadic, int line)
@@ -270,7 +271,7 @@ static void validate_calls(void)
             exit(1);
         }
         for (int a=0;a<f->arity;a++) {
-            if (!type_assignable(f->parameter_types[a],call->argument_types[a])) {
+            if (!direct_argument_matches(f->parameter_types[a],call->argument_types[a])) {
                 fprintf(stderr,"k3cc:%d: error: incompatible argument %d to '%s'\n",call->line,a+1,call->name);
                 exit(1);
             }

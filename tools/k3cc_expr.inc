@@ -9,7 +9,7 @@ typedef struct expression {
     int type,line,left,right,third,reference,argc,height;
     int arguments[MAX_ARGS];
     int64_t value;
-    bool local,postfix,omitted_middle,statement_lvalue;
+    bool local,record_parameter,postfix,omitted_middle,statement_lvalue;
     char name[MAX_IDENT];
 } expression;
 static expression g_nodes[MAX_TOKENS];
@@ -42,6 +42,12 @@ static bool is_lvalue(int n)
     enum expression_kind k=g_nodes[n].kind;
     if(k==EX_MEMBER) return is_lvalue(g_nodes[n].left);
     return k==EX_VARIABLE || k==EX_DEREFERENCE || (k==EX_STATEMENT && g_nodes[n].statement_lvalue);
+}
+static bool direct_argument_matches(int destination,int source)
+{
+    if(g_types[destination].kind==TY_STRUCT)
+        return unqualified_type(destination)==unqualified_type(source);
+    return type_assignable(destination,source);
 }
 static void require_value(int n)
 {
@@ -195,13 +201,19 @@ static int parse_postfix_node(void)
             }
             n=new_expression(EX_CALL,1,-1,-1);
             snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
+            int f=find_function(name);
             if(cur_tok()->type!=TOK_RPAREN) do {
                 if(g_nodes[n].argc==MAX_ARGS) type_error("call argument capacity exceeded");
-                int arg=parse_assignment_node();require_value(arg);
+                int arg=parse_assignment_node();
+                if(g_types[value_type(arg)].kind==TY_STRUCT) {
+                    int index=g_nodes[n].argc;
+                    if(f<0 || g_functions[f].variadic || index>=g_functions[f].arity ||
+                       !direct_argument_matches(g_functions[f].parameter_types[index],value_type(arg)))
+                        type_error("record argument requires a matching fixed prototype");
+                } else require_value(arg);
                 g_nodes[n].arguments[g_nodes[n].argc++]=arg;
             } while(match_tok(TOK_COMMA));
             expect_tok(TOK_RPAREN,"')' after function arguments");
-            int f=find_function(name);
             if(strcmp(name,"print")==0 || strcmp(name,"putc")==0 || strcmp(name,"puts")==0 || strcmp(name,"halt")==0 || strcmp(name,"__builtin_trap")==0 || strcmp(name,"__builtin_k3_compiler_barrier")==0 || strcmp(name,"__builtin_constant_p")==0) {
                 int count=(strcmp(name,"print")==0 || strcmp(name,"putc")==0 || strcmp(name,"puts")==0 || strcmp(name,"__builtin_constant_p")==0) ? 1 : 0;
                 if(g_nodes[n].argc!=count) type_error("builtin argument count mismatch");
@@ -246,6 +258,7 @@ static int parse_postfix_node(void)
                 int type=local>=0 ? g_locals[local].type : g_global_types[global];
                 n=new_expression(EX_VARIABLE,type,-1,-1);
                 g_nodes[n].local=local>=0;g_nodes[n].reference=local>=0 ? local : global;
+                g_nodes[n].record_parameter=local>=0 && g_locals[local].parameter && g_types[type].kind==TY_STRUCT;
                 if(local>=0) g_nodes[n].value=-(g_locals[local].index+g_locals[local].size);
             }
         }
@@ -600,6 +613,7 @@ static void emit_address(FILE *out,int n)
     if(e->kind==EX_VARIABLE) {
         if(e->local) fprintf(out,"    li r1, #%lld\n    add r1, r3, r1\n",(long long)e->value);
         else fprintf(out,"    li r1, g_%s\n",g_globals[e->reference]);
+        if(e->record_parameter) fprintf(out,"    load r1, [r1]\n");
     } else if(e->kind==EX_CALL && g_types[e->type].kind==TY_STRUCT) {
         emit_value(out,n);
         fprintf(out,"    mov r1, r0\n");
@@ -624,6 +638,16 @@ static void emit_stack_arguments(FILE *out,int count)
     }
     fprintf(out,"    pop r0\n    pop r1\n    pop r2\n    pop r4\n");
 }
+static void emit_record_copy(FILE *out,int type);
+static size_t reserve_call_record(int type)
+{
+    int words=type_words(type);
+    if(!g_in_function || words<=0 || g_frame_words>K3_MAX_WORDS-(size_t)words)
+        type_error("invalid aggregate call slot");
+    g_frame_words+=(size_t)words;
+    if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
+    return g_frame_words;
+}
 static void emit_call_value(FILE *out,expression *e)
 {
     if(strcmp(e->name,"__builtin_k3_current_ip")==0) {
@@ -639,15 +663,21 @@ static void emit_call_value(FILE *out,expression *e)
      * all scalar registers and the SP+2 overflow convention stay intact. */
     bool aggregate=g_types[e->type].kind==TY_STRUCT;
     if(aggregate) {
-        int words=type_words(e->type);
-        if(!g_in_function || words<=0 || g_frame_words>K3_MAX_WORDS-(size_t)words)
-            type_error("invalid aggregate return slot");
-        g_frame_words+=(size_t)words;
-        if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
-        fprintf(out,"    li r1, #-%zu\n    add r1, r3, r1\n    push r1\n",g_frame_words);
+        size_t offset=reserve_call_record(e->type);
+        fprintf(out,"    li r1, #-%zu\n    add r1, r3, r1\n    push r1\n",offset);
     }
     for(int i=0;i<e->argc;i++) {
-        emit_value(out,e->arguments[i]);
+        int arg=e->arguments[i],type=value_type(arg);
+        if(g_types[type].kind==TY_STRUCT) {
+            /* Snapshot each record before evaluating the next argument.
+             * Its private address consumes one normal argument slot. */
+            size_t offset=reserve_call_record(type);
+            emit_address(out,arg);
+            fprintf(out,"    li r2, #-%zu\n    add r2, r3, r2\n    push r2\n",offset);
+            emit_record_copy(out,type);
+            continue;
+        }
+        emit_value(out,arg);
         int f=find_function(e->name);
         if(f>=0) emit_conversion(out,i<g_functions[f].arity ? g_functions[f].parameter_types[i] : integer_promotion_type(value_type(e->arguments[i])));
         fprintf(out,"    push r0\n");

@@ -76,6 +76,8 @@ class NativeObjects(unittest.TestCase):
         common="""struct Pair{int x;int y;int *p;};
 struct Pair make(int a,int b,int c,int d,int e,int f);
 struct Pair fetch(struct Pair *p);
+struct Pair mix(struct Pair left,int x,int y,int z,struct Pair right,int w);
+int update(struct Pair *p);
 """
         units=[common+"""
 struct Pair storage;
@@ -89,6 +91,9 @@ int main(void){
  remote->x=12;remote->y=30;remote->p=a.p;
  struct Pair c=fetch(remote);
  if(c.p!=a.p)return -3;
+ struct Pair mixed=mix(*remote,1,2,3,make(1,2,3,4,5,6),4);
+ if(mixed.x!=28 || mixed.y!=45 || mixed.p!=a.p || remote->x!=12)return -4;
+ if(update(&b)!=42 || b.x!=12 || b.y!=30)return -5;
  return c.x+c.y;
 }""",common+"""
 int state=42;
@@ -96,6 +101,14 @@ struct Pair make(int a,int b,int c,int d,int e,int f){
  struct Pair r={a+b+c,d+e+f,&state};return r;
 }
 struct Pair fetch(struct Pair *p){return *p;}
+struct Pair mix(struct Pair left,int x,int y,int z,struct Pair right,int w){
+ struct Pair *q=&left;
+ q->x+=x+y+z+w+right.x;
+ left.y+=right.y;
+ return left;
+}
+int sum(struct Pair copy){copy.x+=copy.y;return copy.x;}
+int update(struct Pair *p){return sum(*p);}
 """]
         objects=[]
         for i,source in enumerate(units):
@@ -108,7 +121,10 @@ struct Pair fetch(struct Pair *p){return *p;}
         delta=self.execute(objects,1000000)['exports']['g_storage']-1000000
         self.assertEqual(self.execute(objects,MAX-delta)['exports']['g_storage'],MAX)
         self.execute(objects,MAX+1000)
-        for bad in ['struct Pair main(void){struct Pair a;return a;}', 'struct Pair f(void){return 1;}','struct Pair f(int n,...){struct Pair a;return a;}',
+        for bad in ['int x(void){return update(make(1,2,3,4,5,6));}',
+                    'int x(struct Pair a,...){return a.x;}',
+                    'int v(int x,...);int x(struct Pair a){return v(1,a);}',
+                    'struct Pair main(void){struct Pair a;return a;}', 'struct Pair f(void){return 1;}','struct Pair f(int n,...){struct Pair a;return a;}',
                     'struct Pair f(void){}','int f(void){make(1,2,3,4,5,6).x=1;return 0;}']:
             unit.write_text(common+bad);asm.write_text('preserve')
             self.run_tool(cmd,False)
