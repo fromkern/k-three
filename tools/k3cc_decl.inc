@@ -178,9 +178,17 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
      * sizeof, field access and definitions still require completion. */
     bool opaque_external=external && g_types[type].kind==TY_STRUCT &&
         !g_structs[g_types[type].base].complete;
-    int words=opaque_external ? 0 : type_words(type),index=find_global(name);
+    bool unbounded=external && g_types[type].kind==TY_ARRAY && !g_types[type].count;
+    if(unbounded) (void)type_words(g_types[type].base);
+    if(external && cur_tok()->type==TOK_ASSIGN) type_error("extern initializers are unsupported");
+    int words=(opaque_external || unbounded) ? 0 : type_words(type),index=find_global(name);
     if(index>=0) {
-        if(g_global_types[index]!=type || (!external && !g_global_external[index])) type_error("global already declared");
+        native_type prior=g_types[g_global_types[index]];
+        bool compatible_arrays=prior.kind==TY_ARRAY && g_types[type].kind==TY_ARRAY &&
+            prior.base==g_types[type].base && (!prior.count || unbounded);
+        if((g_global_types[index]!=type && !compatible_arrays) ||
+           (!external && !g_global_external[index])) type_error("global already declared");
+        if(compatible_arrays && prior.count && unbounded) return;
         if(external && !g_global_external[index]) return;
     } else {
         if(g_global_count==MAX_VARS) type_error("too many global variables");
@@ -194,7 +202,6 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
     if(external) {
         if(g_link_symbols) fprintf(out,".extern g_%s\n",name);
         g_global_external[index]=true;
-        if(cur_tok()->type==TOK_ASSIGN) type_error("extern initializers are unsupported");
         return;
     }
     g_global_external[index]=false;
@@ -261,7 +268,7 @@ static void parse_external_declaration(FILE *out)
         if(annotated) type_error("attribute requires a function");
         if(inline_hint) type_error("inline requires a function declaration");
         for(;;) {
-            type=parse_array_declarator(type);
+            type=parse_array_declarator_mode(type,external);
             parse_global_variable(out,name->text,type,internal,external);
             if(!match_tok(TOK_COMMA)) break;
             name=NULL;type=parse_declarator_head(base,&name,false);

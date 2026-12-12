@@ -1330,6 +1330,12 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
 
     lex(src, basedir);
     while (cur_tok()->type != TOK_EOF) parse_external_declaration(out);
+    /* Standalone assembly cannot import an unresolved array extent. */
+    if(!g_link_symbols) for(size_t i=0;i<g_global_count;i++) {
+        native_type type=g_types[g_global_types[i]];
+        if(g_global_external[i] && type.kind==TY_ARRAY && !type.count)
+            type_error("incomplete external array requires a definition or --link-symbols");
+    }
     if(g_uses_unsigned_runtime) append_unsigned_runtime(out);
     if(g_uses_lattice) fputs(
         "__k3_lattice:\n"

@@ -54,6 +54,27 @@ class NativeObjects(unittest.TestCase):
         self.assertIn('r0 = 42\n',result.stdout)
         self.assertIn('r7 = 2000000\n',result.stdout)
         return metadata
+    def test_external_arrays_resolve_storage_across_objects(self):
+        objects=[]
+        for i,source in enumerate([
+                'extern int a[],b[];int main(void){return a[1]+b[0];}',
+                'extern int a[];int a[2]={1,40};int b[1]={2};extern int b[];'
+                '_Static_assert(sizeof(b)==1,"complete bound retained");']):
+            unit=self.path/f'array{i}.c'
+            unit.write_text(source)
+            asm=unit.with_suffix('.s')
+            cmd=[CC,'--link-symbols','--stack','2000000',str(unit),'-o',str(asm)]
+            if i:cmd.append('--no-startup')
+            self.run_tool(cmd)
+            objects.append(self.assemble(f'part{i}',asm.read_text()))
+        self.execute(objects,MAX+1000)
+        for invalid in ['extern int a[];int n=sizeof(a);','extern int a[];char a[3];',
+                        'extern int a[2];int a[3];','extern int a[2][];','extern int a[]={1};']:
+            unit.write_text(invalid)
+            asm.write_text('preserve')
+            self.run_tool(cmd,False)
+            self.assertEqual(asm.read_text(),'preserve')
+
     def test_separate_c_units_and_private_runtime_symbols(self):
         sources={
           'main':'int left(int x); int right(int x); int main(){return left(180)+right(132);}',

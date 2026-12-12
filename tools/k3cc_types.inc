@@ -232,14 +232,14 @@ static int parse_pointer_declarator(int type)
     }
     return type;
 }
-static int parse_array_declarator_mode(int type,bool flexible_member)
+static int parse_array_declarator_mode(int type,bool allow_incomplete_outer)
 {
     int counts[16],depth=0;
     while(match_tok(TOK_LBRACKET)) {
         if(depth==16) type_error("array declarator is too deep");
         int bound_type;
         int64_t bound;
-        if(flexible_member && depth==0 && cur_tok()->type==TOK_RBRACKET) bound=0;
+        if(allow_incomplete_outer && depth==0 && cur_tok()->type==TOK_RBRACKET) bound=0;
         else {
             bound=parse_integer_constant_expression("array bound",&bound_type);
             if(bound<=0 || bound>K3_MAX_WORDS) type_error("array size must be a positive constant within compiler capacity");
