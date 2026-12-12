@@ -32,6 +32,38 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_runtime_offsetof_keeps_cell_stride_and_single_evaluation(self):
+        self.execute("""
+struct Node { int prefix; int data[3]; };
+struct Tree { int meta; struct Node node[2]; };
+_Static_assert(__builtin_offsetof(struct Tree,node[1].data[2])==8);
+int from_node(int i, int j){
+    int off=__builtin_offsetof(struct Tree,node[i++].data[j++]);
+    return off==8 && i==2 && j==3;
+}
+int main(void){
+    struct Tree tree;
+    int i=1;
+    int *member=&tree.node[i].data[2];
+    if(member-__builtin_offsetof(struct Tree,node[i].data[2])!=(int *)&tree)return -1;
+    return from_node(i,2) ? 42 : -2;
+}
+""")
+
+    def test_dynamic_offsetof_checks_each_dimension(self):
+        c=self.path/'index.c';assembly=self.path/'index.s';image=self.path/'index.k3b'
+        for i,j in [('-1','0'),('2','0'),('0','3'),('0','7625597484986UL')]:
+            with self.subTest(i=i,j=j):
+                c.write_text('struct N{int data[3];};struct T{struct N node[2];};'
+                             'int offset(int i,unsigned long j){return __builtin_offsetof(struct T,node[i].data[j]);}'
+                             'int main(void){return offset('+i+','+j+');}')
+                for cmd in ([CC,c,'-o',assembly],[ASM,assembly,'-o',image]):
+                    result=self.run_tool(cmd)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                result=self.run_tool([VM,'-d','-s','2000000',image])
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('status=trapped',result.stdout+result.stderr)
+
     def test_cold_variadic_body_uses_the_native_call_frame(self):
         self.execute("""
 __attribute__((format(printf,1,2))) int cold_value(const char *fmt,...) __attribute__((cold));
@@ -128,6 +160,8 @@ int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
 ''')
     def test_const_void_and_signature_rejections_preserve_output(self):
         cases={
+          'offset_past_end':'struct S{int a[2];};int main(){return __builtin_offsetof(struct S,a[2]);}',
+          'offset_pointer':'struct S{int a[2];};int main(){int *p;return __builtin_offsetof(struct S,a[p]);}',
           'const_scalar':'int main(){const int x=1;x=2;return x;}',
           'const_pointer_target':'int main(){int x=1;const int *p=&x;*p=2;return x;}',
           'const_array':'int main(){const int x[1]={1};x[0]++;return x[0];}',

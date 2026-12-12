@@ -2,7 +2,7 @@
 /* Parse first, then emit. Lvalue addresses and value types survive postfix
  * chains, so stores, sizeof, qualifiers and pointer stepping share one model. */
 enum expression_kind { EX_VA,EX_NUMBER,EX_STRING,EX_VARIABLE,EX_FUNCTION,EX_CALL,EX_INDIRECT_CALL,EX_DEREFERENCE,
-    EX_STATEMENT,EX_ADDRESS,EX_MEMBER,EX_CAST,EX_UNARY,EX_BINARY,EX_ASSIGN,EX_INCREMENT,EX_CONDITIONAL };
+    EX_OFFSET_INDEX,EX_STATEMENT,EX_ADDRESS,EX_MEMBER,EX_CAST,EX_UNARY,EX_BINARY,EX_ASSIGN,EX_INCREMENT,EX_CONDITIONAL };
 typedef struct expression {
     enum expression_kind kind;
     token_type op;
@@ -281,7 +281,7 @@ static int parse_postfix_node(int n)
                 }
                 if(g_types[type].kind!=TY_STRUCT) type_error("offsetof requires an aggregate type");
                 expect_tok(TOK_COMMA,"',' after offsetof type");
-                int64_t offset=0;
+                int64_t offset=0;int dynamic=-1;
                 for(;;) {
                     token *field=cur_tok();expect_tok(TOK_IDENT,"offsetof field");
                     if(g_types[type].kind!=TY_STRUCT) type_error("offsetof field requires an aggregate");
@@ -290,14 +290,29 @@ static int parse_postfix_node(int n)
                     offset+=g_structs[si].fields[fi].offset;type=g_structs[si].fields[fi].type;
                     while(match_tok(TOK_LBRACKET)) {
                         if(g_types[type].kind!=TY_ARRAY) type_error("offsetof subscript requires an array");
-                        int index_type;int64_t index=parse_integer_constant_expression("offsetof subscript",&index_type);
-                        if(index<0 || index>=g_types[type].count) type_error("offsetof subscript outside object");
+                        int sub=parse_assignment_node(),count=g_types[type].count;
+                        if(!type_is_integer(value_type(sub))) type_error("offsetof subscript requires an integer");
                         expect_tok(TOK_RBRACKET,"']' after offsetof subscript");
-                        type=g_types[type].base;offset+=index*type_words(type);
+                        type=g_types[type].base;
+                        int64_t index;
+                        if(evaluate_constant(sub,&index)) {
+                            if(index<0 || index>=count) type_error("offsetof subscript outside object");
+                            offset+=index*type_words(type);
+                        } else {
+                            if(count<=0) type_error("dynamic offsetof requires a bounded array");
+                            /* Each index is evaluated once. Retain its own bound
+                             * even when a later member has a different stride. */
+                            int checked=new_expression(EX_OFFSET_INDEX,1,sub,-1);
+                            g_nodes[checked].value=count;
+                            int term=binary_node(TOK_STAR,checked,number_node(type_words(type)));
+                            dynamic=dynamic<0 ? term : binary_node(TOK_PLUS,dynamic,term);
+                        }
                     }
                     if(!match_tok(TOK_DOT)) break;
                 }
-                expect_tok(TOK_RPAREN,"')' after offsetof");return number_node(offset);
+                expect_tok(TOK_RPAREN,"')' after offsetof");
+                int fixed=number_node(offset);
+                return dynamic<0 ? fixed : binary_node(TOK_PLUS,dynamic,fixed);
             }
 direct_call:
             /* No speculative elimination in the native backend. A reached
@@ -870,6 +885,15 @@ static void emit_value(FILE *out,int n)
 {
     expression *e=&g_nodes[n];
     switch(e->kind) {
+    case EX_OFFSET_INDEX: {
+        int bad=++g_label_counter,good=++g_label_counter;
+        emit_value(out,e->left);
+        /* Natural indices in the negative half of the T27 encoding
+         * also exceed every representable object bound. */
+        fprintf(out,"    brn r0, .L%d\n    li r1, #%lld\n    sub r1, r1, r0\n",bad,(long long)e->value);
+        fprintf(out,"    brp r1, .L%d\n.L%d:\n    trap #-1\n    jmp .L%d\n.L%d:\n",good,bad,bad,good);
+        break;
+    }
     case EX_VA:emit_va_value(out,e);break;
     case EX_NUMBER:fprintf(out,"    li r0, #%lld\n",(long long)e->value);break;
     case EX_STRING:case EX_FUNCTION:emit_address(out,n);fprintf(out,"    mov r0, r1\n");break;
