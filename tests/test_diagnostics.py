@@ -17,6 +17,20 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(result.returncode==0,good,result.stderr)
         if not good:self.assertEqual(out.read_text(),'preserved')
         return result.stderr
+    def test_allocation_and_pointer_contracts(self):
+        contract=('extern void *alloc(unsigned long n,unsigned long width) __attribute__((__alloc_size__(1,2)));'
+                  'extern void publish(int *p,int *q) __attribute__((nonnull(1,2)));')
+        for call,warning in [('alloc(3812798742493UL,2UL)','alloc-size'),('publish((int *)0,(int *)1)','nonnull')]:
+            message=self.compile(contract+'void f(void){'+call+';}',['-Wall','-Werror'],False)
+            self.assertIn('[-Werror='+warning+']',message)
+        self.compile(contract+'void f(int *p){publish(p,p);alloc(3812798742493UL,1UL);alloc(0,7625597484986UL);}', ['-Wall','-Werror'])
+        for bad in ['int f(int) __attribute__((alloc_size(1)));',
+                    'void *f(void *) __attribute__((alloc_size(1)));',
+                    'void *f(int) __attribute__((alloc_size(2)));',
+                    'void f(int) __attribute__((nonnull(1)));',
+                    'void f(int *) __attribute__((nonnull(0)));',
+                    'void *f(int,int) __attribute__((alloc_size(1)));void *f(int,int) __attribute__((alloc_size(2)));']:
+            self.compile(bad,[],False)
     def test_format_contract_and_variadic_promotions(self):
         decl='__attribute__((__format__(printf, 2, 3))) void report(int n,const char *fmt,...);'
         self.compile(decl+'void f(void){report(0,"%*.*s %ld %u %hhu %%",1,2,"ok",3L,4U,(unsigned char)7);}', ['-Wall','-Werror'])

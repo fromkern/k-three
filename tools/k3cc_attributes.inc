@@ -30,6 +30,14 @@ static int format_index(void)
     return (int)number->val;
 }
 
+static int contract_index(void)
+{
+    token *arg=cur_tok();
+    expect_tok(TOK_NUM,"parameter index");
+    if(arg->val<1 || arg->val>MAX_ARGS) type_error("invalid attribute parameter index");
+    return (int)arg->val;
+}
+
 static void parse_attributes(function_contract *contract,bool internal_inline,int *cleanup)
 {
     while(cur_tok()->type==TOK_IDENT && !strcmp(cur_tok()->text,"__attribute__")) {
@@ -49,6 +57,19 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 if(index<0 || find_local(fn->text)>=0) type_error("expected declared cleanup function");
                 *cleanup=index+1;
                 expect_tok(TOK_RPAREN,"')' after cleanup function");
+            }
+            else if(!strcmp(name->text,"alloc_size") || !strcmp(name->text,"__alloc_size__")) {
+                expect_tok(TOK_LPAREN,"'(' before allocation size");
+                int size=contract_index(),count=match_tok(TOK_COMMA) ? contract_index() : 0;
+                expect_tok(TOK_RPAREN,"')' after allocation size");
+                if(contract->alloc_size && (size!=contract->alloc_size || count!=contract->alloc_count))
+                    type_error("conflicting alloc_size attributes");
+                contract->alloc_size=size;contract->alloc_count=count;
+            }
+            else if(!strcmp(name->text,"nonnull") || !strcmp(name->text,"__nonnull__")) {
+                expect_tok(TOK_LPAREN,"'(' before nonnull indices");
+                do { contract->nonnull |= 1u<<(contract_index()-1); } while(match_tok(TOK_COMMA));
+                expect_tok(TOK_RPAREN,"')' after nonnull indices");
             }
             else if(!strcmp(name->text,"__malloc__") || !strcmp(name->text,"malloc"))
                 contract->alloc_result=true;
@@ -109,6 +130,22 @@ static bool char_pointer(int type)
 static void merge_contract(function_symbol *symbol,function_contract contract)
 {
     function_contract *old=&symbol->contract;
+    for(int i=0;i<MAX_ARGS;i++)
+        if((contract.nonnull & (1u<<i)) &&
+           (i>=symbol->arity || !type_is_pointer(symbol->parameter_types[i])))
+            type_error("nonnull must name a pointer parameter");
+    old->nonnull |= contract.nonnull;
+    if(contract.alloc_size) {
+        int size=contract.alloc_size,count=contract.alloc_count;
+        int result=symbol->result_type;
+        if(!type_is_pointer(result) || g_types[g_types[result].base].kind==TY_FUNCTION ||
+           size>symbol->arity || !type_is_integer(symbol->parameter_types[size-1]) ||
+           (count && (count>symbol->arity || !type_is_integer(symbol->parameter_types[count-1]))))
+            type_error("alloc_size requires integer parameters and an object pointer result");
+        if(old->alloc_size && (old->alloc_size!=size || old->alloc_count!=count))
+            type_error("conflicting alloc_size attributes");
+        old->alloc_size=size;old->alloc_count=count;
+    }
     if(contract.alloc_result) {
         int result=symbol->result_type;
         if(!type_is_pointer(result) || g_types[g_types[result].base].kind==TY_FUNCTION)
@@ -136,6 +173,26 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     old->cold |= contract.cold;
     if(contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
+}
+
+static void check_pointer_contracts(const expression *call,function_contract contract)
+{
+    int64_t value;
+    for(int i=0;i<call->argc;i++) {
+        if(!(contract.nonnull & (1u<<i))) continue;
+        int arg=call->arguments[i];
+        while(g_nodes[arg].kind==EX_CAST && type_is_pointer(g_nodes[arg].type))
+            arg=g_nodes[arg].left;
+        if(evaluate_constant(arg,&value) && !value)
+            native_diagnostic("nonnull",call->line,"null argument to nonnull parameter");
+    }
+    if(!contract.alloc_size || contract.alloc_size>call->argc || contract.alloc_count>call->argc) return;
+    int64_t size,count=1;
+    if(!evaluate_constant(call->arguments[contract.alloc_size-1],&size) ||
+       (contract.alloc_count && !evaluate_constant(call->arguments[contract.alloc_count-1],&count))) return;
+    /* The largest representable T27 object difference is 3^27/2 rounded down. */
+    if(size && count && (size<0 || count<0 || size>INT64_C(3812798742493)/count))
+        native_diagnostic("alloc-size",call->line,"allocation exceeds native object range");
 }
 
 /* scanf stores through the original pointers. Default scalar promotions

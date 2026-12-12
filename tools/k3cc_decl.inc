@@ -179,7 +179,11 @@ static void parse_typedef_declaration(void)
     expect_tok(TOK_TYPEDEF,"typedef");int base=parse_type_specifier();
     do {
         token *name=NULL;
-        int type=parse_declarator_head(base,&name,false);
+        int type;
+        if(cur_tok()->type==TOK_LPAREN && g_token_pos+2<g_token_count &&
+           g_tokens[g_token_pos+1].type==TOK_IDENT && g_tokens[g_token_pos+2].type==TOK_RPAREN) {
+            advance_tok();name=cur_tok();advance_tok();advance_tok();type=base;
+        } else type=parse_declarator_head(base,&name,false);
         if(cur_tok()->type==TOK_LPAREN) type=function_type_suffix(type);
         type=parse_array_declarator(type);add_alias(name->text,type);
     } while(match_tok(TOK_COMMA));
@@ -244,7 +248,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
         function_contract attr={0};
         int cleanup=0;
         parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL);
-        if(attr.once_data || attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
+        if(attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
            attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -370,7 +374,7 @@ static void parse_static_local(FILE *out)
     int type=parse_declarator_head(base,&name,false);
     type=parse_array_declarator(type);
     function_attributes(&attr,false);
-    if(attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused ||
+    if(attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.warn_unused ||
        attr.no_return || attr.init_data || attr.explicit_data || attr.init_text || attr.format)
         type_error("unsupported static local attribute");
     if(attr.once_data && (g_types[type].qualifiers&T_CONST))
@@ -416,7 +420,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     int first_base=parse_pointer_declarator(base);
     function_attributes(&contract,false);
-    bool annotated=contract.once_data || contract.alloc_result || contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
+    bool annotated=contract.once_data || contract.alloc_result || contract.alloc_size || contract.nonnull || contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
         if(annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
         return;
@@ -460,7 +464,7 @@ static void parse_external_declaration(FILE *out)
         int parameter=parse_declarator_head(parse_type_specifier(),&pn,true);
         named[count]=pn!=NULL;
         parameter=parse_array_declarator(parameter);
-        if(g_types[parameter].kind==TY_ARRAY) parameter=pointer_type(g_types[parameter].base);
+        parameter=decay_type(parameter);
         if(g_types[parameter].kind==TY_VOID) type_error("invalid void parameter");
         var_symbol *local=&g_locals[g_local_count++];
         *local=(var_symbol){.line=pn ? pn->line : name->line,.parameter=true,.index=count,.size=1,.struct_idx=-1,.type=parameter};

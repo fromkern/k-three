@@ -164,7 +164,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data; int format,first; } function_contract;
+typedef struct { bool cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -1855,7 +1855,7 @@ int main(int argc, char **argv)
     char *slash = strrchr(basedir, '/');
     if (slash) *slash = '\0'; else basedir[0] = '\0';
 
-    if (atexit(close_compiler_files) != 0) { free(src); return 1; }
+    if (atexit(close_compiler_files) != 0 || atexit(free_aliases) != 0) { free(src); return 1; }
     g_source = src;
     if (g_u32_runtime_path) {
         g_u32_runtime_file = fopen(g_u32_runtime_path, "rb");

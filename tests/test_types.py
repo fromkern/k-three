@@ -505,6 +505,31 @@ int main(void){return cb();}
         self.assertNotEqual(result.returncode,0)
         self.assertIn('undeclared function',result.stderr)
 
+    def test_unreachable_traps_on_entry(self):
+        self.execute('int f(int n){if(n)return n;__builtin_unreachable();}int main(void){return f(42);}')
+        c=self.path/'trap.c';assembly=self.path/'trap.s';image=self.path/'trap.k3b'
+        c.write_text('int main(void){__builtin_unreachable();}')
+        for cmd in ([CC,c,'-o',assembly],[ASM,assembly,'-o',image]):
+            result=self.run_tool(cmd)
+            self.assertEqual(result.returncode,0,result.stderr)
+        result=self.run_tool([VM,'-d','-s','2000000',image])
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('status=trapped',result.stdout+result.stderr)
+    def test_sectioned_alias_storage_preserves_early_types(self):
+        unit=self.path/'aliases.c';output=self.path/'aliases.s'
+        unit.write_text(''.join('typedef int Name%d;\n'%i for i in range(320))+
+                        'Name0 f(Name319 value){return value;}')
+        result=self.run_tool([CC,'--no-startup','--sections',unit,'-o',output])
+        self.assertEqual(result.returncode,0,result.stderr)
+        result=self.run_tool([CC,'--no-startup',unit,'-o',output])
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('too many typedefs',result.stderr)
+    def test_parenthesized_percpu_function_typedef(self):
+        self.execute("""typedef int (distance_t)(unsigned from, unsigned to);
+typedef int (*dispatch_t)(distance_t, unsigned, unsigned);
+int distance(unsigned a,unsigned b){return b-a;}
+int invoke(distance_t fn,unsigned a,unsigned b){return fn(a,b);}
+int main(void){dispatch_t call=invoke;return call(distance,9,51);}""")
     def test_function_typedefs_and_static_inline_annotations(self):
         self.execute('''typedef int Operation(int);
 typedef Operation *Callback;

@@ -13,7 +13,9 @@ static native_type g_types[MAX_TYPES] = {{TY_INVALID,0,0,0},{TY_WORD,0,0,0},{TY_
     {TY_CHAR,0,0,0},{TY_UCHAR,0,0,0},{TY_BOOL,0,0,0},{TY_UNSIGNED_WORD,0,0,0}};
 static int g_type_count=7;
 typedef struct { char name[MAX_IDENT]; int type; } type_alias;
-static type_alias g_aliases[MAX_ALIASES];
+static type_alias *g_aliases;
+static int g_alias_capacity;
+static void free_aliases(void) { free(g_aliases); }
 typedef struct { int result,count,parameters[MAX_ARGS]; bool variadic; } native_signature;
 static native_signature g_signatures[MAX_FUNCTIONS];
 static int g_signature_count;
@@ -240,7 +242,9 @@ static void parse_word_layout_attributes(void)
          * Keep layout handling here, including unsupported layout errors. */
         if(g_token_pos+3<g_token_count && g_tokens[g_token_pos+3].type==TOK_IDENT) {
             const char *name=g_tokens[g_token_pos+3].text;
-            if(!strcmp(name,"section") || !strcmp(name,"__section__") ||
+            if(!strcmp(name,"alloc_size") || !strcmp(name,"__alloc_size__") ||
+               !strcmp(name,"nonnull") || !strcmp(name,"__nonnull__") ||
+               !strcmp(name,"section") || !strcmp(name,"__section__") ||
                !strcmp(name,"warn_unused_result") || !strcmp(name,"__warn_unused_result__") ||
                !strcmp(name,"cold") || !strcmp(name,"__cold__") ||
                !strcmp(name,"noreturn") || !strcmp(name,"__noreturn__") ||
@@ -308,7 +312,7 @@ static int function_type_suffix(int result)
         token *unused=NULL;
         int type=parse_declarator_head(parse_type_specifier(),&unused,true);
         type=parse_array_declarator(type);
-        if(g_types[type].kind==TY_ARRAY) type=pointer_type(g_types[type].base);
+        type=decay_type(type);
         if(g_types[type].kind==TY_VOID)
             type_error("function pointer parameter cannot have void type");
         /* Aggregate signatures may be stored/compared as function pointers.
@@ -465,7 +469,17 @@ static void add_alias(const char *name,int type)
         if(g_aliases[old].type!=type) type_error("conflicting typedef");
         return;
     }
-    if(g_alias_count==MAX_ALIASES) type_error("too many typedefs");
+    /* Alias names outlive a lexer window. Keep their storage bounded by
+     * the native type table even for many aliases of a single type. */
+    if(g_alias_count==g_alias_capacity) {
+        int limit=g_sections ? MAX_TYPES : MAX_ALIASES;
+        if(g_alias_count==limit) type_error("too many typedefs");
+        int capacity=g_alias_capacity ? g_alias_capacity*2 : 64;
+        if(capacity>limit) capacity=limit;
+        type_alias *grown=realloc(g_aliases,(size_t)capacity*sizeof(*grown));
+        if(!grown) type_error("cannot allocate typedef table");
+        g_aliases=grown;g_alias_capacity=capacity;
+    }
     snprintf(g_aliases[g_alias_count].name,MAX_IDENT,"%s",name);
     g_aliases[g_alias_count++].type=type;
 }

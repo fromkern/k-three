@@ -300,6 +300,9 @@ static int parse_postfix_node(int n)
                 expect_tok(TOK_RPAREN,"')' after offsetof");return number_node(offset);
             }
 direct_call:
+            /* No speculative elimination in the native backend. A reached
+             * unreachable has no fallthrough, even if a trap returns. */
+            if(!strcmp(name,"__builtin_unreachable")) strcpy(name,"__builtin_trap");
             n=new_expression(EX_CALL,1,-1,-1);
             snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
             int f=find_function(name);
@@ -335,6 +338,7 @@ direct_call:
                     for(int i=0;i<g_nodes[n].argc;i++) arguments[i]=value_type(g_nodes[n].arguments[i]);
                     if(f>=0) {
                         function_contract contract=g_functions[f].contract;
+                        check_pointer_contracts(&g_nodes[n],contract);
                         if(contract.scan_format) check_scanf_call(&g_nodes[n],contract);
                         else check_printf_call(&g_nodes[n],contract);
                     }

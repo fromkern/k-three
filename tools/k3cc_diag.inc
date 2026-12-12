@@ -4,6 +4,8 @@ typedef struct { const char *name; bool all,extra,enabled; int error; } native_w
 static native_warning g_warnings[]={
     {"unused-result",true,false,true,-1},
     {"format-security",false,false,false,-1},
+    {"nonnull",true,false,false,-1},
+    {"alloc-size",true,false,false,-1},
     {"format",true,false,false,-1},
     {"missing-field-initializers",false,true,false,-1},
     {"sign-compare",false,true,false,-1},
