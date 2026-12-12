@@ -553,7 +553,7 @@ native-bitmap-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 native-bitmap-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
 	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_native_bitmap.py
 
-test: compiler-tmp-test math54-test variadic-test task-flags-test prandom-test generic-atomic-test lattice-test random-math-test linux-bitmap-test perf-wire-test mmio-geometry-test div54-test kernel-bitops-test diagnostics-test elf-sections-test linux-types-test wrap-test asm-codegen-test wide-test elf-test unions-test cc-driver-test statements-test initializers-test consteval-test unsigned-test types-test native-atomic-test native-u64-test native-uaccess-test native-control-test objects-test native-scheduler-test native-string-test native-boot-test native-buddy-test native-bitmap-test native-port-test u32-runtime-test linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
+test: time54-test compiler-tmp-test math54-test variadic-test task-flags-test prandom-test generic-atomic-test lattice-test random-math-test linux-bitmap-test perf-wire-test mmio-geometry-test div54-test kernel-bitops-test diagnostics-test elf-sections-test linux-types-test wrap-test asm-codegen-test wide-test elf-test unions-test cc-driver-test statements-test initializers-test consteval-test unsigned-test types-test native-atomic-test native-u64-test native-uaccess-test native-control-test objects-test native-scheduler-test native-string-test native-boot-test native-buddy-test native-bitmap-test native-port-test u32-runtime-test linux-tools-test $(BUILD)/test_control memory-tools-test $(BUILD)/test_memory $(BUILD)/math_probe $(TEST_TERNARY) $(TEST_VM) $(TEST_ISA) $(TEST_PACKED) $(TEST_SYSCALL) $(TEST_IMAGE) $(TEST_IO) $(TEST_LINUX) examples
 	K3MATH=$(abspath $(BUILD)/math_probe) python3 tests/test_math_reference.py
 	./$(TEST_TERNARY)
 	./$(TEST_VM)
@@ -582,7 +582,7 @@ test: compiler-tmp-test math54-test variadic-test task-flags-test prandom-test g
 # Keep CPU-heavy sanitizer oracles within their individual wall-clock bounds.
 .NOTPARALLEL: debug
 
-debug: compiler-tmp-debug math54-debug variadic-debug task-flags-debug prandom-debug generic-atomic-debug lattice-debug random-math-debug linux-bitmap-debug perf-wire-debug mmio-geometry-debug div54-debug kernel-bitops-debug diagnostics-debug elf-sections-debug linux-types-debug wrap-debug asm-codegen-debug wide-debug elf-debug unions-debug cc-driver-debug statements-debug initializers-debug consteval-debug unsigned-debug types-debug native-atomic-debug native-u64-debug native-uaccess-debug native-control-debug objects-debug native-scheduler-debug native-string-debug native-boot-debug native-buddy-debug native-bitmap-debug native-port-debug u32-runtime-debug linux-tools-test $(BUILD)/test_control_debug memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
+debug: time54-debug compiler-tmp-debug math54-debug variadic-debug task-flags-debug prandom-debug generic-atomic-debug lattice-debug random-math-debug linux-bitmap-debug perf-wire-debug mmio-geometry-debug div54-debug kernel-bitops-debug diagnostics-debug elf-sections-debug linux-types-debug wrap-debug asm-codegen-debug wide-debug elf-debug unions-debug cc-driver-debug statements-debug initializers-debug consteval-debug unsigned-debug types-debug native-atomic-debug native-u64-debug native-uaccess-debug native-control-debug objects-debug native-scheduler-debug native-string-debug native-boot-debug native-buddy-debug native-bitmap-debug native-port-debug u32-runtime-debug linux-tools-test $(BUILD)/test_control_debug memory-tools-debug $(BUILD)/test_memory_debug $(BUILD)/math_probe_debug $(TEST_TERNARY_DEBUG) $(TEST_VM_DEBUG) $(TEST_ISA_DEBUG) $(TEST_PACKED_DEBUG) $(TEST_SYSCALL_DEBUG) $(TEST_IMAGE_DEBUG) $(TEST_IO_DEBUG) $(TEST_LINUX_DEBUG) $(DEBUG_TOOLS)
 	$(ASAN_ENV) K3MATH=$(abspath $(BUILD)/math_probe_debug) python3 tests/test_math_reference.py
 	$(ASAN_ENV) ./$(TEST_TERNARY_DEBUG)
 	$(ASAN_ENV) ./$(TEST_VM_DEBUG)
@@ -774,3 +774,10 @@ compiler-tmp-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 
 compiler-tmp-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
 	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_compiler_tmp.py
+
+.PHONY: time54-test time54-debug
+time54-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
+	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_time54.py
+
+time54-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debug
+	$(ASAN_ENV) K3CC=$(abspath $(BUILD)/k3cc_debug) K3ASM=$(abspath $(BUILD)/k3asm_debug) K3VM=$(abspath $(BUILD)/k3vm_debug) python3 tests/test_time54.py
