@@ -2,8 +2,8 @@
 # T27 kernel layouts and timekeeping
 
 The reference build uses Linux 6.18.67, one executor, 27-trit addressable
-cells, 729-cell pages and a 6561-cell kernel stack. Patches 0037 through
-0061 apply to private copies. Run the following commands from the repository
+cells, 729-cell pages and a 6561-cell kernel stack. The probe applies
+its ordered patch set to private copies. Run the following commands from the repository
 root with an unmodified upstream source directory and a new work directory.
 
 ```sh
@@ -12,7 +12,9 @@ python3 tests/test_kernel_prepare.py --workdir "$WORK"
 python3 tests/test_native_kbuild.py --upstream "$LINUX_SOURCE" --output "$WORK-modpost"
 ```
 
-The first command currently exits 2. Run the other probes independently.
+Use `--config boot_defconfig` on the first command for the minimal build.
+The probe exits nonzero while the kernel and RNG targets fail. Run the
+remaining commands independently.
 Inspect `kernel-report.json` for each target and `verified-stages.json` for
 VM results. The latter covers a closed group of 37 objects linked with
 test entry points at two addresses. A standalone `lib/find_bit.o` imports
@@ -73,13 +75,37 @@ grace-period worker and callback lifecycle remain unverified.
 
 ## Build boundary
 
-The first reported failure in rq-offsets, prepare and vmlinux is the
-binary complement in sigdelset. The existing native signal set stores
-64 flags in three cells. Its high cell has ten valid trits. Set operations,
-signal classification and priority selection must include signals above
-27. A binary width macro would select incompatible generic paths.
+Both configurations generate bounds, architecture offsets and scheduler
+offsets and complete `make prepare` with syscall warnings. The full scheduler
+and the offsets translation unit share runqueue definitions. The guest
+checks the generated offset against the actual field and reads it back.
+Embedding a work item changes the offset because the UP implementation
+keeps its owner in a separate cell. Tests cover publication under IRQ
+exclusion, all 16 colors and the maximum disable depth. Worker lifetimes
+and concurrent SMP access remain open.
 
-Other work includes workqueue encoding, Maple node tags and allocation
-alignment, RCU traversal, wide futex identifiers and entropy acquisition.
+The guest exercises all 64 signal positions, 41 capabilities, rate-limit
+resets and POSIX clock IDs. The clock API keeps eight numeric selectors
+per owner at the syscall boundary. Native arithmetic checks the signed
+range before constructing an ID. The rate-limit test checks the release
+flag, missed count, budget and saved IRQ state.
+
+Radix iteration uses a 27-slot chunk. The ordinal of a mark is decoded
+separately from the tagged and contiguous flags. Tests cover the last slot,
+holes and retry. The full tree implementation still needs a native port.
+
+The uevent sequence uses a 54-trit atomic counter and formats decimal
+text after publication. The guest checks the external unsigned 64-bit
+maximum, wrap to zero and a read without increment. The actual netlink
+and sysfs paths have yet to execute.
+
+Kbuild also compiles `arch/k3/kernel/setup.o` against Linux console
+declarations. The UART test runs the counted write callback separately at
+both VM addresses. It covers embedded NULs, octet 255 and replacement of
+out-of-range characters. Registration through the real printk subsystem,
+memory discovery and execution of `setup_arch()` remain unverified.
+
 The host modpost build does not validate a native kernel link or module
-ingestion. No kernel image has reached start_kernel.
+ingestion. The native RNG provider, initial task, exception entry and
+scheduler integration remain incomplete. No kernel image has reached
+`start_kernel()`.

@@ -76,17 +76,21 @@ are read-only links; patched directories and `arch/k3` are isolated copies.
 The real `defconfig` and `prepare` commands use native CC and LD. Logs and a JSON
 report retain the actual stage exits. No failure is converted into boot evidence.
 
-Native tool version/Kconfig registration allows actual ARCH=k3 defconfig to
-complete. Real bounds.s/bounds.h and architecture asm-offsets now generate.
-Thirty-seven kernel and architecture objects build through configured upstream Kbuild recipes and
-execute in an independent native primitive harness. Full prepare still fails in
-kernel/sched/rq-offsets.s. Maple Boolean flags now use native trit positions;
-height is a separate native ordinal, initialized/copied/reset with the tree.
-[Native wide arithmetic](30-native-wide-math.md) and [native timestamps](31-native-time.md)
-replace the former binary limit calculations. The fixed lexer window can now
-recycle complete declarations. The [scheduler work](32-native-printk-sched.md)
-and [MM integration](33-native-kernel-layout.md) move the first reported
-rq-offsets failure to the binary complement in linux/signal.h.
+Linux 6.18.67 completes `make prepare` with both `defconfig` and
+`boot_defconfig`. Kbuild generates bounds, architecture offsets and
+scheduler offsets. A separate VM harness links 37 configured objects
+with test entry points. The [kernel layout checks](33-native-kernel-layout.md)
+describe which paths execute and which still block a kernel link.
+See also [native wide arithmetic](30-native-wide-math.md),
+[native timestamps](31-native-time.md) and
+[scheduler timekeeping](32-native-printk-sched.md).
+
+Variable subscripts in `__builtin_offsetof` use native cell strides.
+Each subscript runs once and traps outside its declared array bounds.
+Constant offsets remain usable in static assertions.
+
+Maple Boolean flags use native trit positions. A separate native ordinal
+stores tree height and is initialized, copied and reset with the tree.
 Maple pointer tags, node alignment/allocator contracts
 and full RCU traversal remain unported; flag metadata success is not a working tree. See [Maple metadata](29-native-maple-metadata.md).
 Native multiword task flags and stateless reporting components are verified.
