@@ -64,7 +64,7 @@ def main():
                             if header.name=='sched.h':shutil.copy2(header,scheduler/header.name)
                             else:(scheduler/header.name).symlink_to(header,target_is_directory=header.is_dir())
                     else:(target/item.name).symlink_to(item,target_is_directory=item.is_dir())
-            elif path.name in ('include','init','scripts','lib'):shutil.copytree(path,source/path.name)
+            elif path.name in ('include','init','scripts','lib'):shutil.copytree(path,source/path.name,symlinks=path.name=='scripts')
             elif path.name in ('Makefile','.gitattributes'):shutil.copy2(path,source/path.name)
             else:(source/path.name).symlink_to(path,target_is_directory=path.is_dir())
         (source/'arch').mkdir()

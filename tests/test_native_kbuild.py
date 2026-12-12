@@ -108,7 +108,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='k3-kbuild-') as directory:
             scratch=Path(directory);source=scratch/'source';source.mkdir()
             shutil.copytree(upstream/'include',source/'include')
-            shutil.copytree(upstream/'scripts',source/'scripts')
+            shutil.copytree(upstream/'scripts',source/'scripts',symlinks=True)
             (source/'lib').mkdir()
             for name in ['bitmap.c','maple_tree.c']:shutil.copyfile(upstream/'lib'/name,source/'lib'/name)
             (source/'kernel/sched').mkdir(parents=True)
