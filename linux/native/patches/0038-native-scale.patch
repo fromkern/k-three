@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/math.h
++++ b/include/linux/math.h
+@@ -190,6 +190,9 @@
+ 	__a > __b ? (__a - __b) : (__b - __a);	\
+ })
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_scale.h>
++#else
+ /**
+  * reciprocal_scale - "scale" a value into range [0, ep_ro)
+  * @val: value
+@@ -222,5 +225,7 @@
+ 	return (u32)int_sqrt(x);
+ }
+ #endif
++#endif
++
+ 
+ #endif	/* _LINUX_MATH_H */
+--- a/include/linux/minmax.h
++++ b/include/linux/minmax.h
+@@ -275,6 +275,11 @@
+  */
+ #define max_array(array, len) __minmax_array(max, array, len)
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_scale.h>
++/* Wide native users call k3_in_range54 with explicit limb storage. */
++#define in_range(val, start, len) k3_in_range27((val), (start), (len))
++#else
+ static inline bool in_range64(u64 val, u64 start, u64 len)
+ {
+ 	return (val - start) < len;
+@@ -301,6 +306,8 @@
+ 	((sizeof(start) | sizeof(len) | sizeof(val)) <= sizeof(u32) ?	\
+ 		in_range32(val, start, len) : in_range64(val, start, len))
+ 
++#endif
++
+ /**
+  * swap - swap values of @a and @b
+  * @a: first value
+--- a/include/linux/sprintf.h
++++ b/include/linux/sprintf.h
+@@ -6,7 +6,12 @@
+ #include <linux/types.h>
+ #include <linux/stdarg.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_scale.h>
++#else
+ int num_to_str(char *buf, int size, unsigned long long num, unsigned int width);
++
++#endif
+ 
+ __printf(2, 3) int sprintf(char *buf, const char * fmt, ...);
+ __printf(2, 0) int vsprintf(char *buf, const char *, va_list);
+--- a/lib/math/Makefile
++++ b/lib/math/Makefile
+@@ -1,5 +1,10 @@
+ # SPDX-License-Identifier: GPL-2.0-only
++ifeq ($(CONFIG_K3),y)
++# K3 provides power and square root in arch/k3/lib/scale.o.
++obj-y += div64.o gcd.o lcm.o int_log.o reciprocal_div.o
++else
+ obj-y += div64.o gcd.o lcm.o int_log.o int_pow.o int_sqrt.o reciprocal_div.o
++endif
+ 
+ obj-$(CONFIG_CORDIC)		+= cordic.o
+ obj-$(CONFIG_PRIME_NUMBERS)	+= prime_numbers.o
+--- a/lib/vsprintf.c
++++ b/lib/vsprintf.c
+@@ -396,6 +396,7 @@
+  *
+  * If speed is not important, use snprintf(). It's easy to read the code.
+  */
++#ifndef __K3_NATIVE_T27__
+ int num_to_str(char *buf, int size, unsigned long long num, unsigned int width)
+ {
+ 	/* put_dec requires 2-byte alignment of the buffer. */
+@@ -426,6 +427,7 @@
+ 
+ 	return len + width;
+ }
++#endif
+ 
+ #define SIGN	1		/* unsigned/signed */
+ #define LEFT	2		/* left justified */

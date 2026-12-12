@@ -34,6 +34,56 @@ def check(name, value):
     low, high = balanced(value)
     return f'if({name}.low!={low} || {name}.high!={high})return -2;'
 
+class Scale(WideGuest):
+    header = 'k3_scale'
+    sources = ['scale.c', 'math54.c', 'div54.c']
+
+    def test_full_domain_scaling_and_ranges(self):
+        pairs = [(0, R-1), (R-1, 0), (R-1, R-1), (M, 27), (M+1, 27), (R-1, 3)]
+        code = 'int main(void){'
+        for x, y in pairs:
+            code += f'if(reciprocal_scale({x}UL,{y}UL)!={x*y//R}UL)return -1;'
+        for v, start, length in [(0,R-1,2),(0,R-1,1),(M+1,M,2),(M,M,0)]:
+            code += f'if(k3_in_range27({v}UL,{start}UL,{length}UL)!={int((v-start)%R<length)})return -2;'
+        for i, (v, start, length) in enumerate([(0,W-1,2),(0,W-1,1),(R,R-1,1),(R,R-1,2),(R-1,R,W-1)]):
+            for name, n in [('v',v),('s',start),('l',length)]:
+                code += f'__k3_u54 {name}{i}={{{n%R}UL,{n//R}UL}};'
+            code += f'if(k3_in_range54(&v{i},&s{i},&l{i})!={int((v-start)%W<length)})return -3;'
+        self.execute(code+'return 42;}')
+
+    def test_modular_powers(self):
+        code = 'int main(void){'
+        for i, (n, exponent) in enumerate([(0,0),(0,42),(R-1,2),(W-1,3),(R+1,27),(2,M+1)]):
+            expected = pow(n, exponent, W)
+            code += f'__k3_u54 base{i}={{{n%R}UL,{n//R}UL}};'
+            call = f'k3_pow54(&base{i},{exponent}U)' if n >= R else f'int_pow({n}UL,{exponent}U)'
+            code += f'__k3_u54 value{i}={call};'
+            code += f'if(value{i}.low!={expected%R}UL || value{i}.high!={expected//R}UL)return -1;'
+        self.execute(code+'return 42;}')
+
+    def test_decimal_width_and_bounds(self):
+        code = """int main(void){
+ char buf[28];buf[0]='?';buf[27]='!';
+ __k3_u54 value={7625597484986UL,7625597484986UL};
+ if(k3_num_to_str54(buf,25,&value,0) || buf[0]!='?')return -1;
+ if(num_to_str(buf,3,42,4) || buf[0]!='?')return -2;
+ if(num_to_str(buf,3,0,3)!=3 || buf[0]!=' ' || buf[1]!=' ' || buf[2]!='0')return -3;
+ if(k3_num_to_str54(buf,27,&value,27)!=27 || buf[27]!='!')return -4;
+ """
+        for i,c in enumerate(f'{W-1:27d}'):
+            code += f"if(buf[{i}]!='{c}')return -5;"
+        self.execute(code+'return 42;}')
+
+    def test_integer_roots(self):
+        import math
+        code = 'int main(void){'
+        for i,n in enumerate((0,1,8,9,R-1,R,(M+1)**2-1,(M+1)**2,W-1)):
+            code += f'__k3_u54 a{i}={{{n%R}UL,{n//R}UL}};'
+            expr = f'int_sqrt({n}UL)' if n < R else f'k3_sqrt54(&a{i})'
+            code += f'if({expr}!={math.isqrt(n)}UL)return -1;'
+        self.execute(code+'return 42;}')
+
+
 class Math54(WideGuest):
     def test_signed_combination_and_order(self):
         bound = W//2

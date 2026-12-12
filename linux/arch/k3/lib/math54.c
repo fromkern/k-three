@@ -85,6 +85,16 @@ _Bool k3_u54_muladd_shr(const __k3_u54 *a,const __k3_u54 *b,
     unsigned long low=pack_word(result),high=pack_word(result+3);
     out->low=low;out->high=high;return 1;
 }
+void k3_u54_mul_wrap(const __k3_u54 *a, const __k3_u54 *b, __k3_u54 *out)
+{
+    int left[6], right[6], zero[6] = {0}, digits[12];
+    unpack(a, left);
+    unpack(b, right);
+    product(left, right, zero, digits);
+    out->low = pack_word(digits);
+    out->high = pack_word(digits + 3);
+}
+
 _Bool k3_u54_muldiv(const __k3_u54 *a,const __k3_u54 *b,
                    const __k3_u54 *divisor,__k3_u54 *out)
 {
