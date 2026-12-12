@@ -681,6 +681,37 @@ static size_t reserve_call_record(int type)
     if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
     return g_frame_words;
 }
+static void emit_named_call(FILE *out,const char *name,const char *label)
+{
+    int direct=find_function(name);
+    if(direct>=0 && g_functions[direct].contract.force_inline) {
+        int id=g_functions[direct].template_id;
+        if(id<0) type_error("recursive forced inline call");
+        /* Generated .L labels are private to each expansion. Prefix both
+         * references and definitions, including nested inline expansions.
+         * User assembly is disallowed in templates. */
+        const char *code=g_fragments[id],*next;
+        int expansion=++g_label_counter;
+        while((next=strstr(code,".L"))!=NULL) {
+            size_t length=(size_t)(next-code);
+            if(fwrite(code,1,length,out)!=length) type_error("cannot write inline expansion");
+            fprintf(out,".Li%d_",expansion);
+            code=next+2;
+        }
+        fputs(code,out);
+    } else if(label) fprintf(out,"    call %s\n",label);
+    else {
+        if(g_link_symbols) fprintf(out,"    .extern fn_%s\n",name);
+        fprintf(out,"    call fn_%s\n",name);
+        int target=find_function(name);
+        if(target>=0 && g_functions[target].contract.no_return) {
+            int bad=++g_label_counter;
+            fprintf(out,".L%d:\n    trap #-1\n    jmp .L%d\n",bad,bad);
+            return;
+        }
+    }
+}
+
 static void emit_call_value(FILE *out,expression *e)
 {
     if(strcmp(e->name,"__builtin_k3_current_ip")==0) {
@@ -737,33 +768,7 @@ static void emit_call_value(FILE *out,expression *e)
         if(e->argc==5) fprintf(out,"    push r5\n");
     }
     fprintf(out,"    push r6\n    push r3\n");
-    int direct=find_function(e->name);
-    if(direct>=0 && g_functions[direct].contract.force_inline) {
-        int id=g_functions[direct].template_id;
-        if(id<0) type_error("recursive forced inline call");
-        /* Generated .L labels are private to each expansion. Prefix both
-         * references and definitions, including nested inline expansions.
-         * User assembly is disallowed in templates. */
-        const char *code=g_fragments[id],*next;
-        int expansion=++g_label_counter;
-        while((next=strstr(code,".L"))!=NULL) {
-            size_t length=(size_t)(next-code);
-            if(fwrite(code,1,length,out)!=length) type_error("cannot write inline expansion");
-            fprintf(out,".Li%d_",expansion);
-            code=next+2;
-        }
-        fputs(code,out);
-    } else if(label) fprintf(out,"    call %s\n",label);
-    else {
-        if(g_link_symbols) fprintf(out,"    .extern fn_%s\n",e->name);
-        fprintf(out,"    call fn_%s\n",e->name);
-        int target=find_function(e->name);
-        if(target>=0 && g_functions[target].contract.no_return) {
-            int bad=++g_label_counter;
-            fprintf(out,".L%d:\n    trap #-1\n    jmp .L%d\n",bad,bad);
-            return;
-        }
-    }
+    emit_named_call(out,e->name,label);
     fprintf(out,"    pop r3\n    pop r6\n");
     if(e->argc>=5) fprintf(out,"    addi r7, #%d\n",e->argc-4);
     if(aggregate) fprintf(out,"    pop r0\n");

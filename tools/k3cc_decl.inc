@@ -160,7 +160,30 @@ static void parse_typedef_declaration(void)
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after typedef");
 }
-static void parse_declaration(FILE *out)
+/* A cleanup is active only once its initializer has completed. The object
+ * still lives at its frame-relative address on every outgoing edge. */
+static bool has_cleanup(size_t first)
+{
+    for(size_t i=first;i<g_local_count;i++) if(g_locals[i].cleanup) return true;
+    return false;
+}
+
+static void emit_cleanups(FILE *out,size_t first)
+{
+    if(!has_cleanup(first)) return;
+    fprintf(out,"    push r0\n    push r1\n");
+    for(size_t i=g_local_count;i>first;i--) {
+        int target=g_locals[i-1].cleanup;
+        if(!target) continue;
+        gen_local_addr(out,(int)i-1);
+        fprintf(out,"    mov r0, r1\n    push r6\n    push r3\n");
+        emit_named_call(out,g_functions[target-1].name,NULL);
+        fprintf(out,"    pop r3\n    pop r6\n");
+    }
+    fprintf(out,"    pop r1\n    pop r0\n");
+}
+
+static void parse_declaration(FILE *out,bool allow_cleanup)
 {
     if(cur_tok()->type==TOK_TYPEDEF) { parse_typedef_declaration();return; }
     int base=parse_type_specifier();
@@ -170,7 +193,8 @@ static void parse_declaration(FILE *out)
         int type=parse_declarator_head(base,&name,false);
         type=parse_array_declarator(type);
         function_contract attr={0};
-        function_attributes(&attr,false);
+        int cleanup=0;
+        parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL);
         if(attr.once_data || attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
            attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
@@ -191,6 +215,17 @@ static void parse_declaration(FILE *out)
             parse_object_initializer(&target,type,0,0);
         } else if(g_types[type].kind==TY_STRUCT) {
             for(int w=0;w<words;w++) { fprintf(out,"    ldi r0, #0\n");emit_local_store(out,index,w); }
+        }
+        if(cleanup) {
+            function_symbol *fn=&g_functions[cleanup-1];
+            int arg=pointer_type(type);
+            if(fn->arity!=1 || fn->variadic || fn->contract.no_return ||
+               g_types[fn->result_type].kind!=TY_VOID || !type_is_pointer(fn->parameter_types[0]) ||
+               !type_assignable(fn->parameter_types[0],arg))
+                type_error("cleanup requires a returning void function taking the object's address");
+            record_call(fn->name,1,&arg,false,name->line);
+            local->used=true;
+            local->cleanup=cleanup;
         }
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after variable declaration");

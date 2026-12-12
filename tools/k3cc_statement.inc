@@ -79,7 +79,7 @@ static int parse_statement_expression(void)
         if(expression_statement_start()) {
             int node=parse_comma_node();expect_tok(TOK_SEMI,"';' in statement expression");
             if(cur_tok()->type==TOK_RBRACE) {
-                last=node;type=g_nodes[node].type;lvalue=is_lvalue(node);
+                last=node;type=g_nodes[node].type;lvalue=is_lvalue(node) && !has_cleanup(saved_locals);
                 if(g_types[type].kind==TY_STRUCT) {
                     /* Capture the value before exiting the inner scope.
                      * Keep the copy live while evaluating sibling arguments. */
@@ -93,9 +93,10 @@ static int parse_statement_expression(void)
                 } else if(lvalue) emit_address(body,node);
                 else emit_value(body,node);
             } else { diagnose_discard(node);emit_value(body,node); }
-        } else parse_statement(body);
+        } else parse_statement(body,true);
     }
     expect_tok(TOK_RBRACE,"'}' in statement expression");
+    emit_cleanups(body,saved_locals);
     /* r1 may hold the final lvalue address. Do not clobber it or r0. */
     fprintf(body,"    li r2, #%d\n    add r2, r3, r2\n    load r7, [r2]\n",-marker-1);
     int fragment=retain_statement_fragment(body);

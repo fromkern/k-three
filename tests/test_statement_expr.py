@@ -33,6 +33,62 @@ class StatementExpressions(unittest.TestCase):
             self.assertIn('r0 = 42\n',result.stdout)
             self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertIn('status=halted',result.stdout)
+    def test_cleanup_reverse_order_and_return_snapshot(self):
+        self.execute("""
+        int trace;
+        static inline __attribute__((always_inline)) void finish(int *x) {
+            trace=trace*10+*x; *x=0;
+        }
+        int run(int early){
+            int a __attribute__((__cleanup__(finish)))=1;
+            {int b __attribute__((cleanup(finish)))=2;
+             int c __attribute__((cleanup(finish)))=3;
+             if(early)return b+c;}
+            return a;
+        }
+        int main(void){
+            if(run(1)!=5 || trace!=321)return 1;
+            trace=0;
+            if(run(0)!=1 || trace!=321)return 2;
+            int n=10+({int x __attribute__((cleanup(finish)))=32;x;});
+            return trace==3242 ? n : 0;
+        }""")
+    def test_cleanup_loop_transfer_and_initializer_exit(self):
+        self.execute("""
+        int trace;
+        void record(int *p){trace=trace*10+*p;}
+        int leave(void){
+            int a __attribute__((cleanup(record)))=5;
+            int b __attribute__((cleanup(record)))=({return 42;0;});
+            return b;
+        }
+        int main(void){
+            for(int i __attribute__((cleanup(record)))=1;i<6;i++){
+                int x __attribute__((cleanup(record)))=i;
+                if(i==1)continue;
+                if(i==3)break;
+            }
+            if(trace!=1233)return 0;
+            return leave()==42 && trace==12335 ? 42 : 1;
+        }""")
+    def test_cleanup_record_result_and_live_stack(self):
+        self.execute("""
+        struct guard {int key; int value;};
+        int released;
+        static inline void unlock(struct guard *g){released+=g->key;g->value=0;}
+        struct guard get(void){
+            struct guard g __attribute__((cleanup(unlock)))={2,40};
+            return g;
+        }
+        int main(void){
+            struct guard copy=get();
+            if(copy.value!=40 || released!=2)return 0;
+            while(1){
+                int value=10+({struct guard g __attribute__((cleanup(unlock)))={1,0};
+                    break; 2;});
+            }
+            return released==3 ? copy.key+copy.value : 0;
+        }""")
     def test_live_outer_temporaries_nested_locals_and_shadowing(self):
         self.execute('''int main(void){int x=1;
  int result=x+({int x=40;int array[3]={x,2,3};array[0]+({int x=1;x;});});
@@ -131,6 +187,11 @@ int main(void){
 
     def test_invalid_results_scopes_and_limits_preserve_output(self):
         cases=[
+            'void f(int *p){} int x __attribute__((cleanup(f)));',
+            'void f(int p){} int main(void){int x __attribute__((cleanup(f)));return 1;}',
+            'int main(void){int x __attribute__((cleanup(missing)));return 1;}',
+            'void f(int *p){} int main(void){int x __attribute__((cleanup(f),cleanup(f)));return 1;}',
+            'void f(int *p){} int main(void){switch(1){case 1:int x __attribute__((cleanup(f)));case 2:return 1;}return 0;}',
           'int value=({42;});int main(void){return value;}',
           'int main(void){return 1+({int x=42;});}',
           'int main(void){return ({int hidden=42;hidden;})+hidden;}',

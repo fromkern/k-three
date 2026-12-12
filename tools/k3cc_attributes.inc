@@ -17,7 +17,7 @@ static int format_index(void)
     return (int)number->val;
 }
 
-static void function_attributes(function_contract *contract,bool internal_inline)
+static void parse_attributes(function_contract *contract,bool internal_inline,int *cleanup)
 {
     while(cur_tok()->type==TOK_IDENT && !strcmp(cur_tok()->text,"__attribute__")) {
         advance_tok();
@@ -27,6 +27,16 @@ static void function_attributes(function_contract *contract,bool internal_inline
             token *name=cur_tok();
             expect_tok(TOK_IDENT,"function attribute");
             if(!strcmp(name->text,"__unused__") || !strcmp(name->text,"unused")) contract->maybe_unused=true;
+            else if(!strcmp(name->text,"__cleanup__") || !strcmp(name->text,"cleanup")) {
+                if(!cleanup || *cleanup) type_error("cleanup requires a unique automatic local");
+                expect_tok(TOK_LPAREN,"'(' before cleanup function");
+                token *fn=cur_tok();
+                expect_tok(TOK_IDENT,"cleanup function name");
+                int index=find_function(fn->text);
+                if(index<0 || find_local(fn->text)>=0) type_error("expected declared cleanup function");
+                *cleanup=index+1;
+                expect_tok(TOK_RPAREN,"')' after cleanup function");
+            }
             else if(!strcmp(name->text,"__malloc__") || !strcmp(name->text,"malloc"))
                 contract->alloc_result=true;
             else if(!strcmp(name->text,"__noinline__") || !strcmp(name->text,"noinline"))
@@ -252,4 +262,9 @@ static void check_printf_call(expression *call, function_contract contract)
     }
     if(contract.first && arg<call->argc)
         native_diagnostic("format",call->line,"extra printf argument");
+}
+
+static void function_attributes(function_contract *contract,bool internal_inline)
+{
+    parse_attributes(contract,internal_inline,NULL);
 }

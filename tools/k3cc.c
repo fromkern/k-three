@@ -327,6 +327,7 @@ typedef struct {
     int struct_idx; /* -1 for non-struct, >=0 index into g_structs */
     int type;
     int line;
+    int cleanup; /* function index + 1, zero when inactive */
     bool used,diagnosed,parameter;
 } var_symbol;
 
@@ -420,12 +421,14 @@ static int g_function_literal=-1;
 static const char *g_function_name;
 static bool g_section_literal[MAX_STRINGS];
 
+static size_t g_loop_locals[MAX_LOOP_DEPTH];
 static void loop_push(int break_label, int continue_label)
 {
     if (g_loop_depth >= MAX_LOOP_DEPTH) {
         fprintf(stderr, "k3cc: error: loops nested too deeply\n");
         exit(1);
     }
+    g_loop_locals[g_loop_depth]=g_local_count;
     g_break_labels[g_loop_depth] = break_label;
     g_has_break[g_loop_depth]=false;
     g_continue_labels[g_loop_depth] = continue_label;
@@ -943,7 +946,7 @@ static void expect_tok(token_type t, const char *msg)
 
 /* Code Generator Forward Declarations */
 static void parse_expression(FILE *out);
-static void parse_statement(FILE *out);
+static void parse_statement(FILE *out,bool block_item);
 static void parse_block(FILE *out);
 static void emit_cond_jump(FILE *out, const char *cond, int label);
 
@@ -1146,7 +1149,7 @@ static bool parse_switch(FILE *out)
             expect_tok(TOK_COLON, "':' after default");
             fprintf(out, ".L%d:\n", default_label);
         } else {
-            parse_statement(out);
+            parse_statement(out,false);
             tail_falls=tail_falls && g_last_statement_falls;
         }
     }
@@ -1159,7 +1162,7 @@ static bool parse_switch(FILE *out)
     return falls;
 }
 
-static void parse_statement(FILE *out)
+static void parse_statement(FILE *out,bool block_item)
 {
     bool falls=true;
     if (cur_tok()->type==TOK_STATIC) {
@@ -1185,11 +1188,11 @@ static void parse_statement(FILE *out)
          * trampoline for either direction. Parse both arms in source order. */
         emit_cond_jump(out,unlikely ? "brz" : "brnz",lbl_else);
         FILE *then_code=unlikely ? compiler_stage() : out;
-        parse_statement(then_code);
+        parse_statement(then_code,false);
         bool then_falls=g_last_statement_falls;
         if(unlikely) {
             if(match_tok(TOK_ELSE)) {
-                parse_statement(out);
+                parse_statement(out,false);
                 falls=then_falls || g_last_statement_falls;
             }
             fprintf(out,"    jmp .L%d\n.L%d:\n",lbl_end,lbl_else);
@@ -1198,7 +1201,7 @@ static void parse_statement(FILE *out)
         } else if (match_tok(TOK_ELSE)) {
             fprintf(out, "    jmp .L%d\n", lbl_end);
             fprintf(out, ".L%d:\n", lbl_else);
-            parse_statement(out);
+            parse_statement(out,false);
             falls=then_falls || g_last_statement_falls;
             fprintf(out, ".L%d:\n", lbl_end);
         } else {
@@ -1211,7 +1214,7 @@ static void parse_statement(FILE *out)
 
         fprintf(out, ".L%d:\n", lbl_body);
         loop_push(lbl_end, lbl_cond);
-        parse_statement(out);
+        parse_statement(out,false);
         loop_pop();
 
         fprintf(out, ".L%d:\n", lbl_cond);
@@ -1233,7 +1236,7 @@ static void parse_statement(FILE *out)
 
         emit_cond_jump(out, "brnz", lbl_end);
         loop_push(lbl_end, lbl_loop);
-        parse_statement(out);
+        parse_statement(out,false);
         loop_pop();
         fprintf(out, "    jmp .L%d\n", lbl_loop);
         fprintf(out, ".L%d:\n", lbl_end);
@@ -1248,7 +1251,7 @@ static void parse_statement(FILE *out)
 
         /* Initializer: declaration, expression or empty */
         if (is_type_start()) {
-            parse_declaration(out);
+            parse_declaration(out,true);
         } else {
             if (cur_tok()->type != TOK_SEMI) {
                 parse_discarded_expression(out);
@@ -1284,7 +1287,7 @@ static void parse_statement(FILE *out)
         emit_cond_jump(out, "brnz", lbl_end);
         int lbl_cont = ++g_label_counter;
         loop_push(lbl_end, lbl_cont);
-        parse_statement(out);
+        parse_statement(out,false);
         loop_pop();
 
         /* Emit the step expression by rewinding to its tokens.  `continue`
@@ -1299,6 +1302,7 @@ static void parse_statement(FILE *out)
 
         fprintf(out, "    jmp .L%d\n", lbl_loop);
         fprintf(out, ".L%d:\n", lbl_end);
+        emit_cleanups(out,saved_locals);
         g_local_count=saved_locals;g_frame_words=saved_words;g_scope_local_start=saved_scope;
         g_alias_count=saved_aliases;g_enum_value_count=saved_enums;
     } else if (match_tok(TOK_BREAK)) {
@@ -1309,6 +1313,7 @@ static void parse_statement(FILE *out)
             exit(1);
         }
         g_has_break[g_loop_depth-1]=true;
+        emit_cleanups(out,g_loop_locals[g_loop_depth-1]);
         emit_control_stack_restore(out,g_loop_markers[g_loop_depth-1]);
         fprintf(out, "    jmp .L%d\n", g_break_labels[g_loop_depth - 1]);
     } else if (match_tok(TOK_CONTINUE)) {
@@ -1325,6 +1330,7 @@ static void parse_statement(FILE *out)
                     cur_tok()->line);
             exit(1);
         }
+        emit_cleanups(out,g_loop_locals[frame]);
         emit_control_stack_restore(out,g_loop_markers[frame]);
         fprintf(out, "    jmp .L%d\n", g_continue_labels[frame]);
     } else if (match_tok(TOK_RETURN)) {
@@ -1344,10 +1350,11 @@ static void parse_statement(FILE *out)
             emit_conversion(out,g_current_return_type);
         } else if (g_types[g_current_return_type].kind!=TY_VOID) type_error("non-void return requires a value");
         expect_tok(TOK_SEMI, "';' after return");
+        emit_cleanups(out,0);
         if(g_forcing_inline) fprintf(out,"    jmp .Lexit%d\n",g_frame_label);
         else emit_function_return(out);
     } else if (is_type_start() || cur_tok()->type==TOK_TYPEDEF) {
-        parse_declaration(out);
+        parse_declaration(out,block_item);
     } else if (match_tok(TOK_SEMI)) {
         /* Empty loop bodies and statements have no effect. */
     } else if (cur_tok()->type == TOK_LBRACE) {
@@ -1373,9 +1380,10 @@ static void parse_block(FILE *out)
     bool falls=true;
     expect_tok(TOK_LBRACE, "'{' to start block");
     while (cur_tok()->type != TOK_RBRACE && cur_tok()->type != TOK_EOF) {
-        parse_statement(out);falls=falls && g_last_statement_falls;
+        parse_statement(out,true);falls=falls && g_last_statement_falls;
     }
     expect_tok(TOK_RBRACE, "'}' to end block");
+    if(falls) emit_cleanups(out,saved_locals);
     diagnose_locals(saved_locals);g_last_statement_falls=falls;
 
     /* Block scoping: release the locals declared in this block. */
