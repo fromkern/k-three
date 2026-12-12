@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/thread_info.h
++++ b/include/linux/thread_info.h
+@@ -130,11 +130,18 @@
+  * This may be used in noinstr code, and needs to be __always_inline to prevent
+  * inadvertent instrumentation.
+  */
++#ifdef __K3_NATIVE_T27__
++/* The native per-executor binding lives in arch/k3/lib/preempt.c.
++ * Expand the access at its use so noinstr never calls a wrapper. */
++struct thread_info *current_thread_info(void);
++#define read_ti_thread_flags(ti) READ_ONCE((ti)->flags)
++#else
+ static __always_inline unsigned long read_ti_thread_flags(struct thread_info *ti)
+ {
+ 	return READ_ONCE(ti->flags);
+ }
+ 
++#endif
+ #define set_thread_flag(flag) \
+ 	set_ti_thread_flag(current_thread_info(), flag)
+ #define clear_thread_flag(flag) \
+@@ -185,6 +192,10 @@
+ 	clear_ti_thread_flag(task_thread_info(t), TIF_##fl)
+ #endif /* !CONFIG_GENERIC_ENTRY */
+ 
++#ifdef __K3_NATIVE_T27__
++#define tif_test_bit(bit) ((_Bool)test_bit((bit), &current_thread_info()->flags))
++#define tif_need_resched() tif_test_bit(TIF_NEED_RESCHED)
++#else
+ #ifdef _ASM_GENERIC_BITOPS_INSTRUMENTED_NON_ATOMIC_H
+ 
+ static __always_inline bool tif_test_bit(int bit)
+@@ -208,6 +219,7 @@
+ 	return tif_test_bit(TIF_NEED_RESCHED);
+ }
+ 
++#endif
+ #ifndef CONFIG_HAVE_ARCH_WITHIN_STACK_FRAMES
+ static inline int arch_within_stack_frames(const void * const stack,
+ 					   const void * const stackend,
