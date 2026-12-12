@@ -27,6 +27,8 @@ static void function_attributes(function_contract *contract,bool internal_inline
             token *name=cur_tok();
             expect_tok(TOK_IDENT,"function attribute");
             if(!strcmp(name->text,"__unused__") || !strcmp(name->text,"unused")) contract->maybe_unused=true;
+            else if(!strcmp(name->text,"__noinline__") || !strcmp(name->text,"noinline"))
+                contract->no_inline=true;
             else if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
             else if(!strcmp(name->text,"__warn_unused_result__") || !strcmp(name->text,"warn_unused_result"))
                 contract->warn_unused=true;
@@ -89,6 +91,9 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
         old->format=contract.format;
         old->first=contract.first;
     }
+    if((contract.no_inline || old->no_inline) && (contract.force_inline || old->force_inline))
+        type_error("noinline conflicts with always_inline");
+    old->no_inline |= contract.no_inline;
     old->no_return |= contract.no_return;
     if(contract.warn_unused && g_types[symbol->result_type].kind==TY_VOID)
         type_error("warn_unused_result requires a value");

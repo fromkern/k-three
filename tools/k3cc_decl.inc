@@ -171,7 +171,7 @@ static void parse_declaration(FILE *out)
         type=parse_array_declarator(type);
         function_contract attr={0};
         function_attributes(&attr,false);
-        if(attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
+        if(attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
            attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -267,14 +267,14 @@ static void parse_external_declaration(FILE *out)
     if(inline_hint) {
         advance_tok();
         if(!internal) type_error("external inline linkage semantics are not implemented");
-        /* Forced definitions use a checked straight-line template below. */
+        /* Forced definitions use a checked template below. */
         function_attributes(&contract,true);
     }
     int base=parse_type_specifier();
     function_attributes(&contract,false);
     int first_base=parse_pointer_declarator(base);
     function_attributes(&contract,false);
-    bool annotated=contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
+    bool annotated=contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
         if(annotated || contract.init_data) type_error("attribute requires a declarator");
         return;
@@ -341,6 +341,7 @@ static void parse_external_declaration(FILE *out)
         native_diagnostic("missing-prototypes",name->line,"external function definition has no previous prototype");
         native_diagnostic("missing-declarations",name->line,"external function definition has no previous declaration");
     }
+    if(contract.force_inline && contract.no_inline) type_error("noinline conflicts with always_inline");
     if(contract.force_inline && (declaration || variadic || !inline_hint ||
        g_types[type].kind==TY_STRUCT || contract.no_return || contract.cold ||
        contract.init_text || find_function(function_name)>=0))

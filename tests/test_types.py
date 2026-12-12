@@ -375,6 +375,24 @@ int main(void){
             self.assertNotEqual(result.returncode,0)
             self.assertIn('forced inline',result.stderr)
 
+    def test_noinline_preserves_out_of_line_calls(self):
+        self.execute("""
+static inline __attribute__((__noinline__)) int next(int n){return n+1;}
+__attribute__((noinline)) int call_next(int n){return next(n);}
+int main(void){return call_next(41);}
+""")
+        asm=(self.path/'unit.s').read_text()
+        for symbol in ('next','call_next'):
+            self.assertIn('call fn_'+symbol,asm)
+            self.assertIn('fn_'+symbol+':',asm)
+        for bad in ('static inline __attribute__((noinline,always_inline)) int f(void){return 1;}',
+                    'void f(void){int data __attribute__((noinline));}',
+                    '__attribute__((noinline)) int data;'):
+            unit=self.path/'noinline.c';unit.write_text(bad)
+            result=self.run_tool([CC,str(unit),'-o',str(self.path/'noinline.s')])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('error:',result.stderr)
+
     def test_forced_inline_branches_and_results(self):
         source="""
 int total;
