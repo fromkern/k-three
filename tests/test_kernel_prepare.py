@@ -33,7 +33,7 @@ def main():
         raise ValueError('native storage bytes and binary crypto octets are not separated')
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_mm_inherit(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n#include <linux/cpumask.h>\n#include <linux/smp.h>\n'
     text+='#include <linux/ktime.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
@@ -178,6 +178,8 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(sizeof(job)!=3 || job.flags.words[0] || job.flags.words[1]!=1 || job.stop_signal!=65535)return -79;
  if(k3_verify_task_reports()!=42)return -80;
  if(k3_verify_task_runtime()!=42)return -134;
+ if(k3_verify_page_batch()!=42)return -135;
+ if(k3_verify_mm_inherit()!=42)return -136;
  struct rnd_state prng;__u64 seed;__u32 sample;int byte=0;
  while(byte<8){seed.octets[byte]=0;byte++;}k3_prandom_seed_state(&prng,&seed);k3_prandom_u32_state(&prng,&sample);
  if(sample.octets[0]!=32 || sample.octets[1]!=8 || sample.octets[2]!=24 || sample.octets[3]!=0)return -81;
@@ -324,10 +326,115 @@ int k3_verify_task_runtime(void)
 }
 ''')
     run([*base,'arch/k3/lib/k3-task-runtime.o'],'task-runtime-kbuild')
+    (source/'arch/k3/lib/k3-page-batch.c').write_text('''#include <asm/k3_encoded_page.h>
+_Static_assert(sizeof(encoded_page_t)==2,"one full pointer plus flags");
+int k3_verify_page_batch(void)
+{
+    encoded_page_t batch[3];
+    unsigned long addr[5]={1,2,3812798742493UL,3812798742494UL,7625597484986UL};
+    int i=0;
+    while(i<5){
+        struct page *ptr=(struct page *)addr[i];
+        batch[0]=encode_page(ptr,ENCODED_PAGE_BIT_DELAY_RMAP|ENCODED_PAGE_BIT_NR_PAGES_NEXT);
+        batch[1]=encode_nr_pages(addr[i]);
+        batch[2]=encode_page(ptr,0);
+        if(encoded_page_ptr(batch[0])!=ptr || encoded_page_flags(batch[0])!=4)return -1;
+        if(encoded_page_flags(batch[1]) || encoded_nr_pages(batch[1])!=addr[i])return -2;
+        if(encoded_page_ptr(batch[2])!=ptr || encoded_page_flags(batch[2]))return -3;
+        i++;
+    }
+    return 42;
+}
+''')
+    run([*base,'arch/k3/lib/k3-page-batch.o'],'page-batch-kbuild')
+    (source/'arch/k3/lib/k3-mm-inherit.c').write_text('''#define COMPILE_OFFSETS
+#include <linux/sched.h>
+#include <linux/sched/coredump.h>
+#include <linux/seqlock.h>
+#include <linux/notifier.h>
+static struct mm_struct parent_mm, child_mm;
+int k3_verify_mm_inherit(void)
+{
+    _Static_assert(sizeof(struct folio)==4*sizeof(struct page),"four page overlay");
+    _Static_assert(sizeof(struct ptdesc)==sizeof(struct page),"descriptor size");
+    if(k3_srcu_bank(0)!=0 || k3_srcu_bank(1)!=1 || k3_srcu_bank(2)!=1 || k3_srcu_bank(3)!=0)return -26;
+    if(k3_srcu_advance(K3_SRCU_PERIOD-1)!=0 || k3_srcu_cookie(K3_SRCU_PERIOD-1)!=2)return -27;
+    if(k3_srcu_cookie(K3_SRCU_PERIOD-2)!=0 || !k3_srcu_before(K3_SRCU_PERIOD-1,0))return -28;
+    if(k3_srcu_before(0,K3_SRCU_PERIOD-1) || k3_srcu_distance(K3_SRCU_PERIOD-2,1)!=3)return -29;
+    int errors[12]={1,2,3,7,8,9,80,81,728,729,2187,4095};
+    int n=0;
+    if(notifier_from_errno(0)!=NOTIFY_OK || notifier_from_errno(-1)!=NOTIFY_BAD)return -22;
+    if(notifier_to_errno(NOTIFY_STOP) || notifier_to_errno(NOTIFY_DONE))return -23;
+    while(n<12){
+        int status=notifier_from_errno(-errors[n]);
+        if((status&NOTIFY_STOP_MASK)!=NOTIFY_STOP_MASK || notifier_to_errno(status)!=-errors[n])return -24;
+        if((status-NOTIFY_STOP_MASK)&NOTIFY_STOP_MASK)return -25;
+        n++;
+    }
+    seqcount_t seq;
+    seq.sequence=K3_SEQ_MODULUS-2U;
+    unsigned start=raw_read_seqcount_begin(&seq);
+    if(start!=K3_SEQ_MODULUS-2U)return -16;
+    raw_write_seqcount_begin(&seq);
+    unsigned seen;
+    if(raw_seqcount_try_begin(&seq,seen) || seen!=K3_SEQ_MODULUS-1U)return -17;
+    if(raw_seqcount_begin(&seq)!=start)return -18;
+    raw_write_seqcount_end(&seq);
+    if(seq.sequence || !read_seqcount_retry(&seq,start))return -19;
+    if(!raw_seqcount_try_begin(&seq,seen) || read_seqcount_retry(&seq,seen))return -20;
+    seq.sequence=K3_SEQ_MODULUS-2U;
+    write_seqcount_invalidate(&seq);
+    if(seq.sequence)return -21;
+    struct folio f;
+    f._mm_ids=FOLIO_MM_IDS_SHARED_BIT;
+    f._mm_id[0]=MM_ID_MAX;
+    f._mm_id[1]=1;
+    if(f._mm_ids!=3 || f._mm_id[0]!=MM_ID_MAX)return -7;
+    __k3_s54 initial={3812798742493L,0}, one={1,0}, next={-3812798742493L,1};
+    struct percpu_counter *counter=&child_mm.rss_stat[0];
+    unsigned long irq=arch_local_irq_save();
+    if(percpu_counter_init(counter,initial,0))return -8;
+    if(percpu_counter_limited_add(counter,initial,one))return -9;
+    percpu_counter_inc(counter);
+    if(percpu_counter_compare(counter,next))return -10;
+    percpu_counter_dec(counter);
+    if(percpu_counter_compare(counter,initial))return -11;
+    k3_atomic54_set(&parent_mm.pinned_vm,initial);
+    __k3_s54 observed={0,0};
+    if(k3_atomic54_try_cmpxchg(&parent_mm.pinned_vm,&observed,next))return -12;
+    if(k3_s54_compare(&observed,&initial))return -13;
+    if(!k3_atomic54_try_cmpxchg(&parent_mm.pinned_vm,&observed,next))return -14;
+    observed=k3_atomic54_read(&parent_mm.pinned_vm);
+    if(k3_s54_compare(&observed,&next) || !arch_irqs_disabled())return -15;
+    arch_local_irq_restore(irq);
+    unsigned long *src=ACCESS_PRIVATE(&parent_mm.flags,__mm_flags);
+    const unsigned long *dst=__mm_flags_get_bitmap(&child_mm);
+    unsigned int i=0;
+    while(i<512){
+        unsigned long filter=k3_dump_filter_from_number(i);
+        if(k3_dump_filter_to_number(filter)!=i)return -1;
+        if(filter!=(filter & MMF_DUMP_FILTER_MASK))return -2;
+        i++;
+    }
+    src[0]=MMF_DUMP_FILTER_MASK | BIT(MMF_UNSTABLE) | MMF_DISABLE_THP_MASK;
+    src[1]=K3_MMF_HIGH | K3_MMF_HIGH_BIT(MMF_HAS_PINNED);
+    __mm_flags_set_mask_dumpable(&parent_mm,SUID_DUMP_ROOT);
+    k3_mmf_inherit(&child_mm,&parent_mm);
+    if(get_dumpable(&child_mm)!=SUID_DUMP_ROOT || dst[1]!=K3_MMF_HIGH)return -3;
+    if(dst[0]!=(BIT(1)|MMF_DUMP_FILTER_MASK|MMF_DISABLE_THP_MASK))return -4;
+    src[1]|=K3_MMF_HIGH_BIT(MMF_HAS_MDWE_NO_INHERIT);
+    __mm_flags_set_mask_dumpable(&parent_mm,SUID_DUMP_USER);
+    k3_mmf_inherit(&child_mm,&parent_mm);
+    if(get_dumpable(&child_mm)!=SUID_DUMP_USER || dst[2])return -5;
+    if(dst[1]!=(K3_MMF_HIGH_BIT(MMF_TOPDOWN)|K3_MMF_HIGH_BIT(MMF_VM_MERGE_ANY)))return -6;
+    return 42;
+}
+''')
+    run([*base,'arch/k3/lib/k3-mm-inherit.o'],'mm-inherit-kbuild')
     entry=work/'guest-entry.s';entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
     asm=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));vm=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
     start=work/'guest-entry.o';run([asm,'-r',entry,'-o',start],'guest-entry')
-    objects=[out/'arch/k3/lib/k3-verify.o',out/'arch/k3/lib/k3-task-reports.o',out/'arch/k3/lib/k3-task-runtime.o']+[Path(obj['path']) for stage in report['kernel_objects'] for obj in stage['objects']]
+    objects=[out/'arch/k3/lib/k3-verify.o',out/'arch/k3/lib/k3-task-reports.o',out/'arch/k3/lib/k3-task-runtime.o',out/'arch/k3/lib/k3-page-batch.o',out/'arch/k3/lib/k3-mm-inherit.o']+[Path(obj['path']) for stage in report['kernel_objects'] for obj in stage['objects']]
     executions=[]
     for address in [1000000,M+1000]:
         image=work/'guest.k3b';run([sys.executable,ROOT/'tools/k3ld.py','--assembler',asm,'--base',address,start,*objects,'-o',image],'guest-link-'+str(address))

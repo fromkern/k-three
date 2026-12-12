@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/notifier.h
++++ b/include/linux/notifier.h
+@@ -182,6 +182,9 @@
+ 
+ extern bool atomic_notifier_call_chain_is_empty(struct atomic_notifier_head *nh);
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_notify.h>
++#else
+ #define NOTIFY_DONE		0x0000		/* Don't care */
+ #define NOTIFY_OK		0x0001		/* Suits me */
+ #define NOTIFY_STOP_MASK	0x8000		/* Don't call further */
+@@ -207,6 +210,7 @@
+ 	ret &= ~NOTIFY_STOP_MASK;
+ 	return ret > NOTIFY_OK ? NOTIFY_OK - ret : 0;
+ }
++#endif
+ 
+ /*
+  *	Declared notifiers so far. I can imagine quite a few more chains

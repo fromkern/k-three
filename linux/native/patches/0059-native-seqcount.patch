@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/seqlock.h
++++ b/include/linux/seqlock.h
+@@ -22,6 +22,14 @@
+ #include <linux/spinlock.h>
+ 
+ #include <asm/processor.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_seqcount.h>
++#else
++#define seqcount_index(n) ((n) & 1)
++#define __seq_step(n) ((n)++)
++#define __seq_skip(n) ((n) += 2)
++#define __seq_even(n) ((n) & ~1)
++#endif
+ 
+ /*
+  * The seqlock seqcount_t interface does not prescribe a precise sequence of
+@@ -162,7 +170,7 @@
+ 	if (!IS_ENABLED(CONFIG_PREEMPT_RT))				\
+ 		return seq;						\
+ 									\
+-	if (preemptible && unlikely(seq & 1)) {				\
++	if (preemptible && unlikely(seqcount_index(seq))) {				\
+ 		__SEQ_LOCK(lockbase##_lock(s->lock));			\
+ 		__SEQ_LOCK(lockbase##_unlock(s->lock));			\
+ 									\
+@@ -272,7 +280,7 @@
+ ({									\
+ 	unsigned __seq;							\
+ 									\
+-	while (unlikely((__seq = seqprop_sequence(s)) & 1))		\
++	while (unlikely(seqcount_index(__seq = seqprop_sequence(s))))		\
+ 		cpu_relax();						\
+ 									\
+ 	kcsan_atomic_next(KCSAN_SEQLOCK_REGION_MAX);			\
+@@ -338,7 +346,7 @@
+ #define raw_seqcount_try_begin(s, start)				\
+ ({									\
+ 	start = raw_read_seqcount(s);					\
+-	!(start & 1);							\
++	!seqcount_index(start);							\
+ })
+ 
+ /**
+@@ -364,7 +372,7 @@
+ 	 * If the counter is odd, let read_seqcount_retry() fail	\
+ 	 * by decrementing the counter.					\
+ 	 */								\
+-	raw_read_seqcount(s) & ~1;					\
++	__seq_even(raw_read_seqcount(s));					\
+ })
+ 
+ /**
+@@ -428,7 +436,7 @@
+ static inline void do_raw_write_seqcount_begin(seqcount_t *s)
+ {
+ 	kcsan_nestable_atomic_begin();
+-	s->sequence++;
++	__seq_step(s->sequence);
+ 	smp_wmb();
+ }
+ 
+@@ -449,7 +457,7 @@
+ static inline void do_raw_write_seqcount_end(seqcount_t *s)
+ {
+ 	smp_wmb();
+-	s->sequence++;
++	__seq_step(s->sequence);
+ 	kcsan_nestable_atomic_end();
+ }
+ 
+@@ -571,9 +579,9 @@
+ static inline void do_raw_write_seqcount_barrier(seqcount_t *s)
+ {
+ 	kcsan_nestable_atomic_begin();
+-	s->sequence++;
++	__seq_step(s->sequence);
+ 	smp_wmb();
+-	s->sequence++;
++	__seq_step(s->sequence);
+ 	kcsan_nestable_atomic_end();
+ }
+ 
+@@ -592,7 +600,7 @@
+ {
+ 	smp_wmb();
+ 	kcsan_nestable_atomic_begin();
+-	s->sequence+=2;
++	__seq_skip(s->sequence);
+ 	kcsan_nestable_atomic_end();
+ }
+ 
+@@ -696,7 +704,7 @@
+ static __always_inline void raw_write_seqcount_latch(seqcount_latch_t *s)
+ {
+ 	smp_wmb();	/* prior stores before incrementing "sequence" */
+-	s->seqcount.sequence++;
++	__seq_step(s->seqcount.sequence);
+ 	smp_wmb();      /* increment "sequence" before following stores */
+ }
+ 
+@@ -747,7 +755,7 @@
+  *		do {
+  *			seq = read_seqcount_latch(&latch->seq);
+  *
+- *			idx = seq & 0x01;
++ *			idx = seqcount_index(seq);
+  *			entry = data_query(latch->data[idx], ...);
+  *
+  *		// This includes needed smp_rmb()
+@@ -1126,7 +1134,7 @@
+  */
+ static inline void read_seqbegin_or_lock(seqlock_t *lock, int *seq)
+ {
+-	if (!(*seq & 1))	/* Even */
++	if (!seqcount_index(*seq))	/* Even */
+ 		*seq = read_seqbegin(lock);
+ 	else			/* Odd */
+ 		read_seqlock_excl(lock);
+@@ -1141,7 +1149,7 @@
+  */
+ static inline int need_seqretry(seqlock_t *lock, int seq)
+ {
+-	return !(seq & 1) && read_seqretry(lock, seq);
++	return !seqcount_index(seq) && read_seqretry(lock, seq);
+ }
+ 
+ /**
+@@ -1154,7 +1162,7 @@
+  */
+ static inline void done_seqretry(seqlock_t *lock, int seq)
+ {
+-	if (seq & 1)
++	if (seqcount_index(seq))
+ 		read_sequnlock_excl(lock);
+ }
+ 
+@@ -1183,7 +1191,7 @@
+ {
+ 	unsigned long flags = 0;
+ 
+-	if (!(*seq & 1))	/* Even */
++	if (!seqcount_index(*seq))	/* Even */
+ 		*seq = read_seqbegin(lock);
+ 	else			/* Odd */
+ 		read_seqlock_excl_irqsave(lock, flags);
+@@ -1206,7 +1214,7 @@
+ static inline void
+ done_seqretry_irqrestore(seqlock_t *lock, int seq, unsigned long flags)
+ {
+-	if (seq & 1)
++	if (seqcount_index(seq))
+ 		read_sequnlock_excl_irqrestore(lock, flags);
+ }
+ 
+--- a/kernel/time/sched_clock.c
++++ b/kernel/time/sched_clock.c
+@@ -72,7 +72,7 @@
+ notrace struct clock_read_data *sched_clock_read_begin(unsigned int *seq)
+ {
+ 	*seq = read_seqcount_latch(&cd.seq);
+-	return cd.read_data + (*seq & 1);
++	return cd.read_data + seqcount_index(*seq);
+ }
+ 
+ notrace int sched_clock_read_retry(unsigned int seq)
+@@ -88,7 +88,7 @@
+ 
+ 	do {
+ 		seq = raw_read_seqcount_latch(&cd.seq);
+-		rd = cd.read_data + (seq & 1);
++		rd = cd.read_data + seqcount_index(seq);
+ 
+ 		cyc = (rd->read_sched_clock() - rd->epoch_cyc) &
+ 		      rd->sched_clock_mask;
+@@ -282,7 +282,7 @@
+ {
+ 	unsigned int seq = read_seqcount_latch(&cd.seq);
+ 
+-	return cd.read_data[seq & 1].epoch_cyc;
++	return cd.read_data[seqcount_index(seq)].epoch_cyc;
+ }
+ 
+ int sched_clock_suspend(void)
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -448,7 +448,7 @@
+ 
+ 	do {
+ 		seq = read_seqcount_latch(&tkf->seq);
+-		tkr = tkf->base + (seq & 0x01);
++		tkr = tkf->base + seqcount_index(seq);
+ 		now = ktime_to_ns(tkr->base);
+ 		now += timekeeping_get_ns(tkr);
+ 	} while (read_seqcount_latch_retry(&tkf->seq, seq));
+@@ -569,7 +569,7 @@
+ 
+ 	do {
+ 		seq = raw_read_seqcount_latch(&tkf->seq);
+-		tkr = tkf->base + (seq & 0x01);
++		tkr = tkf->base + seqcount_index(seq);
+ 		baser = ktime_to_ns(tkr->base_real);
+ 		delta = timekeeping_get_ns(tkr);
+ 	} while (raw_read_seqcount_latch_retry(&tkf->seq, seq));
