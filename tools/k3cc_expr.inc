@@ -586,7 +586,7 @@ static int parse_assignment_node(void)
 }
 /* Follow only paths whose result is discarded. A call feeding a condition,
  * assignment, return or another argument has a consumer. */
-static void diagnose_discard(int node)
+static void diagnose_discard_value(int node,bool explicit_void)
 {
     expression *e=&g_nodes[node];
     if(e->kind==EX_CALL) {
@@ -595,16 +595,21 @@ static void diagnose_discard(int node)
             char message[160];
             snprintf(message,sizeof(message),"ignoring result of '%s' declared warn_unused_result",e->name);
             native_diagnostic("unused-result",e->line,message);
+        } else if(f>=0 && g_functions[f].contract.pure && !explicit_void) {
+            /* Keep argument effects and reads at -O0. The pure contract
+             * makes an unconsumed result diagnosable at the call site. */
+            native_diagnostic("unused-value",e->line,"discarded result of pure function");
         }
     } else if(e->kind==EX_CAST || (e->kind==EX_STATEMENT && e->left>=0)) {
-        diagnose_discard(e->left);
+        diagnose_discard_value(e->left,explicit_void || g_types[e->type].kind==TY_VOID);
     } else if(e->kind==EX_BINARY && e->op==TOK_COMMA) {
-        diagnose_discard(e->right);
+        diagnose_discard_value(e->right,explicit_void);
     } else if(e->kind==EX_CONDITIONAL) {
-        if(!e->omitted_middle) diagnose_discard(e->right);
-        diagnose_discard(e->third);
+        if(!e->omitted_middle) diagnose_discard_value(e->right,explicit_void);
+        diagnose_discard_value(e->third,explicit_void);
     }
 }
+static void diagnose_discard(int node) { diagnose_discard_value(node,false); }
 
 static int parse_comma_node(void)
 {

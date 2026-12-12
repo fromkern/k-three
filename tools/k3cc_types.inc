@@ -244,7 +244,8 @@ static void parse_word_layout_attributes(void)
          * Keep layout handling here, including unsupported layout errors. */
         if(g_token_pos+3<g_token_count && g_tokens[g_token_pos+3].type==TOK_IDENT) {
             const char *name=g_tokens[g_token_pos+3].text;
-            if(!strcmp(name,"alloc_size") || !strcmp(name,"__alloc_size__") ||
+            if(!strcmp(name,"pure") || !strcmp(name,"__pure__") ||
+               !strcmp(name,"alloc_size") || !strcmp(name,"__alloc_size__") ||
                !strcmp(name,"nonnull") || !strcmp(name,"__nonnull__") ||
                !strcmp(name,"section") || !strcmp(name,"__section__") ||
                !strcmp(name,"warn_unused_result") || !strcmp(name,"__warn_unused_result__") ||

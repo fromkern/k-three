@@ -17,6 +17,16 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(result.returncode==0,good,result.stderr)
         if not good:self.assertEqual(out.read_text(),'preserved')
         return result.stderr
+    def test_pure_call_value_diagnostics(self):
+        decl='extern int __attribute__((__pure__)) inspect(int);int inspect(int);'
+        msg=self.compile(decl+'void f(void){inspect(2);}', ['-Wall','-Werror'],False)
+        self.assertIn('[-Werror=unused-value]',msg)
+        self.compile(decl+'int f(int n){(void)inspect(n++);return inspect(n);}', ['-Wall','-Werror'])
+        self.compile(decl+'void f(void){inspect(1);}', ['-Wall','-Werror','-Wno-unused-value'])
+        for bad in ['void f(void) __attribute__((pure));','int x __attribute__((pure));',
+                    'int f(void) __attribute__((pure));int f(void) __attribute__((noreturn));']:
+            self.compile(bad,[],False)
+
     def test_allocation_and_pointer_contracts(self):
         contract=('extern void *alloc(unsigned long n,unsigned long width) __attribute__((__alloc_size__(1,2)));'
                   'extern void publish(int *p,int *q) __attribute__((nonnull(1,2)));')

@@ -248,7 +248,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
         function_contract attr={0};
         int cleanup=0;
         parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL);
-        if(attr.rootfs_call || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
+        if(attr.rootfs_call || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.pure || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
            attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -374,7 +374,7 @@ static void parse_static_local(FILE *out)
     int type=parse_declarator_head(base,&name,false);
     type=parse_array_declarator(type);
     function_attributes(&attr,false);
-    if(attr.retain || attr.rootfs_call || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.warn_unused ||
+    if(attr.retain || attr.rootfs_call || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.pure || attr.warn_unused ||
        attr.no_return || attr.init_data || attr.explicit_data || attr.init_text || attr.format)
         type_error("unsupported static local attribute");
     if(attr.once_data && (g_types[type].qualifiers&T_CONST))
@@ -420,7 +420,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     int first_base=parse_pointer_declarator(base);
     function_attributes(&contract,false);
-    bool annotated=contract.once_data || contract.alloc_result || contract.alloc_size || contract.nonnull || contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
+    bool annotated=contract.once_data || contract.alloc_result || contract.alloc_size || contract.nonnull || contract.no_inline || contract.pure || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
         if(contract.retain || contract.rootfs_call || annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
         return;
@@ -437,7 +437,7 @@ static void parse_external_declaration(FILE *out)
             function_contract object_attr=contract;
             function_attributes(&object_attr,false);
             if(object_attr.once_data || object_attr.alloc_result || object_attr.alloc_size ||
-               object_attr.nonnull || object_attr.no_inline || object_attr.warn_unused ||
+               object_attr.nonnull || object_attr.no_inline || object_attr.pure || object_attr.warn_unused ||
                object_attr.cold || object_attr.no_return || object_attr.format || object_attr.init_text)
                 type_error("attribute requires a function");
             /* All file-scope definitions are emitted, even when their only

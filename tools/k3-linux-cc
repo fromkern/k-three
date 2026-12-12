@@ -120,7 +120,7 @@ def main(arguments):
                 if object_format not in ('k3o','elf','elf-sections'):raise ValueError('unsupported native object transport')
             elif arg in ('-Wall','-Wextra','-Wno-all','-Wno-extra','-Wunused','-Wno-unused','-Werror','-Wno-error') or any(
                     arg==prefix+name for prefix in ('-W','-Wno-','-Werror=','-Wno-error=')
-                    for name in ('nonnull','alloc-size','format','format-security','unused-result','unused-variable','unused-parameter','return-type','implicit-function-declaration',
+                    for name in ('nonnull','alloc-size','format','format-security','unused-result','unused-value','unused-variable','unused-parameter','return-type','implicit-function-declaration',
                                  'strict-prototypes','missing-prototypes','missing-declarations','implicit-int','main','pointer-sign','override-init','missing-field-initializers','type-limits','shift-negative-value','sign-compare')) or arg.startswith('-Wframe-larger-than='):
                 backend_options.append(arg)
                 if arg in ('-Wall','-Wextra','-Werror','-Wno-error'):cpp_warnings.append(arg)

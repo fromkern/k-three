@@ -77,6 +77,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
             else if(!strcmp(name->text,"__noinline__") || !strcmp(name->text,"noinline"))
                 contract->no_inline=true;
             else if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
+            else if(!strcmp(name->text,"pure") || !strcmp(name->text,"__pure__")) contract->pure=true;
             else if(!strcmp(name->text,"__warn_unused_result__") || !strcmp(name->text,"warn_unused_result"))
                 contract->warn_unused=true;
             else if(!strcmp(name->text,"__noreturn__") || !strcmp(name->text,"noreturn")) contract->no_return=true;
@@ -168,6 +169,10 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     if((contract.no_inline || old->no_inline) && (contract.force_inline || old->force_inline))
         type_error("noinline conflicts with always_inline");
     old->no_inline |= contract.no_inline;
+    if((old->pure || contract.pure) && (old->no_return || contract.no_return ||
+       g_types[symbol->result_type].kind==TY_VOID))
+        type_error("pure function must return a value");
+    old->pure |= contract.pure;
     old->no_return |= contract.no_return;
     if(contract.warn_unused && g_types[symbol->result_type].kind==TY_VOID)
         type_error("warn_unused_result requires a value");
