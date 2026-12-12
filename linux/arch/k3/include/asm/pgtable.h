@@ -15,6 +15,9 @@ typedef unsigned long pgprot_t;
 typedef struct { unsigned long native; } pte_t;
 /* Reference roots identify a hardware-managed ASID, not a fabricated flat map. */
 typedef struct { unsigned long asid; } pgd_t;
+/* A page-table backing page is distinct from a hardware ASID root. */
+struct page;
+typedef struct page *pgtable_t;
 typedef struct k3_p4d p4d_t;
 typedef struct k3_pud pud_t;
 typedef struct k3_pmd pmd_t;

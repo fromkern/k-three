@@ -9,6 +9,11 @@
 
 #include "ptrace.h"
 
+#ifdef __K3_NATIVE_T27__
+/* One ordered instruction, allowing the VM to deliver pending IRQs. */
+#define cpu_relax() __builtin_k3_compiler_barrier()
+#endif
+
 #define K3_CPU_NAME         "K-Three Balanced Ternary"
 #define K3_CPU_TRITS        27
 #define K3_CPU_REG_COUNT    8

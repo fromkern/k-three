@@ -7,6 +7,9 @@
 
 #ifndef _ASM_K3_MMU_H
 #define _ASM_K3_MMU_H
+#ifdef __K3_NATIVE_T27__
+#include <asm/pgtable.h>
+#endif
 
 typedef struct {
     unsigned long end_brk;
