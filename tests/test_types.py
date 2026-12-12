@@ -611,6 +611,22 @@ if(cells[0]!=3 || cells[1]!=40 || cells[2]!=41 || cells[3]!=42)return -2;return 
         self.assertNotEqual(result.returncode,0)
         self.assertIn('too many aggregate fields',result.stderr)
         self.assertEqual(out.read_text(),'preserve')
+    def test_sectioned_aggregate_field_pool(self):
+        fields=''.join(f'int field{i};' for i in range(192))
+        unit=self.path/'layout.c';out=self.path/'layout.s'
+        unit.write_text('struct T{int head;struct {'+fields+'};int tail;};'
+                        '_Static_assert(sizeof(struct T)==194);'
+                        '_Static_assert(__builtin_offsetof(struct T,field191)==192);'
+                        'int f(struct T *p){return p->tail;}')
+        cmd=[CC,'--no-startup','--sections',str(unit),'-o',str(out)]
+        result=self.run_tool(cmd)
+        self.assertEqual(result.returncode,0,result.stderr)
+        unit.write_text('struct T{'+fields+'int field129;};')
+        out.write_text('preserve')
+        result=self.run_tool(cmd)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('duplicate aggregate field',result.stderr)
+        self.assertEqual(out.read_text(),'preserve')
     def test_declaration_window_keeps_symbols_and_stages_failures(self):
         # Multiple windows, with a function spanning the first boundary.
         prefix = 'typedef int value; int answer(void){return 42;}\n'

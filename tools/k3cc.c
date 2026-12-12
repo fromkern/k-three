@@ -189,8 +189,10 @@ static bool g_asm_function_refs;
 static function_call g_calls[MAX_TOKENS];
 static size_t g_call_count;
 
+static void release_record_fields(void);
 static void close_compiler_files(void)
 {
+    release_record_fields();
     free(g_source);
     if (g_u32_runtime_file) fclose(g_u32_runtime_file);
     g_u32_runtime_file = NULL;
@@ -364,7 +366,8 @@ static char g_init_references[K3_MAX_WORDS][MAX_IDENT+16];
  * Each struct occupies (sum of member sizes) words in the frame/global data.
  */
 #define MAX_STRUCTS  256 /* real kernel device-table declarations */
-#define MAX_FIELDS   128 /* real perf UAPI aggregates; bounded metadata */
+#define MAX_FIELDS   128 /* flat output per-record contract */
+#define FIELD_BUDGET (MAX_STRUCTS * MAX_FIELDS)
 
 typedef struct {
     char name[MAX_IDENT];       /* field name */
@@ -375,7 +378,8 @@ typedef struct {
 
 typedef struct {
     char      name[MAX_IDENT];
-    field_def fields[MAX_FIELDS];
+    field_def *fields;
+    int       field_capacity;
     int       field_count;
     int       total_size;       /* sum of all field sizes */
     bool      complete, is_union, anonymous_union;
@@ -383,6 +387,12 @@ typedef struct {
 
 static struct_def g_structs[MAX_STRUCTS];
 static int        g_struct_count = 0;
+
+static int g_field_capacity;
+static void release_record_fields(void)
+{
+    for(int i=0;i<g_struct_count;i++) free(g_structs[i].fields);
+}
 
 /* Look up a struct by name; returns index or -1. */
 static int find_struct(const char *name)

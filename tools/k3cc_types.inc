@@ -93,6 +93,24 @@ static int decay_type(int type)
     if(g_types[type].kind==TY_FUNCTION) return pointer_type(type);
     return unqualified_type(type);
 }
+/* Kernel records can be much larger than a flat program record.
+ * Share the existing translation-unit budget among records on demand. */
+static void reserve_field(struct_def *record)
+{
+    if(record->field_count<record->field_capacity) return;
+    int limit=g_sections ? K3_MAX_WORDS : MAX_FIELDS;
+    int available=FIELD_BUDGET-g_field_capacity;
+    int capacity=record->field_capacity ? record->field_capacity*2 : 8;
+    if(capacity>limit) capacity=limit;
+    if(capacity-record->field_capacity>available) capacity=record->field_capacity+available;
+    if(capacity<=record->field_capacity) type_error("too many aggregate fields");
+    field_def *fields=realloc(record->fields,(size_t)capacity*sizeof(*fields));
+    if(!fields) type_error("cannot allocate aggregate field metadata");
+    record->fields=fields;
+    g_field_capacity+=capacity-record->field_capacity;
+    record->field_capacity=capacity;
+}
+
 static int type_words(int type)
 {
     native_type t=g_types[type];
@@ -382,7 +400,7 @@ static int parse_type_specifier(void)
                     for(int i=0;i<inner->field_count;i++) {
                         field_def field=inner->fields[i];
                         if(find_field(si,field.name)>=0) type_error("duplicate promoted aggregate field");
-                        if(outer->field_count==MAX_FIELDS) type_error("too many promoted aggregate fields");
+                        reserve_field(outer);
                         field.offset+=origin;field.type=qualify_type(field.type,g_types[base].qualifiers);
                         outer->fields[outer->field_count++]=field;
                     }
@@ -397,7 +415,7 @@ static int parse_type_specifier(void)
                     parse_word_layout_attributes();
                     if(find_field(si,name->text)>=0) type_error("duplicate aggregate field");
                     struct_def *structure=&g_structs[si];
-                    if(structure->field_count==MAX_FIELDS) type_error("too many aggregate fields");
+                    reserve_field(structure);
                     int words=(g_types[member].kind==TY_ARRAY && g_types[member].count==0) ? 0 : type_words(member);
                     int origin=structure->is_union ? 0 : structure->total_size;
                     if(words>K3_MAX_WORDS-origin) type_error("aggregate exceeds compiler capacity");
