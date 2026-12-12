@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/dynamic_debug.h
++++ b/include/linux/dynamic_debug.h
+@@ -23,8 +23,20 @@
+ 	const char *filename;
+ 	const char *format;
++#ifdef __K3_NATIVE_T27__
++	/* Preserve Linux class numbers, including the reserved unclassified
++	 * value. Each field occupies one T27 cell. The linker walks arrays
++	 * of descriptors, so the section stride must match sizeof.
++	 */
++	unsigned int lineno;
++	unsigned int class_id;
++#define _DPRINTK_CLASS_DFLT		63
++#define DDEBUG_ALIGNMENT		1
++#else
+ 	unsigned int lineno:18;
++#define DDEBUG_ALIGNMENT		8
+ #define CLS_BITS 6
+ 	unsigned int class_id:CLS_BITS;
+ #define _DPRINTK_CLASS_DFLT		((1 << CLS_BITS) - 1)
++#endif
+ 	/*
+ 	 * The flags field controls the behaviour at the callsite.
+@@ -50,5 +62,9 @@
+ #define _DPRINTK_FLAGS_DEFAULT 0
+ #endif
++#ifdef __K3_NATIVE_T27__
++	unsigned int flags;
++#else
+ 	unsigned int flags:8;
++#endif
+ #ifdef CONFIG_JUMP_LABEL
+ 	union {
+@@ -57,5 +73,9 @@
+ 	} key;
+ #endif
++#ifdef __K3_NATIVE_T27__
++};
++#else
+ } __attribute__((aligned(8)));
++#endif
+ 
+ enum class_map_type {
+@@ -102,5 +122,5 @@
+ #define DECLARE_DYNDBG_CLASSMAP(_var, _maptype, _base, ...)		\
+ 	static const char *_var##_classnames[] = { __VA_ARGS__ };	\
+-	static struct ddebug_class_map __aligned(8) __used		\
++	static struct ddebug_class_map __aligned(DDEBUG_ALIGNMENT) __used		\
+ 		__section("__dyndbg_classes") _var = {			\
+ 		.mod = THIS_MODULE,					\
+@@ -162,5 +182,5 @@
+ 
+ #define DEFINE_DYNAMIC_DEBUG_METADATA_CLS(name, cls, fmt)	\
+-	static struct _ddebug  __aligned(8)			\
++	static struct _ddebug  __aligned(DDEBUG_ALIGNMENT)			\
+ 	__section("__dyndbg") name = {				\
+ 		.modname = KBUILD_MODNAME,			\
+--- a/include/linux/string.h
++++ b/include/linux/string.h
+@@ -221,4 +221,34 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++/* Fixed-width fill APIs copy complete external octet records. Native
++ * longs and pointers each occupy one cell, irrespective of wire sizes.
++ */
++#define K3_DEFINE_MEMSET(width) \
++static inline void *memset##width(__u##width *p, __u##width value, size_t n) \
++{ \
++	for (size_t i = 0; i < n; ++i) \
++		p[i] = value; \
++	return p; \
++}
++K3_DEFINE_MEMSET(16)
++K3_DEFINE_MEMSET(32)
++K3_DEFINE_MEMSET(64)
++#undef K3_DEFINE_MEMSET
++
++static inline void *memset_l(unsigned long *p, unsigned long v, size_t n)
++{
++	for (size_t i = 0; i < n; ++i)
++		p[i] = v;
++	return p;
++}
++
++static inline void *memset_p(void **p, void *v, size_t n)
++{
++	for (size_t i = 0; i < n; ++i)
++		p[i] = v;
++	return p;
++}
++#else
+ #ifndef __HAVE_ARCH_MEMSET16
+ extern void *memset16(uint16_t *, uint16_t, __kernel_size_t);
+@@ -249,4 +279,5 @@
+ 		return memset64((uint64_t *)p, (uintptr_t)v, n);
+ }
++#endif
+ 
+ extern void **__memcat_p(void **a, void **b);
+@@ -319,5 +350,9 @@
+ extern int get_option(char **str, int *pint);
+ extern char *get_options(const char *str, int nints, int *ints);
++#ifdef __K3_NATIVE_T27__
++extern __k3_u54 memparse(const char *ptr, char **retptr);
++#else
+ extern unsigned long long memparse(const char *ptr, char **retptr);
++#endif
+ extern bool parse_option_str(const char *str, const char *option);
+ extern char *next_arg(char *args, char **param, char **val);
+@@ -364,6 +399,14 @@
+ static inline void memzero_explicit(void *s, size_t count)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Keep every store observable even when the object dies here. */
++	volatile unsigned long *p = s;
++	while (count--)
++		*p++ = 0;
++	__builtin_k3_compiler_barrier();
++#else
+ 	memset(s, 0, count);
+ 	barrier_data(s);
++#endif
+ }
+ 
+--- a/lib/cmdline.c
++++ b/lib/cmdline.c
+@@ -10,9 +10,73 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MODULES
++#error T27 cmdline requires native module exports
++#endif
++#define __DISABLE_EXPORTS
++#include <asm/k3_math54.h>
++#include <vdso/limits.h>
++#endif
+ #include <linux/export.h>
+ #include <linux/kernel.h>
+ #include <linux/overflow.h>
+ #include <linux/string.h>
++#ifdef __K3_NATIVE_T27__
++
++/* Boot option numbers have a prefix and a remainder, unlike kstrtoull.
++ * Keep the native low 54 trits on overflow, as for unsigned arithmetic.
++ */
++static unsigned int k3_cmd_digit(char c)
++{
++	if (c >= '0' && c <= '9')
++		return c - '0';
++	if (c >= 'a' && c <= 'f')
++		return c - 'a' + 10;
++	if (c >= 'A' && c <= 'F')
++		return c - 'A' + 10;
++	return 16;
++}
++
++static __k3_u54 k3_cmd_number(const char *p, char **end)
++{
++	__k3_u54 value = { 0, 0 }, base = { 10, 0 };
++
++	if (*p == '0') {
++		base.low = 8;
++		if ((p[1] == 'x' || p[1] == 'X') && k3_cmd_digit(p[2]) < 16) {
++			base.low = 16;
++			p += 2;
++		}
++	}
++	while (k3_cmd_digit(*p) < base.low) {
++		unsigned long digit = k3_cmd_digit(*p++);
++		unsigned long old;
++
++		k3_u54_mul_wrap(&value, &base, &value);
++		old = value.low;
++		value.low += digit;
++		if (value.low < old)
++			value.high++;
++	}
++	if (end)
++		*end = (char *)p;
++	return value;
++}
++
++static int k3_cmd_int(char *s, char **end)
++{
++	bool negative = *s == '-';
++	__k3_u54 number = k3_cmd_number(negative ? s + 1 : s, end);
++
++	return negative ? -(int)number.low : (int)number.low;
++}
++
++static bool k3_cmd_space(char c)
++{
++	return c == ' ' || (c >= '\t' && c <= '\r');
++}
++#else
+ #include <linux/ctype.h>
++#endif
+ 
+ /*
+@@ -27,8 +91,18 @@
+ 
+ 	(*str)++;
++#ifdef __K3_NATIVE_T27__
++	upper_range = k3_cmd_int(*str, NULL);
++	if (*pint > 0 && upper_range < INT_MIN + *pint)
++		inc_counter = -1;
++	else if (*pint < 0 && upper_range > INT_MAX + *pint)
++		inc_counter = INT_MAX;
++	else
++		inc_counter = upper_range - *pint;
++#else
+ 	upper_range = simple_strtol((*str), NULL, 0);
+ 	/* Keep the sign of the result when the difference doesn't fit */
+ 	if (check_sub_overflow(upper_range, *pint, &inc_counter))
+ 		inc_counter = upper_range < *pint ? -1 : INT_MAX;
++#endif
+ 	for (x = *pint; n && x < upper_range; x++, n--)
+ 		*pint++ = x;
+@@ -64,8 +138,14 @@
+ 	if (!cur || !(*cur))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	value = k3_cmd_int(cur, str);
++	if (*cur == '-')
++		cur++;
++#else
+ 	if (*cur == '-')
+ 		value = -simple_strtoull(++cur, str, 0);
+ 	else
+ 		value = simple_strtoull(cur, str, 0);
++#endif
+ 	if (pint)
+ 		*pint = value;
+@@ -159,4 +239,24 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++__k3_u54 memparse(const char *ptr, char **retptr)
++{
++	char *endptr;
++	__k3_u54 ret = k3_cmd_number(ptr, &endptr);
++	const __k3_u54 kilo = { 1024, 0 };
++
++	/* K through E are Linux command-line units, independent of radix. */
++	const char *upper = "KMGTPE";
++	const char *lower = "kmgtpe";
++
++	for (int i = 0; i < 6; i++) {
++		if (*endptr == upper[i] || *endptr == lower[i]) {
++			for (int n = 0; n <= i; n++)
++				k3_u54_mul_wrap(&ret, &kilo, &ret);
++			endptr++;
++			break;
++		}
++	}
++#else
+ unsigned long long memparse(const char *ptr, char **retptr)
+ {
+@@ -195,4 +295,5 @@
+ 	}
+ 
++#endif
+ 	if (retptr)
+ 		*retptr = endptr;
+@@ -248,5 +349,9 @@
+ 
+ 	for (i = 0; args[i]; i++) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_cmd_space(args[i]) && !in_quote)
++#else
+ 		if (isspace(args[i]) && !in_quote)
++#endif
+ 			break;
+ 		if (equals == 0) {
+@@ -282,5 +387,11 @@
+ 
+ 	/* Chew up trailing spaces. */
++#ifdef __K3_NATIVE_T27__
++	while (k3_cmd_space(*args))
++		args++;
++	return args;
++#else
+ 	return skip_spaces(args);
++#endif
+ }
+ EXPORT_SYMBOL(next_arg);

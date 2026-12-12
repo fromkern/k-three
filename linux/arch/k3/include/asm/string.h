@@ -21,6 +21,49 @@ static inline void *memset(void *s, int c, size_t count)
     return s;
 }
 
+#ifdef __K3_NATIVE_T27__
+#define __HAVE_ARCH_STRNCMP
+static inline int strncmp(const char *a, const char *b, size_t n)
+{
+    while (n--) {
+        unsigned char x = *a++, y = *b++;
+        if (x != y)
+            return x < y ? -1 : 1;
+        if (!x)
+            break;
+    }
+    return 0;
+}
+
+#define __HAVE_ARCH_MEMMOVE
+/* A T27 object occupies whole cells. A tryte lvalue would narrow pointers
+ * and aggregate fields. Reject wrapped spans before the first store. */
+static inline void *memmove(void *dest, const void *src, size_t count)
+{
+    unsigned long *d = dest;
+    const unsigned long *s = src;
+    if (!count)
+        return dest;
+    if ((unsigned long)d > 7625597484986UL - (count - 1) ||
+        (unsigned long)s > 7625597484986UL - (count - 1))
+        __builtin_trap();
+    if ((unsigned long)d > (unsigned long)s) {
+        while (count) {
+            --count;
+            d[count] = s[count];
+        }
+    } else {
+        for (size_t i = 0; i < count; ++i)
+            d[i] = s[i];
+    }
+    return dest;
+}
+
+static inline void *memcpy(void *dest, const void *src, size_t count)
+{
+    return memmove(dest, src, count);
+}
+#else
 static inline void *memcpy(void *dest, const void *src, size_t count)
 {
     char *tmp = (char *)dest;
@@ -30,6 +73,8 @@ static inline void *memcpy(void *dest, const void *src, size_t count)
     }
     return dest;
 }
+
+#endif
 
 static inline size_t strlen(const char *s)
 {
