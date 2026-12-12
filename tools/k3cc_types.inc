@@ -370,6 +370,7 @@ static int parse_type_specifier(void)
             if(g_structs[si].complete) type_error("duplicate aggregate definition");
             while(cur_tok()->type!=TOK_RBRACE) {
                 if(cur_tok()->type==TOK_EOF) type_error("unterminated aggregate definition");
+                if(match_tok(TOK_SEMI)) continue; /* GNU empty member declaration */
                 if(parse_static_assertion_if_present()) continue;
                 int base=parse_type_specifier();
                 if(match_tok(TOK_SEMI)) {

@@ -26,7 +26,8 @@ static void function_attributes(function_contract *contract,bool internal_inline
         do {
             token *name=cur_tok();
             expect_tok(TOK_IDENT,"function attribute");
-            if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
+            if(!strcmp(name->text,"__unused__") || !strcmp(name->text,"unused")) contract->maybe_unused=true;
+            else if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
             else if(!strcmp(name->text,"__warn_unused_result__") || !strcmp(name->text,"warn_unused_result"))
                 contract->warn_unused=true;
             else if(!strcmp(name->text,"__noreturn__") || !strcmp(name->text,"noreturn")) contract->no_return=true;

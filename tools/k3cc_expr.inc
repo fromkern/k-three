@@ -222,6 +222,7 @@ static int parse_postfix_node(void)
                 snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
             } else {
                 if(local>=0) g_locals[local].used=true;
+                else g_global_used[global]=true;
                 int type=local>=0 ? g_locals[local].type : g_global_types[global];
                 n=new_expression(EX_VARIABLE,type,-1,-1);
                 g_nodes[n].local=local>=0;g_nodes[n].reference=local>=0 ? local : global;

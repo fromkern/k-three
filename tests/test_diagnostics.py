@@ -31,6 +31,17 @@ class Diagnostics(unittest.TestCase):
         for bad in ['1,3','2,2','0,3','2,17']:
             self.compile(decl.replace('2, 3',bad),[],False)
 
+    def test_unused_storage_attributes_keep_other_checks(self):
+        self.compile('static __attribute__((__unused__)) const int key=2;'
+                     'int f(void){int *p __attribute__((unused))=0;return 42;}',
+                     ['-Wall','-Werror'])
+        msg=self.compile('static int key;static int used;int f(void){return used;}',
+                         ['-Werror=unused-variable'],False)
+        self.assertIn("unused static variable 'key'",msg)
+        self.assertNotIn("'used'",msg)
+        self.compile('int f(void){int x __attribute__((cold));return 0;}',[],False)
+        self.compile('struct EmptyTail{int x; ;};_Static_assert(sizeof(struct EmptyTail)==1,"size");',[])
+
     def test_must_check_result_diagnostics(self):
         decl=('static inline __attribute__((__warn_unused_result__)) int check(int n){return n;}'
               'void * __attribute__((warn_unused_result)) get_ptr(void);')

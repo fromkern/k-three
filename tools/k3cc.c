@@ -163,7 +163,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool cold,no_return,warn_unused,force_inline,init_text,init_data; int format,first; } function_contract;
+typedef struct { bool cold,maybe_unused,no_return,warn_unused,force_inline,init_text,init_data; int format,first; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -341,7 +341,8 @@ static int g_global_sizes[MAX_VARS];
 static int g_global_types[MAX_VARS];
 static bool g_global_external[MAX_VARS],g_init_data[MAX_VARS];
 static bool g_global_is_array[MAX_VARS];
-static bool g_global_internal[MAX_VARS];
+static bool g_global_internal[MAX_VARS],g_global_used[MAX_VARS];
+static int g_global_line[MAX_VARS];
 static size_t g_global_count = 0;
 
 /* Constant array initializers for globals are collected while parsing and
@@ -1379,6 +1380,13 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         native_type type=g_types[g_global_types[i]];
         if(g_global_external[i] && type.kind==TY_ARRAY && !type.count)
             type_error("incomplete external array requires a definition or --link-symbols");
+    }
+    for(size_t i=0;i<g_global_count;i++) {
+        if(g_global_internal[i] && !g_global_used[i] && !g_global_external[i]) {
+            char detail[160];
+            snprintf(detail,sizeof(detail),"unused static variable '%s'",g_globals[i]);
+            native_diagnostic("unused-variable",g_global_line[i],detail);
+        }
     }
     emit_reachable_inlines(out);
     if(g_uses_unsigned_runtime) append_unsigned_runtime(out);

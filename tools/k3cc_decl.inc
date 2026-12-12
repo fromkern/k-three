@@ -150,6 +150,10 @@ static void parse_declaration(FILE *out)
         token *name=NULL;
         int type=parse_declarator_head(base,&name,false);
         type=parse_array_declarator(type);
+        function_contract attr={0};
+        function_attributes(&attr,false);
+        if(attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
+           attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
         if(g_local_count==MAX_VARS) type_error("too many local variables");
@@ -157,7 +161,7 @@ static void parse_declaration(FILE *out)
         if(g_frame_words>K3_MAX_WORDS-(size_t)words) type_error("local frame exceeds compiler capacity");
         int index=(int)g_local_count++;
         var_symbol *local=&g_locals[index];
-        *local=(var_symbol){.line=name->line,.index=(int)g_frame_words,.size=words,.type=type,
+        *local=(var_symbol){.used=attr.maybe_unused,.line=name->line,.index=(int)g_frame_words,.size=words,.type=type,
                            .is_array=g_types[type].kind==TY_ARRAY,
                            .struct_idx=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1};
         snprintf(local->name,MAX_IDENT,"%s",name->text);g_frame_words+=(size_t)words;
@@ -266,6 +270,9 @@ static void parse_external_declaration(FILE *out)
         for(;;) {
             type=parse_array_declarator_mode(type,external);
             parse_global_variable(out,name->text,type,internal,external,contract.init_data);
+            int object=find_global(name->text);
+            g_global_line[object]=name->line;
+            g_global_used[object] |= contract.maybe_unused;
             if(!match_tok(TOK_COMMA)) break;
             name=NULL;type=parse_declarator_head(base,&name,false);
         }
