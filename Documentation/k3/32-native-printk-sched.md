@@ -43,8 +43,9 @@ The first four scalar arguments retain r0, r1, r2 and r4. The fifth starts
 at entry SP + 2. The hidden address follows the last stack argument at
 entry SP + 2 + max(arity - 4, 0). The callee copies the result there.
 The caller pops that address after argument cleanup. The copy test places
-a source across the balanced address cut. Indirect and variadic record
-returns and by-value record arguments remain unsupported.
+a source across the balanced address cut. Each fixed, direct by-value record argument
+uses one argument slot for a pointer to a caller-owned snapshot. Indirect
+and variadic record calls remain unsupported.
 
 Forced inline expansion gives generated labels a private prefix per use
 and routes early returns to a local frame restore. Recursive expansion,
@@ -59,8 +60,7 @@ hex conversion functions and callers still require validation.
 
 ## Build boundary
 
-Kbuild reaches the kstrtoull declaration in linux/kstrtox.h while compiling
-rq-offsets. Native long long still needs a multiword contract. Retain
-separate conversion paths for native 27/54-trit integers and fixed-format
-octet records. Check syntax, overflow, base detection, newline handling and
-unchanged outputs on failure before migrating string conversion callers.
+The [next integration group](33-native-kernel-layout.md) supplies explicit
+27/54-trit conversions for kstrtox, tests canonical scheduler storage and
+reaches signal set operations. General C long long and binary printf
+conversions still require distinct contracts.

@@ -78,14 +78,15 @@ report retain the actual stage exits. No failure is converted into boot evidence
 
 Native tool version/Kconfig registration allows actual ARCH=k3 defconfig to
 complete. Real bounds.s/bounds.h and architecture asm-offsets now generate.
-Thirty-three architecture/runtime objects build through configured upstream Kbuild recipes and
+Thirty-seven kernel and architecture objects build through configured upstream Kbuild recipes and
 execute in an independent native primitive harness. Full prepare still fails in
 kernel/sched/rq-offsets.s. Maple Boolean flags now use native trit positions;
 height is a separate native ordinal, initialized/copied/reset with the tree.
 [Native wide arithmetic](30-native-wide-math.md) and [native timestamps](31-native-time.md)
 replace the former binary limit calculations. The fixed lexer window can now
-recycle complete declarations. The [log and scheduler changes](32-native-printk-sched.md)
-move the rq-offsets failure to long long in linux/kstrtox.h.
+recycle complete declarations. The [scheduler work](32-native-printk-sched.md)
+and [MM integration](33-native-kernel-layout.md) move the first reported
+rq-offsets failure to the binary complement in linux/signal.h.
 Maple pointer tags, node alignment/allocator contracts
 and full RCU traversal remain unported; flag metadata success is not a working tree. See [Maple metadata](29-native-maple-metadata.md).
 Native multiword task flags and stateless reporting components are verified.
@@ -97,7 +98,8 @@ printf conversions on direct calls with visible attributes, stages cold bodies
 after normal code, and guards noreturn calls against a returning callee.
 Sectioned objects preserve .init.text and .init.data with distinct ELF flags.
 GNU case ranges split at the natural word encoding cut when necessary.
-The full task layout is still unavailable.
+Kbuild compiles the canonical task layout in COMPILE_OFFSETS mode.
+The guest verifies task flags and reschedule operations on this type.
 See [native task flags](28-native-task-flags.md).
 The native random.h adapter compiles but its real upstream entropy-provider
 link remains incomplete. See [native randomness](27-native-randomness.md).
