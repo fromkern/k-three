@@ -983,7 +983,8 @@ static void emit_cond_jump(FILE *out, const char *cond, int label)
 
 /* Scan a switch body for top-level `case`/`default` labels and assign each a
  * fresh label in source order.  Returns the token index of the closing `}`. */
-static size_t scan_switch_body(size_t start, int64_t *values, int *labels,
+static size_t scan_switch_body(size_t start, bool natural, int64_t *values,
+                               int64_t *ends, int *labels,
                                int *count, int *default_label,
                                bool *has_default)
 {
@@ -1007,10 +1008,20 @@ static size_t scan_switch_body(size_t start, int64_t *values, int *labels,
             size_t saved=g_token_pos;g_token_pos=i+1;
             int value_type_id;
             int64_t value=parse_integer_constant_expression("case label",&value_type_id);
+            int64_t last=value;
+            if(match_tok(TOK_ELLIPSIS))
+                last=parse_integer_constant_expression("case upper bound",&value_type_id);
+            if(natural) {
+                if(value<0) value+=INT64_C(7625597484987);
+                if(last<0) last+=INT64_C(7625597484987);
+            }
+            if(last<value) type_error("descending switch case range");
             expect_tok(TOK_COLON,"':' after case value");
             size_t j=g_token_pos-1;g_token_pos=saved;
             if(*count==MAX_SWITCH_CASES) type_error("too many switch case labels");
-            for(int k=0;k<*count;k++) if(values[k]==value) type_error("duplicate case value");
+            for(int k=0;k<*count;k++)
+                if(values[k]<=last && value<=ends[k]) type_error("duplicate case value or overlapping range");
+            ends[*count] = last;
             values[*count] = value;
             labels[*count] = ++g_label_counter;
             (*count)++;
@@ -1031,6 +1042,20 @@ static size_t scan_switch_body(size_t start, int64_t *values, int *labels,
     exit(1);
 }
 
+/* Branch on a closed interval of balanced words. No subtraction at
+ * extrema and no code expansion proportional to the number of values. */
+static void emit_case_range(FILE *out,int64_t low,int64_t high,int label)
+{
+    fprintf(out,"    li r1, #%lld\n    cmp r2, r0, r1\n",(long long)low);
+    if(low==high) {
+        fprintf(out,"    brz r2, .L%d\n",label);
+        return;
+    }
+    int miss=++g_label_counter;
+    fprintf(out,"    brn r2, .L%d\n    li r1, #%lld\n    cmp r2, r0, r1\n",miss,(long long)high);
+    fprintf(out,"    brp r2, .L%d\n    jmp .L%d\n.L%d:\n",miss,label,miss);
+}
+
 /* switch (expr) { case c: ... default: ... } with C fallthrough.  The
  * controlling value stays in r0 while the dispatch chain compares it against
  * each case constant.  Cases must sit directly in the switch body (not inside
@@ -1040,7 +1065,7 @@ static void parse_switch(FILE *out)
 {
     size_t saved_locals=g_local_count,saved_words=g_frame_words,saved_scope=g_scope_local_start;
     int saved_aliases=g_alias_count,saved_enums=g_enum_value_count;
-    int64_t values[MAX_SWITCH_CASES];
+    int64_t values[MAX_SWITCH_CASES],ends[MAX_SWITCH_CASES];
     int labels[MAX_SWITCH_CASES];
     int count = 0;
     int default_label = 0;
@@ -1054,16 +1079,23 @@ static void parse_switch(FILE *out)
 
     g_scope_local_start=g_local_count;
     size_t body_start = g_token_pos;
-    size_t body_end = scan_switch_body(body_start, values, labels, &count,
+    bool natural=type_is_unsigned_word(integer_promotion_type(g_last_expression_type));
+    size_t body_end = scan_switch_body(body_start, natural, values, ends, labels, &count,
                                        &default_label, &has_default);
 
     int end_label = ++g_label_counter;
 
     /* Dispatch: r0 holds the controlling value. */
     for (int k = 0; k < count; ++k) {
-        fprintf(out, "    li r1, #%lld\n", (long long)values[k]);
-        fprintf(out, "    cmp r2, r0, r1\n");
-        fprintf(out, "    brz r2, .L%d\n", labels[k]);
+        const int64_t limit=INT64_C(3812798742493),radix=INT64_C(7625597484987);
+        int64_t low=values[k],high=ends[k];
+        /* A natural interval may straddle the balanced representation cut. */
+        if(low<=limit && high>limit) {
+            emit_case_range(out,low,limit,labels[k]);
+            low=limit+1;
+        }
+        if(low>limit) { low-=radix;high-=radix; }
+        emit_case_range(out,low,high,labels[k]);
     }
     fprintf(out, "    jmp .L%d\n", has_default ? default_label : end_label);
 
@@ -1075,6 +1107,7 @@ static void parse_switch(FILE *out)
         if (cur_tok()->type == TOK_CASE) {
             advance_tok();
             (void)parse_const_int("case label");
+            if(match_tok(TOK_ELLIPSIS)) (void)parse_const_int("case upper bound");
             expect_tok(TOK_COLON, "':' after case label");
             fprintf(out, ".L%d:\n", labels[k++]);
         } else if (cur_tok()->type == TOK_DEFAULT) {

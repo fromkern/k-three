@@ -45,6 +45,31 @@ int cold_value(const char *fmt,...){
 int main(void){return cold_value("%d",42);}
 """)
 
+    def test_case_ranges_cover_balanced_and_natural_cuts(self):
+        self.execute("""
+int level(char ch){switch(ch){case '0' ... '7':case 'c':return 1;}return 0;}
+int balanced(int x){switch(x){case -3812798742493 ... -1:return 2;default:return 3;}}
+int natural(unsigned x){switch(x){case 3812798742492U ... 3812798742495U:return 4;
+case 7625597484985U ... 7625597484986U:return 5;default:return 6;}}
+int main(void){
+ if(!level('0') || !level('7') || !level('c') || level('8'))return -1;
+ if(balanced(-3812798742493)!=2 || balanced(-1)!=2 || balanced(0)!=3)return -2;
+ if(natural(3812798742491U)!=6 || natural(3812798742492U)!=4 ||
+    natural(3812798742493U)!=4 || natural(3812798742494U)!=4 ||
+    natural(3812798742495U)!=4 || natural(3812798742496U)!=6 ||
+    natural(7625597484986U)!=5 || natural(0)!=6)return -3;
+ return 42;}
+""")
+        for labels in ['case 1 ... 3:case 3:', 'case 5 ... 4:',
+                       'case -1:case 7625597484985U ... 7625597484986U:']:
+            unit=self.path/'range.c';out=unit.with_suffix('.s')
+            unit.write_text('void test(unsigned n){switch(n){'+labels+'break;}}')
+            out.write_text('preserved')
+            result=self.run_tool([CC,str(unit),'-o',str(out)])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('range',result.stderr)
+            self.assertEqual(out.read_text(),'preserved')
+
     def test_void_and_multilevel_pointer_calls(self):
         self.execute('''typedef int *P;typedef P *PP;
 int state;

@@ -17,7 +17,7 @@ static int format_index(void)
     return (int)number->val;
 }
 
-static void function_attributes(function_contract *contract)
+static void function_attributes(function_contract *contract,bool internal_inline)
 {
     while(cur_tok()->type==TOK_IDENT && !strcmp(cur_tok()->text,"__attribute__")) {
         advance_tok();
@@ -54,6 +54,10 @@ static void function_attributes(function_contract *contract)
                     type_error("conflicting printf attributes");
                 contract->format=position;
                 contract->first=first;
+            } else if(internal_inline) {
+                if(strcmp(name->text,"__gnu_inline__") && strcmp(name->text,"__unused__") &&
+                   strcmp(name->text,"__no_instrument_function__"))
+                    type_error("unsupported static inline code-generation attribute");
             } else type_error("unsupported native function attribute");
         } while(match_tok(TOK_COMMA));
         expect_tok(TOK_RPAREN,"')' after function attribute list");

@@ -31,6 +31,14 @@ class Diagnostics(unittest.TestCase):
         for bad in ['1,3','2,2','0,3','2,17']:
             self.compile(decl.replace('2, 3',bad),[],False)
 
+    def test_static_inline_printk_contract(self):
+        decl=('static inline __attribute__((__gnu_inline__,__unused__,__no_instrument_function__)) '
+              '__attribute__((__format__(printf,1,2))) __attribute__((__cold__)) '
+              'void early_printk(const char *s,...){puts(s);}')
+        self.compile(decl+'void f(void){early_printk("%s","ok");}', ['-Wall','-Werror'])
+        self.assertIn('mismatch',self.compile(decl+'void f(void){early_printk("%s",3);}',
+                                            ['-Wall','-Werror'],False))
+
     def test_noreturn_and_cold_contracts(self):
         decl='void fatal(void) __attribute__((__noreturn__)) __attribute__((__cold__));'
         self.compile(decl+'void fatal(void){__builtin_trap();} int run(void){fatal();}',

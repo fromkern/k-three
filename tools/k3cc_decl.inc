@@ -234,9 +234,9 @@ static void parse_external_declaration(FILE *out)
     if(match_tok(TOK_SEMI)) return;
     if(cur_tok()->type==TOK_TYPEDEF) { parse_typedef_declaration();return; }
     function_contract contract={0};
-    function_attributes(&contract);
+    function_attributes(&contract,false);
     bool internal=match_tok(TOK_STATIC),external=match_tok(TOK_EXTERN);
-    function_attributes(&contract);
+    function_attributes(&contract,false);
     if(internal && external) type_error("conflicting storage classes");
     bool inline_hint=cur_tok()->type==TOK_IDENT &&
         (strcmp(cur_tok()->text,"inline")==0 || strcmp(cur_tok()->text,"__inline__")==0 || strcmp(cur_tok()->text,"__inline")==0);
@@ -245,21 +245,10 @@ static void parse_external_declaration(FILE *out)
         if(!internal) type_error("external inline linkage semantics are not implemented");
         /* Static inline permits an internal out-of-line body. These annotations
          * are true for this uninstrumented backend; forced inlining rejects. */
-        while(cur_tok()->type==TOK_IDENT && strcmp(cur_tok()->text,"__attribute__")==0) {
-            advance_tok();expect_tok(TOK_LPAREN,"'(' after inline attribute");
-            expect_tok(TOK_LPAREN,"'(' before inline attribute list");
-            do {
-                token *attribute=cur_tok();expect_tok(TOK_IDENT,"static inline annotation");
-                if(strcmp(attribute->text,"__gnu_inline__")!=0 && strcmp(attribute->text,"__unused__")!=0 &&
-                   strcmp(attribute->text,"__no_instrument_function__")!=0)
-                    type_error("unsupported static inline code-generation attribute");
-            } while(match_tok(TOK_COMMA));
-            expect_tok(TOK_RPAREN,"')' after inline attribute list");
-            expect_tok(TOK_RPAREN,"')' after inline attribute");
-        }
+        function_attributes(&contract,true);
     }
     int base=parse_type_specifier();
-    function_attributes(&contract);
+    function_attributes(&contract,false);
     bool annotated=contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
         if(annotated || contract.init_data) type_error("attribute requires a declarator");
@@ -313,7 +302,7 @@ static void parse_external_declaration(FILE *out)
         parameters[count++]=parameter;g_frame_words++;
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_RPAREN,"')' after parameters");
-    function_attributes(&contract);
+    function_attributes(&contract,false);
     bool declaration=match_tok(TOK_SEMI);
     if(!declaration && !internal && find_function(function_name)<0) {
         native_diagnostic("missing-prototypes",name->line,"external function definition has no previous prototype");
