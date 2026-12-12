@@ -40,6 +40,7 @@ if(ioremap(7625597484986UL,2) || ioremap(1,0) || ioremap(0,6562))return -9;retur
 ''')
     def test_collision_rollback_pool_exhaustion_permissions_and_irq_restore(self):
         self.execute('''#include <asm/io.h>
+#include <asm/vmalloc.h>
 #include <asm/irqflags.h>
 #include <k3/control.h>
 int main(void){arch_local_irq_disable();if(!k3t_map(0,387421218,14348907,3))return -1;
@@ -47,6 +48,7 @@ void *p=ioremap(7625597483529UL,1458);if((unsigned long)p!=387427050UL)return -2
 int pa=0;if(k3t_translate(0,387420489,1,&pa) || !k3t_translate(0,387421218,1,&pa) || pa!=14348907)return -3;
 iounmap(p);if(!k3t_unmap(0,387421218))return -4;
 void *maps[9];int i=0;arch_local_irq_enable();while(i<9){maps[i]=ioremap(7625597484258UL,729);if(!maps[i] || arch_irqs_disabled())return -5;
+if((unsigned long)maps[i]!=IOREMAP_START+i*6561UL || IOREMAP_END!=387479538UL)return -9;
 if(!k3t_translate(0,(int)maps[i],3,&pa) || k3t_translate(0,(int)maps[i],4,&pa) || k3t_translate(0,(int)maps[i],9,&pa))return -6;i++;}
 if(ioremap(0,1) || arch_irqs_disabled())return -7;i=0;while(i<9){iounmap(maps[i]);i++;}
 p=ioremap(0,1);if(!p)return -8;iounmap(p);return 42;}
@@ -151,6 +153,8 @@ if(k3_swap_octets(data,data,3))return -5;return 42;}
         with tempfile.TemporaryDirectory(prefix='k3-mmio-invalid-') as directory:
             unit=Path(directory)/'bad.c';out=Path(directory)/'bad.o'
             cases=[('#include <asm/io.h>\nint main(void){return inw(0);}',[]),
+                   ('#include <asm/vmalloc.h>\nint main(void){arch_vmap_pte_range_map_size(0);return 0;}',[]),
+                   ('#include <asm/vmalloc.h>\nint main(void){arch_vmap_pte_supported_shift(0);return 0;}',[]),
                    ('#include <asm/io.h>\nint main(void){return readq(0);}',[]),
                    ('#include <asm/k3_preempt.h>\nint main(void){return 0;}',['-DCONFIG_SMP=1']),
                    ('#include <asm/k3_preempt.h>\nint main(void){return 0;}',['-DCONFIG_PREEMPTION=1']),
