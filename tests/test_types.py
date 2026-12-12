@@ -345,6 +345,20 @@ int main(void){
 '''
         for base in (10000,(3**27-1)//2+1000):
             with self.subTest(base=base):self.execute(source,base=base)
+    def test_pointer_predicate_is_unevaluated(self):
+        self.execute("""
+int state;
+int *get(void){state++;return &state;}
+int main(void){
+ int a[3];int *p=a;
+ _Static_assert(__builtin_k3_pointer_p(a),"array decay");
+ _Static_assert(!__builtin_k3_pointer_p((unsigned long)p),"integer cast");
+ if(!__builtin_k3_pointer_p(get()) || !__builtin_k3_pointer_p(p++))return -1;
+ if(__builtin_k3_pointer_p(state++) || p!=a || state)return -2;
+ return 42;
+}
+""")
+
     def test_static_inline_reachability(self):
         self.execute("""
 extern int provider(void);

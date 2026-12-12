@@ -128,6 +128,14 @@ static int parse_postfix_node(void)
                 if(bound>INT64_C(3812798742493)) bound-=INT64_C(7625597484987);
                 n=number_node(bound);g_nodes[n].type=unqualified_type(type);return n;
             }
+            if(strcmp(name,"__builtin_k3_pointer_p")==0) {
+                int operand=parse_assignment_node();
+                expect_tok(TOK_RPAREN,"')' after native pointer predicate");
+                int type=value_type(operand);
+                if(!type_is_integer(type) && !type_is_pointer(type))
+                    type_error("pointer predicate requires a pointer or integer");
+                return number_node(type_is_pointer(type));
+            }
             if(strcmp(name,"__builtin_types_compatible_p")==0) {
                 token *unused=NULL;
                 int first=parse_declarator_head(parse_type_specifier(),&unused,true);
