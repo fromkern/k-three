@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/idr.h
++++ b/include/linux/idr.h
+@@ -254,7 +254,11 @@
+  */
+ #define IDA_CHUNK_SIZE		128	/* 128 bytes per chunk */
+ #define IDA_BITMAP_LONGS	(IDA_CHUNK_SIZE / sizeof(long))
++#ifdef __K3_NATIVE_T27__
++#define IDA_BITMAP_BITS (IDA_BITMAP_LONGS * K3_FLAGS_PER_WORD)
++#else
+ #define IDA_BITMAP_BITS 	(IDA_BITMAP_LONGS * sizeof(long) * 8)
++#endif
+ 
+ struct ida_bitmap {
+ 	unsigned long		bitmap[IDA_BITMAP_LONGS];
+@@ -290,7 +294,7 @@
+  */
+ static inline int ida_alloc(struct ida *ida, gfp_t gfp)
+ {
+-	return ida_alloc_range(ida, 0, ~0, gfp);
++	return ida_alloc_range(ida, 0, UINT_MAX, gfp);
+ }
+ 
+ /**
+@@ -308,7 +312,7 @@
+  */
+ static inline int ida_alloc_min(struct ida *ida, unsigned int min, gfp_t gfp)
+ {
+-	return ida_alloc_range(ida, min, ~0, gfp);
++	return ida_alloc_range(ida, min, UINT_MAX, gfp);
+ }
+ 
+ /**
+@@ -346,6 +350,6 @@
+ 
+ static inline int ida_find_first(struct ida *ida)
+ {
+-	return ida_find_first_range(ida, 0, ~0);
++	return ida_find_first_range(ida, 0, UINT_MAX);
+ }
+ #endif /* __IDR_H__ */

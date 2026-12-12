@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/nospec.h
++++ b/include/linux/nospec.h
+@@ -15,6 +15,27 @@
+ # define barrier_nospec() do { } while (0)
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++/* K3 executes in order. The mask represents 27 logical flags, not an
++ * arithmetic address. Select the original cell explicitly so every trit
++ * survives, including negative balanced digits in upper-half addresses.
++ */
++static inline unsigned long array_index_mask_nospec(unsigned long index,
++						    unsigned long size)
++{
++	barrier();
++	return index < size ? 3812798742493UL : 0UL;
++}
++
++#define array_index_nospec(index, size) ({                              \
++	__auto_type __k3_idx = (index);                                \
++	__auto_type __k3_lim = (size);                                 \
++	_Static_assert(sizeof(__k3_idx) <= sizeof(long), "index");      \
++	_Static_assert(sizeof(__k3_lim) <= sizeof(long), "size");       \
++	(typeof(__k3_idx))(array_index_mask_nospec(__k3_idx, __k3_lim) \
++			   ? __k3_idx : 0);                             \
++})
++#else
+ /**
+  * array_index_mask_nospec() - generate a ~0 mask when index < size, 0 otherwise
+  * @index: array element index
+@@ -63,6 +84,7 @@
+ 									\
+ 	(typeof(_i)) (_i & _mask);					\
+ })
++#endif
+ 
+ /* Speculation control prctl */
+ int arch_prctl_spec_ctrl_get(struct task_struct *task, unsigned long which);
+--- a/include/linux/fdtable.h
++++ b/include/linux/fdtable.h
+@@ -73,6 +73,11 @@
+ {
+ 	struct fdtable *fdt = rcu_dereference_raw(files->fdt);
+ 	unsigned long mask = array_index_mask_nospec(fd, fdt->max_fds);
++#ifdef __K3_NATIVE_T27__
++	if (!mask)
++		return NULL;
++	return rcu_dereference_raw(fdt->fd[fd]);
++#else
+ 	struct file *needs_masking;
+ 
+ 	/*
+@@ -83,6 +88,7 @@
+ 	 */
+ 	needs_masking = rcu_dereference_raw(fdt->fd[fd&mask]);
+ 	return (struct file *)(mask & (unsigned long)needs_masking);
++#endif
+ }
+ 
+ static inline struct file *files_lookup_fd_locked(struct files_struct *files, unsigned int fd)
+--- a/include/linux/list_bl.h
++++ b/include/linux/list_bl.h
+@@ -18,6 +18,9 @@
+  * some fast and compact auxiliary data.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && (defined(CONFIG_SMP) || defined(CONFIG_DEBUG_SPINLOCK))
++#error Native hlist_bl requires untagged UP list heads
++#endif
+ #if defined(CONFIG_SMP) || defined(CONFIG_DEBUG_SPINLOCK)
+ #define LIST_BL_LOCKMASK	1UL
+ #else
+@@ -56,8 +59,12 @@
+ 
+ static inline struct hlist_bl_node *hlist_bl_first(struct hlist_bl_head *h)
+ {
++#ifdef __K3_NATIVE_T27__
++	return h->first;
++#else
+ 	return (struct hlist_bl_node *)
+ 		((unsigned long)h->first & ~LIST_BL_LOCKMASK);
++#endif
+ }
+ 
+ static inline void hlist_bl_set_first(struct hlist_bl_head *h,
+@@ -66,12 +73,20 @@
+ 	LIST_BL_BUG_ON((unsigned long)n & LIST_BL_LOCKMASK);
+ 	LIST_BL_BUG_ON(((unsigned long)h->first & LIST_BL_LOCKMASK) !=
+ 							LIST_BL_LOCKMASK);
++#ifdef __K3_NATIVE_T27__
++	h->first = n;
++#else
+ 	h->first = (struct hlist_bl_node *)((unsigned long)n | LIST_BL_LOCKMASK);
++#endif
+ }
+ 
+ static inline bool hlist_bl_empty(const struct hlist_bl_head *h)
+ {
++#ifdef __K3_NATIVE_T27__
++	return !READ_ONCE(h->first);
++#else
+ 	return !((unsigned long)READ_ONCE(h->first) & ~LIST_BL_LOCKMASK);
++#endif
+ }
+ 
+ static inline void hlist_bl_add_head(struct hlist_bl_node *n,
+@@ -96,9 +111,13 @@
+ 	next->pprev = &n->next;
+ 
+ 	/* pprev may be `first`, so be careful not to lose the lock bit */
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(*pprev, n);
++#else
+ 	WRITE_ONCE(*pprev,
+ 		   (struct hlist_bl_node *)
+ 			((uintptr_t)n | ((uintptr_t)*pprev & LIST_BL_LOCKMASK)));
++#endif
+ }
+ 
+ static inline void hlist_bl_add_behind(struct hlist_bl_node *n,
+@@ -120,10 +139,14 @@
+ 	LIST_BL_BUG_ON((unsigned long)n & LIST_BL_LOCKMASK);
+ 
+ 	/* pprev may be `first`, so be careful not to lose the lock bit */
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(*pprev, next);
++#else
+ 	WRITE_ONCE(*pprev,
+ 		   (struct hlist_bl_node *)
+ 			((unsigned long)next |
+ 			 ((unsigned long)*pprev & LIST_BL_LOCKMASK)));
++#endif
+ 	if (next)
+ 		next->pprev = pprev;
+ }
+--- a/include/linux/rculist_bl.h
++++ b/include/linux/rculist_bl.h
+@@ -14,14 +14,22 @@
+ 	LIST_BL_BUG_ON((unsigned long)n & LIST_BL_LOCKMASK);
+ 	LIST_BL_BUG_ON(((unsigned long)h->first & LIST_BL_LOCKMASK) !=
+ 							LIST_BL_LOCKMASK);
++#ifdef __K3_NATIVE_T27__
++	rcu_assign_pointer(h->first, n);
++#else
+ 	rcu_assign_pointer(h->first,
+ 		(struct hlist_bl_node *)((unsigned long)n | LIST_BL_LOCKMASK));
++#endif
+ }
+ 
+ static inline struct hlist_bl_node *hlist_bl_first_rcu(struct hlist_bl_head *h)
+ {
++#ifdef __K3_NATIVE_T27__
++	return rcu_dereference_check(h->first, hlist_bl_is_locked(h));
++#else
+ 	return (struct hlist_bl_node *)
+ 		((unsigned long)rcu_dereference_check(h->first, hlist_bl_is_locked(h)) & ~LIST_BL_LOCKMASK);
++#endif
+ }
+ 
+ /**

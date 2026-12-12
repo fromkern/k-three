@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/kdev_t.h
++++ b/include/linux/kdev_t.h
+@@ -4,12 +4,17 @@
+ 
+ #include <uapi/linux/kdev_t.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_kdev.h>
++#else
+ #define MINORBITS	20
+ #define MINORMASK	((1U << MINORBITS) - 1)
+ 
+ #define MAJOR(dev)	((unsigned int) ((dev) >> MINORBITS))
+ #define MINOR(dev)	((unsigned int) ((dev) & MINORMASK))
+ #define MKDEV(ma,mi)	(((ma) << MINORBITS) | (mi))
++
++#endif
+ 
+ #define print_dev_t(buffer, dev)					\
+ 	sprintf((buffer), "%u:%u\n", MAJOR(dev), MINOR(dev))
+@@ -20,6 +25,7 @@
+ 		buffer;							\
+ 	})
+ 
++#ifndef __K3_NATIVE_T27__
+ /* acceptable for old filesystems */
+ static __always_inline bool old_valid_dev(dev_t dev)
+ {
+@@ -79,5 +85,6 @@
+ {
+ 	return dev & 0x3ffff;
+ }
++#endif /* !__K3_NATIVE_T27__ */
+ 
+ #endif

@@ -1,0 +1,476 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/workqueue_types.h
++++ b/include/linux/workqueue_types.h
+@@ -15,6 +15,9 @@
+ 
+ struct work_struct {
+ 	atomic_long_t data;
++#ifdef __K3_NATIVE_T27__
++	unsigned long k3_owner;
++#endif
+ 	struct list_head entry;
+ 	work_func_t func;
+ #ifdef CONFIG_LOCKDEP
+--- a/include/linux/workqueue.h
++++ b/include/linux/workqueue.h
+@@ -18,7 +18,8 @@
+ #include <linux/workqueue_types.h>
+ 
+ /*
+- * The first word is the work queue pointer and the flags rolled into
++ * K3 separates ownership from metadata. Elsewhere the first word
++ * is the work queue pointer and the flags rolled into
+  * one
+  */
+ #define work_data_bits(work) ((unsigned long *)(&(work)->data))
+@@ -33,6 +34,9 @@
+ #endif
+ 	WORK_STRUCT_FLAG_BITS,
+ 
++#ifdef __K3_NATIVE_T27__
++	WORK_OFFQ_BH_BIT = WORK_STRUCT_FLAG_BITS,
++#else
+ 	/* color for workqueue flushing */
+ 	WORK_STRUCT_COLOR_SHIFT	= WORK_STRUCT_FLAG_BITS,
+ 	WORK_STRUCT_COLOR_BITS	= 4,
+@@ -71,6 +75,7 @@
+ 	WORK_OFFQ_POOL_SHIFT	= WORK_OFFQ_DISABLE_SHIFT + WORK_OFFQ_DISABLE_BITS,
+ 	WORK_OFFQ_LEFT		= BITS_PER_LONG - WORK_OFFQ_POOL_SHIFT,
+ 	WORK_OFFQ_POOL_BITS	= WORK_OFFQ_LEFT <= 31 ? WORK_OFFQ_LEFT : 31,
++#endif
+ };
+ 
+ enum work_flags {
+@@ -86,7 +91,11 @@
+ };
+ 
+ enum wq_misc_consts {
++#ifdef __K3_NATIVE_T27__
++	WORK_NR_COLORS		= 16,
++#else
+ 	WORK_NR_COLORS		= (1 << WORK_STRUCT_COLOR_BITS),
++#endif
+ 
+ 	/* not bound to any CPU, prefer the local CPU */
+ 	WORK_CPU_UNBOUND	= NR_CPUS,
+@@ -100,6 +109,17 @@
+ };
+ 
+ /* Convenience constants - of type 'unsigned long', not 'enum'! */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_work.h>
++#define WORK_DATA_INIT() ATOMIC_INIT(WORK_STRUCT_NO_POOL)
++#define WORK_DATA_STATIC_INIT() ATOMIC_INIT(WORK_STRUCT_STATIC)
++#define __work_reset_data(w) do { \
++		(w)->data = (atomic_long_t) WORK_DATA_INIT(); \
++		K3_WORK_INIT_OWNER(w); \
++	} while (0)
++#else
++#define work_low_flags(data) (data)
++#define __work_reset_data(w) ((w)->data = (atomic_long_t) WORK_DATA_INIT())
+ #define WORK_OFFQ_BH		(1ul << WORK_OFFQ_BH_BIT)
+ #define WORK_OFFQ_FLAG_MASK	(((1ul << WORK_OFFQ_FLAG_BITS) - 1) << WORK_OFFQ_FLAG_SHIFT)
+ #define WORK_OFFQ_DISABLE_MASK	(((1ul << WORK_OFFQ_DISABLE_BITS) - 1) << WORK_OFFQ_DISABLE_SHIFT)
+@@ -110,6 +130,7 @@
+ #define WORK_DATA_INIT()	ATOMIC_LONG_INIT((unsigned long)WORK_STRUCT_NO_POOL)
+ #define WORK_DATA_STATIC_INIT()	\
+ 	ATOMIC_LONG_INIT((unsigned long)(WORK_STRUCT_NO_POOL | WORK_STRUCT_STATIC))
++#endif
+ 
+ struct delayed_work {
+ 	struct work_struct work;
+@@ -263,7 +284,7 @@
+ extern void destroy_delayed_work_on_stack(struct delayed_work *work);
+ static inline unsigned int work_static(struct work_struct *work)
+ {
+-	return *work_data_bits(work) & WORK_STRUCT_STATIC;
++	return work_low_flags(*work_data_bits(work)) & WORK_STRUCT_STATIC;
+ }
+ #else
+ static inline void __init_work(struct work_struct *work, int onstack) { }
+@@ -283,7 +304,7 @@
+ #define __INIT_WORK_KEY(_work, _func, _onstack, _key)			\
+ 	do {								\
+ 		__init_work((_work), _onstack);				\
+-		(_work)->data = (atomic_long_t) WORK_DATA_INIT();	\
++		__work_reset_data(_work);	\
+ 		lockdep_init_map(&(_work)->lockdep_map, "(work_completion)"#_work, (_key), 0); \
+ 		INIT_LIST_HEAD(&(_work)->entry);			\
+ 		(_work)->func = (_func);				\
+@@ -292,7 +313,7 @@
+ #define __INIT_WORK_KEY(_work, _func, _onstack, _key)			\
+ 	do {								\
+ 		__init_work((_work), _onstack);				\
+-		(_work)->data = (atomic_long_t) WORK_DATA_INIT();	\
++		__work_reset_data(_work);	\
+ 		INIT_LIST_HEAD(&(_work)->entry);			\
+ 		(_work)->func = (_func);				\
+ 	} while (0)
+--- a/kernel/workqueue.c
++++ b/kernel/workqueue.c
+@@ -301,7 +301,11 @@
+ 	 */
+ 	struct kthread_work	release_work;
+ 	struct rcu_head		rcu;
++#ifdef __K3_NATIVE_T27__
++};
++#else
+ } __aligned(1 << WORK_STRUCT_PWQ_SHIFT);
++#endif
+ 
+ /*
+  * Structure used to wait for workqueue flush.
+@@ -399,10 +403,17 @@
+ 	int			*cpu_pod;	/* cpu -> pod */
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++struct work_offq_data {
++	unsigned int pool_id;
++	unsigned int disable;
++	unsigned int flags;
++#else
+ struct work_offq_data {
+ 	u32			pool_id;
+ 	u32			disable;
+ 	u32			flags;
++#endif
+ };
+ 
+ static const char *wq_affn_names[WQ_AFFN_NR_TYPES] = {
+@@ -760,13 +771,21 @@
+ 
+ static unsigned int work_color_to_flags(int color)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_work_color(color);
++#else
+ 	return color << WORK_STRUCT_COLOR_SHIFT;
++#endif
+ }
+ 
+ static int get_work_color(unsigned long work_data)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_work_payload(work_data);
++#else
+ 	return (work_data >> WORK_STRUCT_COLOR_SHIFT) &
+ 		((1 << WORK_STRUCT_COLOR_BITS) - 1);
++#endif
+ }
+ 
+ static int work_next_color(int color)
+@@ -793,6 +812,23 @@
+  * queued anywhere after initialization until it is sync canceled.  pwq is
+  * available only while the work item is queued.
+  */
++#ifdef __K3_NATIVE_T27__
++static void set_work_pwq(struct work_struct *work, struct pool_workqueue *pwq,
++			 unsigned long flags)
++{
++	WARN_ON_ONCE(!work_pending(work));
++	k3_work_publish(work, (unsigned long)pwq,
++			WORK_STRUCT_PENDING + WORK_STRUCT_PWQ + flags);
++}
++
++static void set_work_pool_and_keep_pending(struct work_struct *work,
++					  int pool_id, unsigned long flags)
++{
++	WARN_ON_ONCE(!work_pending(work));
++	k3_work_publish(work, k3_work_pool_owner(pool_id),
++			WORK_STRUCT_PENDING + flags);
++}
++#else
+ static inline void set_work_data(struct work_struct *work, unsigned long data)
+ {
+ 	WARN_ON_ONCE(!work_pending(work));
+@@ -812,6 +848,7 @@
+ 	set_work_data(work, ((unsigned long)pool_id << WORK_OFFQ_POOL_SHIFT) |
+ 		      WORK_STRUCT_PENDING | flags);
+ }
++#endif
+ 
+ static void set_work_pool_and_clear_pending(struct work_struct *work,
+ 					    int pool_id, unsigned long flags)
+@@ -823,8 +860,13 @@
+ 	 * owner.
+ 	 */
+ 	smp_wmb();
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(!work_pending(work));
++	k3_work_publish(work, k3_work_pool_owner(pool_id), flags);
++#else
+ 	set_work_data(work, ((unsigned long)pool_id << WORK_OFFQ_POOL_SHIFT) |
+ 		      flags);
++#endif
+ 	/*
+ 	 * The following mb guarantees that previous clear of a PENDING bit
+ 	 * will not be reordered with any speculative LOADS or STORES from
+@@ -856,6 +898,17 @@
+ 	smp_mb();
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static struct pool_workqueue *get_work_pwq(struct work_struct *work)
++{
++	struct k3_work_snapshot state;
++
++	k3_work_snapshot(work, &state);
++	if (work_low_flags(state.data) & WORK_STRUCT_PWQ)
++		return (struct pool_workqueue *)state.owner;
++	return NULL;
++}
++#else
+ static inline struct pool_workqueue *work_struct_pwq(unsigned long data)
+ {
+ 	return (struct pool_workqueue *)(data & WORK_STRUCT_PWQ_MASK);
+@@ -870,6 +923,7 @@
+ 	else
+ 		return NULL;
+ }
++#endif
+ 
+ /**
+  * get_work_pool - return the worker_pool a given work was associated with
+@@ -888,6 +942,16 @@
+  */
+ static struct worker_pool *get_work_pool(struct work_struct *work)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct k3_work_snapshot state;
++	int pool_id;
++
++	assert_rcu_or_pool_mutex();
++	k3_work_snapshot(work, &state);
++	if (work_low_flags(state.data) & WORK_STRUCT_PWQ)
++		return ((struct pool_workqueue *)state.owner)->pool;
++	pool_id = k3_work_pool_id(state.owner);
++#else
+ 	unsigned long data = atomic_long_read(&work->data);
+ 	int pool_id;
+ 
+@@ -897,12 +961,30 @@
+ 		return work_struct_pwq(data)->pool;
+ 
+ 	pool_id = data >> WORK_OFFQ_POOL_SHIFT;
++#endif
+ 	if (pool_id == WORK_OFFQ_POOL_NONE)
+ 		return NULL;
+ 
+ 	return idr_find(&worker_pool_idr, pool_id);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static void work_offqd_unpack(struct work_offq_data *offqd, struct work_struct *work)
++{
++	struct k3_work_snapshot state;
++
++	k3_work_snapshot(work, &state);
++	WARN_ON_ONCE(work_low_flags(state.data) & WORK_STRUCT_PWQ);
++	offqd->pool_id = k3_work_pool_id(state.owner);
++	offqd->disable = k3_work_payload(state.data);
++	offqd->flags = work_low_flags(state.data) & WORK_OFFQ_BH;
++}
++
++static unsigned long work_offqd_pack_flags(struct work_offq_data *offqd)
++{
++	return k3_work_offq(offqd->disable, offqd->flags);
++}
++#else
+ static unsigned long shift_and_mask(unsigned long v, u32 shift, u32 bits)
+ {
+ 	return (v >> shift) & ((1U << bits) - 1);
+@@ -924,6 +1006,7 @@
+ 	return ((unsigned long)offqd->disable << WORK_OFFQ_DISABLE_SHIFT) |
+ 		((unsigned long)offqd->flags);
+ }
++#endif
+ 
+ /*
+  * Policy functions.  These define the policies on how the global worker
+@@ -1161,7 +1244,7 @@
+ 	 */
+ 	list_for_each_entry_safe_from(work, n, NULL, entry) {
+ 		list_move_tail(&work->entry, head);
+-		if (!(*work_data_bits(work) & WORK_STRUCT_LINKED))
++		if (!(work_low_flags(*work_data_bits(work)) & WORK_STRUCT_LINKED))
+ 			break;
+ 	}
+ 
+@@ -1704,7 +1787,7 @@
+ {
+ 	unsigned long *wdb = work_data_bits(work);
+ 
+-	WARN_ON_ONCE(!(*wdb & WORK_STRUCT_INACTIVE));
++	WARN_ON_ONCE(!(work_low_flags(*wdb) & WORK_STRUCT_INACTIVE));
+ 	trace_workqueue_activate_work(work);
+ 	if (list_empty(&pwq->pool->worklist))
+ 		pwq->pool->watchdog_ts = jiffies;
+@@ -2028,7 +2111,7 @@
+ {
+ 	int color = get_work_color(work_data);
+ 
+-	if (!(work_data & WORK_STRUCT_INACTIVE))
++	if (!(work_low_flags(work_data) & WORK_STRUCT_INACTIVE))
+ 		pwq_dec_nr_active(pwq);
+ 
+ 	pwq->nr_in_flight[color]--;
+@@ -2145,7 +2228,7 @@
+ 		 * it doesn't participate in nr_active management in later
+ 		 * pwq_dec_nr_in_flight().
+ 		 */
+-		if (work_data & WORK_STRUCT_INACTIVE)
++		if (work_low_flags(work_data) & WORK_STRUCT_INACTIVE)
+ 			move_linked_works(work, &pwq->pool->worklist, NULL);
+ 
+ 		list_del_init(&work->entry);
+@@ -2376,7 +2459,11 @@
+ 		insert_work(pwq, work, &pool->worklist, work_flags);
+ 		kick_pool(pool);
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		work_flags += WORK_STRUCT_INACTIVE;
++#else
+ 		work_flags |= WORK_STRUCT_INACTIVE;
++#endif
+ 		insert_work(pwq, work, &pwq->inactive_works, work_flags);
+ 	}
+ 
+@@ -2390,11 +2477,18 @@
+ 	unsigned long data = *work_data_bits(work);
+ 	struct work_offq_data offqd;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (likely((work_low_flags(data) & WORK_STRUCT_PWQ) ||
++		   !k3_work_payload(data)))
++		return false;
++	work_offqd_unpack(&offqd, work);
++#else
+ 	if (likely((data & WORK_STRUCT_PWQ) ||
+ 		   !(data & WORK_OFFQ_DISABLE_MASK)))
+ 		return false;
+ 
+ 	work_offqd_unpack(&offqd, data);
++#endif
+ 	set_work_pool_and_clear_pending(work, offqd.pool_id,
+ 					work_offqd_pack_flags(&offqd));
+ 	return true;
+@@ -3894,13 +3988,17 @@
+ 
+ 		head = target->entry.next;
+ 		/* there can already be other linked works, inherit and set */
+-		work_flags |= *bits & WORK_STRUCT_LINKED;
++		work_flags |= work_low_flags(*bits) & WORK_STRUCT_LINKED;
+ 		work_color = get_work_color(*bits);
+ 		__set_bit(WORK_STRUCT_LINKED_BIT, bits);
+ 	}
+ 
+ 	pwq->nr_in_flight[work_color]++;
++#ifdef __K3_NATIVE_T27__
++	work_flags += work_color_to_flags(work_color);
++#else
+ 	work_flags |= work_color_to_flags(work_color);
++#endif
+ 
+ 	insert_work(pwq, &barr->work, head, work_flags);
+ }
+@@ -4313,8 +4411,8 @@
+ 	if (from_cancel) {
+ 		unsigned long data = *work_data_bits(work);
+ 
+-		if (!WARN_ON_ONCE(data & WORK_STRUCT_PWQ) &&
+-		    (data & WORK_OFFQ_BH)) {
++		if (!WARN_ON_ONCE(work_low_flags(data) & WORK_STRUCT_PWQ) &&
++		    (work_low_flags(data) & WORK_OFFQ_BH)) {
+ 			/*
+ 			 * On RT, prevent a live lock when %current preempted
+ 			 * soft interrupt processing by blocking on lock which
+@@ -4405,7 +4503,11 @@
+ 
+ static void work_offqd_disable(struct work_offq_data *offqd)
+ {
++#ifdef __K3_NATIVE_T27__
++	const unsigned long max = K3_WORK_DEPTH_MAX;
++#else
+ 	const unsigned long max = (1lu << WORK_OFFQ_DISABLE_BITS) - 1;
++#endif
+ 
+ 	if (likely(offqd->disable < max))
+ 		offqd->disable++;
+@@ -4429,7 +4531,11 @@
+ 
+ 	ret = work_grab_pending(work, cflags, &irq_flags);
+ 
++#ifdef __K3_NATIVE_T27__
++	work_offqd_unpack(&offqd, work);
++#else
+ 	work_offqd_unpack(&offqd, *work_data_bits(work));
++#endif
+ 
+ 	if (cflags & WORK_CANCEL_DISABLE)
+ 		work_offqd_disable(&offqd);
+@@ -4446,7 +4552,7 @@
+ 
+ 	ret = __cancel_work(work, cflags | WORK_CANCEL_DISABLE);
+ 
+-	if (*work_data_bits(work) & WORK_OFFQ_BH)
++	if (work_low_flags(*work_data_bits(work)) & WORK_OFFQ_BH)
+ 		WARN_ON_ONCE(in_hardirq());
+ 	else
+ 		might_sleep();
+@@ -4588,7 +4694,11 @@
+ 
+ 	work_grab_pending(work, 0, &irq_flags);
+ 
++#ifdef __K3_NATIVE_T27__
++	work_offqd_unpack(&offqd, work);
++#else
+ 	work_offqd_unpack(&offqd, *work_data_bits(work));
++#endif
+ 	work_offqd_enable(&offqd);
+ 	set_work_pool_and_clear_pending(work, offqd.pool_id,
+ 					work_offqd_pack_flags(&offqd));
+@@ -5216,7 +5326,11 @@
+ static void init_pwq(struct pool_workqueue *pwq, struct workqueue_struct *wq,
+ 		     struct worker_pool *pool)
+ {
++#ifdef __K3_NATIVE_T27__
++	BUG_ON(!pwq);
++#else
+ 	BUG_ON((unsigned long)pwq & ~WORK_STRUCT_PWQ_MASK);
++#endif
+ 
+ 	memset(pwq, 0, sizeof(*pwq));
+ 
+@@ -5240,8 +5354,13 @@
+ 	 * surprise for kernel debugging tools and reviewers.
+ 	 */
+ 	INIT_WORK(&pwq->mayday_cursor, mayday_cursor_func);
++#ifdef __K3_NATIVE_T27__
++	k3_work_publish(&pwq->mayday_cursor, (unsigned long)pwq,
++			WORK_STRUCT_PENDING + WORK_STRUCT_PWQ + WORK_STRUCT_INACTIVE);
++#else
+ 	atomic_long_set(&pwq->mayday_cursor.data, (unsigned long)pwq |
+ 			WORK_STRUCT_PENDING | WORK_STRUCT_PWQ | WORK_STRUCT_INACTIVE);
++#endif
+ }
+ 
+ /* sync @pwq with the current state of its associated wq and link it */
+@@ -6442,7 +6561,7 @@
+ 				continue;
+ 
+ 			pr_cont_work(comma, work, &pcws);
+-			comma = !(*work_data_bits(work) & WORK_STRUCT_LINKED);
++			comma = !(work_low_flags(*work_data_bits(work)) & WORK_STRUCT_LINKED);
+ 		}
+ 		pr_cont_work_flush(comma, (work_func_t)-1L, &pcws);
+ 		pr_cont("\n");
+@@ -6454,7 +6573,7 @@
+ 		pr_info("    inactive:");
+ 		list_for_each_entry(work, &pwq->inactive_works, entry) {
+ 			pr_cont_work(comma, work, &pcws);
+-			comma = !(*work_data_bits(work) & WORK_STRUCT_LINKED);
++			comma = !(work_low_flags(*work_data_bits(work)) & WORK_STRUCT_LINKED);
+ 		}
+ 		pr_cont_work_flush(comma, (work_func_t)-1L, &pcws);
+ 		pr_cont("\n");

@@ -59,6 +59,21 @@ def main():
         result=subprocess.run(task_command,cwd=out,stdout=stream,stderr=subprocess.STDOUT,timeout=300)
     report['full_task_layout']={'command':task_command,'exit':result.returncode,'log':str(task_log)}
     print('Canonical task_struct layout: exit '+str(result.returncode),flush=True)
+    # Real setup_arch has unresolved core imports until the full kernel
+    # links. Do not replace register_console or boot_command_line for tests.
+    setup=[*base,'obj=arch/k3/kernel','arch/k3/kernel/setup.o']
+    setup_log=work/'setup-kbuild.log'
+    with setup_log.open('w') as stream:
+        result=subprocess.run(setup,cwd=out,stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+    info={'command':setup,'exit':result.returncode,'log':str(setup_log)}
+    if not result.returncode:
+        from k3ld import read_object
+        obj=read_object(out/'arch/k3/kernel/setup.o')
+        defined={s['name'] for s in obj['symbols']}
+        info['defines_setup_arch']='fn_setup_arch' in defined
+        info['external_references']=sorted({r['symbol'] for r in obj['relocations'] if r['symbol'] and r['symbol'] not in defined})
+    report['early_setup']=info
+    print('Native setup_arch object: exit '+str(result.returncode),flush=True)
     # Compile the actual upstream provider through Kbuild too. Compilation of
     # the adapter alone is never proof that crypto/entropy/lifecycle is ported.
     provider=[*base,'obj=drivers/char','drivers/char/random.o']
@@ -116,7 +131,7 @@ def main():
     report['is_upstream_kernel_build']=False;report['is_linux_boot']=False
     (work/'kernel-report.json').write_text(json.dumps(report,indent=2)+'\n')
     return (prepare.returncode or next((s['exit'] for s in report['kernel_objects'] if s['exit']),0)
-            or consumer['exit'] or adapter['exit'] or adapter.get('provider_link_exit',1)
+            or info['exit'] or consumer['exit'] or adapter['exit'] or adapter.get('provider_link_exit',1)
             or report['rng_upstream_provider']['exit']
             or next((s['exit'] for s in report['upstream_targets'] if s['exit']),0))
 if __name__=='__main__':sys.exit(main())
