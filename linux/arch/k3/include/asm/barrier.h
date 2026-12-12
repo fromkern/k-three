@@ -26,4 +26,22 @@
 #define smp_rmb()               barrier()
 #define smp_wmb()               barrier()
 
+#if defined(__K3_NATIVE_T27__) && !defined(__ASSEMBLY__)
+#include <asm/rwonce.h>
+
+/* Capture operands before publication. Each shared access must fit one
+ * native cell. The VM executes LOAD and STORE in program order. */
+#define smp_store_release(p, v) do {                     \
+        __typeof__(&(p)[0]) __k3_dst = (p);             \
+        __typeof__(*(p)) __k3_val = (v);                \
+        barrier();                                       \
+        WRITE_ONCE(*__k3_dst, __k3_val);                 \
+} while (0)
+#define smp_load_acquire(p) ({                           \
+        __typeof__(*(p)) __k3_val = READ_ONCE(*(p));    \
+        barrier();                                       \
+        (__typeof__(*(p)))__k3_val;                      \
+})
+#endif
+
 #endif /* _ASM_K3_BARRIER_H */

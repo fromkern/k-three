@@ -113,6 +113,25 @@ if(data[0]!=1 || data[3]!=256 || out[0]!=41 || out[1]!=42)return -4;return 42;}
         for standard in ['c11','c17']:
             self.run_tool([sys.executable,DRIVER,'-S','-std='+standard,'-xc','-','-o',self.path/'bad.s'],
                           False,input=source)
+    def test_ordered_native_publication(self):
+        source="""#include <asm/barrier.h>
+struct item {struct item *next;int data;};
+int main(void){
+ struct item a;struct item b;
+ struct item *slots[2];int i=0;int j=0;int v=41;
+ smp_store_release(&slots[i++],&a);
+ smp_store_release(&a.next,&b);
+ smp_store_release(&b.data,++v);
+ const struct item *p=smp_load_acquire(&slots[j++]);
+ if(i!=1 || j!=1 || v!=42 || p!=&a)return -1;
+ struct item *q=smp_load_acquire(&p->next);
+ if(q!=&b)return -2;
+ return smp_load_acquire(&q->data);
+}"""
+        self.execute([source])
+        for stmt in ('smp_store_release(p,*p);','smp_load_acquire(p);'):
+            self.run_tool([sys.executable,DRIVER,'-S',*INCLUDES,'-xc','-','-o',self.path/'bad.s'],False,
+                          input='#include <asm/barrier.h>\nstruct W{int a,b;};void f(struct W *p){'+stmt+'}')
     def test_native_once_and_posix_layouts(self):
         self.execute(['''#include <asm/posix_types.h>
 #include <asm/rwonce.h>
