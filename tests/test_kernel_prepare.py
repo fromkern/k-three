@@ -31,6 +31,7 @@ def main():
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
     text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text+='#include <linux/kstrtox.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
         text+='int '+name+'['+str(len(values))+']={'+','.join(map(str,values))+'};\n'
     text+='''atomic_t counter;atomic_long_t wide;unsigned long flags[3];
@@ -60,12 +61,24 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  k3_u54_divmod(&numerator,&divisor,&quotient,&remainder);
  if(quotient.low!=1 || quotient.high!=1 || remainder.low!=0 || remainder.high!=0 || do_div(numerator,7625597484986UL)!=0 || numerator.low!=1 || numerator.high!=1)return -16;
  if(raw_copy_from_user(&copy_value,(void *)59049,1)!=1 || access_ok((void *)59049,1))return -17;
+ bool enabled;
+ int parsed=77;
+ if(kstrtobool("on",&enabled) || !enabled || kstrtobool("OFF",&enabled) || enabled)return -107;
+ if(kstrtobool("?", &enabled)!=-EINVAL || enabled)return -108;
+ if(kstrtoint_from_user((const char *)59049,2,10,&parsed)!=-EFAULT || parsed!=77)return -109;
+ if(kstrtoint("3812798742494",10,&parsed)!=-ERANGE || parsed!=77)return -110;
  if(k3t_write(1,1)!=0 || !k3t_command(4))return -18;
  unsigned long addresses[2]={59049UL,7625597484258UL};int j=0;
  while(j<2){int *p=(int *)addresses[j];
  if(!k3t_map(0,(int)p,4782969+j*729,3) || !k3t_map(1,(int)p,4782969+j*729,11))return -19;
  *p=-3812798742493;k3_uaccess_set_asid(1);arch_local_irq_enable();
  if(raw_copy_from_user(&copy_value,p,1) || copy_value!=-3812798742493 || arch_irqs_disabled())return -20;
+ char *str=(char *)p;
+ str[0]='-';str[1]='0';str[2]='x';str[3]='2';str[4]='a';
+ if(kstrtoint_from_user(str,5,0,&parsed) || parsed!=-42 || arch_irqs_disabled())return -111;
+ str[0]='o';str[1]='n';
+ if(kstrtobool_from_user(str,2,&enabled) || !enabled)return -112;
+ *p=-3812798742493;
  const int *read_only=p;
  if(__get_user(copy_value,read_only) || copy_value!=-3812798742493)return -27;
  if(__put_user(42,p) || *p!=42 || __get_user(copy_value,p) || copy_value!=42)return -21;
@@ -247,7 +260,7 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
         executions.append({'base':address,'exit':0})
     result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_task_flags_verified':True,'native_task_reporting_component_verified':True,'full_task_struct_layout_verified':False,'native_prandom_record_step_verified':True,'native_random_rejection_math_verified':True,'rng_adapter_compile_exit':adapter['exit'],'rng_provider_integrated':False,'native_word_pointer_exchange_verified':True,'native_call_irq_constants_compile_checked':True,'irq_work_runtime_verified':False,'native_bitmap_operations_verified':True,'native_bitmap_scans_verified':True,'native_perf_wire_verified':True,'native_allocation_metadata_verified':True,'native_mmio_page_irq_verified':True,'native_alignment_size_swab_verified':True,'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
     (work/'verified-stages.json').write_text(json.dumps(result,indent=2)+'\n')
-    print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' real architecture objects, 49 atomic oracle pairs, native perf/allocator/MMIO/page/IRQ/codec and division/signal/uaccess checks, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))
+    print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' configured Kbuild objects including lib/kstrtox.o, 49 atomic oracle pairs, native perf/allocator/MMIO/page/IRQ/codec and division/signal/uaccess checks, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))
     return 0
 if __name__=='__main__':
     try:sys.exit(main())
