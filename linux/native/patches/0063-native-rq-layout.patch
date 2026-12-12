@@ -1,0 +1,315 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/stop_machine.h
++++ b/include/linux/stop_machine.h
+@@ -3,8 +3,10 @@
+ #define _LINUX_STOP_MACHINE
+ 
++#ifndef K3_RQ_TYPES_ONLY
+ #include <linux/cpu.h>
+ #include <linux/cpumask_types.h>
+ #include <linux/smp.h>
+ #include <linux/list.h>
++#endif
+ 
+ /*
+@@ -42,5 +44,9 @@
+ #else	/* CONFIG_SMP */
+ 
++#ifdef K3_RQ_TYPES_ONLY
++#include <linux/workqueue_types.h>
++#else
+ #include <linux/workqueue.h>
++#endif
+ 
+ struct cpu_stop_work {
+@@ -50,4 +56,5 @@
+ };
+ 
++#ifndef K3_RQ_TYPES_ONLY
+ static inline int stop_one_cpu(unsigned int cpu, cpu_stop_fn_t fn, void *arg)
+ {
+@@ -86,5 +93,7 @@
+ static inline void print_stop_info(const char *log_lvl, struct task_struct *task) { }
+ 
++#endif /* !K3_RQ_TYPES_ONLY */
+ #endif	/* CONFIG_SMP */
++#ifndef K3_RQ_TYPES_ONLY
+ 
+ /*
+@@ -188,3 +197,4 @@
+ 
+ #endif	/* CONFIG_SMP || CONFIG_HOTPLUG_CPU */
++#endif
+ #endif	/* _LINUX_STOP_MACHINE */
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -6,4 +6,24 @@
+ #define _KERNEL_SCHED_SCHED_H
+ 
++#include <linux/types.h>
++/* Offset generation needs the complete runqueue, not scheduler methods.
++ * Keep a single definition for every embedded queue in both paths. */
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u54 rq_u64_t;
++typedef __k3_s54 rq_s64_t;
++#ifdef COMPILE_OFFSETS
++#define K3_RQ_TYPES_ONLY
++#endif
++#else
++typedef u64 rq_u64_t;
++typedef s64 rq_s64_t;
++#endif
++
++#ifdef K3_RQ_TYPES_ONLY
++#include <linux/sched.h>
++#include <linux/bitmap.h>
++#include <linux/plist_types.h>
++#include <linux/stop_machine.h>
++#else
+ #include <linux/prandom.h>
+ #include <linux/sched/affinity.h>
+@@ -306,8 +326,10 @@
+  * This is the priority-queue data structure of the RT scheduling class:
+  */
++#endif /* !K3_RQ_TYPES_ONLY */
+ struct rt_prio_array {
+ 	DECLARE_BITMAP(bitmap, MAX_RT_PRIO+1); /* include 1 bit for delimiter */
+ 	struct list_head queue[MAX_RT_PRIO];
+ };
++#ifndef K3_RQ_TYPES_ONLY
+ 
+ struct rt_bandwidth {
+@@ -672,4 +694,5 @@
+ 
+ /* CFS-related fields in a runqueue */
++#endif /* !K3_RQ_TYPES_ONLY */
+ struct cfs_rq {
+ 	struct load_weight	load;
+@@ -679,11 +702,11 @@
+ 	unsigned int		h_nr_idle; /* SCHED_IDLE */
+ 
+-	s64			sum_w_vruntime;
+-	u64			sum_weight;
+-
+-	u64			zero_vruntime;
++	rq_s64_t			sum_w_vruntime;
++	rq_u64_t			sum_weight;
++
++	rq_u64_t			zero_vruntime;
+ #ifdef CONFIG_SCHED_CORE
+ 	unsigned int		forceidle_seq;
+-	u64			zero_vruntime_fi;
++	rq_u64_t			zero_vruntime_fi;
+ #endif
+ 
+@@ -702,5 +725,5 @@
+ 	struct sched_avg	avg;
+ #ifndef CONFIG_64BIT
+-	u64			last_update_time_copy;
++	rq_u64_t			last_update_time_copy;
+ #endif
+ 	struct {
+@@ -713,5 +736,5 @@
+ 
+ #ifdef CONFIG_FAIR_GROUP_SCHED
+-	u64			last_update_tg_load_avg;
++	rq_u64_t			last_update_tg_load_avg;
+ 	unsigned long		tg_load_avg_contrib;
+ 	long			propagate;
+@@ -725,5 +748,5 @@
+ 	 */
+ 	unsigned long		h_load;
+-	u64			last_h_load_update;
++	rq_u64_t			last_h_load_update;
+ 	struct sched_entity	*h_load_next;
+ #endif /* CONFIG_FAIR_GROUP_SCHED */
+@@ -749,15 +772,15 @@
+ #ifdef CONFIG_CFS_BANDWIDTH
+ 	int			runtime_enabled;
+-	s64			runtime_remaining;
+-
+-	u64			throttled_pelt_idle;
++	rq_s64_t			runtime_remaining;
++
++	rq_u64_t			throttled_pelt_idle;
+ #ifndef CONFIG_64BIT
+-	u64                     throttled_pelt_idle_copy;
+-#endif
+-	u64			throttled_clock;
+-	u64			throttled_clock_pelt;
+-	u64			throttled_clock_pelt_time;
+-	u64			throttled_clock_self;
+-	u64			throttled_clock_self_time;
++	rq_u64_t                     throttled_pelt_idle_copy;
++#endif
++	rq_u64_t			throttled_clock;
++	rq_u64_t			throttled_clock_pelt;
++	rq_u64_t			throttled_clock_pelt_time;
++	rq_u64_t			throttled_clock_self;
++	rq_u64_t			throttled_clock_self_time;
+ 	bool			throttled:1;
+ 	bool			pelt_clock_throttled:1;
+@@ -769,4 +792,5 @@
+ #endif /* CONFIG_FAIR_GROUP_SCHED */
+ };
++#ifndef K3_RQ_TYPES_ONLY
+ 
+ #ifdef CONFIG_SCHED_CLASS_EXT
+@@ -823,4 +847,5 @@
+ 
+ /* Real-Time classes' related field in a runqueue: */
++#endif /* !K3_RQ_TYPES_ONLY */
+ struct rt_rq {
+ 	struct rt_prio_array	active;
+@@ -838,6 +863,6 @@
+ #ifdef CONFIG_RT_GROUP_SCHED
+ 	int			rt_throttled;
+-	u64			rt_time; /* consumed RT time, goes up in update_curr_rt */
+-	u64			rt_runtime; /* allotted RT time, "slice" from rt_bandwidth, RT sharing/balancing */
++	rq_u64_t			rt_time; /* consumed RT time, goes up in update_curr_rt */
++	rq_u64_t			rt_runtime; /* allotted RT time, "slice" from rt_bandwidth, RT sharing/balancing */
+ 	/* Nests inside the rq lock: */
+ 	raw_spinlock_t		rt_runtime_lock;
+@@ -851,4 +876,5 @@
+ #endif
+ };
++#ifndef K3_RQ_TYPES_ONLY
+ 
+ static inline bool rt_rq_is_runnable(struct rt_rq *rt_rq)
+@@ -858,4 +884,5 @@
+ 
+ /* Deadline class' related fields in a runqueue */
++#endif /* !K3_RQ_TYPES_ONLY */
+ struct dl_rq {
+ 	/* runqueue is an rbtree, ordered by deadline */
+@@ -871,6 +898,6 @@
+ 	 */
+ 	struct {
+-		u64		curr;
+-		u64		next;
++		rq_u64_t		curr;
++		rq_u64_t		next;
+ 	} earliest_dl;
+ 
+@@ -889,5 +916,5 @@
+ 	 * task blocks
+ 	 */
+-	u64			running_bw;
++	rq_u64_t			running_bw;
+ 
+ 	/*
+@@ -900,6 +927,6 @@
+ 	 * runqueue (inactive utilization = this_bw - running_bw).
+ 	 */
+-	u64			this_bw;
+-	u64			extra_bw;
++	rq_u64_t			this_bw;
++	rq_u64_t			extra_bw;
+ 
+ 	/*
+@@ -907,5 +934,5 @@
+ 	 * tasks of this rq. Used in calculation of reclaimable bandwidth(GRUB).
+ 	 */
+-	u64			max_bw;
++	rq_u64_t			max_bw;
+ 
+ 	/*
+@@ -913,6 +940,7 @@
+ 	 * by the GRUB algorithm.
+ 	 */
+-	u64			bw_ratio;
++	rq_u64_t			bw_ratio;
+ };
++#ifndef K3_RQ_TYPES_ONLY
+ 
+ #ifdef CONFIG_FAIR_GROUP_SCHED
+@@ -1116,4 +1144,5 @@
+  * acquire operations must be ordered by ascending &runqueue.
+  */
++#endif /* !K3_RQ_TYPES_ONLY */
+ struct rq {
+ 	/* runqueue lock: */
+@@ -1135,5 +1164,5 @@
+ 
+ 	unsigned int		ttwu_pending;
+-	u64			nr_switches;
++	rq_u64_t			nr_switches;
+ 
+ #ifdef CONFIG_UCLAMP_TASK
+@@ -1183,19 +1212,19 @@
+ 
+ 	unsigned int		clock_update_flags;
+-	u64			clock;
++	rq_u64_t			clock;
+ 	/* Ensure that all clocks are in the same cache line */
+-	u64			clock_task ____cacheline_aligned;
+-	u64			clock_pelt;
++	rq_u64_t			clock_task ____cacheline_aligned;
++	rq_u64_t			clock_pelt;
+ 	unsigned long		lost_idle_time;
+-	u64			clock_pelt_idle;
+-	u64			clock_idle;
++	rq_u64_t			clock_pelt_idle;
++	rq_u64_t			clock_idle;
+ #ifndef CONFIG_64BIT
+-	u64			clock_pelt_idle_copy;
+-	u64			clock_idle_copy;
++	rq_u64_t			clock_pelt_idle_copy;
++	rq_u64_t			clock_idle_copy;
+ #endif
+ 
+ 	atomic_t		nr_iowait;
+ 
+-	u64 last_seen_need_resched_ns;
++	rq_u64_t last_seen_need_resched_ns;
+ 	int ticks_without_resched;
+ 
+@@ -1235,9 +1264,9 @@
+ 	struct sched_avg	avg_hw;
+ #endif
+-	u64			idle_stamp;
+-	u64			avg_idle;
++	rq_u64_t			idle_stamp;
++	rq_u64_t			avg_idle;
+ 
+ 	/* This is used to determine avg_idle's max value */
+-	u64			max_idle_balance_cost;
++	rq_u64_t			max_idle_balance_cost;
+ 
+ #ifdef CONFIG_HOTPLUG_CPU
+@@ -1246,12 +1275,12 @@
+ 
+ #ifdef CONFIG_IRQ_TIME_ACCOUNTING
+-	u64			prev_irq_time;
+-	u64			psi_irq_time;
++	rq_u64_t			prev_irq_time;
++	rq_u64_t			psi_irq_time;
+ #endif
+ #ifdef CONFIG_PARAVIRT
+-	u64			prev_steal_time;
++	rq_u64_t			prev_steal_time;
+ #endif
+ #ifdef CONFIG_PARAVIRT_TIME_ACCOUNTING
+-	u64			prev_steal_time_rq;
++	rq_u64_t			prev_steal_time_rq;
+ #endif
+ 
+@@ -1308,5 +1337,5 @@
+ 	unsigned int		core_forceidle_seq;
+ 	unsigned int		core_forceidle_occupation;
+-	u64			core_forceidle_start;
++	rq_u64_t			core_forceidle_start;
+ 	unsigned int		core_pick_in_flight;
+ #endif /* CONFIG_SCHED_CORE */
+@@ -1320,4 +1349,5 @@
+ #endif
+ };
++#ifndef K3_RQ_TYPES_ONLY
+ 
+ #ifdef CONFIG_FAIR_GROUP_SCHED
+@@ -3981,3 +4011,5 @@
+ #include "ext.h"
+ 
++#endif /* !K3_RQ_TYPES_ONLY */
++#undef K3_RQ_TYPES_ONLY
+ #endif /* _KERNEL_SCHED_SCHED_H */
