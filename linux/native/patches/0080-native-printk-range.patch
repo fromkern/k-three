@@ -1,0 +1,381 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/range.h
++++ b/include/linux/range.h
+@@ -4,4 +4,32 @@
+ #include <linux/types.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math54.h>
++typedef phys_addr_t k3_range_addr_t;
++
++struct range {
++	phys_addr_t start;
++	phys_addr_t end;
++};
++
++/* The inclusive length of the entire native address space is 3^27,
++ * one cell more than a single natural word can represent. */
++static inline __k3_u54 range_len(const struct range *range)
++{
++	__k3_u54 length = { 0, 0 };
++	const __k3_u54 one = { 1, 0 };
++
++	if (range->end < range->start) {
++		if (range->start - range->end != 1)
++			__builtin_trap();
++		return length;
++	}
++	length.low = range->end - range->start;
++	if (!k3_u54_add(&length, &one, &length))
++		__builtin_trap();
++	return length;
++}
++#else
++typedef u64 k3_range_addr_t;
+ struct range {
+ 	u64   start;
+@@ -13,4 +41,5 @@
+ 	return range->end - range->start + 1;
+ }
++#endif
+ 
+ /* True if r1 completely contains r2 */
+@@ -29,11 +58,11 @@
+ 
+ int add_range(struct range *range, int az, int nr_range,
+-		u64 start, u64 end);
++		k3_range_addr_t start, k3_range_addr_t end);
+ 
+ 
+ int add_range_with_merge(struct range *range, int az, int nr_range,
+-				u64 start, u64 end);
++				k3_range_addr_t start, k3_range_addr_t end);
+ 
+-void subtract_range(struct range *range, int az, u64 start, u64 end);
++void subtract_range(struct range *range, int az, k3_range_addr_t start, k3_range_addr_t end);
+ 
+ int clean_sort_range(struct range *range, int az);
+--- a/kernel/range.c
++++ b/kernel/range.c
+@@ -10,5 +10,5 @@
+ #include <linux/range.h>
+ 
+-int add_range(struct range *range, int az, int nr_range, u64 start, u64 end)
++int add_range(struct range *range, int az, int nr_range, k3_range_addr_t start, k3_range_addr_t end)
+ {
+ 	if (start >= end)
+@@ -28,5 +28,5 @@
+ 
+ int add_range_with_merge(struct range *range, int az, int nr_range,
+-		     u64 start, u64 end)
++		     k3_range_addr_t start, k3_range_addr_t end)
+ {
+ 	int i;
+@@ -37,5 +37,5 @@
+ 	/* get new start/end: */
+ 	for (i = 0; i < nr_range; i++) {
+-		u64 common_start, common_end;
++		k3_range_addr_t common_start, common_end;
+ 
+ 		if (!range[i].end)
+@@ -51,6 +51,12 @@
+ 		end = max(range[i].end, end);
+ 
++#ifdef __K3_NATIVE_T27__
++		/* Shift whole cells, including high native addresses. */
++		for (int j = i; j + 1 < nr_range; j++)
++			range[j] = range[j + 1];
++#else
+ 		memmove(&range[i], &range[i + 1],
+ 			(nr_range - (i + 1)) * sizeof(range[i]));
++#endif
+ 		range[nr_range - 1].start = 0;
+ 		range[nr_range - 1].end   = 0;
+@@ -63,5 +69,5 @@
+ }
+ 
+-void subtract_range(struct range *range, int az, u64 start, u64 end)
++void subtract_range(struct range *range, int az, k3_range_addr_t start, k3_range_addr_t end)
+ {
+ 	int i, j;
+--- a/include/linux/percpu-refcount.h
++++ b/include/linux/percpu-refcount.h
+@@ -60,5 +60,10 @@
+ typedef void (percpu_ref_func_t)(struct percpu_ref *);
+ 
++#ifdef __K3_NATIVE_T27__
++/* One publication cell for both flags. Pointer trits are all significant. */
++#include <asm/k3_task_flags.h>
++#else
+ /* flags set in the lower bits of percpu_ref->percpu_count_ptr */
++#endif
+ enum {
+ 	__PERCPU_REF_ATOMIC	= 1LU << 0,	/* operating in atomic mode */
+@@ -97,6 +102,11 @@
+ 	percpu_ref_func_t	*release;
+ 	percpu_ref_func_t	*confirm_switch;
++#ifdef __K3_NATIVE_T27__
++	bool			force_atomic;
++	bool			allow_reinit;
++#else
+ 	bool			force_atomic:1;
+ 	bool			allow_reinit:1;
++#endif
+ 	struct rcu_head		rcu;
+ 	struct percpu_ref	*ref;
+@@ -104,4 +114,9 @@
+ 
+ struct percpu_ref {
++#ifdef __K3_NATIVE_T27__
++	unsigned long		percpu_count_ptr;
++	unsigned long		mode;
++	unsigned long		exited_count;
++#else
+ 	/*
+ 	 * The low bit of the pointer indicates whether the ref is in percpu
+@@ -116,4 +131,5 @@
+ 	 * fast path.
+ 	 */
++#endif
+ 	struct percpu_ref_data  *data;
+ };
+@@ -159,4 +175,13 @@
+ 					  unsigned long __percpu **percpu_countp)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* The caller holds RCU until the access completes. Mode changes
++	 * wait for a grace period before reclaiming the old counter.
++	 */
++	if (smp_load_acquire(&ref->mode))
++		return false;
++	*percpu_countp = (unsigned long __percpu *)READ_ONCE(ref->percpu_count_ptr);
++	return true;
++#else
+ 	unsigned long percpu_ptr;
+ 
+@@ -185,4 +210,5 @@
+ 	*percpu_countp = (unsigned long __percpu *)percpu_ptr;
+ 	return true;
++#endif
+ }
+ 
+@@ -283,5 +309,9 @@
+ 		this_cpu_inc(*percpu_count);
+ 		ret = true;
++#ifdef __K3_NATIVE_T27__
++	} else if (!(READ_ONCE(ref->mode) & __PERCPU_REF_DEAD)) {
++#else
+ 	} else if (!(ref->percpu_count_ptr & __PERCPU_REF_DEAD)) {
++#endif
+ 		ret = atomic_long_inc_not_zero(&ref->data->count);
+ 	}
+@@ -363,6 +393,10 @@
+ static inline bool percpu_ref_is_dying(struct percpu_ref *ref)
+ {
++#ifdef __K3_NATIVE_T27__
++	return READ_ONCE(ref->mode) & __PERCPU_REF_DEAD;
++#else
+ 	return ref->percpu_count_ptr & __PERCPU_REF_DEAD;
+-}
+-
+-#endif
++#endif
++}
++
++#endif
+--- a/lib/percpu-refcount.c
++++ b/lib/percpu-refcount.c
+@@ -35,5 +35,11 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++/* With one executor use the first natural residue outside the
++ * positive signed range. The switch removes this bias modulo 3^27. */
++#define PERCPU_COUNT_BIAS (3812798742493UL + 1UL)
++#else
+ #define PERCPU_COUNT_BIAS	(1LU << (BITS_PER_LONG - 1))
++#endif
+ 
+ static DEFINE_SPINLOCK(percpu_ref_switch_lock);
+@@ -42,6 +48,10 @@
+ static unsigned long __percpu *percpu_count_ptr(struct percpu_ref *ref)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (unsigned long __percpu *)ref->percpu_count_ptr;
++#else
+ 	return (unsigned long __percpu *)
+ 		(ref->percpu_count_ptr & ~__PERCPU_REF_ATOMIC_DEAD);
++#endif
+ }
+ 
+@@ -64,6 +74,10 @@
+ 		    unsigned int flags, gfp_t gfp)
+ {
++#ifdef __K3_NATIVE_T27__
++	size_t align = __alignof__(unsigned long);
++#else
+ 	size_t align = max_t(size_t, 1 << __PERCPU_REF_FLAG_BITS,
+ 			     __alignof__(unsigned long));
++#endif
+ 	unsigned long start_count = 0;
+ 	struct percpu_ref_data *data;
+@@ -81,9 +95,17 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	ref->mode = 0;
++	ref->exited_count = 0;
++#endif
+ 	data->force_atomic = flags & PERCPU_REF_INIT_ATOMIC;
+ 	data->allow_reinit = flags & PERCPU_REF_ALLOW_REINIT;
+ 
+ 	if (flags & (PERCPU_REF_INIT_ATOMIC | PERCPU_REF_INIT_DEAD)) {
++#ifdef __K3_NATIVE_T27__
++		WRITE_ONCE(ref->mode, ref->mode | __PERCPU_REF_ATOMIC);
++#else
+ 		ref->percpu_count_ptr |= __PERCPU_REF_ATOMIC;
++#endif
+ 		data->allow_reinit = true;
+ 	} else {
+@@ -92,5 +114,9 @@
+ 
+ 	if (flags & PERCPU_REF_INIT_DEAD)
++#ifdef __K3_NATIVE_T27__
++		WRITE_ONCE(ref->mode, ref->mode | __PERCPU_REF_DEAD);
++#else
+ 		ref->percpu_count_ptr |= __PERCPU_REF_DEAD;
++#endif
+ 	else
+ 		start_count++;
+@@ -114,5 +140,10 @@
+ 		WARN_ON_ONCE(ref->data && ref->data->confirm_switch);
+ 		free_percpu(percpu_count);
++#ifdef __K3_NATIVE_T27__
++		WRITE_ONCE(ref->mode, __PERCPU_REF_ATOMIC_DEAD);
++		ref->percpu_count_ptr = 0;
++#else
+ 		ref->percpu_count_ptr = __PERCPU_REF_ATOMIC_DEAD;
++#endif
+ 	}
+ }
+@@ -139,6 +170,10 @@
+ 
+ 	spin_lock_irqsave(&percpu_ref_switch_lock, flags);
++#ifdef __K3_NATIVE_T27__
++	ref->exited_count = atomic_long_read(&ref->data->count);
++#else
+ 	ref->percpu_count_ptr |= atomic_long_read(&ref->data->count) <<
+ 		__PERCPU_REF_FLAG_BITS;
++#endif
+ 	ref->data = NULL;
+ 	spin_unlock_irqrestore(&percpu_ref_switch_lock, flags);
+@@ -214,5 +249,9 @@
+ 					  percpu_ref_func_t *confirm_switch)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (ref->mode & __PERCPU_REF_ATOMIC) {
++#else
+ 	if (ref->percpu_count_ptr & __PERCPU_REF_ATOMIC) {
++#endif
+ 		if (confirm_switch)
+ 			confirm_switch(ref);
+@@ -221,5 +260,9 @@
+ 
+ 	/* switching from percpu to atomic */
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(ref->mode, ref->mode | __PERCPU_REF_ATOMIC);
++#else
+ 	ref->percpu_count_ptr |= __PERCPU_REF_ATOMIC;
++#endif
+ 
+ 	/*
+@@ -242,5 +285,9 @@
+ 	BUG_ON(!percpu_count);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(ref->mode & __PERCPU_REF_ATOMIC))
++#else
+ 	if (!(ref->percpu_count_ptr & __PERCPU_REF_ATOMIC))
++#endif
+ 		return;
+ 
+@@ -259,6 +306,11 @@
+ 		*per_cpu_ptr(percpu_count, cpu) = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	smp_store_release(&ref->mode,
++			  k3_flags_word_clear(ref->mode, __PERCPU_REF_ATOMIC));
++#else
+ 	smp_store_release(&ref->percpu_count_ptr,
+ 			  ref->percpu_count_ptr & ~__PERCPU_REF_ATOMIC);
++#endif
+ }
+ 
+@@ -392,5 +444,9 @@
+ 		  ref->data->release);
+ 
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(ref->mode, ref->mode | __PERCPU_REF_DEAD);
++#else
+ 	ref->percpu_count_ptr |= __PERCPU_REF_DEAD;
++#endif
+ 	__percpu_ref_switch_mode(ref, confirm_kill);
+ 	percpu_ref_put(ref);
+@@ -421,5 +477,9 @@
+ 		count = atomic_long_read(&ref->data->count);
+ 	else
++#ifdef __K3_NATIVE_T27__
++		count = ref->exited_count;
++#else
+ 		count = ref->percpu_count_ptr >> __PERCPU_REF_FLAG_BITS;
++#endif
+ 	spin_unlock_irqrestore(&percpu_ref_switch_lock, flags);
+ 
+@@ -471,5 +531,9 @@
+ 	WARN_ON_ONCE(__ref_is_percpu(ref, &percpu_count));
+ 
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(ref->mode, k3_flags_word_clear(ref->mode, __PERCPU_REF_DEAD));
++#else
+ 	ref->percpu_count_ptr &= ~__PERCPU_REF_DEAD;
++#endif
+ 	percpu_ref_get(ref);
+ 	__percpu_ref_switch_mode(ref, NULL);
+--- a/include/linux/shrinker.h
++++ b/include/linux/shrinker.h
+@@ -8,5 +8,10 @@
+ #include <linux/completion.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/bitops.h>
++#define SHRINKER_UNIT_BITS	K3_FLAGS_PER_WORD
++#else
+ #define SHRINKER_UNIT_BITS	BITS_PER_LONG
++#endif
+ 
+ /*
+@@ -56,6 +61,12 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#include <vdso/limits.h>
++#define SHRINK_STOP ULONG_MAX
++#define SHRINK_EMPTY (ULONG_MAX - 1UL)
++#else
+ #define SHRINK_STOP (~0UL)
+ #define SHRINK_EMPTY (~0UL - 1)
++#endif
+ /*
+  * A callback you can register to apply pressure to ageable caches.
+--- a/mm/shrinker.c
++++ b/mm/shrinker.c
+@@ -160,5 +160,9 @@
+ {
+ 	int ret = 0;
++#ifdef __K3_NATIVE_T27__
++	int new_nr_max = roundup(new_id + 1, SHRINKER_UNIT_BITS);
++#else
+ 	int new_nr_max = round_up(new_id + 1, SHRINKER_UNIT_BITS);
++#endif
+ 	int new_size, old_size = 0;
+ 	struct mem_cgroup *memcg;
