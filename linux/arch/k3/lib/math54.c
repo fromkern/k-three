@@ -152,3 +152,17 @@ _Bool k3_s54_combine(const __k3_s54 *a, const __k3_s54 *b,
     out->high = high;
     return 1;
 }
+
+_Bool k3_u54_add(const __k3_u54 *a, const __k3_u54 *b, __k3_u54 *out)
+{
+    unsigned int low = a->low + b->low;
+    unsigned int high = a->high + b->high;
+    if (high < a->high) return 0;
+    if (low < a->low) {
+        high++;
+        if (!high) return 0;
+    }
+    out->low = low;
+    out->high = high;
+    return 1;
+}

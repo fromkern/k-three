@@ -17,6 +17,7 @@ enum k3_div_round { K3_DIV_DOWN, K3_DIV_UP, K3_DIV_NEAREST };
 /* Nearest ties round upward. No n+d-1 or n+d/2 overflow-prone addition. */
 void k3_u54_div_round(const __k3_u54 *n,const __k3_u54 *d,
                       enum k3_div_round mode,__k3_u54 *out);
+_Bool k3_u54_add(const __k3_u54 *a, const __k3_u54 *b, __k3_u54 *out);
 int k3_s54_compare(const __k3_s54 *a, const __k3_s54 *b);
 /* Checked a + (subtract ? -b : b) + trit, single final range check.
  * False preserves out. Invalid trits trap. */
