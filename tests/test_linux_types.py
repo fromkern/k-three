@@ -9,11 +9,19 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from test_math54 import WideGuest
 ROOT=Path(__file__).resolve().parents[1]
 ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'))
 VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
 DRIVER=ROOT/'tools/k3-linux-cc'
 INCLUDES=['-I'+str(ROOT/'linux/native/include'),'-I'+str(ROOT/'linux/arch/k3/include'),'-I'+str(ROOT/'linux/arch/k3/include/uapi')]
+class HexBoundary(WideGuest):
+    header='k3_hex'
+    sources=[]
+    def test_invalid_native_octets_trap(self):
+        for value in (256,19682,7625597484986):
+            self.execute('int main(void){return k3_hex_octet('+str(value)+'UL);}',False)
+
 class LinuxTypes(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix='k3-linux-types-');self.path=Path(self.tmp.name)
@@ -101,6 +109,26 @@ if(data[0]!=1 || data[3]!=256 || out[0]!=41 || out[1]!=42)return -4;return 42;}
         source+=f'unsigned short top={radix-1};top++;if(top!=0 || (unsigned short)-1!={radix-1})return -5;'
         source+='short promoted=-1;unsigned short positive=1;if(promoted+positive!=0)return -6;return 42;}'
         self.execute([source])
+    def test_hex_byte_formats(self):
+        tables='const char hex_asc[17]="0123456789abcdef";const char hex_asc_upper[17]="0123456789ABCDEF";'
+        source="""#include <asm/k3_hex.h>
+#include <asm/types.h>
+int main(void){
+ char buf[5];u8 wire;int i=0;
+ buf[4]='!';
+ while(i<256){
+  wire.octets[0]=i;
+  if(hex_byte_pack(buf,wire.octets[0])!=buf+2)return -1;
+  if(hex_byte_pack_upper(buf+2,wire.octets[0])!=buf+4 || buf[4]!='!')return -2;
+  int hi=i/16;int lo=i%16;
+  if(buf[0]!=(hi<10?'0'+hi:'a'+hi-10) || buf[1]!=(lo<10?'0'+lo:'a'+lo-10))return -3;
+  if(buf[2]!=(hi<10?'0'+hi:'A'+hi-10) || buf[3]!=(lo<10?'0'+lo:'A'+lo-10))return -4;
+  i++;
+ }
+ return 42;
+}"""
+        self.execute([source,tables])
+
     def test_gnu_void_offsets_use_native_cells(self):
         source="""int main(void){
  void *p=(void *)3812798742493;const void *base=p;

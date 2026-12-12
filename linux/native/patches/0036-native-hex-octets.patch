@@ -1,0 +1,21 @@
+--- a/include/linux/hex.h
++++ b/include/linux/hex.h
+@@ -4,6 +4,9 @@
+ 
+ #include <linux/types.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_hex.h>
++#else
+ extern const char hex_asc[];
+ #define hex_asc_lo(x)	hex_asc[((x) & 0x0f)]
+ #define hex_asc_hi(x)	hex_asc[((x) & 0xf0) >> 4]
+@@ -26,6 +29,8 @@
+ 	return buf;
+ }
+ 
++#endif
++
+ extern int hex_to_bin(unsigned char ch);
+ extern int __must_check hex2bin(u8 *dst, const char *src, size_t count);
+ extern char *bin2hex(char *dst, const void *src, size_t count);
