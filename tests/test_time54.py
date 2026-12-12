@@ -102,5 +102,32 @@ class Time54(WideGuest):
         self.execute(self.start+stamp('a',0,-1)+'k3_timespec64_to_ns(&a,&s);return 42;}',False)
 
 
+class TimeWire(WideGuest):
+    header = 'k3_time_wire'
+    sources = WideGuest.sources + ['wire_bits.c', 'time_wire.c']
+
+    def test_signed_external_field(self):
+        code = '__s64 field;time64_t s,t;int main(void){'
+        for value in [-2**63,-2**63+1,-R,-2**32,-1,0,1,2**32-1,R,2**63-1]:
+            code += assign('s',value)+'if(!k3_time_encode_le64(&s,&field))return -1;'
+            for i,octet in enumerate(value.to_bytes(8,'little',signed=True)):
+                code += f'if(field.octets[{i}]!={octet})return -3;'
+            code += 'if(!k3_time_decode_le64(&field,&t))return -4;'+check('t',value)
+        self.execute(code+'return 42;}')
+
+    def test_range_and_octet_rejection_preserve_output(self):
+        code = '__s64 field;time64_t s;int main(void){'
+        for i in range(8):
+            code += f'field.octets[{i}]={i};'
+        for value in [-MAX,-2**63-1,2**63,MAX]:
+            code += assign('s',value)+'if(k3_time_encode_le64(&s,&field))return -1;'
+            for i in range(8):
+                code += f'if(field.octets[{i}]!={i})return -3;'
+        for i in range(8):
+            code += f'field.octets[{i}]=256;if(k3_time_decode_le64(&field,&s))return -4;'
+            code += check('s',MAX)+f'field.octets[{i}]=0;'
+        self.execute(code+'return 42;}')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
