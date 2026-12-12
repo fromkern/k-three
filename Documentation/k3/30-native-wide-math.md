@@ -47,4 +47,4 @@ retain their original coverage and limits.
 Signed magnitude conversions and checked limb addition with a final carry
 are now shared with [native time](31-native-time.md). The original math64
 and time64 binary expressions are absent from the selected native headers.
-Full prepare still stops in printk declarations.
+The [CPU time adjustment](32-native-printk-sched.md) reuses the wide product and division.

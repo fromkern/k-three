@@ -59,5 +59,6 @@ header and executes the actual Kbuild time objects.
 
 The pointer APIs require explicit migration of by-value callers. Generic
 timekeeping, timer queues, clock sources, syscall copying and vDSO execution
-remain unverified. Kernel-specific printf extensions, arbitrary aggregate
-returns, module linking and reclaiming init sections also remain open.
+remain unverified. [Fixed direct record returns](32-native-printk-sched.md)
+are supported. Indirect record returns, kernel-specific printf extensions,
+module linking and reclaiming init sections remain open.

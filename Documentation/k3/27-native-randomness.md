@@ -102,7 +102,7 @@ subprocess timeouts are unchanged. Full test exits and any failed sanitizer
 run remain recorded separately in the persistent progress document.
 
 Follow-up: [native task flags](28-native-task-flags.md) replaces per-task scalar
-masks and contributes to the 30-object Kbuild group. Maple flags and height
+masks and contributes to the configured Kbuild group. Maple flags and height
 are native. Tagged pointers remain unported. [Native time](31-native-time.md)
 replaces the binary timestamp limits. Full prepare and task layout remain
-blocked in printk declarations. The actual RNG provider remains unlinked.
+blocked during header compilation. See [build boundary](32-native-printk-sched.md). The actual RNG provider remains unlinked.
