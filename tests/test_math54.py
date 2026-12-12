@@ -78,4 +78,16 @@ class Math54(unittest.TestCase):
     def test_invalid_divisors_and_modes_trap(self):
         for action in ['k3_u54_muldiv(&a,&b,&d,&out);','k3_u54_div_round(&a,&d,K3_DIV_DOWN,&out);','d.low=1;k3_u54_div_round(&a,&d,3,&out);']:
             self.execute('__k3_u54 a,b,d,out;int main(void){a.low=1;a.high=0;b.low=1;b.high=0;d.low=0;d.high=0;'+action+'return 42;}',False)
+    def test_legacy_value_apis_and_format_records_reject(self):
+        names=['div_u64','div64_u64_rem','__iter_div_u64_rem','mul_u64_u32_add_u64_shr','mul_u64_u64_div_u64','DIV_U64_ROUND_UP','roundup_u64']
+        with tempfile.TemporaryDirectory(prefix='k3-math54-reject-') as directory:
+            work=Path(directory)
+            for name in names:
+                unit=work/'probe.c';unit.write_text('#include <asm/k3_math64_port.h>\nint main(void){return '+name+'(1,1);}')
+                output=work/'probe.s';output.write_text('preserve')
+                p=self.tool([ROOT/'tools/k3-linux-cc','-S','-I'+str(ROOT/'linux/arch/k3/include'),unit,'-o',output],False)
+                self.assertIn('math64: port '+name,p.stderr);self.assertEqual(output.read_text(),'preserve')
+            unit.write_text('#include <asm/k3_math64_port.h>\n__u64 binary;__k3_u54 native;int main(void){return k3_u54_muldiv(&binary,&native,&native,&native);}')
+            p=self.tool([ROOT/'tools/k3-linux-cc','-S','-I'+str(ROOT/'linux/arch/k3/include'),unit,'-o',output],False)
+            self.assertIn('incompatible argument',p.stderr);self.assertEqual(output.read_text(),'preserve')
 if __name__=='__main__':unittest.main(verbosity=2)

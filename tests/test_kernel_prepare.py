@@ -30,7 +30,7 @@ def main():
         raise ValueError('native storage bytes and binary crypto octets are not separated')
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
         text+='int '+name+'['+str(len(values))+']={'+','.join(map(str,values))+'};\n'
     text+='''atomic_t counter;atomic_long_t wide;unsigned long flags[3];
@@ -153,6 +153,14 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(sample.octets[0]!=32 || sample.octets[1]!=8 || sample.octets[2]!=24 || sample.octets[3]!=0)return -81;
  if(k3_rcu_head_unqueued==0)return -82;
  if(arch_irqs_disabled())return -83;
+ __k3_u54 ma,mb,mc,mo;ma.low=0;ma.high=1;mb.low=0;mb.high=1;mc.low=1;mc.high=0;
+ if(!k3_u54_muladd_shr(&ma,&mb,&mc,27,&mo) || mo.low!=0 || mo.high!=1)return -84;
+ mo.low=17;mo.high=19;
+ if(k3_u54_muladd_shr(&ma,&mb,&mc,0,&mo) || mo.low!=17 || mo.high!=19)return -85;
+ if(!k3_u54_muldiv(&ma,&mb,&ma,&mo) || mo.low!=0 || mo.high!=1)return -86;
+ ma.low=7625597484986UL;ma.high=7625597484986UL;mb.low=2;mb.high=0;
+ k3_u54_div_round(&ma,&mb,K3_DIV_UP,&mo);
+ if(mo.low!=3812798742493UL || mo.high!=3812798742493UL)return -87;
  return 42;}
 '''
     unit=source/'arch/k3/lib/k3-verify.c';unit.write_text(text)
@@ -169,7 +177,7 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
         '_Static_assert(sizeof(struct __call_single_node)==2,"native shared layout");\n')
     run([*base,'arch/k3/lib/k3-call-irq-constants.o'],'call-irq-constants-kbuild')
     # Execute the actual stateless reporting bodies, isolated from unrelated
-    # task_struct declarations requiring still-missing variadic GNU C. This
+    # task_struct declarations requiring unsupported function attributes. This
     # component proof is explicitly not a full sched.h/type-layout build.
     sched=(source/'include/linux/sched.h').read_text()
     states=sched[sched.index('#ifdef __K3_NATIVE_T27__\n/* Used in tsk->__state: */'):sched.index('#define task_is_running')]

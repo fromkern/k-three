@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Native arithmetic selectors; no fixed-binary scalar ABI or by-value stubs.
+--- a/include/linux/math64.h
++++ b/include/linux/math64.h
+@@ -1,6 +1,10 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+ #ifndef _LINUX_MATH64_H
+ #define _LINUX_MATH64_H
++
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math64_port.h>
++#else
+ 
+ #include <linux/types.h>
+ #include <linux/math.h>
+@@ -370,4 +374,6 @@
+ {
+ 	return DIV_U64_ROUND_UP(x, y) * y;
+ }
++#endif /* native arithmetic selection */
++
+ #endif /* _LINUX_MATH64_H */
+--- a/include/vdso/math64.h
++++ b/include/vdso/math64.h
+@@ -1,6 +1,10 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+ #ifndef __VDSO_MATH64_H
+ #define __VDSO_MATH64_H
++
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math64_port.h>
++#else
+ 
+ #include <linux/compiler.h>
+ 
+@@ -82,4 +86,6 @@
+ 
+ #endif
+ 
++#endif /* native arithmetic selection */
++
+ #endif /* __VDSO_MATH64_H */
