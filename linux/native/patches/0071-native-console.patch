@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/console.h
++++ b/include/linux/console.h
+@@ -16,9 +16,15 @@
+ 
+ #include <linux/atomic.h>
+ #include <linux/bits.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/irq_work_types.h>
++#include <linux/cleanup.h>
++#include <linux/rculist.h>
++#else
+ #include <linux/irq_work.h>
+ #include <linux/rculist.h>
+ #include <linux/rcuwait.h>
++#endif
+ #include <linux/types.h>
+ #include <linux/vesa.h>
+ 
+@@ -216,6 +222,12 @@
+  * spin-waiting to timeout and give up without the risk of a waiter being
+  * assigned the lock after giving up.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Only printk/nbcon.c interprets the atomic owner state. Keep it opaque
++ * until its bitfield operations are ported. Legacy drivers do not own it.
++ */
++struct nbcon_state;
++#else
+ struct nbcon_state {
+ 	union {
+ 		unsigned int	atom;
+@@ -236,6 +248,7 @@
+  * order to avoid any accidental truncation.
+  */
+ static_assert(sizeof(struct nbcon_state) <= sizeof(int));
++#endif
+ 
+ /**
+  * enum nbcon_prio - console owner priority for nbcon consoles
+@@ -278,14 +291,26 @@
+ 	struct console		*console;
+ 	unsigned int		spinwait_max_us;
+ 	enum nbcon_prio		prio;
++#ifdef __K3_NATIVE_T27__
++	bool			allow_unsafe_takeover;
++#else
+ 	unsigned int		allow_unsafe_takeover	: 1;
++#endif
+ 
+ 	/* members set by emit */
++#ifdef __K3_NATIVE_T27__
++	bool			backlog;
++#else
+ 	unsigned int		backlog			: 1;
++#endif
+ 
+ 	/* members set by acquire */
+ 	struct printk_buffers	*pbufs;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54		seq;
++#else
+ 	u64			seq;
++#endif
+ };
+ 
+ /**
+@@ -345,7 +370,11 @@
+ 	int			cflag;
+ 	uint			ispeed;
+ 	uint			ospeed;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54		seq;
++#else
+ 	u64			seq;
++#endif
+ 	unsigned long		dropped;
+ 	void			*data;
+ 	struct hlist_node	node;
