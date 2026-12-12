@@ -136,6 +136,15 @@ class Diagnostics(unittest.TestCase):
         self.assertIn('[-Wsign-compare]',self.compile('int f(int s,unsigned u){return s<u;}', ['-Wsign-compare']))
         self.assertEqual(self.compile('int f(int s,unsigned u){return s<u;}', ['-Wsign-compare','-Wno-sign-compare','-Werror']),'')
         self.assertEqual(self.compile('struct S{int a;int b;};struct S a={0};struct S b={.a=1};int f(void){return 42;}', ['-Wmissing-field-initializers','-Werror']),'')
+    def test_checksyscalls_unused_macros(self):
+        base=[str(ROOT/'tools/k3-linux-cc'),'-E','-xc','-','-Wunused-macros','-Werror']
+        source='#define UNREFERENCED_SYSCALL 1\n'
+        rejected=subprocess.run(base,input=source,text=True,capture_output=True)
+        self.assertNotEqual(rejected.returncode,0)
+        self.assertIn('UNREFERENCED_SYSCALL',rejected.stderr)
+        accepted=subprocess.run(base+['-Wno-unused-macros'],input=source,text=True,capture_output=True)
+        self.assertEqual(accepted.returncode,0,accepted.stderr)
+        self.assertNotIn('UNREFERENCED_SYSCALL',accepted.stderr)
     def test_driver_diagnostics_and_preprocessor_undef(self):
         out=self.path/'unit.o';out.write_bytes(b'preserved')
         result=subprocess.run([str(ROOT/'tools/k3-linux-cc'),'-c','-Wall','-Werror','-xc','-','-o',str(out)],input='int f(void){int unused;return 42;}',text=True,capture_output=True)
