@@ -549,6 +549,22 @@ int main(void){return cb();}
         result=self.run_tool([VM,'-d','-s','2000000',image])
         self.assertNotEqual(result.returncode,0)
         self.assertIn('status=trapped',result.stdout+result.stderr)
+    def test_sectioned_enum_growth_preserves_forward_and_complete_tags(self):
+        unit=self.path/'enums.c';output=self.path/'enums.s'
+        body='enum Pending;enum First{FIRST=21};'+''.join(
+            'enum Table%d{ITEM%d=%d};\n'%(i,i,i) for i in range(280))
+        unit.write_text(body+'enum Pending{LAST=FIRST+ITEM21};_Static_assert(LAST==42);')
+        args=[CC,'--no-startup','--sections',unit,'-o',output]
+        result=self.run_tool(args)
+        self.assertEqual(result.returncode,0,result.stderr)
+        result=self.run_tool([CC,'--no-startup',unit,'-o',output])
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('enum tag capacity exceeded',result.stderr)
+        unit.write_text(body+'enum First{BAD};')
+        result=self.run_tool(args)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('duplicate enum definition',result.stderr)
+
     def test_sectioned_alias_storage_preserves_early_types(self):
         unit=self.path/'aliases.c';output=self.path/'aliases.s'
         unit.write_text(''.join('typedef int Name%d;\n'%i for i in range(320))+

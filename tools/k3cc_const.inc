@@ -150,8 +150,19 @@ static int parse_enum_specifier(void)
     int index=named ? find_enum_tag(tag->text) : -1;
     if(index<0) {
         if(named && find_struct(tag->text)>=0) type_error("enum tag conflicts with struct tag");
-        if(g_enum_count==MAX_ENUMS) type_error("enum tag capacity exceeded");
+        /* The lexer can recycle a declaration window. Preserve tag identity
+         * by table index through growth, including incomplete forward tags. */
+        if(g_enum_count==g_enum_capacity) {
+            int limit=g_sections ? MAX_TYPES : MAX_ENUMS;
+            if(g_enum_count>=limit) type_error("enum tag capacity exceeded");
+            int capacity=g_enum_capacity ? g_enum_capacity*2 : 64;
+            if(capacity>limit) capacity=limit;
+            enum_tag *tags=realloc(g_enums,(size_t)capacity*sizeof(*tags));
+            if(!tags) type_error("cannot allocate enum tag table");
+            g_enums=tags;g_enum_capacity=capacity;
+        }
         index=g_enum_count++;
+        g_enums[index]=(enum_tag){0};
         if(named) snprintf(g_enums[index].name,MAX_IDENT,"%s",tag->text);
     }
     int type=intern_type(TY_ENUM,index,0,0);

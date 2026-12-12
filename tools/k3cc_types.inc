@@ -15,7 +15,7 @@ static int g_type_count=7;
 typedef struct { char name[MAX_IDENT]; int type; } type_alias;
 static type_alias *g_aliases;
 static int g_alias_capacity;
-static void free_aliases(void) { free(g_aliases); }
+
 typedef struct { int result,count,parameters[MAX_ARGS]; bool variadic; } native_signature;
 static native_signature g_signatures[MAX_FUNCTIONS];
 static int g_signature_count;
@@ -24,7 +24,9 @@ static int g_alias_count;
 #define MAX_ENUM_VALUES 2048
 typedef struct { char name[MAX_IDENT];bool complete; } enum_tag;
 typedef struct { char name[MAX_IDENT];int64_t value; } enum_constant;
-static enum_tag g_enums[MAX_ENUMS];
+static enum_tag *g_enums;
+static int g_enum_capacity;
+static void free_type_names(void) { free(g_aliases);free(g_enums); }
 static enum_constant g_enum_values[MAX_ENUM_VALUES];
 static int g_enum_count,g_enum_value_count;
 static int find_enum_value(const char *name)

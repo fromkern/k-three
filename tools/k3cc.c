@@ -1855,7 +1855,7 @@ int main(int argc, char **argv)
     char *slash = strrchr(basedir, '/');
     if (slash) *slash = '\0'; else basedir[0] = '\0';
 
-    if (atexit(close_compiler_files) != 0 || atexit(free_aliases) != 0) { free(src); return 1; }
+    if (atexit(close_compiler_files) != 0 || atexit(free_type_names) != 0) { free(src); return 1; }
     g_source = src;
     if (g_u32_runtime_path) {
         g_u32_runtime_file = fopen(g_u32_runtime_path, "rb");
