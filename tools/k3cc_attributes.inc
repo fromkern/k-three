@@ -48,6 +48,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
             token *name=cur_tok();
             expect_tok(TOK_IDENT,"function attribute");
             if(!strcmp(name->text,"__unused__") || !strcmp(name->text,"unused")) contract->maybe_unused=true;
+            else if(!strcmp(name->text,"__used__") || !strcmp(name->text,"used")) contract->retain=true;
             else if(!strcmp(name->text,"__cleanup__") || !strcmp(name->text,"cleanup")) {
                 if(!cleanup || *cleanup) type_error("cleanup requires a unique automatic local");
                 expect_tok(TOK_LPAREN,"'(' before cleanup function");
@@ -87,6 +88,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 else if(!strcmp(section,".init.data")) contract->init_data=true;
                 else if(!strcmp(section,".data")) contract->explicit_data=true;
                 else if(!strcmp(section,".data..once")) contract->once_data=true;
+                else if(!strcmp(section,".initcallrootfs.init")) contract->rootfs_call=true;
                 else type_error("unsupported native section");
                 expect_tok(TOK_RPAREN,"')' after section");
             }
@@ -171,7 +173,8 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
         type_error("warn_unused_result requires a value");
     old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
-    if(contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
+    if(contract.retain) type_error("used function emission is unsupported");
+    if(contract.rootfs_call || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
 }
 

@@ -43,6 +43,32 @@ int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return 
                 self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
                 result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertEqual(images[0],images[1])
+    def test_rootfs_initcall_retains_private_function_relocation(self):
+        source=self.path/'root.c';obj=source.with_suffix('.o')
+        cc=[ROOT/'tools/k3-linux-cc','--k3-object-format=elf-sections','-c',source,'-o',obj]
+        attrs='__attribute__((__used__)) __attribute__((section(".initcallrootfs" ".init")))'
+        source.write_text('typedef int (*action)(void);'
+                          'static int __attribute__((section(".init.text"))) begin(void){return 42;}'
+                          'static action boot '+attrs+'=begin;int main(void){return boot();}')
+        self.run_tool(cc)
+        native=read_object(obj)
+        sec=next(s for s in native['sections'] if s['name']=='.initcallrootfs.init')
+        self.assertEqual(sec['size'],1)
+        self.assertEqual([r['symbol'] for r in native['relocations'] if r['offset']==sec['offset']],['fn_begin'])
+        entry=self.path/'entry.s';startup=self.path/'entry.o';image=self.path/'root.k3b'
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',startup])
+        for base in [1000000,(3**27-1)//2+1000]:
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,obj,'-o',image])
+            result=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',result.stdout)
+            self.assertIn('r7 = 2000000\n',result.stdout)
+        for bad in ['static int boot '+attrs+'=1;',
+                    'typedef int (*fn)(void);static fn boot '+attrs+'=0;',
+                    'typedef int (*fn)(int);int f(int);static fn boot '+attrs+'=f;',
+                    'int x __attribute__((noreturn));']:
+            source.write_text(bad)
+            self.run_tool(cc,False)
     def test_explicit_data_with_percpu_suffix(self):
         source=self.path/'percpu.c';obj=source.with_suffix('.o')
         cc=[ROOT/'tools/k3-linux-cc','--k3-object-format=elf-sections','-c',source,'-o',obj]
