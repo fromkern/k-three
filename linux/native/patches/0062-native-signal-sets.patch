@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/signal.h
++++ b/include/linux/signal.h
+@@ -5,7 +5,11 @@
+ #include <linux/bug.h>
+ #include <linux/list.h>
+ #include <linux/signal_types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/string.h>
++#else
+ #include <linux/string.h>
++#endif
+ 
+ struct task_struct;
+ 
+@@ -57,6 +61,9 @@
+  * Define some primitives to manipulate sigset_t.
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sigset.h>
++#else
+ #ifndef __HAVE_ARCH_SIG_BITOPS
+ #include <linux/bitops.h>
+ 
+@@ -259,6 +266,7 @@
+ }
+ 
+ #endif /* __HAVE_ARCH_SIG_SETOPS */
++#endif
+ 
+ static inline void init_sigpending(struct sigpending *sig)
+ {
+@@ -401,6 +409,7 @@
+  * default action of stopping the process may happen later or never.
+  */
+ 
++#ifndef __K3_NATIVE_T27__
+ #ifdef SIGEMT
+ #define SIGEMT_MASK	rt_sigmask(SIGEMT)
+ #else
+@@ -451,6 +460,7 @@
+ #define sig_fatal(t, signr) \
+ 	(!siginmask(signr, SIG_KERNEL_IGNORE_MASK|SIG_KERNEL_STOP_MASK) && \
+ 	 (t)->sighand->action[(signr)-1].sa.sa_handler == SIG_DFL)
++#endif
+ 
+ void signals_init(void);
+ 
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -130,6 +130,9 @@
+  */
+ static inline bool has_pending_signals(sigset_t *signal, sigset_t *blocked)
+ {
++#ifdef __K3_NATIVE_T27__
++	return find_first_andnot_bit(signal->sig, blocked->sig, _NSIG) < _NSIG;
++#else
+ 	unsigned long ready;
+ 	long i;
+ 
+@@ -152,6 +155,7 @@
+ 	case 1: ready  = signal->sig[0] &~ blocked->sig[0];
+ 	}
+ 	return ready !=	0;
++#endif
+ }
+ 
+ #define PENDING(p,b) has_pending_signals(&(p)->signal, (b))
+@@ -196,6 +200,12 @@
+ 
+ /* Given the mask, find the first available signal that should be serviced. */
+ 
++#ifdef __K3_NATIVE_T27__
++int next_signal(struct sigpending *pending, sigset_t *mask)
++{
++	return k3_next_signal(&pending->signal, mask);
++}
++#else
+ #define SYNCHRONOUS_MASK \
+ 	(sigmask(SIGSEGV) | sigmask(SIGBUS) | sigmask(SIGILL) | \
+ 	 sigmask(SIGTRAP) | sigmask(SIGFPE) | sigmask(SIGSYS))
+@@ -245,6 +255,7 @@
+ 
+ 	return sig;
+ }
++#endif
+ 
+ static inline void print_dropped_signal(int sig)
+ {
+@@ -698,7 +709,11 @@
+ 	/*
+ 	 * Might a synchronous signal be in the queue?
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!k3_sync_signal(k3_next_signal(&pending->signal, &tsk->blocked)))
++#else
+ 	if (!((pending->signal.sig[0] & ~tsk->blocked.sig[0]) & SYNCHRONOUS_MASK))
++#endif
+ 		return 0;
+ 
+ 	/*
+@@ -707,7 +722,11 @@
+ 	list_for_each_entry(q, &pending->list, list) {
+ 		/* Synchronous signals have a positive si_code */
+ 		if ((q->info.si_code > SI_USER) &&
++#ifdef __K3_NATIVE_T27__
++		    k3_sync_signal(q->info.si_signo) &&
++#else
+ 		    (sigmask(q->info.si_signo) & SYNCHRONOUS_MASK) &&
++#endif
+ 		    !sigismember(&tsk->blocked, q->info.si_signo)) {
+ 			sync = q;
+ 			goto next;
+@@ -3287,7 +3306,7 @@
+  */
+ void set_current_blocked(sigset_t *newset)
+ {
+-	sigdelsetmask(newset, sigmask(SIGKILL) | sigmask(SIGSTOP));
++	sigdelsetmask(newset, SIG_KERNEL_ONLY_MASK);
+ 	__set_current_blocked(newset);
+ }
+ 
+@@ -3413,7 +3432,7 @@
+ 	if (nset) {
+ 		if (copy_from_user(&new_set, nset, sizeof(sigset_t)))
+ 			return -EFAULT;
+-		sigdelsetmask(&new_set, sigmask(SIGKILL)|sigmask(SIGSTOP));
++		sigdelsetmask(&new_set, SIG_KERNEL_ONLY_MASK);
+ 
+ 		error = sigprocmask(how, &new_set, NULL);
+ 		if (error)
+@@ -3443,7 +3462,7 @@
+ 		int error;
+ 		if (get_compat_sigset(&new_set, nset))
+ 			return -EFAULT;
+-		sigdelsetmask(&new_set, sigmask(SIGKILL)|sigmask(SIGSTOP));
++		sigdelsetmask(&new_set, SIG_KERNEL_ONLY_MASK);
+ 
+ 		error = sigprocmask(how, &new_set, NULL);
+ 		if (error)
+@@ -3844,7 +3863,7 @@
+ 	/*
+ 	 * Invert the set of allowed signals to get those we want to block.
+ 	 */
+-	sigdelsetmask(&mask, sigmask(SIGKILL) | sigmask(SIGSTOP));
++	sigdelsetmask(&mask, SIG_KERNEL_ONLY_MASK);
+ 	signotset(&mask);
+ 
+ 	spin_lock_irq(&tsk->sighand->siglock);
+@@ -4423,7 +4442,7 @@
+ 		bool was_ignored = k->sa.sa_handler == SIG_IGN;
+ 
+ 		sigdelsetmask(&act->sa.sa_mask,
+-			      sigmask(SIGKILL) | sigmask(SIGSTOP));
++			      SIG_KERNEL_ONLY_MASK);
+ 		*k = *act;
+ 		/*
+ 		 * POSIX 3.3.1.3:
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -2075,7 +2075,7 @@
+ #else
+ 		p->flags |= PF_USER_WORKER;
+ #endif
+-		siginitsetinv(&p->blocked, sigmask(SIGKILL)|sigmask(SIGSTOP));
++		siginitsetinv(&p->blocked, SIG_KERNEL_ONLY_MASK);
+ 	}
+ 	if (args->io_thread)
+ #ifdef __K3_NATIVE_T27__
+--- a/kernel/ptrace.c
++++ b/kernel/ptrace.c
+@@ -1227,7 +1227,7 @@
+ 			break;
+ 		}
+ 
+-		sigdelsetmask(&new_set, sigmask(SIGKILL)|sigmask(SIGSTOP));
++		sigdelsetmask(&new_set, SIG_KERNEL_ONLY_MASK);
+ 
+ 		/*
+ 		 * Every thread does recalc_sigpending() after resume, so
+--- a/fs/signalfd.c
++++ b/fs/signalfd.c
+@@ -275,7 +275,7 @@
+ 	if (flags & ~(SFD_CLOEXEC | SFD_NONBLOCK))
+ 		return -EINVAL;
+ 
+-	sigdelsetmask(mask, sigmask(SIGKILL) | sigmask(SIGSTOP));
++	sigdelsetmask(mask, SIG_KERNEL_ONLY_MASK);
+ 	signotset(mask);
+ 
+ 	if (ufd == -1) {

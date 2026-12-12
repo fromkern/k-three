@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/capability.h
++++ b/include/linux/capability.h
+@@ -21,7 +21,11 @@
+ 
+ extern int file_caps_enabled;
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_capability.h>
++#else
+ typedef struct { u64 val; } kernel_cap_t;
++#endif
+ 
+ /* same as vfs_ns_cap_data but in cpu endian and always filled completely */
+ struct cpu_vfs_cap_data {
+@@ -54,6 +58,7 @@
+  *   2. The security.* and trusted.* xattrs are fs-related MAC permissions
+  */
+ 
++#ifndef __K3_NATIVE_T27__
+ # define CAP_FS_MASK     (BIT_ULL(CAP_CHOWN)		\
+ 			| BIT_ULL(CAP_MKNOD)		\
+ 			| BIT_ULL(CAP_DAC_OVERRIDE)	\
+@@ -113,6 +118,8 @@
+ {
+ 	return !(a.val & ~set.val);
+ }
++
++#endif /* !__K3_NATIVE_T27__ */
+ 
+ /* Used to decide between falling back on the old suser() or fsuser(). */
+ 

@@ -12,8 +12,10 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upstream',required=True,type=Path)
     parser.add_argument('--workdir',required=True,type=Path)
+    parser.add_argument('--config',choices=('defconfig','boot_defconfig'),default='defconfig')
     args=parser.parse_args();work=args.workdir.resolve()
     command=[sys.executable,str(ROOT/'linux/scripts/probe-native-prepare.py'),'--upstream',str(args.upstream.resolve()),'--workdir',str(work)]
+    command.extend(['--config',args.config])
     prepare=subprocess.run(command,check=False)
     if not (work/'report.json').is_file():return prepare.returncode or 1
     report=json.loads((work/'report.json').read_text());report['full_prepare_complete']=prepare.returncode==0

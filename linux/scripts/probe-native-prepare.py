@@ -23,6 +23,7 @@ def main():
     parser.add_argument('--upstream',type=Path,required=True)
     parser.add_argument('--workdir',type=Path,required=True,help='new persistent scratch directory')
     parser.add_argument('--timeout',type=int,default=300)
+    parser.add_argument('--config',choices=('defconfig','boot_defconfig'),default='defconfig')
     args=parser.parse_args()
     created=False
     report={'is_linux_boot':False,'is_upstream_kernel_build':False,'stages':[]}
@@ -56,13 +57,14 @@ def main():
             elif path.name=='fs':
                 (source/'fs').mkdir()
                 for item in path.iterdir():
-                    if item.name=='proc':shutil.copytree(item,source/'fs/proc',symlinks=True)
+                    if item.name=='signalfd.c':shutil.copy2(item,source/'fs'/item.name)
+                    elif item.name=='proc':shutil.copytree(item,source/'fs/proc',symlinks=True)
                     else:(source/'fs'/item.name).symlink_to(item,target_is_directory=item.is_dir())
             elif path.name=='kernel':
                 # Isolate changed core callers/headers; never mutate upstream.
                 target=source/'kernel';target.mkdir()
                 for item in path.iterdir():
-                    if item.name in ('fork.c','kthread.c','cpu.c'):shutil.copy2(item,target/item.name)
+                    if item.name in ('fork.c','kthread.c','cpu.c','signal.c','ptrace.c'):shutil.copy2(item,target/item.name)
                     elif item.name in ('printk','time','rcu'):shutil.copytree(item,target/item.name,symlinks=True)
                     elif item.name=='sched':
                         scheduler=target/'sched';scheduler.mkdir()
@@ -82,14 +84,14 @@ def main():
             shutil.copyfile(ROOT/'linux/native/lib'/name,source/'arch/k3/lib/native'/name)
         report['patches']=[]
         (workdir/'patches').mkdir()
-        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch','0009-native-bitops-selection.patch','0010-bounds-enum-dependencies.patch','0011-native-signal-math-dependencies.patch','0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch','0019-native-bitmap-operations.patch','0020-native-random-interface.patch','0021-native-call-irq-flags.patch','0022-native-task-flags.patch','0023-native-prandom-boundary.patch','0024-native-record-alignment-rcu.patch','0025-native-job-control-storage.patch','0026-native-task-flag-scopes.patch','0027-native-maple-flag-metadata.patch','0028-native-fork-kthread-flags.patch','0029-native-wide-arithmetic-selection.patch','0030-native-time.patch','0031-native-printk-geometry.patch','0032-native-thread-reads.patch','0033-native-sched-cputime.patch','0034-native-error-identities.patch','0035-native-guard-errors.patch','0036-native-hex-octets.patch','0037-native-kstrtox.patch','0038-native-scale.patch','0039-native-nodemask-dependencies.patch','0040-native-random-bit.patch','0041-native-cpumask.patch','0042-native-preempt-model.patch','0043-native-rseq-dependency.patch','0044-native-trace-dependencies.patch','0045-native-scheduler-layout.patch','0046-native-reschedule.patch','0047-native-deadline.patch','0048-native-maple-init.patch','0049-native-timex.patch','0050-native-jiffies.patch','0051-native-timekeeping.patch','0052-native-untraced-reschedule.patch','0053-native-page-batches.patch','0054-native-mm-inherit.patch','0055-srcu-index.patch','0056-native-mm-counters.patch','0057-native-folio-layout.patch','0058-native-mm-atomics.patch','0059-native-seqcount.patch','0060-native-notifier.patch','0061-native-tiny-srcu.patch','0063-native-rq-layout.patch'):
+        for name in ('0002-native-compiler-selector.patch','0003-native-compiler-version.patch','0004-native-character-abi.patch','0005-uuid-type-dependencies.patch','0006-native-kernel-types.patch','0007-native-device-layout.patch','0008-modpost-transport-contract.patch','0009-native-bitops-selection.patch','0010-bounds-enum-dependencies.patch','0011-native-signal-math-dependencies.patch','0012-native-page-irq-geometry.patch','0013-native-align-pfn.patch','0014-native-size-limits.patch','0015-native-swab-boundary.patch','0016-native-perf-wire-fields.patch','0017-native-allocation-metadata.patch','0018-native-bitmap-scans.patch','0019-native-bitmap-operations.patch','0020-native-random-interface.patch','0021-native-call-irq-flags.patch','0022-native-task-flags.patch','0023-native-prandom-boundary.patch','0024-native-record-alignment-rcu.patch','0025-native-job-control-storage.patch','0026-native-task-flag-scopes.patch','0027-native-maple-flag-metadata.patch','0028-native-fork-kthread-flags.patch','0029-native-wide-arithmetic-selection.patch','0030-native-time.patch','0031-native-printk-geometry.patch','0032-native-thread-reads.patch','0033-native-sched-cputime.patch','0034-native-error-identities.patch','0035-native-guard-errors.patch','0036-native-hex-octets.patch','0037-native-kstrtox.patch','0038-native-scale.patch','0039-native-nodemask-dependencies.patch','0040-native-random-bit.patch','0041-native-cpumask.patch','0042-native-preempt-model.patch','0043-native-rseq-dependency.patch','0044-native-trace-dependencies.patch','0045-native-scheduler-layout.patch','0046-native-reschedule.patch','0047-native-deadline.patch','0048-native-maple-init.patch','0049-native-timex.patch','0050-native-jiffies.patch','0051-native-timekeeping.patch','0052-native-untraced-reschedule.patch','0053-native-page-batches.patch','0054-native-mm-inherit.patch','0055-srcu-index.patch','0056-native-mm-counters.patch','0057-native-folio-layout.patch','0058-native-mm-atomics.patch','0059-native-seqcount.patch','0060-native-notifier.patch','0061-native-tiny-srcu.patch','0062-native-signal-sets.patch','0063-native-rq-layout.patch','0064-native-capability.patch','0065-native-netns-dependencies.patch'):
             original_patch=ROOT/'linux/native/patches'/name
             patch=workdir/'patches'/name
             shutil.copy2(original_patch,patch)
             for options in (['--check'],['--whitespace=error']):
                 subprocess.run(['git','apply',*options,str(patch)],cwd=source,check=True,capture_output=True)
             report['patches'].append({'name':name,'sha256':hashlib.sha256(patch.read_bytes()).hexdigest()})
-        for stage in ('defconfig','prepare'):
+        for stage in (args.config,'prepare'):
             command=['make','-C',str(source),'O='+str(output),'ARCH=k3',
                      'CC='+str(ROOT/'tools/k3-linux-cc'),'LD='+str(ROOT/'tools/k3-linux-ld'),'-j2',stage]
             logfile=workdir/(stage+'.log')
