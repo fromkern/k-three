@@ -9,7 +9,7 @@ typedef struct expression {
     int type,line,left,right,third,reference,argc,height;
     int arguments[MAX_ARGS];
     int64_t value;
-    bool local,record_parameter,postfix,omitted_middle,statement_lvalue;
+    bool unlikely,local,record_parameter,postfix,omitted_middle,statement_lvalue;
     char name[MAX_IDENT];
 } expression;
 static expression g_nodes[MAX_TOKENS];
@@ -142,6 +142,19 @@ static int parse_postfix_node(void)
                     (natural && kind!=TY_BOOL ? limit*2 : limit);
                 if(bound>INT64_C(3812798742493)) bound-=INT64_C(7625597484987);
                 n=number_node(bound);g_nodes[n].type=unqualified_type(type);return n;
+            }
+            if(strcmp(name,"__builtin_expect")==0) {
+                int value=parse_assignment_node();
+                expect_tok(TOK_COMMA,"',' before branch expectation");
+                int expected=parse_assignment_node();
+                expect_tok(TOK_RPAREN,"')' after branch expectation");
+                int64_t prediction;
+                if(!type_is_integer(value_type(value)) || !type_is_integer(value_type(expected)) ||
+                   !constant_query(expected) || !evaluate_constant(expected,&prediction))
+                    type_error("branch expectation requires an integer value and constant prediction");
+                n=new_expression(EX_CAST,intern_type(TY_WORD,0,1,0),value,-1);
+                g_nodes[n].unlikely=prediction==0;
+                return n;
             }
             if(strcmp(name,"__builtin_k3_current_ip")==0) {
                 if(!g_in_function) type_error("instruction address requires function scope");

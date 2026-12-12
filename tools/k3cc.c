@@ -959,11 +959,15 @@ static int find_global(const char *name)
 #include "k3cc_statement.inc"
 #include "k3cc_asm.inc"
 
-static void parse_condition(FILE *out)
+static bool parse_condition(FILE *out)
 {
-    parse_expression(out);
+    reset_expression_arena();
+    int node=parse_comma_node();
+    g_last_expression_type=value_type(node);
+    emit_value(out,node);
     if(!type_is_integer(g_last_expression_type) && !type_is_pointer(g_last_expression_type))
         type_error("condition requires a scalar value");
+    return g_nodes[node].unlikely;
 }
 
 /* Restore a loop's expression-entry stack, dropping only temporaries from
@@ -1153,14 +1157,24 @@ static void parse_statement(FILE *out)
         int lbl_end = ++g_label_counter;
 
         expect_tok(TOK_LPAREN, "'(' after if");
-        parse_condition(out);
+        bool unlikely=parse_condition(out);
         expect_tok(TOK_RPAREN, "')' after if condition");
 
-        emit_cond_jump(out, "brnz", lbl_else);
-        parse_statement(out);
+        /* Keep the predicted path first, with the same long-branch
+         * trampoline for either direction. Parse both arms in source order. */
+        emit_cond_jump(out,unlikely ? "brz" : "brnz",lbl_else);
+        FILE *then_code=unlikely ? compiler_stage() : out;
+        parse_statement(then_code);
         bool then_falls=g_last_statement_falls;
-
-        if (match_tok(TOK_ELSE)) {
+        if(unlikely) {
+            if(match_tok(TOK_ELSE)) {
+                parse_statement(out);
+                falls=then_falls || g_last_statement_falls;
+            }
+            fprintf(out,"    jmp .L%d\n.L%d:\n",lbl_end,lbl_else);
+            compiler_copy_stage(out,then_code);
+            fprintf(out,".L%d:\n",lbl_end);
+        } else if (match_tok(TOK_ELSE)) {
             fprintf(out, "    jmp .L%d\n", lbl_end);
             fprintf(out, ".L%d:\n", lbl_else);
             parse_statement(out);

@@ -375,6 +375,37 @@ int main(void){
             self.assertNotEqual(result.returncode,0)
             self.assertIn('forced inline',result.stderr)
 
+    def test_native_prediction_and_inline_loop_frames(self):
+        self.execute("""
+int seen;
+void hot(void){seen+=2;}
+void cold(void){seen+=1;}
+static inline __attribute__((always_inline)) int count(int n){
+ int sum=0;
+ for(int i=0;i<n;i++){
+  if(i==1)continue;
+  if(i==4)break;
+  sum+=i;
+ }
+ return sum;
+}
+int main(void){
+ int i=0;
+ if(__builtin_expect(i++,0))cold();else hot();
+ if(__builtin_expect(i++,0))cold();
+ if(__builtin_expect(123,1)!=123 || i!=2 || seen!=3)return -1;
+ if(count(10)!=5 || count(3)!=2)return -2;
+ return 42;
+}
+""")
+        code=(self.path/'unit.s').read_text()
+        self.assertLess(code.index('call fn_hot'),code.index('call fn_cold'))
+        self.assertNotIn('fn_count',code)
+        for expr in ['__builtin_expect(1,n)','__builtin_expect(1)','__builtin_expect(&n,0)']:
+            unit=self.path/'expect.c'
+            unit.write_text('int f(int n){return '+expr+';}')
+            self.assertNotEqual(self.run_tool([CC,str(unit),'-o',str(self.path/'bad.s')]).returncode,0)
+
     def test_noinline_preserves_out_of_line_calls(self):
         self.execute("""
 static inline __attribute__((__noinline__)) int next(int n){return n+1;}

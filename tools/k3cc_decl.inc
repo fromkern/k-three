@@ -441,8 +441,21 @@ static void parse_external_declaration(FILE *out)
     compiler_copy_stage(out,body);fprintf(out,"\n");
     if(g_forcing_inline) {
         int id=retain_statement_fragment(out);
-        if(strstr(g_fragments[id],"__frame_"))
-            type_error("frame reset in forced inline body is unsupported");
+        /* Break and continue restore the fixed frame, whose final size is
+         * known only now. Resolve local constants before template reuse. */
+        char key[64],immediate[32];
+        snprintf(key,sizeof(key),"li r1, __frame_%d\n",g_frame_label);
+        snprintf(immediate,sizeof(immediate),"li r1, #%zu\n",g_frame_max);
+        size_t old=strlen(key),replacement=strlen(immediate);
+        if(replacement>old) type_error("invalid forced inline frame size");
+        char *read=g_fragments[id],*write=read,*match;
+        while((match=strstr(read,key))!=NULL) {
+            size_t length=(size_t)(match-read);
+            memmove(write,read,length);write+=length;
+            memcpy(write,immediate,replacement);write+=replacement;
+            read=match+old;
+        }
+        memmove(write,read,strlen(read)+1);
         g_inline_caller=-1;
         symbol->template_id=id;
         g_forcing_inline=false;
