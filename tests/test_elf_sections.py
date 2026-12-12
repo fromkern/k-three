@@ -43,6 +43,56 @@ int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return 
                 self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
                 result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertEqual(images[0],images[1])
+    def test_scoped_once_data_and_initialized_static_storage(self):
+        source=self.path/'static.c';obj=source.with_suffix('.o')
+        source.write_text("""
+int __attribute__((section(".init.data"))) seed=4;
+const int bias=2;int value=7;int zero;
+int __attribute__((section(".init.text"))) initial(void){return seed;}
+static inline __attribute__((always_inline)) int first(void){
+ static _Bool __attribute__((section(".data..once"))) done;
+ if(done)return 0;
+ done=1;
+ return 10;
+}
+int second(void){
+ static _Bool done __attribute__((section(".data..once")));
+ if(done)return 0;
+ done=1;
+ return 11;
+}
+int next(void){static int value=3;return value++;}
+int main(void){
+ int sum=first()+first()+second()+second()+next()+next();
+ return sum+initial()+bias+value+zero+1;
+}
+""")
+        command=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]
+        self.run_tool(command)
+        native=read_object(obj)
+        self.assertEqual(len(native['sections']),7)
+        once=next(s for s in native['sections'] if s['name']=='.data..once')
+        self.assertEqual(once['size'],2)
+        self.assertRegex(self.run_tool(['readelf','-SW',obj]).stdout,r'\.data\.\.once +PROGBITS .* WA ')
+        local=[s for s in native['symbols'] if s['name'].startswith('g_.local.')]
+        self.assertEqual(len(local),3)
+        self.assertFalse(any(s['global'] for s in local))
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        for base in (1000000,3**27//2+1000):
+            image=self.path/'run.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+        for invalid in ['int f(int n){static int x=n;return x;}',
+                        'int f(void){static int x;static int x;return x;}',
+                        'int f(void){static int x;return x;}int g(void){return x;}']:
+            source.write_text(invalid);obj.write_bytes(b'preserve')
+            self.run_tool(command,False)
+            self.assertEqual(obj.read_bytes(),b'preserve')
+
     def test_init_text_and_data_survive_relocation(self):
         source=self.path/'init.c'
         obj=self.path/'init.o'

@@ -83,11 +83,11 @@ def validate_object(obj):
                 'invalid relocation symbol')
         if kind=='REL17': require((words[offset]+40)%81 in (18,19,20,21),'REL17 site is not a branch')
     if version==2:
-        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=6,'invalid native sections')
+        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=7,'invalid native sections')
         position=0;seen=set()
         for section in sections:
             fields(section,('name','offset','size'));name=section['name']
-            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data') and name not in seen,'invalid/repeated native section')
+            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data','.data..once') and name not in seen,'invalid/repeated native section')
             seen.add(name)
             require(integer(section['offset'],position,position) and integer(section['size'],0,len(words)-position),'invalid section word extent')
             position+=section['size']

@@ -171,7 +171,7 @@ static void parse_declaration(FILE *out)
         type=parse_array_declarator(type);
         function_contract attr={0};
         function_attributes(&attr,false);
-        if(attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
+        if(attr.once_data || attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused || attr.no_return || attr.init_data ||
            attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -251,6 +251,43 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
         snprintf(g_global_references[index],MAX_IDENT+16,"%s",g_init_references[target.start]);
     }
 }
+/* Static storage has a translation-unit identity, but only the local
+ * binding is visible to C expressions. The dot in the private symbol
+ * cannot occur in a source identifier. */
+static void parse_static_local(FILE *out)
+{
+    if(!g_sections) type_error("static local storage is not implemented for flat output");
+    expect_tok(TOK_STATIC,"static");
+    int base=parse_type_specifier();
+    function_contract attr={0};
+    function_attributes(&attr,false);
+    token *name=NULL;
+    int type=parse_declarator_head(base,&name,false);
+    type=parse_array_declarator(type);
+    function_attributes(&attr,false);
+    if(attr.alloc_result || attr.no_inline || attr.cold || attr.warn_unused ||
+       attr.no_return || attr.init_data || attr.init_text || attr.format)
+        type_error("unsupported static local attribute");
+    if(attr.once_data && (g_types[type].qualifiers&T_CONST))
+        type_error("once data must be writable");
+    int previous=find_local(name->text);
+    if((previous>=0 && (size_t)previous>=g_scope_local_start) ||
+       find_alias(name->text)>=0 || find_enum_value(name->text)>=0)
+        type_error("duplicate static local declaration");
+    if(g_local_count==MAX_VARS || g_global_count==MAX_VARS) type_error("static storage capacity exceeded");
+    int global=(int)g_global_count;
+    char storage[MAX_IDENT];
+    snprintf(storage,sizeof(storage),".local.%d",global);
+    var_symbol *local=&g_locals[g_local_count++];
+    *local=(var_symbol){.is_global=true,.index=global,.line=name->line,.type=type,
+                        .size=type_words(type),.used=attr.maybe_unused};
+    snprintf(local->name,MAX_IDENT,"%s",name->text);
+    parse_global_variable(out,storage,type,true,false,false);
+    g_once_data[global]=attr.once_data;
+    g_global_used[global]=true; /* unused diagnostics belong to the local binding */
+    expect_tok(TOK_SEMI,"';' after static local declaration");
+}
+
 static void parse_external_declaration(FILE *out)
 {
     if(parse_static_assertion_if_present()) return;
@@ -274,7 +311,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     int first_base=parse_pointer_declarator(base);
     function_attributes(&contract,false);
-    bool annotated=contract.alloc_result || contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
+    bool annotated=contract.once_data || contract.alloc_result || contract.no_inline || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
         if(annotated || contract.init_data) type_error("attribute requires a declarator");
         return;
@@ -415,7 +452,7 @@ static void parse_external_declaration(FILE *out)
     }
     g_current_variadic=variadic;g_current_named_count=count;
     g_current_return_type=type;g_frame_max=g_frame_words;g_frame_label=++g_label_counter;
-    g_in_function=true;
+    g_in_function=true;g_function_name=function_name;g_function_literal=-1;
     FILE *body=compiler_stage();
     parse_block(body);
     if(g_types[type].kind==TY_STRUCT && g_last_statement_falls)
@@ -431,7 +468,7 @@ static void parse_external_declaration(FILE *out)
     }
     else if(!g_current_noreturn) emit_function_return(body);
     g_current_noreturn=false;
-    g_in_function=false;
+    g_in_function=false;g_function_name=NULL;
     fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)(count+hidden));
     if(!g_forcing_inline) fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
     if(g_verbose_asm) {

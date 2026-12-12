@@ -42,6 +42,7 @@ static void function_attributes(function_contract *contract,bool internal_inline
                 g_section_literal[literal->val]=true;
                 if(section_literal((int)literal->val,".init.text")) contract->init_text=true;
                 else if(section_literal((int)literal->val,".init.data")) contract->init_data=true;
+                else if(section_literal((int)literal->val,".data..once")) contract->once_data=true;
                 else type_error("unsupported native section");
                 expect_tok(TOK_RPAREN,"')' after section");
             }
@@ -110,7 +111,7 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
         type_error("warn_unused_result requires a value");
     old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
-    if(contract.init_data) type_error("data section on a function");
+    if(contract.init_data || contract.once_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
 }
 

@@ -9,7 +9,7 @@ import struct
 from k3elf import EH,SH,SYM,RELA,ABI,KINDS,LIMIT,need,align
 FLAGS=0x4b330002
 PROPERTIES={'.text':(1,6),'.rodata':(1,2),'.data':(1,3),'.bss':(8,3),
-            '.init.text':(1,6),'.init.data':(1,3)}
+            '.init.text':(1,6),'.init.data':(1,3),'.data..once':(1,3)}
 
 def section_for(obj,offset):
     for i,s in enumerate(obj['sections']):

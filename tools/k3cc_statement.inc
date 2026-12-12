@@ -80,8 +80,18 @@ static int parse_statement_expression(void)
             int node=parse_comma_node();expect_tok(TOK_SEMI,"';' in statement expression");
             if(cur_tok()->type==TOK_RBRACE) {
                 last=node;type=g_nodes[node].type;lvalue=is_lvalue(node);
-                if(g_types[type].kind==TY_STRUCT) type_error("aggregate statement expression results are unsupported");
-                if(lvalue) emit_address(body,node);else emit_value(body,node);
+                if(g_types[type].kind==TY_STRUCT) {
+                    /* Capture the value before exiting the inner scope.
+                     * Keep the copy live while evaluating sibling arguments. */
+                    size_t offset=reserve_call_record(type);
+                    emit_address(body,node);
+                    fprintf(body,"    li r2, #-%zu\n    add r2, r3, r2\n    push r2\n",offset);
+                    emit_record_copy(body,type);
+                    fprintf(body,"    pop r1\n");
+                    saved_words=g_frame_words;
+                    lvalue=false;
+                } else if(lvalue) emit_address(body,node);
+                else emit_value(body,node);
             } else { diagnose_discard(node);emit_value(body,node); }
         } else parse_statement(body);
     }

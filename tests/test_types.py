@@ -375,6 +375,22 @@ int main(void){
             self.assertNotEqual(result.returncode,0)
             self.assertIn('forced inline',result.stderr)
 
+    def test_native_function_name_storage(self):
+        self.execute("""
+const char *where(void){return __func__;}
+static inline __attribute__((always_inline)) const char *inside(void){return __func__;}
+int main(void){
+ const char *p=where();
+ if(p!=where() || p==__func__ || p[0]!='w' || p[4]!='e' || p[5])return -1;
+ if(sizeof(__func__)!=5 || __func__[0]!='m' || __func__[4])return -2;
+ if(inside()!=inside() || inside()[0]!='i' || inside()[6])return -3;
+ return 42;
+}
+""")
+        for source in ['const char *p=__func__;','void f(void){__func__[0]=1;}']:
+            unit=self.path/'bad-name.c';unit.write_text(source)
+            self.assertNotEqual(self.run_tool([CC,str(unit),'-o',str(self.path/'bad-name.s')]).returncode,0)
+
     def test_native_prediction_and_inline_loop_frames(self):
         self.execute("""
 int seen;

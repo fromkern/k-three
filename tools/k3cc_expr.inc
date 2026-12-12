@@ -126,6 +126,21 @@ static int parse_postfix_node(void)
         g_nodes[n].value=index;
     } else if(match_tok(TOK_IDENT)) {
         char name[MAX_IDENT];snprintf(name,MAX_IDENT,"%s",tok->text);
+        if(!strcmp(name,"__func__")) {
+            if(!g_in_function) type_error("__func__ requires function scope");
+            if(g_function_literal<0) {
+                if(g_string_count>=MAX_STRINGS) type_error("function name literal capacity exceeded");
+                g_function_literal=g_string_count++;
+                int length=(int)strlen(g_function_name);
+                g_string_lengths[g_function_literal]=length;
+                g_string_wide[g_function_literal]=false;
+                for(int i=0;i<length;i++) g_string_values[g_function_literal][i]=g_function_name[i];
+            }
+            int array=intern_type(TY_ARRAY,qualify_type(3,T_CONST),g_string_lengths[g_function_literal]+1,0);
+            n=new_expression(EX_STRING,array,-1,-1);
+            g_nodes[n].value=g_function_literal;
+            goto postfix_tail;
+        }
         if(cur_tok()->type==TOK_LPAREN && find_local(name)<0 && find_global(name)<0 && find_enum_value(name)<0) {
             advance_tok();
             if(va_builtin(name)) { n=parse_va_builtin(name);goto postfix_tail; }
@@ -266,6 +281,11 @@ static int parse_postfix_node(void)
                 n=new_expression(EX_FUNCTION,declared_function_type(f),-1,-1);
                 snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
             } else {
+                if(local>=0 && g_locals[local].is_global) {
+                    g_locals[local].used=true;
+                    global=g_locals[local].index;
+                    local=-1;
+                }
                 if(local>=0) g_locals[local].used=true;
                 else g_global_used[global]=true;
                 int type=local>=0 ? g_locals[local].type : g_global_types[global];
@@ -361,7 +381,7 @@ static int parse_unary_node(void)
                 if(unused) type_error("identifier in sizeof type");
                 type=parse_array_declarator(type);
             } else {
-                if(cur_tok()->type==TOK_IDENT && g_tokens[g_token_pos+1].type!=TOK_LPAREN &&
+                if(cur_tok()->type==TOK_IDENT && strcmp(cur_tok()->text,"__func__") && g_tokens[g_token_pos+1].type!=TOK_LPAREN &&
                    find_local(cur_tok()->text)<0 && find_global(cur_tok()->text)<0 && find_function(cur_tok()->text)<0 && find_enum_value(cur_tok()->text)<0)
                     type_error("unknown sizeof type/object");
                 type=g_nodes[parse_comma_node()].type;
@@ -630,7 +650,7 @@ static void emit_address(FILE *out,int n)
     } else if(e->kind==EX_CALL && g_types[e->type].kind==TY_STRUCT) {
         emit_value(out,n);
         fprintf(out,"    mov r1, r0\n");
-    } else if(e->kind==EX_STATEMENT && e->statement_lvalue) fputs(g_fragments[e->reference],out);
+    } else if(e->kind==EX_STATEMENT && (e->statement_lvalue || g_types[e->type].kind==TY_STRUCT)) fputs(g_fragments[e->reference],out);
     else if(e->kind==EX_STRING) fprintf(out,"    li r1, __str_%lld\n",(long long)e->value);
     else if(e->kind==EX_FUNCTION) fprintf(out,"    li r1, fn_%s\n",e->name);
     else if(e->kind==EX_DEREFERENCE) { emit_value(out,e->left);fprintf(out,"    mov r1, r0\n"); }

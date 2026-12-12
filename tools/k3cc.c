@@ -163,7 +163,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data; int format,first; } function_contract;
+typedef struct { bool cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,once_data; int format,first; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -311,6 +311,7 @@ static int u32_builtin(const char *name, const char **label)
 /* Stack of enclosing loops for break/continue. */
 #define MAX_LOOP_DEPTH 32
 static int g_break_labels[MAX_LOOP_DEPTH];
+static bool g_has_break[MAX_LOOP_DEPTH];
 static int g_continue_labels[MAX_LOOP_DEPTH];
 static int g_loop_depth = 0;
 
@@ -340,7 +341,7 @@ static char g_globals[MAX_VARS][MAX_IDENT];
 static int64_t g_global_values[MAX_VARS];
 static int g_global_sizes[MAX_VARS];
 static int g_global_types[MAX_VARS];
-static bool g_global_external[MAX_VARS],g_init_data[MAX_VARS];
+static bool g_global_external[MAX_VARS],g_init_data[MAX_VARS],g_once_data[MAX_VARS];
 static bool g_global_is_array[MAX_VARS];
 static bool g_global_internal[MAX_VARS],g_global_used[MAX_VARS];
 static int g_global_line[MAX_VARS];
@@ -405,6 +406,8 @@ static int64_t g_string_values[MAX_STRINGS][MAX_STR];
 static int g_string_lengths[MAX_STRINGS];
 static bool g_string_wide[MAX_STRINGS];
 static int g_string_count = 0;
+static int g_function_literal=-1;
+static const char *g_function_name;
 static bool g_section_literal[MAX_STRINGS];
 
 static void loop_push(int break_label, int continue_label)
@@ -414,6 +417,7 @@ static void loop_push(int break_label, int continue_label)
         exit(1);
     }
     g_break_labels[g_loop_depth] = break_label;
+    g_has_break[g_loop_depth]=false;
     g_continue_labels[g_loop_depth] = continue_label;
     g_loop_markers[g_loop_depth] = g_statement_marker;
     g_loop_depth++;
@@ -1075,7 +1079,7 @@ static void emit_case_range(FILE *out,int64_t low,int64_t high,int label)
  * each case constant.  Cases must sit directly in the switch body (not inside
  * a nested block), and `break` uses the loop-frame stack with a -1 continue
  * label so `continue` still finds the enclosing loop. */
-static void parse_switch(FILE *out)
+static bool parse_switch(FILE *out)
 {
     size_t saved_locals=g_local_count,saved_words=g_frame_words,saved_scope=g_scope_local_start;
     int saved_aliases=g_alias_count,saved_enums=g_enum_value_count;
@@ -1117,41 +1121,48 @@ static void parse_switch(FILE *out)
     loop_push(end_label, -1);
     g_token_pos = body_start;
     int k = 0;
+    bool tail_falls=true;
     while (g_token_pos < body_end) {
         if (cur_tok()->type == TOK_CASE) {
+            tail_falls=true;
             advance_tok();
             (void)parse_const_int("case label");
             if(match_tok(TOK_ELLIPSIS)) (void)parse_const_int("case upper bound");
             expect_tok(TOK_COLON, "':' after case label");
             fprintf(out, ".L%d:\n", labels[k++]);
         } else if (cur_tok()->type == TOK_DEFAULT) {
+            tail_falls=true;
             advance_tok();
             expect_tok(TOK_COLON, "':' after default");
             fprintf(out, ".L%d:\n", default_label);
         } else {
             parse_statement(out);
+            tail_falls=tail_falls && g_last_statement_falls;
         }
     }
+    bool falls=!has_default || tail_falls || g_has_break[g_loop_depth-1];
     loop_pop();
     expect_tok(TOK_RBRACE, "'}' after switch body");
     fprintf(out, ".L%d:\n", end_label);
     g_local_count=saved_locals;g_frame_words=saved_words;g_scope_local_start=saved_scope;
     g_alias_count=saved_aliases;g_enum_value_count=saved_enums;
+    return falls;
 }
 
 static void parse_statement(FILE *out)
 {
     bool falls=true;
     if (cur_tok()->type==TOK_STATIC) {
-        fprintf(stderr,"k3cc:%d: error: static local storage is not implemented\n",cur_tok()->line);
-        exit(1);
+        parse_static_local(out);
+        g_last_statement_falls=true;
+        return;
     }
     if (parse_static_assertion_if_present()) {
         /* Checked during parsing; no runtime instruction. */
     } else if (match_tok(TOK_ASM)) {
         parse_native_asm(out);
     } else if (match_tok(TOK_SWITCH)) {
-        parse_switch(out);
+        falls=parse_switch(out);
     } else if (match_tok(TOK_IF)) {
         int lbl_else = ++g_label_counter;
         int lbl_end = ++g_label_counter;
@@ -1287,6 +1298,7 @@ static void parse_statement(FILE *out)
                     cur_tok()->line);
             exit(1);
         }
+        g_has_break[g_loop_depth-1]=true;
         emit_control_stack_restore(out,g_loop_markers[g_loop_depth-1]);
         fprintf(out, "    jmp .L%d\n", g_break_labels[g_loop_depth - 1]);
     } else if (match_tok(TOK_CONTINUE)) {
@@ -1637,7 +1649,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
      * instruction stream is never interrupted by data words). */
     if (g_global_count > 0) {
         fprintf(out, "; --- global variables ---\n");
-        for(int section=0;section<(g_sections ? 4 : 1);section++)
+        for(int section=0;section<(g_sections ? 5 : 1);section++)
         for (size_t g = 0; g < g_global_count; ++g) {
             if (g_global_external[g]) continue;
             if(g_sections) {
@@ -1648,9 +1660,9 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
                     size_t at=g_global_init_start[g]+(size_t)i;
                     if(g_init_pool[at]!=0 || g_init_references[at][0]) zero=false;
                 }
-                int kind=g_init_data[g] ? 3 : readonly ? 0 : zero ? 2 : 1;
+                int kind=g_once_data[g] ? 4 : g_init_data[g] ? 3 : readonly ? 0 : zero ? 2 : 1;
                 if(kind!=section) continue;
-                fprintf(out,".section %s\n",kind==0 ? ".rodata" : kind==1 ? ".data" : kind==2 ? ".bss" : ".init.data");
+                fprintf(out,".section %s\n",kind==0 ? ".rodata" : kind==1 ? ".data" : kind==2 ? ".bss" : kind==3 ? ".init.data" : ".data..once");
             }
             if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
             if(g_global_sizes[g]==0) fprintf(out,"g_%s: .space 0\n",g_globals[g]);

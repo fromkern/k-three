@@ -95,6 +95,13 @@ class Diagnostics(unittest.TestCase):
         self.compile('__attribute__((cold)) int data;',[],False)
         self.compile('__attribute__((unknown)) int f(void);',[],False)
 
+    def test_switch_return_paths(self):
+        self.compile('int f(int x){switch(x){case 1:return 7;default:return x;}}',
+                     ['-Werror=return-type'])
+        for body in ('case 1:return 7;', 'case 0:break;default:return x;',
+                     'case 1:return 7;default:;', 'case 0:if(x)break;default:return x;'):
+            self.compile('int f(int x){switch(x){'+body+'}}',['-Werror=return-type'],False)
+
     def test_wall_uses_native_symbol_and_return_analysis(self):
         message=self.compile('int f(int used){int orphan;{int used=42;putc(used);}if(used)return 42;}', ['-Wall'])
         self.assertIn('unused variable \'orphan\'',message);self.assertIn('[-Wunused-variable]',message)

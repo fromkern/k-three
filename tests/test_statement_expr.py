@@ -115,6 +115,20 @@ int main(void){unsigned long value=({next();7625597484986UL;});
             expected=a+b*c
             expressions.append(f'if(({a}+({{int x={b};x*({{int x={c};x;}});}}))!={expected})return -1;')
         self.execute('int main(void){'+''.join(expressions)+'return 42;}')
+    def test_record_results_survive_nested_argument_evaluation(self):
+        self.execute("""
+struct Pair { int x; int y; };
+struct Pair make(int n){return ({struct Pair p={n,n+1};p;});}
+int combine(struct Pair a,struct Pair b){return a.x+a.y+b.x+b.y;}
+int main(void){
+ int i=1;
+ struct Pair p=({struct Pair local=make(i++);local;});
+ if(p.x!=1 || p.y!=2 || i!=2)return -1;
+ if(({make(6);}).y!=7)return -2;
+ return combine(({make(9);}),({struct Pair b=make(11);b;}));
+}
+""")
+
     def test_invalid_results_scopes_and_limits_preserve_output(self):
         cases=[
           'int value=({42;});int main(void){return value;}',
