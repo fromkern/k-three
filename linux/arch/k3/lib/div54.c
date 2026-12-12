@@ -70,7 +70,7 @@ void k3_u54_divmod(const __k3_u54 *n,const __k3_u54 *d,
     if(!k3_u108_divmod(&high,n,d,q,r)) __builtin_trap();
 }
 
-static int magnitude(const __k3_s54 *in, __k3_u54 *out)
+int k3_s54_magnitude(const __k3_s54 *in, __k3_u54 *out)
 {
     int low = in->low, high = in->high;
     int negative = high < 0 || (high == 0 && low < 0);
@@ -79,9 +79,10 @@ static int magnitude(const __k3_s54 *in, __k3_u54 *out)
     out->low = (unsigned long)low; out->high = (unsigned long)high;
     return negative;
 }
-static void balanced(const __k3_u54 *in, int negative, __k3_s54 *out)
+void k3_s54_from_magnitude(const __k3_u54 *in, int negative, __k3_s54 *out)
 {
     int low = (int)in->low, high = (int)in->high;
+    if (high < 0 || (high == MAX_SIGNED && low < 0)) __builtin_trap();
     if (low < 0) high++;
     if (negative) { low = -low; high = -high; }
     out->low = low; out->high = high;
@@ -90,10 +91,10 @@ void k3_s54_divmod(const __k3_s54 *n, const __k3_s54 *d,
                   __k3_s54 *q, __k3_s54 *r)
 {
     __k3_u54 numerator, divisor, quotient, remainder;
-    int ns = magnitude(n, &numerator), ds = magnitude(d, &divisor);
+    int ns = k3_s54_magnitude(n, &numerator), ds = k3_s54_magnitude(d, &divisor);
     k3_u54_divmod(&numerator, &divisor, &quotient, &remainder);
-    balanced(&quotient, ns != ds, q);
-    balanced(&remainder, ns, r);
+    k3_s54_from_magnitude(&quotient, ns != ds, q);
+    k3_s54_from_magnitude(&remainder, ns, r);
 }
 unsigned long k3_u54_div_word(__k3_u54 *n, unsigned long divisor)
 {

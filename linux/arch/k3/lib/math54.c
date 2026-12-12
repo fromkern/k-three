@@ -117,3 +117,38 @@ void k3_u54_div_round(const __k3_u54 *n,const __k3_u54 *d,
     }
     out->low=q.low;out->high=q.high;
 }
+
+int k3_s54_compare(const __k3_s54 *a, const __k3_s54 *b)
+{
+    if (a->high < b->high) return -1;
+    if (a->high > b->high) return 1;
+    if (a->low < b->low) return -1;
+    return a->low > b->low;
+}
+
+/* Natural addition wraps modulo 3^27. Reinterpret its balanced residue
+ * and recover the carry without ever evaluating a signed overflow. */
+static int digit_sum(int a, int b, int *digit)
+{
+    int sum = (int)((unsigned int)a + (unsigned int)b);
+    *digit = sum;
+    if (a > 0 && b > 0 && sum < 0) return 1;
+    if (a < 0 && b < 0 && sum > 0) return -1;
+    return 0;
+}
+
+_Bool k3_s54_combine(const __k3_s54 *a, const __k3_s54 *b,
+                      _Bool subtract, int trit, __k3_s54 *out)
+{
+    int low, high, bl = b->low, bh = b->high;
+    if (trit < -1 || trit > 1) __builtin_trap();
+    if (subtract) { bl = -bl; bh = -bh; }
+    int carry = digit_sum(a->low, bl, &low);
+    carry += digit_sum(low, trit, &low);
+    int top = digit_sum(a->high, bh, &high);
+    top += digit_sum(high, carry, &high);
+    if (top) return 0;
+    out->low = low;
+    out->high = high;
+    return 1;
+}

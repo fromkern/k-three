@@ -5,14 +5,16 @@ from pathlib import Path
 import os,random,subprocess,sys,tempfile,unittest
 ROOT=Path(__file__).resolve().parents[1];R=3**27;M=(R-1)//2;W=R*R
 ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
-class Math54(unittest.TestCase):
+class WideGuest(unittest.TestCase):
+    header = 'k3_math54'
+    sources = ['math54.c', 'div54.c']
     def tool(self,args,good=True):
         p=subprocess.run(list(map(str,args)),capture_output=True,text=True,timeout=180)
         self.assertEqual(p.returncode==0,good,(args,p.stdout,p.stderr));return p
     def execute(self,source,good=True):
         with tempfile.TemporaryDirectory(prefix='k3-math54-') as directory:
-            work=Path(directory);unit=work/'probe.c';unit.write_text('#include <asm/k3_math54.h>\n'+source);objects=[]
-            for i,path in enumerate([unit,ROOT/'linux/arch/k3/lib/math54.c',ROOT/'linux/arch/k3/lib/div54.c']):
+            work=Path(directory);unit=work/'probe.c';unit.write_text(f'#include <asm/{self.header}.h>\n'+source);objects=[]
+            for i,path in enumerate([unit]+[ROOT/'linux/arch/k3/lib'/name for name in self.sources]):
                 obj=work/f'unit{i}.o';self.tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections','-I'+str(ROOT/'linux/arch/k3/include'),path,'-o',obj]);objects.append(obj)
             entry=work/'entry.s';entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n');start=work/'entry.o';self.tool([ASM,'-r',entry,'-o',start])
             for base in [1000000,M+1000]:
@@ -20,6 +22,45 @@ class Math54(unittest.TestCase):
                 p=self.tool([VM,'--stack','2000000','-s','100000000','-d',image],good)
                 if good:self.assertIn('r0 = 42\n',p.stdout);self.assertIn('r7 = 2000000\n',p.stdout)
                 else:self.assertEqual(p.returncode,2);self.assertIn('reason=explicit',p.stdout)
+def balanced(value):
+    high, low = divmod(value + M, R)
+    return low - M, high
+
+def assign(name, value):
+    low, high = balanced(value)
+    return f'{name}.low={low};{name}.high={high};'
+
+def check(name, value):
+    low, high = balanced(value)
+    return f'if({name}.low!={low} || {name}.high!={high})return -2;'
+
+class Math54(WideGuest):
+    def test_signed_combination_and_order(self):
+        bound = W//2
+        rng = random.Random(5401)
+        pairs = [(bound,1),(-bound,-1),(bound,R),(-bound,-R),(M,1),
+                 (-M,-1),(0,0),(M+1,-M),(bound,bound),(-bound,bound)]
+        pairs += [(rng.randint(-bound,bound),rng.randint(-bound,bound)) for _ in range(8)]
+        for sub in [0,1]:
+            code = '__k3_s54 a,b;int main(void){'
+            for a,b in pairs:
+                code += assign('a',a)+assign('b',b)
+                code += f'if(k3_s54_compare(&a,&b)!={(a>b)-(a<b)})return -3;'
+                for trit in [-1,0,1]:
+                    result = a + (-b if sub else b) + trit
+                    fits = abs(result)<=bound
+                    code += assign('a',a)
+                    code += f'if(k3_s54_combine(&a,&b,{sub},{trit},&a)!={int(fits)})return -1;'
+                    code += check('a',result if fits else a)
+            self.execute(code+'return 42;}')
+        self.execute('__k3_s54 a;int main(void){k3_s54_combine(&a,&a,0,2,&a);return 42;}',False)
+
+    def test_magnitude_limit(self):
+        for low, high in [(M+1,M),(0,M+1)]:
+            self.execute('__k3_s54 s;__k3_u54 u;int main(void){'
+                         f'u.low={low}UL;u.high={high}UL;'
+                         'k3_s54_from_magnitude(&u,1,&s);return 42;}', False)
+
     def multiply_vectors(self,vectors):
         code='__k3_u54 a,b,c,out;int main(void){'
         for a,b,c,s in vectors:
