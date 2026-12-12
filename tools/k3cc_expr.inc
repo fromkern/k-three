@@ -403,10 +403,33 @@ static int parse_assignment_node(void)
     }
     g_expression_depth--;return left;
 }
+/* Follow only paths whose result is discarded. A call feeding a condition,
+ * assignment, return or another argument has a consumer. */
+static void diagnose_discard(int node)
+{
+    expression *e=&g_nodes[node];
+    if(e->kind==EX_CALL) {
+        int f=find_function(e->name);
+        if(f>=0 && g_functions[f].contract.warn_unused) {
+            char message[160];
+            snprintf(message,sizeof(message),"ignoring result of '%s' declared warn_unused_result",e->name);
+            native_diagnostic("unused-result",e->line,message);
+        }
+    } else if(e->kind==EX_CAST || (e->kind==EX_STATEMENT && e->left>=0)) {
+        diagnose_discard(e->left);
+    } else if(e->kind==EX_BINARY && e->op==TOK_COMMA) {
+        diagnose_discard(e->right);
+    } else if(e->kind==EX_CONDITIONAL) {
+        if(!e->omitted_middle) diagnose_discard(e->right);
+        diagnose_discard(e->third);
+    }
+}
+
 static int parse_comma_node(void)
 {
     int n=parse_assignment_node();
     while(match_tok(TOK_COMMA)) {
+        diagnose_discard(n);
         int right=parse_assignment_node();n=new_expression(EX_BINARY,value_type(right),n,right);g_nodes[n].op=TOK_COMMA;
     }
     return n;
@@ -718,9 +741,10 @@ static void emit_value(FILE *out,int n)
         break;
     }
 }
-static int parse_expression_value(FILE *out)
+static int parse_expression_mode(FILE *out,bool discard)
 {
     reset_expression_arena();int n=parse_comma_node();
+    if(discard) diagnose_discard(n);
     g_last_expression_type=value_type(n);
     g_expression_noreturn=false;
     if(g_nodes[n].kind==EX_CALL) {
@@ -732,7 +756,9 @@ static int parse_expression_value(FILE *out)
     emit_value(out,n);
     return g_last_expression_type;
 }
+static int parse_expression_value(FILE *out) { return parse_expression_mode(out,false); }
 static void parse_expression(FILE *out) { (void)parse_expression_value(out); }
+static void parse_discarded_expression(FILE *out) { (void)parse_expression_mode(out,true); }
 static int parse_initializer_value(FILE *out,int destination)
 {
     reset_expression_arena();int n=parse_assignment_node();

@@ -249,7 +249,9 @@ static void parse_external_declaration(FILE *out)
     }
     int base=parse_type_specifier();
     function_attributes(&contract,false);
-    bool annotated=contract.cold || contract.no_return || contract.format || contract.init_text;
+    base=parse_pointer_declarator(base);
+    function_attributes(&contract,false);
+    bool annotated=contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
         if(annotated || contract.init_data) type_error("attribute requires a declarator");
         return;

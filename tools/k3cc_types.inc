@@ -211,6 +211,7 @@ static void parse_word_layout_attributes(void)
         if(g_token_pos+3<g_token_count && g_tokens[g_token_pos+3].type==TOK_IDENT) {
             const char *name=g_tokens[g_token_pos+3].text;
             if(!strcmp(name,"section") || !strcmp(name,"__section__") ||
+               !strcmp(name,"warn_unused_result") || !strcmp(name,"__warn_unused_result__") ||
                !strcmp(name,"cold") || !strcmp(name,"__cold__") ||
                !strcmp(name,"noreturn") || !strcmp(name,"__noreturn__") ||
                !strcmp(name,"format") || !strcmp(name,"__format__")) return;

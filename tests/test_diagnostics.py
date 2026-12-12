@@ -31,6 +31,19 @@ class Diagnostics(unittest.TestCase):
         for bad in ['1,3','2,2','0,3','2,17']:
             self.compile(decl.replace('2, 3',bad),[],False)
 
+    def test_must_check_result_diagnostics(self):
+        decl=('static inline __attribute__((__warn_unused_result__)) int check(int n){return n;}'
+              'void * __attribute__((warn_unused_result)) get_ptr(void);')
+        for stmt in ['check(1);','(void)check(1);','get_ptr();','check(1),x++;',
+                     'x?check(1):check(2);','({check(1);});','({check(1);x;});',
+                     'for(check(1);x;check(2))break;']:
+            src=decl+'int f(int x){'+stmt+'return x;}'
+            self.assertIn('unused-result',self.compile(src,['-Werror=unused-result'],False))
+            self.compile(src,['-Wno-unused-result','-Werror'])
+        self.compile(decl+'int f(int x){if(check(x))x=check(1);return ({check(x);});}',
+                     ['-Wall','-Werror'])
+        self.compile('void f(void) __attribute__((warn_unused_result));',[],False)
+
     def test_static_inline_printk_contract(self):
         decl=('static inline __attribute__((__gnu_inline__,__unused__,__no_instrument_function__)) '
               '__attribute__((__format__(printf,1,2))) __attribute__((__cold__)) '

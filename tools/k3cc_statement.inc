@@ -73,16 +73,16 @@ static int parse_statement_expression(void)
     FILE *body=compiler_stage();
     fprintf(body,"    li r1, #%d\n    add r1, r3, r1\n    store r7, [r1]\n",-marker-1);
     expect_tok(TOK_LBRACE,"'{' in statement expression");
-    int type=2;bool lvalue=false;
+    int type=2,last=-1;bool lvalue=false;
     while(cur_tok()->type!=TOK_RBRACE && cur_tok()->type!=TOK_EOF) {
         type=2;lvalue=false;
         if(expression_statement_start()) {
             int node=parse_comma_node();expect_tok(TOK_SEMI,"';' in statement expression");
             if(cur_tok()->type==TOK_RBRACE) {
-                type=g_nodes[node].type;lvalue=is_lvalue(node);
+                last=node;type=g_nodes[node].type;lvalue=is_lvalue(node);
                 if(g_types[type].kind==TY_STRUCT) type_error("aggregate statement expression results are unsupported");
                 if(lvalue) emit_address(body,node);else emit_value(body,node);
-            } else emit_value(body,node);
+            } else { diagnose_discard(node);emit_value(body,node); }
         } else parse_statement(body);
     }
     expect_tok(TOK_RBRACE,"'}' in statement expression");
@@ -92,6 +92,6 @@ static int parse_statement_expression(void)
     g_statement_parse_depth--;g_statement_marker=saved_marker;
     g_scope_local_start=saved_scope;g_local_count=saved_locals;g_frame_words=saved_words;
     g_alias_count=saved_aliases;g_enum_value_count=saved_enums;
-    int result=new_expression(EX_STATEMENT,type,-1,-1);
+    int result=new_expression(EX_STATEMENT,type,last,-1);
     g_nodes[result].reference=fragment;g_nodes[result].statement_lvalue=lvalue;return result;
 }

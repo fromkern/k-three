@@ -27,6 +27,8 @@ static void function_attributes(function_contract *contract,bool internal_inline
             token *name=cur_tok();
             expect_tok(TOK_IDENT,"function attribute");
             if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
+            else if(!strcmp(name->text,"__warn_unused_result__") || !strcmp(name->text,"warn_unused_result"))
+                contract->warn_unused=true;
             else if(!strcmp(name->text,"__noreturn__") || !strcmp(name->text,"noreturn")) contract->no_return=true;
             else if(!strcmp(name->text,"__section__") || !strcmp(name->text,"section")) {
                 expect_tok(TOK_LPAREN,"'(' before section");
@@ -84,6 +86,9 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
         old->first=contract.first;
     }
     old->no_return |= contract.no_return;
+    if(contract.warn_unused && g_types[symbol->result_type].kind==TY_VOID)
+        type_error("warn_unused_result requires a value");
+    old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
     if(contract.init_data) type_error("data section on a function");
     old->init_text |= contract.init_text;

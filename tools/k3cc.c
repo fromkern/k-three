@@ -162,7 +162,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool cold,no_return,init_text,init_data; int format,first; } function_contract;
+typedef struct { bool cold,no_return,warn_unused,init_text,init_data; int format,first; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -1206,7 +1206,7 @@ static void parse_statement(FILE *out)
             parse_declaration(out);
         } else {
             if (cur_tok()->type != TOK_SEMI) {
-                parse_expression(out);
+                parse_discarded_expression(out);
             }
             expect_tok(TOK_SEMI, "';' after for initializer");
         }
@@ -1248,7 +1248,7 @@ static void parse_statement(FILE *out)
         size_t after_body = g_token_pos;
         g_token_pos = step_start;
         if (step_start != step_end) {
-            parse_expression(out);
+            parse_discarded_expression(out);
         }
         g_token_pos = after_body;
 
@@ -1300,7 +1300,7 @@ static void parse_statement(FILE *out)
         parse_block(out);falls=g_last_statement_falls;
     } else {
         /* Expression statement */
-        parse_expression(out);
+        parse_discarded_expression(out);
         falls=!g_expression_noreturn;
         expect_tok(TOK_SEMI, "';' after expression");
     }
