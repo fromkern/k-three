@@ -150,6 +150,7 @@ static const char *g_u32_runtime_path;
 static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
 static FILE *g_codegen_file;
+static char *g_source;
 #define MAX_STAGES 130
 #define MAX_FRAGMENTS 1024
 static FILE *g_stages[MAX_STAGES];
@@ -179,6 +180,7 @@ static size_t g_call_count;
 
 static void close_compiler_files(void)
 {
+    free(g_source);
     if (g_u32_runtime_file) fclose(g_u32_runtime_file);
     g_u32_runtime_file = NULL;
     if (g_codegen_file) fclose(g_codegen_file);
@@ -507,13 +509,50 @@ static int find_macro(const char *name)
     return -1;
 }
 
+/* Reuse the lexer window only after a complete, nonempty external
+ * declaration. A top-level semicolon is a conservative synchronization
+ * point: never split a function body, record, initializer or statement
+ * expression. Empty declarations alone cannot force repeated compaction.
+ * Symbol tables own their names and code is still staged until validation. */
+static void parse_external_declaration(FILE *out);
+static void drain_declarations(int line)
+{
+    int braces=0, brackets=0, parens=0;
+    size_t end=0;
+    for (size_t i=0;i<g_token_count;i++) {
+        switch (g_tokens[i].type) {
+        case TOK_LBRACE: braces++; break;
+        case TOK_RBRACE: braces--; break;
+        case TOK_LPAREN: parens++; break;
+        case TOK_RPAREN: parens--; break;
+        case TOK_LBRACKET: brackets++; break;
+        case TOK_RBRACKET: brackets--; break;
+        case TOK_SEMI:
+            if (!braces && !parens && !brackets && i && g_tokens[i-1].type!=TOK_SEMI)
+                end=i+1;
+            break;
+        default: break;
+        }
+    }
+    if (!end) {
+        fprintf(stderr,"k3cc:%d: error: token capacity exceeded; source was not compiled\n",line);
+        exit(1);
+    }
+    g_tokens[g_token_count].type=TOK_EOF;
+    g_tokens[g_token_count].line=line;
+    while (g_token_pos<end) parse_external_declaration(g_codegen_file);
+    g_token_count-=g_token_pos;
+    memmove(g_tokens,g_tokens+g_token_pos,g_token_count*sizeof(*g_tokens));
+    g_token_pos=0;
+}
+
 /* Lexer */
 static void lex_internal(const char *src, const char *basedir, int depth)
 {
     const char *p = src;
     int line = 1;
 
-    while (*p && g_token_count < MAX_TOKENS - 1) {
+    while (*p) {
         if (isspace((unsigned char)*p)) {
             if (*p == '\n') line++;
             p++;
@@ -646,6 +685,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             continue;
         }
 
+        if (g_token_count == MAX_TOKENS - 1) drain_declarations(line);
         token *tok = &g_tokens[g_token_count++];
         tok->line = line;
         tok->text[0] = '\0';
@@ -823,15 +863,13 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             exit(1);
         }
     }
-    if (*p) {
-        fprintf(stderr,"k3cc:%d: error: token capacity exceeded; source was not compiled\n",line);
-        exit(1);
-    }
+
 }
 
 static void lex(const char *src, const char *basedir)
 {
     g_token_count = 0;
+    g_token_pos = 0;
     static const macro_def native[] = {
         {"__K3_C_ABI_VERSION__", 1}, {"__K3_WORD_TRITS__", 27},
         {"__K3_TRYTE_TRITS__", 9}, {"__K3_WORD_UNITS__", 1},
@@ -1271,7 +1309,7 @@ static void emit_literal_pool(FILE *out)
 }
 
 /* Parse Functions and Globals */
-static void parse_program(FILE *out)
+static void parse_program(FILE *out, const char *src, const char *basedir)
 {
     if(g_sections) fprintf(out,".section .text\n");
     /* Entry point jump to main */
@@ -1284,6 +1322,7 @@ static void parse_program(FILE *out)
         fprintf(out, "    halt\n\n");
     }
 
+    lex(src, basedir);
     while (cur_tok()->type != TOK_EOF) parse_external_declaration(out);
     if(g_uses_unsigned_runtime) append_unsigned_runtime(out);
     if(g_uses_lattice) fputs(
@@ -1647,10 +1686,8 @@ int main(int argc, char **argv)
     char *slash = strrchr(basedir, '/');
     if (slash) *slash = '\0'; else basedir[0] = '\0';
 
-    lex(src, basedir);
-    free(src);
-
-    if (atexit(close_compiler_files) != 0) return 1;
+    if (atexit(close_compiler_files) != 0) { free(src); return 1; }
+    g_source = src;
     if (g_u32_runtime_path) {
         g_u32_runtime_file = fopen(g_u32_runtime_path, "rb");
         if (!g_u32_runtime_file) {
@@ -1663,7 +1700,9 @@ int main(int argc, char **argv)
      * reading succeed. Semantic failures must not truncate an existing file. */
     g_codegen_file = compiler_temporary_file();
     if (!g_codegen_file) { fprintf(stderr, "k3cc: cannot stage assembly output: %s\n",strerror(errno)); return 1; }
-    parse_program(g_codegen_file);
+    parse_program(g_codegen_file, src, basedir);
+    free(g_source);
+    g_source = NULL;
     validate_calls();
     if(g_diagnostic_errors) return 1;
     bool failed = false;

@@ -413,6 +413,24 @@ if(cells[0]!=3 || cells[1]!=40 || cells[2]!=41 || cells[3]!=42)return -2;return 
         self.assertNotEqual(result.returncode,0)
         self.assertIn('too many aggregate fields',result.stderr)
         self.assertEqual(out.read_text(),'preserve')
+    def test_declaration_window_keeps_symbols_and_stages_failures(self):
+        # Multiple windows, with a function spanning the first boundary.
+        prefix = 'typedef int value; int answer(void){return 42;}\n'
+        prefix += 'int answer(void);\n'*10915
+        prefix += 'int middle(void){value v=answer();'+('v=v+0;'*20)+'return v;}\n'
+        prefix += 'int middle(void);\n'*11000
+        self.execute(prefix+'int main(void){return middle();}')
+        unit=self.path/'late.c'
+        output=self.path/'late.s'
+        for suffix,message in [('void answer(void);','conflicting declaration'),
+                               ('int broken(void){return ~0;}','unexpected character')]:
+            unit.write_text(prefix+suffix)
+            output.write_text('preserved')
+            result=self.run_tool([CC,str(unit),'-o',str(output)])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(message,result.stderr)
+            self.assertEqual(output.read_text(),'preserved')
+
     def test_capacity_and_lexical_failures_preserve_output(self):
         # Native kernel macro expansions now use the bounded 65,536-token pool.
         accepted=self.path/'extended-tokens.c';accepted.write_text('int main(){return 42;}'+('; '*17000))
