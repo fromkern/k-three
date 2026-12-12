@@ -85,3 +85,35 @@ _Bool k3_u54_muladd_shr(const __k3_u54 *a,const __k3_u54 *b,
     unsigned long low=pack_word(result),high=pack_word(result+3);
     out->low=low;out->high=high;return 1;
 }
+_Bool k3_u54_muldiv(const __k3_u54 *a,const __k3_u54 *b,
+                   const __k3_u54 *divisor,__k3_u54 *out)
+{
+    int left[6],right[6],zero[6],digits[12],i=0;
+    unpack(a,left);unpack(b,right);
+    while(i<6) { zero[i]=0;i++; }
+    product(left,right,zero,digits);
+    __k3_u54 high,low,remainder;
+    low.low=pack_word(digits);low.high=pack_word(digits+3);
+    high.low=pack_word(digits+6);high.high=pack_word(digits+9);
+    return k3_u108_divmod(&high,&low,divisor,out,&remainder);
+}
+void k3_u54_div_round(const __k3_u54 *n,const __k3_u54 *d,
+                      enum k3_div_round mode,__k3_u54 *out)
+{
+    if(mode<K3_DIV_DOWN || mode>K3_DIV_NEAREST) __builtin_trap();
+    unsigned long dl=d->low,dh=d->high;
+    __k3_u54 q,r;
+    k3_u54_divmod(n,d,&q,&r);
+    int increment=0;
+    if(mode==K3_DIV_UP) increment=r.low!=0 || r.high!=0;
+    if(mode==K3_DIV_NEAREST) {
+        /* r >= d-r is equivalent to 2*r >= d without overflowing a limb. */
+        unsigned long low=dl-r.low,high=dh-r.high-(dl<r.low);
+        increment=r.high>high || (r.high==high && r.low>=low);
+    }
+    if(increment) {
+        q.low++;
+        if(!q.low) q.high++;
+    }
+    out->low=q.low;out->high=q.high;
+}

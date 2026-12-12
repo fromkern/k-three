@@ -48,4 +48,34 @@ class Math54(unittest.TestCase):
         code+='if(!k3_u54_muladd_shr(&a,&b,&c,1,&c))return -5;'
         code+=f'if(c.low!=0 || c.high!={R//3}UL)return -6;return 42;}}'
         self.execute(code)
+    def test_full_product_division_against_integer_oracle(self):
+        rng=random.Random(5410854)
+        vectors=[(W-1,W-1,W-1),(W-1,W-1,1),(R,R,R),(0,W-1,1),(W-1,2,3)]
+        vectors += [(rng.randrange(W),rng.randrange(W),rng.randrange(1,W)) for _ in range(16)]
+        code='__k3_u54 a,b,d,out;int main(void){'
+        for a,b,d in vectors:
+            for name,value in [('a',a),('b',b),('d',d)]:code+=f'{name}.low={value%R}UL;{name}.high={value//R}UL;'
+            value=a*b//d;fits=value<W
+            code+='out.low=17;out.high=19;'
+            code+=f'if(k3_u54_muldiv(&a,&b,&d,&out)!={int(fits)})return -1;'
+            lo,hi=(value%R,value//R) if fits else (17,19)
+            code+=f'if(out.low!={lo}UL || out.high!={hi}UL)return -2;'
+            code+=f'if(k3_u54_muldiv(&a,&b,&d,&d)!={int(fits)})return -3;'
+            if fits:code+='if(d.low!=out.low || d.high!=out.high)return -4;'
+            else:code+=f'if(d.low!={d%R}UL || d.high!={d//R}UL)return -5;'
+        self.execute(code+'return 42;}')
+    def test_rounding_without_overflow_and_output_aliases(self):
+        pairs=[(0,1),(1,2),(2,3),(3,2),(W-1,1),(W-1,2),(W-1,W-1),(W-2,W-1),(R+1,R),(R,R+1)]
+        code='__k3_u54 n,d,out;int main(void){'
+        for n,d in pairs:
+            for mode in range(3):
+                q,r=divmod(n,d);value=q+(r!=0 if mode==1 else 2*r>=d if mode==2 else 0)
+                code+=f'n.low={n%R}UL;n.high={n//R}UL;d.low={d%R}UL;d.high={d//R}UL;'
+                code+=f'k3_u54_div_round(&n,&d,{mode},&out);'
+                code+=f'if(out.low!={value%R}UL || out.high!={value//R}UL)return -1;'
+                code+=f'k3_u54_div_round(&n,&d,{mode},&n);if(n.low!=out.low || n.high!=out.high)return -2;'
+        self.execute(code+'return 42;}')
+    def test_invalid_divisors_and_modes_trap(self):
+        for action in ['k3_u54_muldiv(&a,&b,&d,&out);','k3_u54_div_round(&a,&d,K3_DIV_DOWN,&out);','d.low=1;k3_u54_div_round(&a,&d,3,&out);']:
+            self.execute('__k3_u54 a,b,d,out;int main(void){a.low=1;a.high=0;b.low=1;b.high=0;d.low=0;d.high=0;'+action+'return 42;}',False)
 if __name__=='__main__':unittest.main(verbosity=2)

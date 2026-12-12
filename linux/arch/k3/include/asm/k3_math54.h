@@ -9,4 +9,12 @@
  * The multiply/add intermediate retains all 108 trits, without wrapping. */
 _Bool k3_u54_muladd_shr(const __k3_u54 *a,const __k3_u54 *b,
                        const __k3_u54 *add,unsigned long shift,__k3_u54 *out);
+/* Full 108-trit product divided by a natural 54-trit divisor. Same checked
+ * output/alias rules; zero divisor traps. No premature product truncation. */
+_Bool k3_u54_muldiv(const __k3_u54 *a,const __k3_u54 *b,
+                   const __k3_u54 *divisor,__k3_u54 *out);
+enum k3_div_round { K3_DIV_DOWN, K3_DIV_UP, K3_DIV_NEAREST };
+/* Nearest ties round upward. No n+d-1 or n+d/2 overflow-prone addition. */
+void k3_u54_div_round(const __k3_u54 *n,const __k3_u54 *d,
+                      enum k3_div_round mode,__k3_u54 *out);
 #endif
