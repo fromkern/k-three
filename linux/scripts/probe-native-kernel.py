@@ -28,7 +28,7 @@ def main():
           'CC='+str(ROOT/'tools/k3-linux-cc'),'HOSTCC='+os.environ.get('HOSTCC','cc'),'AWK=awk','CONFIG_SHELL=/bin/sh',
           'KBUILD_CPPFLAGS=-D__KERNEL__','KBUILD_CFLAGS='+cflags,'KBUILD_AFLAGS=--k3-object-format=elf-sections',
           'LINUXINCLUDE='+includes,'V=1']
-    stages=[('arch-primitives','arch/k3/lib',['rcu_identity.o','prandom_binary.o','task_flags.o','random_math.o','bitmap_native.o','find_native.o','alloc_math.o','wire_bits.o','swab_native.o','size_native.o','pgtable_native.o','mmio.o','page_linux.o','preempt.o','bitops.o','math.o','math54.o','log_geometry.o','time54.o','time_wire.o','ktime.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
+    stages=[('arch-primitives','arch/k3/lib',['rcu_identity.o','prandom_binary.o','task_flags.o','random_math.o','bitmap_native.o','find_native.o','alloc_math.o','wire_bits.o','swab_native.o','size_native.o','pgtable_native.o','mmio.o','page_linux.o','preempt.o','bitops.o','math.o','math54.o','log_geometry.o','cputime.o','time54.o','time_wire.o','ktime.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
             ('arch-native-runtime','arch/k3/lib/native',['control.o','atomic.o','page.o','string.o','uaccess.o']),
             ('arch-entry-object','arch/k3/kernel',['entry.o'])]
     for name,directory,targets in stages:

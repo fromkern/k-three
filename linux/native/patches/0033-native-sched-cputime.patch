@@ -1,0 +1,386 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/sched/types.h
++++ b/include/linux/sched/types.h
+@@ -15,9 +15,18 @@
+  * these counts together and treat all three of them in parallel.
+  */
+ struct task_cputime {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				stime;
++	__k3_u54				utime;
++#else
+ 	u64				stime;
+ 	u64				utime;
++#endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54		sum_exec_runtime;
++#else
+ 	unsigned long long		sum_exec_runtime;
++#endif
+ };
+ 
+ #endif /* _LINUX_SCHED_TYPES_H */
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -405,8 +405,13 @@
+  */
+ struct prev_cputime {
+ #ifndef CONFIG_VIRT_CPU_ACCOUNTING_NATIVE
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				utime;
++	__k3_u54				stime;
++#else
+ 	u64				utime;
+ 	u64				stime;
++#endif
+ 	raw_spinlock_t			lock;
+ #endif
+ };
+@@ -429,8 +434,13 @@
+ 	unsigned long long	starttime;
+ 	enum vtime_state	state;
+ 	unsigned int		cpu;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54			utime;
++	__k3_u54			stime;
++#else
+ 	u64			utime;
+ 	u64			stime;
++#endif
+ 	u64			gtime;
+ };
+ 
+@@ -628,8 +638,13 @@
+ 					/* hole */
+ 
+ 	u64				exec_start;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				sum_exec_runtime;
++	__k3_u54				prev_sum_exec_runtime;
++#else
+ 	u64				sum_exec_runtime;
+ 	u64				prev_sum_exec_runtime;
++#endif
+ 	u64				vruntime;
+ 	/* Approximated virtual lag: */
+ 	s64				vlag;
+@@ -1162,8 +1177,13 @@
+ 	/* PF_KTHREAD | PF_IO_WORKER */
+ 	void				*worker_private;
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				utime;
++	__k3_u54				stime;
++#else
+ 	u64				utime;
+ 	u64				stime;
++#endif
+ #ifdef CONFIG_ARCH_HAS_SCALED_CPUTIME
+ 	u64				utimescaled;
+ 	u64				stimescaled;
+@@ -1419,7 +1439,11 @@
+ 	/* Migration stamp: */
+ 	u64				node_stamp;
+ 	u64				last_task_numa_placement;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				last_sum_exec_runtime;
++#else
+ 	u64				last_sum_exec_runtime;
++#endif
+ 	struct callback_head		numa_work;
+ 
+ 	/*
+--- a/include/linux/sched/signal.h
++++ b/include/linux/sched/signal.h
+@@ -187,7 +187,11 @@
+ 	 * in __exit_signal, except for the group leader.
+ 	 */
+ 	seqlock_t stats_lock;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 utime, stime, cutime, cstime;
++#else
+ 	u64 utime, stime, cutime, cstime;
++#endif
+ 	u64 gtime;
+ 	u64 cgtime;
+ 	struct prev_cputime prev_cputime;
+@@ -203,7 +207,11 @@
+ 	 * from jiffies_to_ns(utime + stime) if sched_clock uses something
+ 	 * other than jiffies.)
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 sum_sched_runtime;
++#else
+ 	unsigned long long sum_sched_runtime;
++#endif
+ 
+ 	/*
+ 	 * We don't bother to synchronize most readers of this at all,
+--- a/include/linux/sched/cputime.h
++++ b/include/linux/sched/cputime.h
+@@ -3,6 +3,12 @@
+ #define _LINUX_SCHED_CPUTIME_H
+ 
+ #include <linux/sched/signal.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/irqflags.h>
++#if defined(CONFIG_VIRT_CPU_ACCOUNTING_GEN) || defined(CONFIG_VIRT_CPU_ACCOUNTING_NATIVE) || defined(CONFIG_ARCH_HAS_SCALED_CPUTIME)
++#error Native CPU accounting currently supports tick accounting only
++#endif
++#endif
+ 
+ /*
+  * cputime accounting APIs:
+@@ -13,6 +19,21 @@
+ 			 u64 *utime, u64 *stime);
+ extern u64 task_gtime(struct task_struct *t);
+ #else
++#ifdef __K3_NATIVE_T27__
++static inline bool task_cputime(struct task_struct *t,
++				__k3_u54 *utime, __k3_u54 *stime)
++{
++	unsigned long flags;
++
++	flags = arch_local_irq_save();
++	utime->low = t->utime.low;
++	utime->high = t->utime.high;
++	stime->low = t->stime.low;
++	stime->high = t->stime.high;
++	arch_local_irq_restore(flags);
++	return false;
++}
++#else
+ static inline bool task_cputime(struct task_struct *t,
+ 				u64 *utime, u64 *stime)
+ {
+@@ -20,6 +41,7 @@
+ 	*stime = t->stime;
+ 	return false;
+ }
++#endif
+ 
+ static inline u64 task_gtime(struct task_struct *t)
+ {
+@@ -44,10 +66,17 @@
+ }
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++extern void task_cputime_adjusted(struct task_struct *p, __k3_u54 *ut, __k3_u54 *st);
++extern void thread_group_cputime_adjusted(struct task_struct *p, __k3_u54 *ut, __k3_u54 *st);
++extern void cputime_adjust(struct task_cputime *curr, struct prev_cputime *prev,
++			   __k3_u54 *ut, __k3_u54 *st);
++#else
+ extern void task_cputime_adjusted(struct task_struct *p, u64 *ut, u64 *st);
+ extern void thread_group_cputime_adjusted(struct task_struct *p, u64 *ut, u64 *st);
+ extern void cputime_adjust(struct task_cputime *curr, struct prev_cputime *prev,
+ 			   u64 *ut, u64 *st);
++#endif
+ 
+ /*
+  * Thread group CPU time accounting.
+@@ -172,12 +201,21 @@
+ static inline void prev_cputime_init(struct prev_cputime *prev)
+ {
+ #ifndef CONFIG_VIRT_CPU_ACCOUNTING_NATIVE
++#ifdef __K3_NATIVE_T27__
++	prev->utime.low = prev->utime.high = 0;
++	prev->stime.low = prev->stime.high = 0;
++#else
+ 	prev->utime = prev->stime = 0;
++#endif
+ 	raw_spin_lock_init(&prev->lock);
+ #endif
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++void k3_task_sched_runtime(struct task_struct *task, __k3_u54 *out);
++#else
+ extern unsigned long long
+ task_sched_runtime(struct task_struct *task);
++#endif
+ 
+ #endif /* _LINUX_SCHED_CPUTIME_H */
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -5484,13 +5484,19 @@
+  * In case the task is currently running, return the runtime plus current's
+  * pending runtime that have not been accounted yet.
+  */
++#ifdef __K3_NATIVE_T27__
++void k3_task_sched_runtime(struct task_struct *p, __k3_u54 *out)
++#else
+ unsigned long long task_sched_runtime(struct task_struct *p)
++#endif
+ {
+ 	struct rq_flags rf;
+ 	struct rq *rq;
++#ifndef __K3_NATIVE_T27__
+ 	u64 ns;
+-
+-#ifdef CONFIG_64BIT
++#endif
++
++#if defined(CONFIG_64BIT) && !defined(__K3_NATIVE_T27__)
+ 	/*
+ 	 * 64-bit doesn't need locks to atomically read a 64-bit value.
+ 	 * So we have a optimization chance when the task's delta_exec is 0.
+@@ -5517,10 +5523,17 @@
+ 		update_rq_clock(rq);
+ 		p->sched_class->update_curr(rq);
+ 	}
++#ifdef __K3_NATIVE_T27__
++	out->low = p->se.sum_exec_runtime.low;
++	out->high = p->se.sum_exec_runtime.high;
++#else
+ 	ns = p->se.sum_exec_runtime;
++#endif
+ 	task_rq_unlock(rq, p, &rf);
+ 
++#ifndef __K3_NATIVE_T27__
+ 	return ns;
++#endif
+ }
+ 
+ static u64 cpu_resched_latency(struct rq *rq)
+--- a/kernel/sched/cputime.c
++++ b/kernel/sched/cputime.c
+@@ -286,6 +286,18 @@
+ 	return accounted;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_cputime.h>
++static void k3_read_sum_exec_runtime(struct task_struct *t, __k3_u54 *out)
++{
++	struct rq_flags rf;
++	struct rq *rq = task_rq_lock(t, &rf);
++
++	out->low = t->se.sum_exec_runtime.low;
++	out->high = t->se.sum_exec_runtime.high;
++	task_rq_unlock(rq, t, &rf);
++}
++#else
+ #ifdef CONFIG_64BIT
+ static inline u64 read_sum_exec_runtime(struct task_struct *t)
+ {
+@@ -305,6 +317,7 @@
+ 	return ns;
+ }
+ #endif /* !CONFIG_64BIT */
++#endif
+ 
+ /*
+  * Accumulate raw cputime values of dead tasks (sig->[us]time) and live
+@@ -313,7 +326,11 @@
+ void thread_group_cputime(struct task_struct *tsk, struct task_cputime *times)
+ {
+ 	struct signal_struct *sig = tsk->signal;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 utime, stime, runtime;
++#else
+ 	u64 utime, stime;
++#endif
+ 	struct task_struct *t;
+ 	unsigned int seq, nextseq;
+ 	unsigned long flags;
+@@ -327,7 +344,11 @@
+ 	 * other scheduler action.
+ 	 */
+ 	if (same_thread_group(current, tsk))
++#ifdef __K3_NATIVE_T27__
++		k3_task_sched_runtime(current, &runtime);
++#else
+ 		(void) task_sched_runtime(current);
++#endif
+ 
+ 	rcu_read_lock();
+ 	/* Attempt a lockless read on the first round. */
+@@ -335,15 +356,33 @@
+ 	do {
+ 		seq = nextseq;
+ 		flags = read_seqbegin_or_lock_irqsave(&sig->stats_lock, &seq);
++#ifdef __K3_NATIVE_T27__
++		times->utime.low = sig->utime.low;
++		times->utime.high = sig->utime.high;
++		times->stime.low = sig->stime.low;
++		times->stime.high = sig->stime.high;
++		times->sum_exec_runtime.low = sig->sum_sched_runtime.low;
++		times->sum_exec_runtime.high = sig->sum_sched_runtime.high;
++#else
+ 		times->utime = sig->utime;
+ 		times->stime = sig->stime;
+ 		times->sum_exec_runtime = sig->sum_sched_runtime;
++#endif
+ 
+ 		for_each_thread(tsk, t) {
+ 			task_cputime(t, &utime, &stime);
++#ifdef __K3_NATIVE_T27__
++			k3_read_sum_exec_runtime(t, &runtime);
++			if (!k3_u54_add(&times->utime, &utime, &times->utime) ||
++			    !k3_u54_add(&times->stime, &stime, &times->stime) ||
++			    !k3_u54_add(&times->sum_exec_runtime, &runtime,
++					&times->sum_exec_runtime))
++				__builtin_trap();
++#else
+ 			times->utime += utime;
+ 			times->stime += stime;
+ 			times->sum_exec_runtime += read_sum_exec_runtime(t);
++#endif
+ 		}
+ 		/* If lockless access failed, take the lock. */
+ 		nextseq = 1;
+@@ -441,6 +480,33 @@
+ 	}
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++void cputime_adjust(struct task_cputime *curr, struct prev_cputime *prev,
++		    __k3_u54 *ut, __k3_u54 *st)
++{
++	unsigned long flags;
++
++	raw_spin_lock_irqsave(&prev->lock, flags);
++	if (!k3_cputime_adjust(&curr->utime, &curr->stime, &curr->sum_exec_runtime,
++			       &prev->utime, &prev->stime))
++		__builtin_trap();
++	ut->low = prev->utime.low;
++	ut->high = prev->utime.high;
++	st->low = prev->stime.low;
++	st->high = prev->stime.high;
++	raw_spin_unlock_irqrestore(&prev->lock, flags);
++}
++
++void task_cputime_adjusted(struct task_struct *p, __k3_u54 *ut, __k3_u54 *st)
++{
++	struct task_cputime cputime;
++
++	k3_read_sum_exec_runtime(p, &cputime.sum_exec_runtime);
++	if (task_cputime(p, &cputime.utime, &cputime.stime))
++		k3_task_sched_runtime(p, &cputime.sum_exec_runtime);
++	cputime_adjust(&cputime, &p->prev_cputime, ut, st);
++}
++#else
+ void cputime_adjust(struct task_cputime *curr, struct prev_cputime *prev,
+ 		    u64 *ut, u64 *st)
+ {
+@@ -453,6 +519,7 @@
+ 	*ut = p->utime;
+ 	*st = p->stime;
+ }
++#endif
+ EXPORT_SYMBOL_GPL(task_cputime_adjusted);
+ 
+ void thread_group_cputime_adjusted(struct task_struct *p, u64 *ut, u64 *st)
+@@ -633,7 +700,11 @@
+ }
+ EXPORT_SYMBOL_GPL(task_cputime_adjusted);
+ 
++#ifdef __K3_NATIVE_T27__
++void thread_group_cputime_adjusted(struct task_struct *p, __k3_u54 *ut, __k3_u54 *st)
++#else
+ void thread_group_cputime_adjusted(struct task_struct *p, u64 *ut, u64 *st)
++#endif
+ {
+ 	struct task_cputime cputime;
+ 
