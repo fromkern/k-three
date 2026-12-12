@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/srcu.h
++++ b/include/linux/srcu.h
+@@ -422,7 +422,7 @@
+ static inline void srcu_read_unlock(struct srcu_struct *ssp, int idx)
+ 	__releases(ssp)
+ {
+-	WARN_ON_ONCE(idx & ~0x1);
++	WARN_ON_ONCE(idx != 0 && idx != 1);
+ 	srcu_check_read_flavor(ssp, SRCU_READ_FLAVOR_NORMAL);
+ 	srcu_lock_release(&ssp->dep_map);
+ 	__srcu_read_unlock(ssp, idx);
+@@ -482,7 +482,7 @@
+ static inline void srcu_read_unlock_nmisafe(struct srcu_struct *ssp, int idx)
+ 	__releases(ssp)
+ {
+-	WARN_ON_ONCE(idx & ~0x1);
++	WARN_ON_ONCE(idx != 0 && idx != 1);
+ 	srcu_check_read_flavor(ssp, SRCU_READ_FLAVOR_NMI);
+ 	rcu_lock_release(&ssp->dep_map);
+ 	__srcu_read_unlock_nmisafe(ssp, idx);
+@@ -507,7 +507,7 @@
+ static inline void srcu_up_read(struct srcu_struct *ssp, int idx)
+ 	__releases(ssp)
+ {
+-	WARN_ON_ONCE(idx & ~0x1);
++	WARN_ON_ONCE(idx != 0 && idx != 1);
+ 	WARN_ON_ONCE(in_nmi());
+ 	srcu_check_read_flavor(ssp, SRCU_READ_FLAVOR_NORMAL);
+ 	__srcu_read_unlock(ssp, idx);

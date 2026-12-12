@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/mm_types.h
++++ b/include/linux/mm_types.h
+@@ -220,6 +220,9 @@
+ #endif
+ } _struct_page_alignment;
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_encoded_page.h>
++#else
+ /*
+  * struct encoded_page - a nonexistent type marking this pointer
+  *
+@@ -235,6 +238,7 @@
+  * Use the supplied helper functions to endcode/decode the pointer and bits.
+  */
+ struct encoded_page;
++typedef struct encoded_page *encoded_page_t;
+ 
+ #define ENCODED_PAGE_BITS			3ul
+ 
+@@ -276,6 +280,7 @@
+ {
+ 	return ((unsigned long)page) >> 2;
+ }
++#endif
+ 
+ /*
+  * A swap entry has to fit into a "unsigned long", as the entry is hidden
+--- a/include/asm-generic/tlb.h
++++ b/include/asm-generic/tlb.h
+@@ -273,11 +273,11 @@
+ 	struct mmu_gather_batch	*next;
+ 	unsigned int		nr;
+ 	unsigned int		max;
+-	struct encoded_page	*encoded_pages[];
++	encoded_page_t		encoded_pages[];
+ };
+ 
+ #define MAX_GATHER_BATCH	\
+-	((PAGE_SIZE - sizeof(struct mmu_gather_batch)) / sizeof(void *))
++	((PAGE_SIZE - sizeof(struct mmu_gather_batch)) / sizeof(encoded_page_t))
+ 
+ /*
+  * Limit the maximum number of mmu_gather batches to reduce a risk of soft
+@@ -384,7 +384,7 @@
+ #ifndef CONFIG_MMU_GATHER_NO_GATHER
+ 	struct mmu_gather_batch *active;
+ 	struct mmu_gather_batch	local;
+-	struct page		*__pages[MMU_GATHER_BUNDLE];
++	encoded_page_t		__pages[MMU_GATHER_BUNDLE];
+ 
+ #ifdef CONFIG_MMU_GATHER_PAGE_SIZE
+ 	unsigned int page_size;
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -1632,7 +1632,9 @@
+ typedef union {
+ 	struct page **pages;
+ 	struct folio **folios;
++#ifndef __K3_NATIVE_T27__
+ 	struct encoded_page **encoded_pages;
++#endif
+ } release_pages_arg __attribute__ ((__transparent_union__));
+ 
+ void release_pages(release_pages_arg, int nr);
+--- a/include/linux/swap.h
++++ b/include/linux/swap.h
+@@ -444,7 +444,7 @@
+ 
+ void free_swap_cache(struct folio *folio);
+ void free_folio_and_swap_cache(struct folio *folio);
+-void free_pages_and_swap_cache(struct encoded_page **, int);
++void free_pages_and_swap_cache(encoded_page_t *, int);
+ /* linux/mm/swapfile.c */
+ extern atomic_long_t nr_swap_pages;
+ extern long total_swap_pages;
+@@ -507,8 +507,13 @@
+ 	do { (val)->freeswap = (val)->totalswap = 0; } while (0)
+ #define free_folio_and_swap_cache(folio) \
+ 	folio_put(folio)
++#ifdef __K3_NATIVE_T27__
++void k3_release_encoded_pages(encoded_page_t *pages, int nr);
++#define free_pages_and_swap_cache(pages, nr) k3_release_encoded_pages((pages), (nr))
++#else
+ #define free_pages_and_swap_cache(pages, nr) \
+ 	release_pages((pages), (nr));
++#endif
+ 
+ static inline void free_swap_and_cache_nr(swp_entry_t entry, int nr)
+ {
+--- a/mm/mmu_gather.c
++++ b/mm/mmu_gather.c
+@@ -51,10 +51,10 @@
+ #ifdef CONFIG_SMP
+ static void tlb_flush_rmap_batch(struct mmu_gather_batch *batch, struct vm_area_struct *vma)
+ {
+-	struct encoded_page **pages = batch->encoded_pages;
++	encoded_page_t *pages = batch->encoded_pages;
+ 
+ 	for (int i = 0; i < batch->nr; i++) {
+-		struct encoded_page *enc = pages[i];
++		encoded_page_t enc = pages[i];
+ 
+ 		if (encoded_page_flags(enc) & ENCODED_PAGE_BIT_DELAY_RMAP) {
+ 			struct page *page = encoded_page_ptr(enc);
+@@ -101,7 +101,7 @@
+ 
+ static void __tlb_batch_free_encoded_pages(struct mmu_gather_batch *batch)
+ {
+-	struct encoded_page **pages = batch->encoded_pages;
++	encoded_page_t *pages = batch->encoded_pages;
+ 	unsigned int nr, nr_pages;
+ 
+ 	while (batch->nr) {
+--- a/mm/swap_state.c
++++ b/mm/swap_state.c
+@@ -345,7 +345,7 @@
+  * Passed an array of pages, drop them all from swapcache and then release
+  * them.  They are removed from the LRU and freed if this is their last use.
+  */
+-void free_pages_and_swap_cache(struct encoded_page **pages, int nr)
++void free_pages_and_swap_cache(encoded_page_t *pages, int nr)
+ {
+ 	struct folio_batch folios;
+ 	unsigned int refs[PAGEVEC_SIZE];
+--- a/mm/swap.c
++++ b/mm/swap.c
+@@ -1041,23 +1041,24 @@
+  * or folio pointers. We ignore any encoded bits, and turn any of
+  * them into just a folio that gets free'd.
+  */
+-void release_pages(release_pages_arg arg, int nr)
++static void release_batch(struct page **plain, encoded_page_t *encoded, int nr)
+ {
+ 	struct folio_batch fbatch;
+ 	int refs[PAGEVEC_SIZE];
+-	struct encoded_page **encoded = arg.encoded_pages;
+ 	int i;
+ 
+ 	folio_batch_init(&fbatch);
+ 	for (i = 0; i < nr; i++) {
+-		/* Turn any of the argument types into a folio */
+-		struct folio *folio = page_folio(encoded_page_ptr(encoded[i]));
+-
+-		/* Is our next entry actually "nr_pages" -> "nr_refs" ? */
++		struct folio *folio;
+ 		refs[fbatch.nr] = 1;
+-		if (unlikely(encoded_page_flags(encoded[i]) &
+-			     ENCODED_PAGE_BIT_NR_PAGES_NEXT))
+-			refs[fbatch.nr] = encoded_nr_pages(encoded[++i]);
++		if (encoded) {
++			folio = page_folio(encoded_page_ptr(encoded[i]));
++			if (unlikely(encoded_page_flags(encoded[i]) &
++				     ENCODED_PAGE_BIT_NR_PAGES_NEXT))
++				refs[fbatch.nr] = encoded_nr_pages(encoded[++i]);
++		} else {
++			folio = page_folio(plain[i]);
++		}
+ 
+ 		if (folio_batch_add(&fbatch, folio) > 0)
+ 			continue;
+@@ -1067,6 +1068,21 @@
+ 	if (fbatch.nr)
+ 		folios_put_refs(&fbatch, refs);
+ }
++
++void release_pages(release_pages_arg arg, int nr)
++{
++#ifdef __K3_NATIVE_T27__
++	release_batch(arg.pages, NULL, nr);
++#else
++	release_batch(NULL, arg.encoded_pages, nr);
++#endif
++}
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_SWAP)
++void k3_release_encoded_pages(encoded_page_t *pages, int nr)
++{
++	release_batch(NULL, pages, nr);
++}
++#endif
+ EXPORT_SYMBOL(release_pages);
+ 
+ /*

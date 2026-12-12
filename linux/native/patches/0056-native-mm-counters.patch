@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/mm_types.h
++++ b/include/linux/mm_types.h
+@@ -16,8 +16,13 @@
+ #include <linux/uprobes.h>
+ #include <linux/rcupdate.h>
+ #include <linux/page-flags-layout.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/workqueue_types.h>
++#include <linux/seqlock_types.h>
++#else
+ #include <linux/workqueue.h>
+ #include <linux/seqlock.h>
++#endif
+ #include <linux/percpu_counter.h>
+ #include <linux/types.h>
+ #include <linux/bitmap.h>
+--- a/include/linux/percpu_counter.h
++++ b/include/linux/percpu_counter.h
+@@ -11,7 +11,15 @@
+ #include <linux/smp.h>
+ #include <linux/list.h>
+ #include <linux/threads.h>
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_SMP
++#error K3 per-CPU counters require the single executor
++#endif
++#include <asm/k3_math54.h>
++#include <asm/irqflags.h>
++#else
+ #include <linux/percpu.h>
++#endif
+ #include <linux/types.h>
+ 
+ /* percpu_counter batch for local add or sub */
+@@ -132,6 +140,130 @@
+ 
+ #else /* !CONFIG_SMP */
+ 
++#ifdef __K3_NATIVE_T27__
++struct percpu_counter {
++	__k3_s54 count;
++};
++
++static inline int percpu_counter_init_many(struct percpu_counter *fbc,
++					   __k3_s54 amount, gfp_t gfp,
++					   unsigned int nr_counters)
++{
++	unsigned int i;
++
++	for (i = 0; i < nr_counters; i++)
++		fbc[i].count = amount;
++
++	return 0;
++}
++
++static inline int percpu_counter_init(struct percpu_counter *fbc, __k3_s54 amount,
++				      gfp_t gfp)
++{
++	return percpu_counter_init_many(fbc, amount, gfp, 1);
++}
++
++static inline void percpu_counter_destroy_many(struct percpu_counter *fbc,
++					       unsigned int nr_counters)
++{
++}
++
++static inline void percpu_counter_destroy(struct percpu_counter *fbc)
++{
++}
++
++static inline void percpu_counter_set(struct percpu_counter *fbc, __k3_s54 amount)
++{
++	unsigned long flags = arch_local_irq_save();
++	fbc->count = amount;
++	arch_local_irq_restore(flags);
++}
++
++static inline __k3_s54 percpu_counter_read(struct percpu_counter *fbc)
++{
++	unsigned long flags = arch_local_irq_save();
++	__k3_s54 value = fbc->count;
++	arch_local_irq_restore(flags);
++	return value;
++}
++
++static inline int percpu_counter_compare(struct percpu_counter *fbc, __k3_s54 rhs)
++{
++	__k3_s54 current_value = percpu_counter_read(fbc);
++	return k3_s54_compare(&current_value, &rhs);
++}
++
++static inline int
++__percpu_counter_compare(struct percpu_counter *fbc, __k3_s54 rhs, int batch)
++{
++	return percpu_counter_compare(fbc, rhs);
++}
++
++static inline void
++percpu_counter_add(struct percpu_counter *fbc, __k3_s54 amount)
++{
++	unsigned long flags = arch_local_irq_save();
++	if (!k3_s54_combine(&fbc->count, &amount, false, 0, &fbc->count)) {
++		arch_local_irq_restore(flags);
++		__builtin_trap();
++	}
++	arch_local_irq_restore(flags);
++}
++
++static inline bool
++percpu_counter_limited_add(struct percpu_counter *fbc, __k3_s54 limit, __k3_s54 amount)
++{
++	__k3_s54 zero = { 0, 0 }, next;
++	int direction = k3_s54_compare(&amount, &zero);
++	unsigned long flags;
++	bool good;
++
++	if (!direction)
++		return true;
++	flags = arch_local_irq_save();
++	good = k3_s54_combine(&fbc->count, &amount, false, 0, &next);
++	if (good) {
++		int cmp = k3_s54_compare(&next, &limit);
++		good = direction > 0 ? cmp <= 0 : cmp >= 0;
++		if (good)
++			fbc->count = next;
++	}
++	arch_local_irq_restore(flags);
++	return good;
++}
++
++/* non-SMP percpu_counter_add_local is the same with percpu_counter_add */
++static inline void
++percpu_counter_add_local(struct percpu_counter *fbc, __k3_s54 amount)
++{
++	percpu_counter_add(fbc, amount);
++}
++
++static inline void
++percpu_counter_add_batch(struct percpu_counter *fbc, __k3_s54 amount, int batch)
++{
++	percpu_counter_add(fbc, amount);
++}
++
++/*
++ * percpu_counter is intended to track positive numbers. In the UP case the
++ * number should never be negative.
++ */
++static inline __k3_s54 percpu_counter_read_positive(struct percpu_counter *fbc)
++{
++	return percpu_counter_read(fbc);
++}
++
++static inline __k3_s54 percpu_counter_sum_positive(struct percpu_counter *fbc)
++{
++	return percpu_counter_read_positive(fbc);
++}
++
++static inline __k3_s54 percpu_counter_sum(struct percpu_counter *fbc)
++{
++	return percpu_counter_read(fbc);
++}
++#else
+ struct percpu_counter {
+ 	s64 count;
+ };
+@@ -251,6 +383,7 @@
+ {
+ 	return percpu_counter_read(fbc);
+ }
++#endif
+ 
+ static inline bool percpu_counter_initialized(struct percpu_counter *fbc)
+ {
+@@ -262,8 +395,30 @@
+ }
+ #endif	/* CONFIG_SMP */
+ 
++#ifdef __K3_NATIVE_T27__
+ static inline void percpu_counter_inc(struct percpu_counter *fbc)
+ {
++	percpu_counter_add(fbc, (__k3_s54){ 1, 0 });
++}
++
++static inline void percpu_counter_dec(struct percpu_counter *fbc)
++{
++	percpu_counter_add(fbc, (__k3_s54){ -1, 0 });
++}
++
++static inline void percpu_counter_sub(struct percpu_counter *fbc, __k3_s54 amount)
++{
++	percpu_counter_add(fbc, (__k3_s54){ -amount.low, -amount.high });
++}
++
++static inline void
++percpu_counter_sub_local(struct percpu_counter *fbc, __k3_s54 amount)
++{
++	percpu_counter_add_local(fbc, (__k3_s54){ -amount.low, -amount.high });
++}
++#else
++static inline void percpu_counter_inc(struct percpu_counter *fbc)
++{
+ 	percpu_counter_add(fbc, 1);
+ }
+ 
+@@ -282,5 +437,6 @@
+ {
+ 	percpu_counter_add_local(fbc, -amount);
+ }
++#endif
+ 
+ #endif /* _LINUX_PERCPU_COUNTER_H */
