@@ -5,8 +5,12 @@
 static FILE *compiler_stage(void)
 {
     for(int i=0;i<MAX_STAGES;i++) if(!g_stages[i]) {
-        FILE *file=tmpfile();
-        if(!file) type_error("cannot stage native function or expression");
+        FILE *file=compiler_temporary_file();
+        if(!file) {
+            char reason[256];
+            snprintf(reason,sizeof(reason),"cannot stage native function or expression: %s",strerror(errno));
+            type_error(reason);
+        }
         g_stages[i]=file;return file;
     }
     type_error("compiler staging depth exceeded");return NULL;

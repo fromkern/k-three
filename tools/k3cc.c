@@ -17,6 +17,7 @@
  * Zero external libraries, strict C11.
  */
 
+#define _POSIX_C_SOURCE 200809L
 #include <ctype.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -24,6 +25,28 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+/* libc tmpfile() need not honor TMPDIR. Explicit host scratch placement must
+ * cover both whole-output and nested function/expression staging. mkstemp
+ * creates a private file; successful setup unlinks it before any staged writes. */
+static FILE *compiler_temporary_file(void)
+{
+    const char *directory=getenv("TMPDIR");
+    if(!directory || !*directory) return tmpfile();
+    size_t length=strlen(directory);
+    if(length>SIZE_MAX-32) { errno=ENAMETOOLONG;return NULL; }
+    char *path=malloc(length+32);
+    if(!path) return NULL;
+    snprintf(path,length+32,"%s%sk3cc-XXXXXX",directory,directory[length-1]=='/' ? "" : "/");
+    int fd=mkstemp(path);
+    if(fd<0) { int saved=errno;free(path);errno=saved;return NULL; }
+    if(unlink(path)) { int saved=errno;close(fd);free(path);errno=saved;return NULL; }
+    free(path);
+    FILE *file=fdopen(fd,"w+b");
+    if(!file) { int saved=errno;close(fd);errno=saved; }
+    return file;
+}
 
 #define MAX_TOKENS 65536 /* real kernel macro expansions; bounded host resource */
 #define MAX_VARS 256
@@ -1638,8 +1661,8 @@ int main(int argc, char **argv)
 
     /* Stage all output until parsing, declaration/call checks and runtime
      * reading succeed. Semantic failures must not truncate an existing file. */
-    g_codegen_file = tmpfile();
-    if (!g_codegen_file) { fprintf(stderr, "k3cc: cannot stage assembly output\n"); return 1; }
+    g_codegen_file = compiler_temporary_file();
+    if (!g_codegen_file) { fprintf(stderr, "k3cc: cannot stage assembly output: %s\n",strerror(errno)); return 1; }
     parse_program(g_codegen_file);
     validate_calls();
     if(g_diagnostic_errors) return 1;
