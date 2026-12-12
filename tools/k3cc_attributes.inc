@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 /* Function contracts supported by the native scalar ABI. Argument positions
  * are one-based, with zero denoting a forwarded printf argument list. */
+static bool section_literal(int index,const char *name)
+{
+    if(g_string_wide[index] || (size_t)g_string_lengths[index]!=strlen(name)) return false;
+    for(int i=0;i<g_string_lengths[index];i++)
+        if(g_string_values[index][i]!=name[i]) return false;
+    return true;
+}
+
 static int format_index(void)
 {
     token *number=cur_tok();
@@ -20,6 +28,16 @@ static void function_attributes(function_contract *contract)
             expect_tok(TOK_IDENT,"function attribute");
             if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
             else if(!strcmp(name->text,"__noreturn__") || !strcmp(name->text,"noreturn")) contract->no_return=true;
+            else if(!strcmp(name->text,"__section__") || !strcmp(name->text,"section")) {
+                expect_tok(TOK_LPAREN,"'(' before section");
+                token *literal=cur_tok();
+                expect_tok(TOK_STR,"section name");
+                g_section_literal[literal->val]=true;
+                if(section_literal((int)literal->val,".init.text")) contract->init_text=true;
+                else if(section_literal((int)literal->val,".init.data")) contract->init_data=true;
+                else type_error("unsupported native section");
+                expect_tok(TOK_RPAREN,"')' after section");
+            }
             else if(!strcmp(name->text,"__format__") || !strcmp(name->text,"format")) {
                 expect_tok(TOK_LPAREN,"'(' before format family");
                 token *family=cur_tok();
@@ -63,6 +81,8 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     }
     old->no_return |= contract.no_return;
     old->cold |= contract.cold;
+    if(contract.init_data) type_error("data section on a function");
+    old->init_text |= contract.init_text;
 }
 
 /* Literal-only checking. A runtime format has no statically knowable

@@ -171,7 +171,7 @@ static void parse_declaration(FILE *out)
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after variable declaration");
 }
-static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external)
+static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external,bool init_data)
 {
     if(find_alias(name)>=0 || find_function(name)>=0 || find_enum_value(name)>=0) type_error("conflicting ordinary identifier");
     /* An extern incomplete tag needs an address/symbol, not storage layout.
@@ -183,6 +183,9 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
     if(external && cur_tok()->type==TOK_ASSIGN) type_error("extern initializers are unsupported");
     int words=(opaque_external || unbounded) ? 0 : type_words(type),index=find_global(name);
     if(index>=0) {
+        if(init_data && !g_global_external[index] && !g_init_data[index])
+            type_error("section specified after object definition");
+        if(init_data) g_init_data[index]=true;
         native_type prior=g_types[g_global_types[index]];
         bool compatible_arrays=prior.kind==TY_ARRAY && g_types[type].kind==TY_ARRAY &&
             prior.base==g_types[type].base && (!prior.count || unbounded);
@@ -195,6 +198,8 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
         index=(int)g_global_count++;
         snprintf(g_globals[index],MAX_IDENT,"%s",name);
     }
+    g_init_data[index] |= init_data;
+    if(!external && g_init_data[index] && !g_sections) type_error("init data requires sectioned output");
     g_global_types[index]=type;g_global_sizes[index]=words;
     g_global_is_array[index]=g_types[type].kind==TY_ARRAY;
     g_global_struct_idx[index]=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1;
@@ -255,9 +260,9 @@ static void parse_external_declaration(FILE *out)
     }
     int base=parse_type_specifier();
     function_attributes(&contract);
-    bool annotated=contract.cold || contract.no_return || contract.format;
+    bool annotated=contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
-        if(annotated) type_error("attribute requires a function");
+        if(annotated || contract.init_data) type_error("attribute requires a declarator");
         return;
     }
     token *name=NULL;
@@ -269,7 +274,7 @@ static void parse_external_declaration(FILE *out)
         if(inline_hint) type_error("inline requires a function declaration");
         for(;;) {
             type=parse_array_declarator_mode(type,external);
-            parse_global_variable(out,name->text,type,internal,external);
+            parse_global_variable(out,name->text,type,internal,external,contract.init_data);
             if(!match_tok(TOK_COMMA)) break;
             name=NULL;type=parse_declarator_head(base,&name,false);
         }
@@ -321,7 +326,11 @@ static void parse_external_declaration(FILE *out)
         if(g_link_symbols) fprintf(out,".extern fn_%s\n",function_name);
         g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;return;
     }
-    if(symbol->contract.cold) {
+    if(symbol->contract.init_text) {
+        if(!g_sections) type_error("init text requires sectioned output");
+        if(!g_init_code) g_init_code=compiler_stage();
+        out=g_init_code;
+    } else if(symbol->contract.cold) {
         if(!g_cold_code) g_cold_code=compiler_stage();
         out=g_cold_code;
     }

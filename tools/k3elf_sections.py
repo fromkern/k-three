@@ -8,7 +8,8 @@ section-regrouping linker. Canonical re-encoding validates every ELF field.
 import struct
 from k3elf import EH,SH,SYM,RELA,ABI,KINDS,LIMIT,need,align
 FLAGS=0x4b330002
-PROPERTIES={'.text':(1,6),'.rodata':(1,2),'.data':(1,3),'.bss':(8,3)}
+PROPERTIES={'.text':(1,6),'.rodata':(1,2),'.data':(1,3),'.bss':(8,3),
+            '.init.text':(1,6),'.init.data':(1,3)}
 
 def section_for(obj,offset):
     for i,s in enumerate(obj['sections']):
@@ -63,7 +64,7 @@ def encode(obj):
 def decode(data):
     need(EH.size<=len(data)<=LIMIT,'invalid sectioned file size')
     h=EH.unpack_from(data);shoff=h[6];count=h[12];n=(count-5)//2
-    need(count==2*n+5 and 1<=n<=4 and h[11]==SH.size,'invalid sectioned table count')
+    need(count==2*n+5 and 1<=n<=len(PROPERTIES) and h[11]==SH.size,'invalid sectioned table count')
     need(EH.size<=shoff and shoff+count*SH.size==len(data),'invalid sectioned table extent')
     headers=[SH.unpack_from(data,shoff+i*SH.size) for i in range(count)]
     def content(i):

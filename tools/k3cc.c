@@ -151,7 +151,7 @@ static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
 static FILE *g_codegen_file;
 static char *g_source;
-static FILE *g_cold_code;
+static FILE *g_cold_code,*g_init_code;
 static bool g_current_noreturn,g_expression_noreturn;
 #define MAX_STAGES 130
 #define MAX_FRAGMENTS 1024
@@ -162,7 +162,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool cold,no_return; int format,first; } function_contract;
+typedef struct { bool cold,no_return,init_text,init_data; int format,first; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -331,7 +331,7 @@ static char g_globals[MAX_VARS][MAX_IDENT];
 static int64_t g_global_values[MAX_VARS];
 static int g_global_sizes[MAX_VARS];
 static int g_global_types[MAX_VARS];
-static bool g_global_external[MAX_VARS];
+static bool g_global_external[MAX_VARS],g_init_data[MAX_VARS];
 static bool g_global_is_array[MAX_VARS];
 static bool g_global_internal[MAX_VARS];
 static size_t g_global_count = 0;
@@ -395,6 +395,7 @@ static int64_t g_string_values[MAX_STRINGS][MAX_STR];
 static int g_string_lengths[MAX_STRINGS];
 static bool g_string_wide[MAX_STRINGS];
 static int g_string_count = 0;
+static bool g_section_literal[MAX_STRINGS];
 
 static void loop_push(int break_label, int continue_label)
 {
@@ -1305,6 +1306,7 @@ static void emit_literal_pool(FILE *out)
         if(g_sections) fprintf(out,".section .rodata\n");
         fprintf(out, "; --- string literals ---\n");
         for (int i = 0; i < g_string_count; ++i) {
+            if(g_section_literal[i]) continue;
             fprintf(out, "__str_%d:\n", i);
             for(int c=0;c<g_string_lengths[i];c++)
                 fprintf(out,"    .word %lld\n",(long long)g_string_values[i][c]);
@@ -1552,12 +1554,17 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         compiler_copy_stage(out,g_cold_code);
         g_cold_code=NULL;
     }
+    if(g_init_code) {
+        fprintf(out,".section .init.text\n");
+        compiler_copy_stage(out,g_init_code);
+        g_init_code=NULL;
+    }
     if(g_sections) emit_literal_pool(out);
     /* Data section for global variables (emitted after all code so that the
      * instruction stream is never interrupted by data words). */
     if (g_global_count > 0) {
         fprintf(out, "; --- global variables ---\n");
-        for(int section=0;section<(g_sections ? 3 : 1);section++)
+        for(int section=0;section<(g_sections ? 4 : 1);section++)
         for (size_t g = 0; g < g_global_count; ++g) {
             if (g_global_external[g]) continue;
             if(g_sections) {
@@ -1568,9 +1575,9 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
                     size_t at=g_global_init_start[g]+(size_t)i;
                     if(g_init_pool[at]!=0 || g_init_references[at][0]) zero=false;
                 }
-                int kind=readonly ? 0 : zero ? 2 : 1;
+                int kind=g_init_data[g] ? 3 : readonly ? 0 : zero ? 2 : 1;
                 if(kind!=section) continue;
-                fprintf(out,".section %s\n",kind==0 ? ".rodata" : kind==1 ? ".data" : ".bss");
+                fprintf(out,".section %s\n",kind==0 ? ".rodata" : kind==1 ? ".data" : kind==2 ? ".bss" : ".init.data");
             }
             if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
             if(g_global_sizes[g]==0) fprintf(out,"g_%s: .space 0\n",g_globals[g]);

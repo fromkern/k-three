@@ -43,6 +43,41 @@ int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return 
                 self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
                 result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertEqual(images[0],images[1])
+    def test_init_text_and_data_survive_relocation(self):
+        source=self.path/'init.c'
+        obj=self.path/'init.o'
+        source.write_text("""
+extern int __attribute__((__section__(".init.data"))) seed[];
+int seed[1]={39};
+int __attribute__((__section__(".init.text"))) __attribute__((__cold__)) init(void);
+int init(void){return seed[0];}
+int zero;const int one=1;int two=2;
+int main(void){return init()+one+two+zero;}
+""")
+        command=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]
+        self.run_tool(command)
+        native=read_object(obj)
+        self.assertEqual(len(native['sections']),6)
+        for symbol,name,flags in [('fn_init','.init.text','AX'),('g_seed','.init.data','WA')]:
+            sec=next(s for s in native['sections'] if s['name']==name)
+            offset=next(s['offset'] for s in native['symbols'] if s['name']==symbol)
+            self.assertTrue(sec['offset']<=offset<sec['offset']+sec['size'])
+            self.assertRegex(self.run_tool(['readelf','-SW',obj]).stdout,
+                             r'\] '+name.replace('.',r'\.')+r' +PROGBITS .* '+flags+r' ')
+        entry=self.path/'entry.s';startup=self.path/'entry.o';image=self.path/'init.k3b'
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',startup])
+        self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',3**27//2+1000,startup,obj,'-o',image])
+        result=self.run_tool([VM,'--stack','2000000','-d',image])
+        self.assertIn('r0 = 42\n',result.stdout)
+        for text in ['int __attribute__((section(".init.text"))) x;',
+                     'int f(void) __attribute__((section(".init.data")));',
+                     'int __attribute__((section(".unknown"))) x;']:
+            source.write_text(text)
+            obj.write_bytes(b'preserved')
+            self.run_tool(command,False)
+            self.assertEqual(obj.read_bytes(),b'preserved')
+
     def test_invalid_section_metadata_never_publishes(self):
         original=self.compile().read_bytes();h=EH.unpack_from(original);table=h[6];count=h[12]
         changes=[]

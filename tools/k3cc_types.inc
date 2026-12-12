@@ -206,6 +206,15 @@ static void parse_word_layout_attributes(void)
 {
     while(cur_tok()->type==TOK_IDENT &&
           (strcmp(cur_tok()->text,"__attribute__")==0 || strcmp(cur_tok()->text,"__attribute")==0)) {
+        /* The external declarator owns placement and function contracts.
+         * Keep layout handling here, including unsupported layout errors. */
+        if(g_token_pos+3<g_token_count && g_tokens[g_token_pos+3].type==TOK_IDENT) {
+            const char *name=g_tokens[g_token_pos+3].text;
+            if(!strcmp(name,"section") || !strcmp(name,"__section__") ||
+               !strcmp(name,"cold") || !strcmp(name,"__cold__") ||
+               !strcmp(name,"noreturn") || !strcmp(name,"__noreturn__") ||
+               !strcmp(name,"format") || !strcmp(name,"__format__")) return;
+        }
         advance_tok();expect_tok(TOK_LPAREN,"'(' after attribute");
         expect_tok(TOK_LPAREN,"'(' before attribute list");
         do {
