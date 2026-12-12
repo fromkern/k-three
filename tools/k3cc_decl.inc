@@ -342,9 +342,9 @@ static void parse_external_declaration(FILE *out)
         native_diagnostic("missing-declarations",name->line,"external function definition has no previous declaration");
     }
     if(contract.force_inline && (declaration || variadic || !inline_hint ||
-       g_types[type].kind!=TY_VOID || contract.no_return || contract.cold ||
+       g_types[type].kind==TY_STRUCT || contract.no_return || contract.cold ||
        contract.init_text || find_function(function_name)>=0))
-        type_error("unsupported static inline contract: expected a first, fixed void definition");
+        type_error("unsupported static inline contract: expected a first, fixed scalar or void definition");
     record_function(function_name,count,!declaration,internal,type,parameters,variadic,name->line);
     function_symbol *symbol=&g_functions[find_function(function_name)];
     merge_contract(symbol,contract);
@@ -364,6 +364,7 @@ static void parse_external_declaration(FILE *out)
         symbol->contract.force_inline=true;
         symbol->template_id=-1;
         g_forcing_inline=true;
+        g_inline_caller=(int)(symbol-g_functions);
         out=compiler_stage();
     } else if(inline_hint && !symbol->contract.init_text) {
         if(!g_inline_code) g_inline_code=compiler_stage();
@@ -418,7 +419,11 @@ static void parse_external_declaration(FILE *out)
     if(g_last_statement_falls && g_types[type].kind!=TY_VOID) native_diagnostic("return-type",name->line,"control may reach the end of a non-void native function");
     diagnose_locals(0);
     if(g_frame_max>g_frame_warning) native_diagnostic("frame-larger-than",name->line,"native frame exceeds requested word-cell limit");
-    if(g_forcing_inline) fprintf(body,"    mov r7, r3\n");
+    if(g_forcing_inline) {
+        if(g_last_statement_falls && g_types[type].kind!=TY_VOID)
+            type_error("possible fallthrough in forced inline function");
+        fprintf(body,".Lexit%d:\n    mov r7, r3\n",g_frame_label);
+    }
     else if(!g_current_noreturn) emit_function_return(body);
     g_current_noreturn=false;
     g_in_function=false;
@@ -430,11 +435,10 @@ static void parse_external_declaration(FILE *out)
     }
     compiler_copy_stage(out,body);fprintf(out,"\n");
     if(g_forcing_inline) {
-        /* A repeated template must not define labels or refer to a frame
-         * constant shared between expansions. Only fallthrough is supported. */
         int id=retain_statement_fragment(out);
-        if(strstr(g_fragments[id],".L") || strstr(g_fragments[id],"__frame_"))
-            type_error("control flow in forced inline body is unsupported");
+        if(strstr(g_fragments[id],"__frame_"))
+            type_error("frame reset in forced inline body is unsupported");
+        g_inline_caller=-1;
         symbol->template_id=id;
         g_forcing_inline=false;
     }

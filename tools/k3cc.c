@@ -1291,7 +1291,6 @@ static void parse_statement(FILE *out)
         emit_control_stack_restore(out,g_loop_markers[frame]);
         fprintf(out, "    jmp .L%d\n", g_continue_labels[frame]);
     } else if (match_tok(TOK_RETURN)) {
-        if(g_forcing_inline) type_error("explicit return in forced inline body");
         if(g_current_noreturn) type_error("return statement in noreturn function");
         falls=false;
         if(g_types[g_current_return_type].kind==TY_STRUCT) {
@@ -1308,7 +1307,8 @@ static void parse_statement(FILE *out)
             emit_conversion(out,g_current_return_type);
         } else if (g_types[g_current_return_type].kind!=TY_VOID) type_error("non-void return requires a value");
         expect_tok(TOK_SEMI, "';' after return");
-        emit_function_return(out);
+        if(g_forcing_inline) fprintf(out,"    jmp .Lexit%d\n",g_frame_label);
+        else emit_function_return(out);
     } else if (is_type_start() || cur_tok()->type==TOK_TYPEDEF) {
         parse_declaration(out);
     } else if (match_tok(TOK_SEMI)) {

@@ -368,12 +368,38 @@ int main(void){
         self.assertNotIn('fn_add',code)
         self.assertNotIn('fn_touch',code)
         self.assertEqual(code.count('call fn_bump'),2)
-        for body in ['return;','if(x)putc(x);','f(x);','asm("nop");']:
+        for body in ['f(x);','asm("nop");']:
             unit=self.path/'force.c'
             unit.write_text('static inline __attribute__((__always_inline__)) void f(int x){'+body+'}')
             result=self.run_tool([CC,str(unit),'-o',str(self.path/'force.s')])
             self.assertNotEqual(result.returncode,0)
             self.assertIn('forced inline',result.stderr)
+
+    def test_forced_inline_branches_and_results(self):
+        source="""
+int total;
+static inline __attribute__((__always_inline__)) int f(void){return 1;}
+static inline __attribute__((__always_inline__)) void stop(int x){return;}
+static inline __attribute__((__always_inline__)) void show(int x){if(x)putc(x);}
+static inline __attribute__((__always_inline__)) void add(int x){
+ if(!x)return;
+ total+=x;
+}
+static inline __attribute__((__always_inline__)) int twice(int x){
+ add(x); if(!x)return f(); add(x); return total;
+}
+int main(void){
+ int i=0;stop(i++);show(0);
+ if(twice(0)!=1 || i!=1)return -1;
+ if(twice(i++)!=2 || i!=2)return -2;
+ return twice(20);
+}
+"""
+        for base in (10000,(3**27-1)//2+1000):
+            self.execute(source,base=base)
+            code=(self.path/'unit.s').read_text()
+            for name in ('f','stop','show','add','twice'):
+                self.assertNotIn('fn_'+name,code)
 
     def test_global_pointer_qualifiers_do_not_spread_across_commas(self):
         self.execute('int *p,n;int main(void){p=&n;n=41;return *p+1;}')
@@ -426,7 +452,7 @@ int main(void){if(sizeof(struct Hold)!=2)return -1;return invoke(increment,41);}
 ''')
         for source,diagnostic in [
             ('extern inline int f(void){return 1;}', 'external inline linkage'),
-            ('static inline __attribute__((__always_inline__)) int f(void){return 1;}', 'unsupported static inline'),
+            ('static inline __attribute__((__always_inline__)) int f(int x,...){return 1;}', 'unsupported static inline'),
             ('static inline int value;', 'inline requires a function'),
             ('struct Pair{int a;int b;};typedef struct Pair (*F)(void);F f;int main(void){f();return 0;}', 'aggregate function pointer calling convention'),
             ('struct Pair{int a;int b;};typedef void (*F)(struct Pair);F f;int main(void){struct Pair p;f(p);return 0;}', 'aggregate function pointer calling convention')]:

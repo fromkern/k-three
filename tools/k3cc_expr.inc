@@ -666,7 +666,18 @@ static void emit_call_value(FILE *out,expression *e)
     if(direct>=0 && g_functions[direct].contract.force_inline) {
         int id=g_functions[direct].template_id;
         if(id<0) type_error("recursive forced inline call");
-        fputs(g_fragments[id],out);
+        /* Generated .L labels are private to each expansion. Prefix both
+         * references and definitions, including nested inline expansions.
+         * User assembly is disallowed in templates. */
+        const char *code=g_fragments[id],*next;
+        int expansion=++g_label_counter;
+        while((next=strstr(code,".L"))!=NULL) {
+            size_t length=(size_t)(next-code);
+            if(fwrite(code,1,length,out)!=length) type_error("cannot write inline expansion");
+            fprintf(out,".Li%d_",expansion);
+            code=next+2;
+        }
+        fputs(code,out);
     } else if(label) fprintf(out,"    call %s\n",label);
     else {
         if(g_link_symbols) fprintf(out,"    .extern fn_%s\n",e->name);
