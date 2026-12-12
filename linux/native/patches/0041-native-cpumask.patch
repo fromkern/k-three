@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/cpumask.h
++++ b/include/linux/cpumask.h
+@@ -63,10 +63,17 @@
+  * optimization comes from being able to potentially use a compile-time
+  * constant instead of a run-time generated exact number of CPUs.
+  */
+-#if NR_CPUS <= BITS_PER_LONG
++#ifdef __K3_NATIVE_T27__
++#define CPUMASK_FLAGS_PER_WORD K3_FLAGS_PER_WORD
++#define CPUMASK_FULL_WORD BITMAP_LAST_WORD_MASK(K3_FLAGS_PER_WORD)
++#else
++#define CPUMASK_FLAGS_PER_WORD BITS_PER_LONG
++#define CPUMASK_FULL_WORD ~0UL
++#endif
++#if NR_CPUS <= CPUMASK_FLAGS_PER_WORD
+   #define small_cpumask_bits ((unsigned int)NR_CPUS)
+   #define large_cpumask_bits ((unsigned int)NR_CPUS)
+-#elif NR_CPUS <= 4*BITS_PER_LONG
++#elif NR_CPUS <= 4*CPUMASK_FLAGS_PER_WORD
+   #define small_cpumask_bits nr_cpu_ids
+   #define large_cpumask_bits ((unsigned int)NR_CPUS)
+ #else
+@@ -1171,12 +1178,12 @@
+  * appropriately offset.
+  */
+ extern const unsigned long
+-	cpu_bit_bitmap[BITS_PER_LONG+1][BITS_TO_LONGS(NR_CPUS)];
++	cpu_bit_bitmap[CPUMASK_FLAGS_PER_WORD+1][BITS_TO_LONGS(NR_CPUS)];
+ 
+ static __always_inline const struct cpumask *get_cpu_mask(unsigned int cpu)
+ {
+-	const unsigned long *p = cpu_bit_bitmap[1 + cpu % BITS_PER_LONG];
+-	p -= cpu / BITS_PER_LONG;
++	const unsigned long *p = cpu_bit_bitmap[1 + cpu % CPUMASK_FLAGS_PER_WORD];
++	p -= cpu / CPUMASK_FLAGS_PER_WORD;
+ 	return to_cpumask(p);
+ }
+ 
+@@ -1272,20 +1279,20 @@
+ 
+ #define cpu_is_offline(cpu)	unlikely(!cpu_online(cpu))
+ 
+-#if NR_CPUS <= BITS_PER_LONG
++#if NR_CPUS <= CPUMASK_FLAGS_PER_WORD
+ #define CPU_BITS_ALL						\
+ {								\
+ 	[BITS_TO_LONGS(NR_CPUS)-1] = BITMAP_LAST_WORD_MASK(NR_CPUS)	\
+ }
+ 
+-#else /* NR_CPUS > BITS_PER_LONG */
++#else /* NR_CPUS > CPUMASK_FLAGS_PER_WORD */
+ 
+ #define CPU_BITS_ALL						\
+ {								\
+-	[0 ... BITS_TO_LONGS(NR_CPUS)-2] = ~0UL,		\
++	[0 ... BITS_TO_LONGS(NR_CPUS)-2] = CPUMASK_FULL_WORD,		\
+ 	[BITS_TO_LONGS(NR_CPUS)-1] = BITMAP_LAST_WORD_MASK(NR_CPUS)	\
+ }
+-#endif /* NR_CPUS > BITS_PER_LONG */
++#endif /* NR_CPUS > CPUMASK_FLAGS_PER_WORD */
+ 
+ /**
+  * cpumap_print_to_pagebuf  - copies the cpumask into the buffer either
+@@ -1350,7 +1357,7 @@
+ 				   nr_cpu_ids, off, count) - 1;
+ }
+ 
+-#if NR_CPUS <= BITS_PER_LONG
++#if NR_CPUS <= CPUMASK_FLAGS_PER_WORD
+ #define CPU_MASK_ALL							\
+ (cpumask_t) { {								\
+ 	[BITS_TO_LONGS(NR_CPUS)-1] = BITMAP_LAST_WORD_MASK(NR_CPUS)	\
+@@ -1358,10 +1365,10 @@
+ #else
+ #define CPU_MASK_ALL							\
+ (cpumask_t) { {								\
+-	[0 ... BITS_TO_LONGS(NR_CPUS)-2] = ~0UL,			\
++	[0 ... BITS_TO_LONGS(NR_CPUS)-2] = CPUMASK_FULL_WORD,			\
+ 	[BITS_TO_LONGS(NR_CPUS)-1] = BITMAP_LAST_WORD_MASK(NR_CPUS)	\
+ } }
+-#endif /* NR_CPUS > BITS_PER_LONG */
++#endif /* NR_CPUS > CPUMASK_FLAGS_PER_WORD */
+ 
+ #define CPU_MASK_NONE							\
+ (cpumask_t) { {								\
+--- a/include/linux/bitops.h
++++ b/include/linux/bitops.h
+@@ -4,6 +4,7 @@
+ 
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/bitops.h>
++#define small_const_nbits(n) (__builtin_constant_p(n) && (n) > 0 && (n) <= K3_FLAGS_PER_WORD)
+ #define BITS_TO_LONGS(nr) (__builtin_constant_p(nr) ? ((unsigned long)(nr)/27+((unsigned long)(nr)%27!=0)) : k3_flags_words(nr))
+ #else
+ 
+--- a/kernel/cpu.c
++++ b/kernel/cpu.c
+@@ -3065,6 +3065,7 @@
+  * mask value that has a single bit set only.
+  */
+ 
++#ifndef __K3_NATIVE_T27__
+ /* cpu_bit_bitmap[0] is empty - so we can back into it */
+ #define MASK_DECLARE_1(x)	[x+1][0] = (1UL << (x))
+ #define MASK_DECLARE_2(x)	MASK_DECLARE_1(x), MASK_DECLARE_1(x+1)
+@@ -3080,6 +3081,7 @@
+ 	MASK_DECLARE_8(48),	MASK_DECLARE_8(56),
+ #endif
+ };
++#endif /* K3 builds the native table in arch/k3/lib/cpu_masks.c */
+ EXPORT_SYMBOL_GPL(cpu_bit_bitmap);
+ 
+ const DECLARE_BITMAP(cpu_all_bits, NR_CPUS) = CPU_BITS_ALL;
+--- a/include/linux/smp.h
++++ b/include/linux/smp.h
+@@ -30,8 +30,14 @@
+ 	(struct __call_single_data){ .func = (_func), .info = (_info), }
+ 
+ /* Use __aligned() to avoid to use 2 cache lines for 1 csd */
++#ifdef __K3_NATIVE_T27__
++#include <asm/cache.h>
++_Static_assert(SMP_CACHE_BYTES == 1, "K3 call data needs cache-specific alignment");
++typedef struct __call_single_data call_single_data_t;
++#else
+ typedef struct __call_single_data call_single_data_t
+ 	__aligned(sizeof(struct __call_single_data));
++#endif
+ 
+ #define INIT_CSD(_csd, _func, _info)		\
+ do {						\

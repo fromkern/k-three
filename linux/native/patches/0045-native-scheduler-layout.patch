@@ -1,0 +1,223 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -433,7 +433,11 @@
+ 
+ struct vtime {
+ 	seqcount_t		seqcount;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54		starttime;
++#else
+ 	unsigned long long	starttime;
++#endif
+ 	enum vtime_state	state;
+ 	unsigned int		cpu;
+ #ifdef __K3_NATIVE_T27__
+@@ -443,7 +447,11 @@
+ 	u64			utime;
+ 	u64			stime;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54			gtime;
++#else
+ 	u64			gtime;
++#endif
+ };
+ 
+ /*
+@@ -697,6 +705,13 @@
+ typedef bool (*dl_server_has_tasks_f)(struct sched_dl_entity *);
+ typedef struct task_struct *(*dl_server_pick_f)(struct sched_dl_entity *);
+ 
++/* Each native Boolean occupies its own addressable cell. In particular,
++ * remote wakeup cannot share a read-modify-write with scheduler state. */
++#ifdef __K3_NATIVE_T27__
++#define __sched_bool(field) bool field
++#else
++#define __sched_bool(field) unsigned field : 1
++#endif
+ struct sched_dl_entity {
+ 	struct rb_node			rb_node;
+ 
+@@ -718,11 +733,7 @@
+ 	 */
+ 	s64				runtime;	/* Remaining runtime for this instance	*/
+ 	u64				deadline;	/* Absolute deadline for this instance	*/
+-#ifdef __K3_NATIVE_T27__
+-	struct k3_task_flags		flags;
+-#else
+-	unsigned int			flags;
+-#endif		/* Specifying the scheduler behaviour	*/
++	unsigned int			flags;		/* Specifying the scheduler behaviour	*/
+ 
+ 	/*
+ 	 * Some bool flags:
+@@ -763,16 +774,16 @@
+ 	 *
+ 	 * @dl_defer_idle tracks idle state
+ 	 */
+-	unsigned int			dl_throttled      : 1;
+-	unsigned int			dl_yielded        : 1;
+-	unsigned int			dl_non_contending : 1;
+-	unsigned int			dl_overrun	  : 1;
+-	unsigned int			dl_server         : 1;
+-	unsigned int			dl_server_active  : 1;
+-	unsigned int			dl_defer	  : 1;
+-	unsigned int			dl_defer_armed	  : 1;
+-	unsigned int			dl_defer_running  : 1;
+-	unsigned int			dl_defer_idle     : 1;
++	__sched_bool(dl_throttled);
++	__sched_bool(dl_yielded);
++	__sched_bool(dl_non_contending);
++	__sched_bool(dl_overrun);
++	__sched_bool(dl_server);
++	__sched_bool(dl_server_active);
++	__sched_bool(dl_defer);
++	__sched_bool(dl_defer_armed);
++	__sched_bool(dl_defer_running);
++	__sched_bool(dl_defer_idle);
+ 
+ 	/*
+ 	 * Bandwidth enforcement timer. Each -deadline task has its
+@@ -841,8 +852,8 @@
+ struct uclamp_se {
+ 	unsigned int value		: bits_per(SCHED_CAPACITY_SCALE);
+ 	unsigned int bucket_id		: bits_per(UCLAMP_BUCKETS);
+-	unsigned int active		: 1;
+-	unsigned int user_defined	: 1;
++	__sched_bool(active);
++	__sched_bool(user_defined);
+ };
+ #endif /* CONFIG_UCLAMP_TASK */
+ 
+@@ -902,7 +913,11 @@
+ 	void				*stack;
+ 	refcount_t			usage;
+ 	/* Per task flags (PF_*), defined further below: */
++#ifdef __K3_NATIVE_T27__
++	struct k3_task_flags		flags;
++#else
+ 	unsigned int			flags;
++#endif
+ 	unsigned int			ptrace;
+ 
+ #ifdef CONFIG_MEM_ALLOC_PROFILING
+@@ -1042,13 +1057,15 @@
+ 	unsigned int			personality;
+ 
+ 	/* Scheduler bits, serialized by scheduler locks: */
+-	unsigned			sched_reset_on_fork:1;
+-	unsigned			sched_contributes_to_load:1;
+-	unsigned			sched_migrated:1;
+-	unsigned			sched_task_hot:1;
++	__sched_bool(sched_reset_on_fork);
++	__sched_bool(sched_contributes_to_load);
++	__sched_bool(sched_migrated);
++	__sched_bool(sched_task_hot);
+ 
+ 	/* Force alignment to the next boundary: */
++#ifndef __K3_NATIVE_T27__
+ 	unsigned			:0;
++#endif
+ 
+ 	/* Unserialized, strictly 'current' */
+ 
+@@ -1065,65 +1082,66 @@
+ 	 * guarantees all stores of 'current' are visible before
+ 	 * ->sched_remote_wakeup gets used, so it can be in this word.
+ 	 */
+-	unsigned			sched_remote_wakeup:1;
++	__sched_bool(sched_remote_wakeup);
+ #ifdef CONFIG_RT_MUTEXES
+-	unsigned			sched_rt_mutex:1;
++	__sched_bool(sched_rt_mutex);
+ #endif
+ 
+ 	/* Save user-dumpable when mm goes away */
+-	unsigned			user_dumpable:1;
++	__sched_bool(user_dumpable);
+ 
+ 	/* Bit to tell TOMOYO we're in execve(): */
+-	unsigned			in_execve:1;
+-	unsigned			in_iowait:1;
++	__sched_bool(in_execve);
++	__sched_bool(in_iowait);
+ #ifndef TIF_RESTORE_SIGMASK
+-	unsigned			restore_sigmask:1;
++	__sched_bool(restore_sigmask);
+ #endif
+ #ifdef CONFIG_MEMCG_V1
+-	unsigned			in_user_fault:1;
++	__sched_bool(in_user_fault);
+ #endif
+ #ifdef CONFIG_LRU_GEN
+ 	/* whether the LRU algorithm may apply to this access */
+-	unsigned			in_lru_fault:1;
++	__sched_bool(in_lru_fault);
+ #endif
+ #ifdef CONFIG_COMPAT_BRK
+-	unsigned			brk_randomized:1;
++	__sched_bool(brk_randomized);
+ #endif
+ #ifdef CONFIG_CGROUPS
+ 	/* disallow userland-initiated cgroup migration */
+-	unsigned			no_cgroup_migration:1;
++	__sched_bool(no_cgroup_migration);
+ 	/* task is frozen/stopped (used by the cgroup freezer) */
+-	unsigned			frozen:1;
++	__sched_bool(frozen);
+ #endif
+ #ifdef CONFIG_BLK_CGROUP
+-	unsigned			use_memdelay:1;
++	__sched_bool(use_memdelay);
+ #endif
+ #ifdef CONFIG_PSI
+ 	/* Stalled due to lack of memory */
+-	unsigned			in_memstall:1;
++	__sched_bool(in_memstall);
+ #endif
+ #ifdef CONFIG_PAGE_OWNER
+ 	/* Used by page_owner=on to detect recursion in page tracking. */
+-	unsigned			in_page_owner:1;
++	__sched_bool(in_page_owner);
+ #endif
+ #ifdef CONFIG_EVENTFD
+ 	/* Recursion prevention for eventfd_signal() */
+-	unsigned			in_eventfd:1;
++	__sched_bool(in_eventfd);
+ #endif
+ #ifdef CONFIG_ARCH_HAS_CPU_PASID
+-	unsigned			pasid_activated:1;
++	__sched_bool(pasid_activated);
+ #endif
+ #ifdef CONFIG_X86_BUS_LOCK_DETECT
+-	unsigned			reported_split_lock:1;
++	__sched_bool(reported_split_lock);
+ #endif
+ #ifdef CONFIG_TASK_DELAY_ACCT
+ 	/* delay due to memory thrashing */
+-	unsigned                        in_thrashing:1;
+-#endif
+-	unsigned			in_nf_duplicate:1;
++	__sched_bool(in_thrashing);
++#endif
++	__sched_bool(in_nf_duplicate);
+ #ifdef CONFIG_PREEMPT_RT
+ 	struct netdev_xmit		net_xmit;
+ #endif
++#undef __sched_bool
+ 	unsigned long			atomic_flags; /* Flags requiring atomic access. */
+ 
+ 	struct restart_block		restart_block;
+@@ -1190,7 +1208,11 @@
+ 	u64				utimescaled;
+ 	u64				stimescaled;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				gtime;
++#else
+ 	u64				gtime;
++#endif
+ 	struct prev_cputime		prev_cputime;
+ #ifdef CONFIG_VIRT_CPU_ACCOUNTING_GEN
+ 	struct vtime			vtime;

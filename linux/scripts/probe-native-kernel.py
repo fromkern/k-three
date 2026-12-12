@@ -28,7 +28,7 @@ def main():
           'CC='+str(ROOT/'tools/k3-linux-cc'),'HOSTCC='+os.environ.get('HOSTCC','cc'),'AWK=awk','CONFIG_SHELL=/bin/sh',
           'KBUILD_CPPFLAGS=-D__KERNEL__','KBUILD_CFLAGS='+cflags,'KBUILD_AFLAGS=--k3-object-format=elf-sections',
           'LINUXINCLUDE='+includes,'V=1']
-    stages=[('arch-primitives','arch/k3/lib',['rcu_identity.o','prandom_binary.o','task_flags.o','random_math.o','bitmap_native.o','find_native.o','alloc_math.o','wire_bits.o','swab_native.o','size_native.o','pgtable_native.o','mmio.o','page_linux.o','preempt.o','bitops.o','math.o','math54.o','log_geometry.o','cputime.o','err_identity.o','kstrtox_native.o','scale.o','time54.o','time_wire.o','ktime.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
+    stages=[('arch-primitives','arch/k3/lib',['rcu_identity.o','prandom_binary.o','task_flags.o','random_math.o','bitmap_native.o','find_native.o','alloc_math.o','wire_bits.o','swab_native.o','size_native.o','pgtable_native.o','mmio.o','page_linux.o','preempt.o','bitops.o','math.o','math54.o','log_geometry.o','cputime.o','err_identity.o','kstrtox_native.o','scale.o','cpu_masks.o','time54.o','time_wire.o','ktime.o','div54.o','uaccess_linux.o','irqflags.o','atomic_linux.o']),
             ('linux-kstrtox','lib',['kstrtox.o']),
             ('arch-native-runtime','arch/k3/lib/native',['control.o','atomic.o','page.o','string.o','uaccess.o']),
             ('arch-entry-object','arch/k3/kernel',['entry.o'])]
@@ -65,6 +65,20 @@ def main():
         result=subprocess.run(provider,cwd=out,stdout=stream,stderr=subprocess.STDOUT,timeout=300)
     report['rng_upstream_provider']={'command':provider,'exit':result.returncode,'log':str(provider_log)}
     print('Actual upstream RNG provider object: exit '+str(result.returncode),flush=True)
+    # The upstream random set-bit consumer imports the real bounded sampler.
+    # It stays outside the closed guest until that provider can be linked.
+    search=[*base,'obj=lib','lib/find_bit.o']
+    search_log=work/'rng-find-bit-kbuild.log'
+    with search_log.open('w') as stream:
+        result=subprocess.run(search,cwd=out,stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+    consumer={'command':search,'exit':result.returncode,'log':str(search_log)}
+    if not result.returncode:
+        from k3ld import read_object
+        obj=read_object(out/'lib/find_bit.o')
+        defined={s['name'] for s in obj['symbols']}
+        consumer['external_references']=sorted({r['symbol'] for r in obj['relocations'] if r['symbol'] and r['symbol'] not in defined})
+    report['rng_bit_consumer']=consumer
+    print('Upstream random set-bit consumer: exit '+str(result.returncode),flush=True)
     # The adapter must call real upstream RNG providers. Keep this integration
     # probe separate from the closed primitive group, and preserve unresolved
     # provider failures rather than injecting a deterministic supplier.
@@ -100,7 +114,7 @@ def main():
     report['is_upstream_kernel_build']=False;report['is_linux_boot']=False
     (work/'kernel-report.json').write_text(json.dumps(report,indent=2)+'\n')
     return (prepare.returncode or next((s['exit'] for s in report['kernel_objects'] if s['exit']),0)
-            or adapter['exit'] or adapter.get('provider_link_exit',1)
+            or consumer['exit'] or adapter['exit'] or adapter.get('provider_link_exit',1)
             or report['rng_upstream_provider']['exit']
             or next((s['exit'] for s in report['upstream_targets'] if s['exit']),0))
 if __name__=='__main__':sys.exit(main())

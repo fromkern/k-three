@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/types.h
++++ b/include/linux/types.h
+@@ -56,7 +56,7 @@
+ typedef __kernel_old_gid_t	old_gid_t;
+ #endif /* CONFIG_UID16 */
+ 
+-#if defined(__GNUC__)
++#if defined(__GNUC__) || defined(__K3_NATIVE_T27__)
+ typedef __kernel_loff_t		loff_t;
+ #endif
+ 
+--- a/include/linux/bitmap.h
++++ b/include/linux/bitmap.h
+@@ -9,6 +9,7 @@
+ #include <linux/bitops.h>
+ #include <linux/find.h>
+ #include <asm/k3_bitmap.h>
++#include <linux/bitmap-str.h>
+ struct device;
+ unsigned long *bitmap_alloc(unsigned int nbits, gfp_t flags);
+ unsigned long *bitmap_zalloc(unsigned int nbits, gfp_t flags);
+--- a/include/linux/numa.h
++++ b/include/linux/numa.h
+@@ -54,11 +54,19 @@
+ 	return NUMA_NO_NODE;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline int memory_add_physaddr_to_nid(phys_addr_t start)
++#else
+ static inline int memory_add_physaddr_to_nid(u64 start)
++#endif
+ {
+ 	return 0;
+ }
++#ifdef __K3_NATIVE_T27__
++static inline int phys_to_target_node(phys_addr_t start)
++#else
+ static inline int phys_to_target_node(u64 start)
++#endif
+ {
+ 	return 0;
+ }
+--- a/include/linux/find.h
++++ b/include/linux/find.h
+@@ -9,6 +9,7 @@
+ #include <linux/bitops.h>
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_find.h>
++unsigned long find_random_bit(const unsigned long *addr, unsigned long size);
+ #else
+ 
+ unsigned long _find_next_bit(const unsigned long *addr1, unsigned long nbits,

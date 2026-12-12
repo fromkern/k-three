@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/preempt.h
++++ b/include/linux/preempt.h
+@@ -473,6 +473,8 @@
+ DEFINE_LOCK_GUARD_0(preempt, preempt_disable(), preempt_enable())
+ DEFINE_LOCK_GUARD_0(preempt_notrace, preempt_disable_notrace(), preempt_enable_notrace())
+ 
++#endif /* native reference preemption selection */
++
+ #ifdef CONFIG_PREEMPT_DYNAMIC
+ 
+ extern bool preempt_model_none(void);
+@@ -522,5 +524,4 @@
+ 	return preempt_model_full() || preempt_model_lazy() || preempt_model_rt();
+ }
+ 
+-#endif /* native reference preemption selection */
+ #endif /* __LINUX_PREEMPT_H */

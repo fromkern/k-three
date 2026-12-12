@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/preempt.h
++++ b/include/linux/preempt.h
+@@ -308,16 +308,6 @@
+ #undef preempt_enable_no_resched_notrace
+ #undef preempt_check_resched
+ #endif
+-
+-#define preempt_set_need_resched() \
+-do { \
+-	set_preempt_need_resched(); \
+-} while (0)
+-#define preempt_fold_need_resched() \
+-do { \
+-	if (tif_need_resched()) \
+-		set_preempt_need_resched(); \
+-} while (0)
+ 
+ #ifdef CONFIG_PREEMPT_NOTIFIERS
+ 
+@@ -475,6 +465,17 @@
+ 
+ #endif /* native reference preemption selection */
+ 
++#define preempt_set_need_resched() \
++do { \
++	set_preempt_need_resched(); \
++} while (0)
++#define preempt_fold_need_resched() \
++do { \
++	if (tif_need_resched()) \
++		set_preempt_need_resched(); \
++} while (0)
++
++
+ #ifdef CONFIG_PREEMPT_DYNAMIC
+ 
+ extern bool preempt_model_none(void);
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -2111,6 +2111,14 @@
+ 	unsigned long stack[THREAD_SIZE/sizeof(long)];
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++_Static_assert(sizeof(((struct sched_dl_entity *)0)->flags)==1,"native scheduler layout");
++_Static_assert(sizeof(((struct task_struct *)0)->flags)==2,"native scheduler layout");
++_Static_assert(sizeof(((struct task_struct *)0)->gtime)==2,"native scheduler layout");
++_Static_assert(__builtin_offsetof(struct task_struct,sched_remote_wakeup)>__builtin_offsetof(struct task_struct,sched_task_hot),"native scheduler layout");
++_Static_assert(sizeof(union thread_union)==THREAD_SIZE,"native scheduler layout");
++#endif
++
+ #ifndef CONFIG_THREAD_INFO_IN_TASK
+ extern struct thread_info init_thread_info;
+ #endif
+@@ -2229,8 +2237,14 @@
+ 
+ static inline void clear_tsk_need_resched(struct task_struct *tsk)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Both requests share one trit on the non-lazy K3 scheduler. */
++	_Static_assert(TIF_NEED_RESCHED_LAZY == TIF_NEED_RESCHED, "separate lazy reschedule flag");
++	clear_tsk_thread_flag(tsk, TIF_NEED_RESCHED);
++#else
+ 	atomic_long_andnot(_TIF_NEED_RESCHED | _TIF_NEED_RESCHED_LAZY,
+ 			   (atomic_long_t *)&task_thread_info(tsk)->flags);
++#endif
+ }
+ 
+ static inline int test_tsk_need_resched(struct task_struct *tsk)

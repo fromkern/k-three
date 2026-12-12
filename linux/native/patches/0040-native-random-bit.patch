@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+--- a/lib/find_bit.c
++++ b/lib/find_bit.c
+@@ -12,6 +12,13 @@
+  * size and improve performance, 2015.
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++/* The architecture provides the scan family over 0/1 trit maps. */
++#ifdef CONFIG_MODULES
++#error K3 find_bit requires native module export support
++#endif
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/bitops.h>
+ #include <linux/bitmap.h>
+ #include <linux/export.h>
+@@ -20,6 +27,8 @@
+ #include <linux/swab.h>
+ #include <linux/random.h>
+ 
++#ifndef __K3_NATIVE_T27__
++
+ /*
+  * Common helper for find_bit() function family
+  * @FETCH: The expression that fetches and pre-processes each word of bitmap(s)
+@@ -292,6 +301,7 @@
+ #endif
+ 
+ #endif /* __BIG_ENDIAN */
++#endif /* !__K3_NATIVE_T27__ */
+ 
+ /**
+  * find_random_bit - find a set bit at random position
+@@ -302,7 +312,11 @@
+  */
+ unsigned long find_random_bit(const unsigned long *addr, unsigned long size)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int w = bitmap_weight(addr, size);
++#else
+ 	int w = bitmap_weight(addr, size);
++#endif
+ 
+ 	switch (w) {
+ 	case 0:
+@@ -311,7 +325,11 @@
+ 		/* Performance trick for single-bit bitmaps */
+ 		return find_first_bit(addr, size);
+ 	default:
++#ifdef __K3_NATIVE_T27__
++		return find_nth_bit(addr, size, k3_get_random_below(w));
++#else
+ 		return find_nth_bit(addr, size, get_random_u32_below(w));
++#endif
+ 	}
+ }
+ EXPORT_SYMBOL(find_random_bit);

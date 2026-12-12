@@ -18,11 +18,14 @@ def main():
     def definitions(name):return {k:int(v) for k,v in re.findall(r'^#define (\w+) (-?\d+)',(out/'include/generated'/name).read_text(),re.M)}
     bounds=definitions('bounds.h');offsets=definitions('asm-offsets.h')
     # Expected native storage, independently checked by guest frame/oracle tests.
-    for name,value in {'PT_SIZE':7,'PT_R0':6,'PT_R6':0,'TI_SIZE':4,'THREAD_SIZE':5,'K3_PAGE_WORDS':729}.items():
+    for name,value in {'PT_SIZE':7,'PT_R0':6,'PT_R6':0,'TI_SIZE':4,'THREAD_STRUCT_SIZE':5,'K3_STACK_WORDS':6561,'K3_STACK_ORDER':2,'K3_PAGE_WORDS':729}.items():
         if offsets.get(name)!=value:raise ValueError('bad native offset '+name)
     if bounds.get('NR_PAGEFLAGS')!=20 or bounds.get('MAX_NR_ZONES')!=2 or bounds.get('SPINLOCK_SIZE')!=0:raise ValueError('unexpected minimal-config upstream bounds')
     for stage in report['kernel_objects']:
         if stage['exit'] or not stage['objects']:raise ValueError('architecture stage incomplete: '+stage['stage'])
+    consumer=report['rng_bit_consumer']
+    if consumer['exit'] or not {'fn_k3_get_random_below','fn_find_nth_bit','fn_bitmap_weight','fn_find_first_bit'}.issubset(consumer['external_references']):
+        raise ValueError('upstream random set-bit consumer missing native provider dependencies')
     adapter=report['rng_provider_adapter']
     if adapter['exit']:raise ValueError('native RNG adapter did not compile')
     references=adapter.get('external_references',[])
@@ -31,7 +34,7 @@ def main():
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
     text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
-    text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n'
+    text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n#include <linux/cpumask.h>\n#include <linux/smp.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
         text+='int '+name+'['+str(len(values))+']={'+','.join(map(str,values))+'};\n'
     text+='''atomic_t counter;atomic_long_t wide;unsigned long flags[3];
@@ -39,7 +42,7 @@ struct perf_event_attr perf_attr;struct perf_event_mmap_page perf_page;struct pe
 __u32 wire_bitmap[3];pte_t leaf;__u16 wire[2];sigset_t signal_mask;__k3_u54 numerator,divisor,quotient,remainder;int copy_value;
 int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(i%2)arch_local_irq_enable();else arch_local_irq_disable();
- atomic_set(&counter,old[i]);if(atomic_fetch_add(delta[i],&counter)!=old[i] || atomic_read(&counter)!=sum[i])return -1;
+ atomic_set(&counter,old[i]);if(atomic_fetch_add(delta[i],&counter)!=old[i] || atomic_read(&counter)!=sum[i] || raw_atomic_read(&counter)!=sum[i])return -1;
  if(arch_irqs_disabled()!=(i%2==0))return -2;i++;}
  arch_local_irq_disable();atomic_set(&counter,3812798742493);
  if(atomic_inc_return(&counter)!=-3812798742493 || atomic_dec_return(&counter)!=3812798742493)return -3;
@@ -52,7 +55,7 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  atomic_long_set(&wide,3812798742493);if(atomic_long_inc_return(&wide)!=-3812798742493)return -10;
  long expect=-3812798742493;if(!atomic_long_try_cmpxchg(&wide,&expect,42) || atomic_long_read(&wide)!=42)return -11;
  set_bit(26,flags);set_bit(27,flags);if(!test_and_clear_bit(26,flags) || !test_bit(27,flags) || arch_irqs_disabled()!=1)return -12;
- if(PT_R0!=6 || PT_R6!=0 || PT_SIZE!=7 || TI_SIZE!=4 || THREAD_SIZE!=5 || K3_PAGE_WORDS!=729)return -13;
+ if(PT_R0!=6 || PT_R6!=0 || PT_SIZE!=7 || TI_SIZE!=4 || THREAD_STRUCT_SIZE!=5 || K3_PAGE_WORDS!=729 || THREAD_SIZE!=6561 || K3_STACK_WORDS!=THREAD_SIZE || K3_STACK_ORDER!=get_order(THREAD_SIZE))return -13;
 
  if(SS_DISABLE!=3 || SS_AUTODISARM!=9 || _NSIG!=64 || _NSIG_WORDS!=3 || sizeof(sigset_t)!=3 || sizeof(struct sigaction)!=5 || sizeof(struct sigcontext)!=14 || sizeof(siginfo_t)!=128)return -14;
  set_bit(26,signal_mask.sig);set_bit(27,signal_mask.sig);set_bit(63,signal_mask.sig);
@@ -66,6 +69,13 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(power.high!=1 || power.low!=0 || int_sqrt(1764)!=42)return -114;
  char decimal[3];
  if(num_to_str(decimal,3,42,3)!=3 || decimal[0]!=' ' || decimal[1]!='4' || decimal[2]!='2')return -115;
+ cpumask_t mask;
+ cpumask_setall(&mask);
+ if(!cpumask_test_cpu(0,&mask) || !cpumask_equal(&mask,cpumask_of(0)))return -116;
+ cpumask_clear(&mask);
+ if(!cpumask_empty(&mask) || !cpumask_equal(&mask,cpu_none_mask))return -117;
+ if(preempt_model_preemptible() || !preempt_model_none())return -118;
+ if(sizeof(call_single_data_t)!=sizeof(struct __call_single_data))return -119;
  bool enabled;
  int parsed=77;
  if(kstrtobool("on",&enabled) || !enabled || kstrtobool("OFF",&enabled) || enabled)return -107;
@@ -201,8 +211,10 @@ int main(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  k3_preempt_bind(&temp_ti);
  set_thread_flag(TIF_SIGPENDING);set_thread_flag(TIF_NEED_RESCHED);
  if(!tif_test_bit(bit_number++) || bit_number!=2 || !tif_need_resched())return -96;
+ preempt_fold_need_resched();
  if(read_thread_flags()!=4 || !should_resched(0))return -97;
  clear_preempt_need_resched();
+ preempt_fold_need_resched();
  if(tif_need_resched() || read_ti_thread_flags(&temp_ti)!=1)return -98;
  k3_preempt_bind(saved_ti);
  struct task_cputime cpu_time;

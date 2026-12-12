@@ -5,6 +5,7 @@
 #include <asm/k3_cmpxchg.h>
 /* Strong ordering is retained even for acquire/release/relaxed aliases on UP. */
 typedef atomic_t atomic_long_t;
+#define raw_atomic_read k3_atomic_read
 #define atomic_read k3_atomic_read
 #define atomic_read_relaxed k3_atomic_read
 #define atomic_read_acquire k3_atomic_read

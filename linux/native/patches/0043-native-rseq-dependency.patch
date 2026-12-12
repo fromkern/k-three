@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -44,7 +44,9 @@
+ #include <linux/task_io_accounting.h>
+ #include <linux/posix-timers_types.h>
+ #include <linux/restart_block.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_RSEQ)
+ #include <uapi/linux/rseq.h>
++#endif
+ #include <linux/seqlock_types.h>
+ #include <linux/kcsan.h>
+ #include <linux/rv.h>
