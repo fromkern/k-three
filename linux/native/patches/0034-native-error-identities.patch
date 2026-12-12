@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/err.h
++++ b/include/linux/err.h
+@@ -18,6 +18,10 @@
+ #define MAX_ERRNO	4095
+ 
+ #ifndef __ASSEMBLY__
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_err.h>
++_Static_assert(MAX_ERRNO == K3_MAX_ERRNO, "errno identity count");
++#else
+ 
+ /**
+  * IS_ERR_VALUE - Detect an error pointer.
+@@ -122,6 +126,7 @@
+ 		return 0;
+ }
+ 
++#endif /* native identities */
+ #endif
+ 
+ #endif /* _LINUX_ERR_H */
