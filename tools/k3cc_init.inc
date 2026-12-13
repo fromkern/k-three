@@ -26,7 +26,12 @@ static int initializer_child(int type,int index,int *offset)
         int child=g_types[type].base;
         *offset=index*type_words(child);return child;
     }
-    field_def *field=&g_structs[g_types[type].base].fields[index];
+    struct_def *record=&g_structs[g_types[type].base];
+    field_def *field=&record->fields[index];
+    /* Zeroing storage also initializes the unused union. A designator
+     * outside it is safe. Reject paths that select overlapping fields. */
+    if(record->is_union || (record->anonymous_union && field->promoted))
+        type_error("union aggregate initialization is not implemented");
     *offset=field->offset;return field->type;
 }
 static int initializer_path_type(int root,const int *path,int depth,int *offset)
@@ -97,7 +102,7 @@ static void initialize_local_record(initializer_target *target,int type,int offs
 static void parse_object_initializer(initializer_target *target,int type,int offset,int nesting)
 {
     if(g_types[type].kind==TY_STRUCT &&
-       (g_structs[g_types[type].base].is_union || g_structs[g_types[type].base].anonymous_union))
+       g_structs[g_types[type].base].is_union)
         type_error("union aggregate initialization is not implemented");
     if(nesting>=MAX_INIT_DEPTH) type_error("object initializer is too deeply nested");
     if(!aggregate_type(type)) {

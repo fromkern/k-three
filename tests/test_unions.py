@@ -25,6 +25,16 @@ class NativeUnions(unittest.TestCase):
                 result=subprocess.run([VM,'--stack','2000000','-d',str(image)],capture_output=True,text=True,timeout=30)
                 self.assertEqual(result.returncode,0,(result.stdout,result.stderr))
                 self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
+    def test_designators_surrounding_anonymous_union(self):
+        self.run_source("""struct Request{int tag;union{int one;int two[2];};int flags;};
+struct Request initial={.tag=10,.flags=11};
+int main(void){
+    struct Request item;
+    item.two[1]=42;
+    item=(struct Request){.tag=initial.tag,.flags=initial.flags};
+    if(item.one || item.two[1] || initial.two[1])return -1;
+    return item.tag+item.flags+initial.tag+initial.flags;
+}""")
     def test_maximum_extent_zero_offsets_and_native_value_views(self):
         self.run_source('''union U{int word;unsigned long natural;char narrow;int array[3];};
 union U global;int *p=&global.array[0];
