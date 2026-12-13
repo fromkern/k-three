@@ -399,6 +399,7 @@ typedef struct {
     int  offset;                /* word offset from struct base */
     int  size;                  /* 1 for scalar, N for array */
     int  type;
+    bool promoted;              /* validated in an anonymous nested record */
 } field_def;
 
 typedef struct {

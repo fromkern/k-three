@@ -726,6 +726,20 @@ int main(void){remote.value=42;if(sizeof(remote)!=1)return -1;return address()->
             result=self.run_tool([CC,str(unit),'-o',str(out)])
             self.assertNotEqual(result.returncode,0);self.assertEqual(out.read_text(),'preserve')
 
+    def test_promoted_flexible_array_in_union(self):
+        self.execute("""
+struct Range { int start, end; };
+struct Map { int count; union { struct Range first;
+    struct { struct {} empty; struct Range ranges[]; }; }; };
+int storage[5];
+int main(void) {
+    struct Map *map=(struct Map *)storage;
+    if(sizeof(struct Map)!=3 || __builtin_offsetof(struct Map,ranges)!=1)return -1;
+    map->first.start=17;
+    map->ranges[1].end=25;
+    return map->ranges[0].start+storage[4];
+}
+""")
     def test_flexible_array_layout_and_backed_tail_access(self):
         self.execute('''struct Tail{int count;int values[];};
 int cells[4];int main(void){struct Tail *tail=(struct Tail *)cells;
@@ -734,6 +748,7 @@ tail->count=3;tail->values[0]=40;tail->values[1]=41;tail->values[2]=42;
 if(cells[0]!=3 || cells[1]!=40 || cells[2]!=41 || cells[3]!=42)return -2;return 42;}
 ''')
         for source in [
+            'struct Bad{union{int x;struct{struct{} e;int data[];};};int after;};int main(void){return 42;}',
             'struct Bad{int data[];};int main(void){return 42;}',
             'struct Bad{int count;int data[];int after;};int main(void){return 42;}',
             'union Bad{int count;int data[];};int main(void){return 42;}',

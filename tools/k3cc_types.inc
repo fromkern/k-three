@@ -420,6 +420,7 @@ static int parse_type_specifier(void)
                     if(words>K3_MAX_WORDS-origin) type_error("anonymous aggregate exceeds compiler capacity");
                     for(int i=0;i<inner->field_count;i++) {
                         field_def field=inner->fields[i];
+                        field.promoted=true;
                         if(find_field(si,field.name)>=0) type_error("duplicate promoted aggregate field");
                         reserve_field(outer);
                         field.offset+=origin;field.type=qualify_type(field.type,g_types[base].qualifiers);
@@ -443,7 +444,7 @@ static int parse_type_specifier(void)
                     if(words>K3_MAX_WORDS-origin) type_error("aggregate exceeds compiler capacity");
                     field_def *field=&structure->fields[structure->field_count++];
                     snprintf(field->name,MAX_IDENT,"%s",name->text);
-                    field->type=member;field->size=words;field->offset=origin;
+                    field->promoted=false;field->type=member;field->size=words;field->offset=origin;
                     if(origin+words>structure->total_size) structure->total_size=origin+words;
                 } while(match_tok(TOK_COMMA));
                 expect_tok(TOK_SEMI,"';' after field declaration");
@@ -451,8 +452,12 @@ static int parse_type_specifier(void)
             expect_tok(TOK_RBRACE,"'}' after aggregate definition");
             for(int i=0;i<g_structs[si].field_count;i++) {
                 native_type field=g_types[g_structs[si].fields[i].type];
+                /* A union may contain a struct with a flexible tail (GNU
+                 * DECLARE_FLEX_ARRAY). Its promoted tail is not a direct
+                 * union array. Enclosing structs must still end there. */
                 if(field.kind==TY_ARRAY && field.count==0 &&
-                   (g_structs[si].is_union || i==0 || i!=g_structs[si].field_count-1))
+                   (g_structs[si].is_union ? !g_structs[si].fields[i].promoted :
+                    (i==0 && !g_structs[si].fields[i].promoted) || i!=g_structs[si].field_count-1))
                     type_error("flexible array requires a final member after named storage in a struct");
             }
             /* GNU empty aggregates have zero storage; incomplete tags remain errors. */
