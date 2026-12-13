@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/binfmts.h
++++ b/include/linux/binfmts.h
+@@ -27,4 +27,13 @@
+ 	struct mm_struct *mm;
+ 	unsigned long p; /* current top of mem */
++#ifdef __K3_NATIVE_T27__
++	/* Preserve independent exec state without a host bitfield layout. */
++	bool have_execfd;
++	bool execfd_creds;
++	bool secureexec;
++	bool point_of_no_return;
++	bool comm_from_dentry;
++	bool is_check;
++#else
+ 	unsigned int
+ 		/* Should an execfd be passed to userspace? */
+@@ -51,4 +60,5 @@
+ 		 */
+ 		is_check:1;
++#endif
+ 	struct file *executable; /* Executable to pass to the interpreter */
+ 	struct file *interpreter;
+--- a/include/linux/cfi.h
++++ b/include/linux/cfi.h
+@@ -57,5 +57,5 @@
+ 
+ static inline int cfi_get_offset(void) { return 0; }
+-static inline u32 cfi_get_func_hash(void *func) { return 0; }
++static inline u32 cfi_get_func_hash(void *func) { return (u32){ 0 }; }
+ 
+ #define cfi_bpf_hash 0U
+--- a/include/uapi/linux/eventpoll.h
++++ b/include/uapi/linux/eventpoll.h
+@@ -29,4 +29,24 @@
+ 
+ /* Epoll event masks */
++#if defined(__K3_NATIVE_T27__) && defined(__KERNEL__)
++/* In-kernel trit positions. The syscall record uses the Linux encoding. */
++#define EPOLLIN	((__force __poll_t)(1U << 0))
++#define EPOLLPRI	((__force __poll_t)(1U << 1))
++#define EPOLLOUT	((__force __poll_t)(1U << 2))
++#define EPOLLERR	((__force __poll_t)(1U << 3))
++#define EPOLLHUP	((__force __poll_t)(1U << 4))
++#define EPOLLNVAL	((__force __poll_t)(1U << 5))
++#define EPOLLRDNORM	((__force __poll_t)(1U << 6))
++#define EPOLLRDBAND	((__force __poll_t)(1U << 7))
++#define EPOLLWRNORM	((__force __poll_t)(1U << 8))
++#define EPOLLWRBAND	((__force __poll_t)(1U << 9))
++#define EPOLLMSG	((__force __poll_t)(1U << 10))
++#define EPOLLRDHUP	((__force __poll_t)(1U << 13))
++#define EPOLL_URING_WAKE	((__force __poll_t)(1U << 22))
++#define EPOLLEXCLUSIVE	((__force __poll_t)(1U << 23))
++#define EPOLLWAKEUP	((__force __poll_t)(1U << 24))
++#define EPOLLONESHOT	((__force __poll_t)(1U << 25))
++#define EPOLLET	((__force __poll_t)(1U << 26))
++#else
+ #define EPOLLIN		(__force __poll_t)0x00000001
+ #define EPOLLPRI	(__force __poll_t)0x00000002
+@@ -46,8 +66,8 @@
+  * into the io_uring poll handler.
+  */
+-#define EPOLL_URING_WAKE	((__force __poll_t)(1U << 27))
++#define EPOLL_URING_WAKE	((__force __poll_t)134217728U)
+ 
+ /* Set exclusive wakeup mode for the target file descriptor */
+-#define EPOLLEXCLUSIVE	((__force __poll_t)(1U << 28))
++#define EPOLLEXCLUSIVE	((__force __poll_t)268435456U)
+ 
+ /*
+@@ -61,11 +81,12 @@
+  * Requires CAP_BLOCK_SUSPEND
+  */
+-#define EPOLLWAKEUP	((__force __poll_t)(1U << 29))
++#define EPOLLWAKEUP	((__force __poll_t)536870912U)
+ 
+ /* Set the One Shot behaviour for the target file descriptor */
+-#define EPOLLONESHOT	((__force __poll_t)(1U << 30))
++#define EPOLLONESHOT	((__force __poll_t)1073741824U)
+ 
+ /* Set the Edge Triggered behaviour for the target file descriptor */
+-#define EPOLLET		((__force __poll_t)(1U << 31))
++#define EPOLLET		((__force __poll_t)2147483648U)
++#endif
+ 
+ /* 
+@@ -82,5 +103,9 @@
+ 
+ struct epoll_event {
++#ifdef __K3_NATIVE_T27__
++	__u32 events;
++#else
+ 	__poll_t events;
++#endif
+ 	__u64 data;
+ } EPOLL_PACKED;
+--- a/include/linux/poll.h
++++ b/include/linux/poll.h
+@@ -12,4 +12,10 @@
+ #include <uapi/linux/poll.h>
+ #include <uapi/linux/eventpoll.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_poll.h>
++#ifdef CONFIG_EPOLL
++#error T27 epoll needs eventpoll syscall field conversion
++#endif
++#endif
+ 
+ /* ~832 bytes of stack space used max in sys_select/sys_poll before allocating
+@@ -62,5 +68,9 @@
+ static inline __poll_t poll_requested_events(const poll_table *p)
+ {
++#ifdef __K3_NATIVE_T27__
++	return p ? p->_key : K3_POLL_ALL;
++#else
+ 	return p ? p->_key : ~(__poll_t)0;
++#endif
+ }
+ 
+@@ -68,5 +78,9 @@
+ {
+ 	pt->_qproc = qproc;
++#ifdef __K3_NATIVE_T27__
++	pt->_key = K3_POLL_ALL;
++#else
+ 	pt->_key   = ~(__poll_t)0; /* all events enabled */
++#endif
+ }
+ 
+@@ -115,4 +129,5 @@
+ 				   long nsec);
+ 
++#ifndef __K3_NATIVE_T27__
+ #define __MAP(v, from, to) \
+ 	(from < to ? (v & from) * (to/from) : (v & from) / (from/to))
+@@ -137,4 +152,5 @@
+ }
+ #undef __MAP
++#endif
+ 
+ 

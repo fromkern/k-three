@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -689,5 +689,7 @@
+  * Use sequence counter to get consistent i_size on 32-bit processors.
+  */
+-#if BITS_PER_LONG==32 && defined(CONFIG_SMP)
++#if defined(__K3_NATIVE_T27__) && defined(CONFIG_SMP)
++#error Native two-cell inode sizes require SMP synchronization
++#elif !defined(__K3_NATIVE_T27__) && BITS_PER_LONG==32 && defined(CONFIG_SMP)
+ #include <linux/seqlock.h>
+ #define __NEED_I_SIZE_ORDERED
+@@ -1459,9 +1461,17 @@
+ #define file_count(f)	file_ref_read(&(f)->f_ref)
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_offsets.h>
++/* Legacy Linux non-LFS userspace limit. Native off_t has its own limit. */
++#define MAX_NON_LFS	2147483647UL
++#else
+ #define	MAX_NON_LFS	((1UL<<31) - 1)
++#endif
+ 
+ /* Page cache limit. The filesystems should put that into their s_maxbytes 
+    limits, otherwise bad things can happen in VM. */ 
+-#if BITS_PER_LONG==32
++#ifdef __K3_NATIVE_T27__
++#define MAX_LFS_FILESIZE	K3_PAGE_CACHE_LIMIT
++#elif BITS_PER_LONG==32
+ #define MAX_LFS_FILESIZE	((loff_t)ULONG_MAX << PAGE_SHIFT)
+ #elif BITS_PER_LONG==64
+@@ -1477,6 +1487,11 @@
+ /* The following constant reflects the upper bound of the file/locking space */
+ #ifndef OFFSET_MAX
++#ifdef __K3_NATIVE_T27__
++#define OFFSET_MAX	K3_OFFSET_MAX
++#define OFFT_OFFSET_MAX	LONG_MAX
++#else
+ #define OFFSET_MAX	type_max(loff_t)
+ #define OFFT_OFFSET_MAX	type_max(off_t)
++#endif
+ #endif
+ 
+@@ -3289,5 +3304,9 @@
+ static inline int file_write_and_wait(struct file *file)
+ {
++#ifdef __K3_NATIVE_T27__
++	return file_write_and_wait_range(file, (loff_t){ 0 }, OFFSET_MAX);
++#else
+ 	return file_write_and_wait_range(file, 0, LLONG_MAX);
++#endif
+ }
+ 
+@@ -3312,4 +3331,23 @@
+ static inline ssize_t generic_write_sync(struct kiocb *iocb, ssize_t count)
+ {
++#ifdef __K3_NATIVE_T27__
++	bool dsync = iocb_is_dsync(iocb);
++
++	if (dsync || (iocb->ki_flags & IOCB_DONTCACHE)) {
++		loff_t first, last;
++
++		if (!k3_write_interval(iocb->ki_pos, count, &first, &last))
++			return -EOVERFLOW;
++		if (dsync) {
++			int ret = vfs_fsync_range(iocb->ki_filp, first, last,
++					(iocb->ki_flags & IOCB_SYNC) ? 0 : 1);
++			if (ret)
++				return ret;
++		} else {
++			filemap_fdatawrite_range_kick(iocb->ki_filp->f_mapping,
++						      first, last);
++		}
++	}
++#else
+ 	if (iocb_is_dsync(iocb)) {
+ 		int ret = vfs_fsync_range(iocb->ki_filp,
+@@ -3324,4 +3362,5 @@
+ 					      iocb->ki_pos - 1);
+ 	}
++#endif
+ 
+ 	return count;
+@@ -3659,5 +3698,10 @@
+ static inline bool is_zero_ino(ino_t ino)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Userspace may observe just the Linux 32-bit stat field. */
++	return ino % 4294967296UL == 0;
++#else
+ 	return (u32)ino == 0;
++#endif
+ }
+ 
+@@ -3856,5 +3900,9 @@
+ static inline loff_t __inode_get_bytes(struct inode *inode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_inode_bytes(inode->i_blocks, inode->i_bytes);
++#else
+ 	return (((loff_t)inode->i_blocks) << 9) + inode->i_bytes;
++#endif
+ }
+ loff_t inode_get_bytes(struct inode *inode);
+@@ -4333,20 +4381,47 @@
+ 			    u64 ino, unsigned type)
+ {
++#ifdef __K3_NATIVE_T27__
++	return ctx->actor(ctx, name, namelen, ctx->pos, ino,
++			  k3_dirent_type(type, ctx->dt_flags_mask));
++#else
+ 	unsigned int dt_mask = S_DT_MASK | ctx->dt_flags_mask;
+ 
+ 	return ctx->actor(ctx, name, namelen, ctx->pos, ino, type & dt_mask);
++#endif
+ }
+ static inline bool dir_emit_dot(struct file *file, struct dir_context *ctx)
+ {
++#ifdef __K3_NATIVE_T27__
++	return ctx->actor(ctx, ".", 1, ctx->pos,
++			  k3_dirent_ino(file->f_path.dentry->d_inode->i_ino), DT_DIR);
++#else
+ 	return ctx->actor(ctx, ".", 1, ctx->pos,
+ 			  file->f_path.dentry->d_inode->i_ino, DT_DIR);
++#endif
+ }
+ static inline bool dir_emit_dotdot(struct file *file, struct dir_context *ctx)
+ {
++#ifdef __K3_NATIVE_T27__
++	return ctx->actor(ctx, "..", 2, ctx->pos,
++			  k3_dirent_ino(d_parent_ino(file->f_path.dentry)), DT_DIR);
++#else
+ 	return ctx->actor(ctx, "..", 2, ctx->pos,
+ 			  d_parent_ino(file->f_path.dentry), DT_DIR);
++#endif
+ }
+ static inline bool dir_emit_dots(struct file *file, struct dir_context *ctx)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!ctx->pos.high && ctx->pos.low == 0) {
++		if (!dir_emit_dot(file, ctx))
++			return false;
++		ctx->pos = (loff_t){ 1, 0 };
++	}
++	if (!ctx->pos.high && ctx->pos.low == 1) {
++		if (!dir_emit_dotdot(file, ctx))
++			return false;
++		ctx->pos = (loff_t){ 2, 0 };
++	}
++#else
+ 	if (ctx->pos == 0) {
+ 		if (!dir_emit_dot(file, ctx))
+@@ -4359,4 +4434,5 @@
+ 		ctx->pos = 2;
+ 	}
++#endif
+ 	return true;
+ }
+@@ -4406,4 +4482,14 @@
+ 					  unsigned int cmd_b, size_t min_size)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Generic Linux ioctl numbers carry NR and TYPE in the low 16
++	 * bits, followed by 14 size bits and two direction bits. */
++	if (cmd_a >= 4294967296UL || cmd_b >= 4294967296UL)
++		return false;
++	if (cmd_a / 1073741824U != cmd_b / 1073741824U ||
++	    cmd_a % 65536U != cmd_b % 65536U ||
++	    cmd_a / 65536U % 16384U < min_size)
++		return false;
++#else
+ 	if (_IOC_DIR(cmd_a) != _IOC_DIR(cmd_b))
+ 		return false;
+@@ -4414,4 +4500,5 @@
+ 	if (_IOC_SIZE(cmd_a) < min_size)
+ 		return false;
++#endif
+ 	return true;
+ }
+--- a/include/linux/fs_types.h
++++ b/include/linux/fs_types.h
+@@ -28,6 +28,11 @@
+  */
+ #define S_DT_SHIFT	12
++#ifdef __K3_NATIVE_T27__
++#define S_DT(mode)	(((unsigned int)(mode) / 4096U) % 16U)
++#define S_DT_MASK	15U
++#else
+ #define S_DT(mode)	(((mode) & S_IFMT) >> S_DT_SHIFT)
+ #define S_DT_MASK	(S_IFMT >> S_DT_SHIFT)
++#endif
+ 
+ /* these are defined by POSIX and also present in glibc's dirent.h */
