@@ -99,6 +99,27 @@ static void initialize_local_record(initializer_target *target,int type,int offs
     fprintf(target->out,"    mov r2, r1\n    pop r1\n");
     emit_record_copy(target->out,type);
 }
+/* A file-scope record literal used by value initializes the destination
+ * directly. Look ahead before parsing a type so ordinary scalar casts can
+ * still initialize the first field through brace elision. */
+static bool static_record_literal(int type)
+{
+    if(g_types[type].kind!=TY_STRUCT || cur_tok()->type!=TOK_LPAREN) return false;
+    int depth=1;
+    for(size_t i=g_token_pos+1;i+1<g_token_count;i++) {
+        if(g_tokens[i].type==TOK_LPAREN) depth++;
+        if(g_tokens[i].type!=TOK_RPAREN || --depth) continue;
+        if(g_tokens[i+1].type!=TOK_LBRACE) return false;
+        advance_tok();
+        token *name=NULL;
+        int literal=parse_declarator_head(parse_type_specifier(),&name,true);
+        if(name || unqualified_type(literal)!=unqualified_type(type))
+            type_error("incompatible static record literal");
+        expect_tok(TOK_RPAREN,"')' after static record type");
+        return true;
+    }
+    return false;
+}
 static void parse_object_initializer(initializer_target *target,int type,int offset,int nesting)
 {
     if(g_types[type].kind==TY_STRUCT &&
@@ -132,6 +153,7 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         initialize_local_record(target,type,offset,node);
         return;
     }
+    if(target->static_storage) (void)static_record_literal(type);
     expect_tok(TOK_LBRACE,"brace-enclosed aggregate initializer");
     clear_initializer_object(target,type,offset);
     if(character_array(type) && cur_tok()->type==TOK_STR) {
@@ -172,6 +194,7 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         int expr=-1;
         while(aggregate_type(child) && cur_tok()->type!=TOK_LBRACE &&
               (expr>=0 || !(character_array(child) && cur_tok()->type==TOK_STR))) {
+            if(target->static_storage && static_record_literal(child)) break;
             if(!target->static_storage && g_types[child].kind==TY_STRUCT) {
                 if(expr<0) { reset_expression_arena();expr=parse_assignment_node(); }
                 if(unqualified_type(child)==unqualified_type(g_nodes[expr].type)) break;

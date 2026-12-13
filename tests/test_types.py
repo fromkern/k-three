@@ -242,6 +242,8 @@ int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
           'void_object':'int main(){void x;return 0;}',
           'void_deref':'int main(){void *p=0;return *p;}',
           'void_value':'void f(void){}int main(){return f();}',
+          'static_record_mismatch':'struct A{int a;};struct B{int a;};struct A a=(struct B){42};int main(){return 0;}',
+          'unsupported_object_alignment':'int a __attribute__((aligned(2)));int main(){return 0;}',
           'void_condition':'void f(void){}int main(){if(f())return 1;return 0;}',
           'void_switch':'void f(void){}int main(){switch(f()){default:return 1;}return 0;}',
           'void_return':'void f(void){return 1;}int main(){f();return 0;}',
@@ -327,6 +329,17 @@ int values(int a,int b,int c,int d,char fifth,unsigned char sixth,_Bool seventh,
 }
 int main(void){F f=values;return f(1,2,3,4,9842,-1,-10,42);}
 ''')
+    def test_static_nested_record_literal(self):
+        self.execute('''typedef struct {int n;int *p;} Cell;
+struct Lock {union {Cell rlock;};};
+struct Head {struct Lock lock; Cell a[2];};
+int n=20;
+struct Head h __attribute__((__aligned__(1)))={
+ .lock=(struct Lock){.rlock={.p=&n,.n=1}},
+ .a={(Cell){.n=18},(Cell){.n=3}}};
+Cell first=(Cell){.p=&h.a[0].n};
+int main(void){return *h.lock.rlock.p+h.lock.rlock.n+*first.p+h.a[1].n;}''')
+
     def test_static_pointer_and_callback_array_initializers(self):
         self.execute('''typedef int (*Operation)(int);
 static int plus(int n){return n+1;}

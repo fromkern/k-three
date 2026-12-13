@@ -435,6 +435,10 @@ static void parse_external_declaration(FILE *out)
         for(;;) {
             type=parse_array_declarator_mode(type,external);
             function_contract object_attr=contract;
+            if(g_token_pos+3<g_token_count &&
+               (!strcmp(g_tokens[g_token_pos+3].text,"aligned") ||
+                !strcmp(g_tokens[g_token_pos+3].text,"__aligned__")))
+                parse_word_layout_attributes();
             function_attributes(&object_attr,false);
             if(object_attr.once_data || object_attr.alloc_result || object_attr.alloc_size ||
                object_attr.nonnull || object_attr.no_inline || object_attr.weak || object_attr.no_instrument || object_attr.pure || object_attr.warn_unused ||
