@@ -166,7 +166,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool weak,no_instrument,pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data,retain,rootfs_call; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
+typedef struct { bool weak,no_instrument,pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data,retain,rootfs_call,initial_thread; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -368,7 +368,7 @@ static char g_globals[MAX_GLOBALS][MAX_IDENT];
 static int64_t g_global_values[MAX_GLOBALS];
 static int g_global_sizes[MAX_GLOBALS];
 static int g_global_types[MAX_GLOBALS];
-static bool g_global_external[MAX_GLOBALS],g_init_data[MAX_GLOBALS],g_explicit_data[MAX_GLOBALS],g_once_data[MAX_GLOBALS],g_rootfs_call[MAX_GLOBALS];
+static bool g_global_external[MAX_GLOBALS],g_init_data[MAX_GLOBALS],g_explicit_data[MAX_GLOBALS],g_once_data[MAX_GLOBALS],g_rootfs_call[MAX_GLOBALS],g_initial_thread[MAX_GLOBALS];
 static bool g_global_is_array[MAX_GLOBALS];
 static bool g_global_internal[MAX_GLOBALS],g_global_used[MAX_GLOBALS];
 static int g_global_line[MAX_GLOBALS];
@@ -1470,7 +1470,7 @@ static void parse_block(FILE *out)
  * including read-only objects following a string literal pool. */
 static void emit_data_section(FILE *out, int kind)
 {
-    static const char *const names[]={".rodata",".data",".bss",".init.data",".data..once",".initcallrootfs.init"};
+    static const char *const names[]={".rodata",".data",".bss",".init.data",".data..once",".initcallrootfs.init",".data..init_thread_info"};
     static int last=-1;
     if(g_group_data && last==kind) return;
     fprintf(out,".section %s\n",names[kind]);
@@ -1757,7 +1757,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
      * instruction stream is never interrupted by data words). */
     if (g_global_count > 0) {
         fprintf(out, "; --- global variables ---\n");
-        for(int section=0;section<(g_sections ? 6 : 1);section++)
+        for(int section=0;section<(g_sections ? 7 : 1);section++)
         for (size_t g = 0; g < g_global_count; ++g) {
             if (g_global_external[g]) continue;
             if(g_sections) {
@@ -1768,7 +1768,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
                     size_t at=g_global_init_start[g]+(size_t)i;
                     if(g_init_pool[at]!=0 || g_init_references[at][0]) zero=false;
                 }
-                int kind=g_rootfs_call[g] ? 5 : g_once_data[g] ? 4 : g_init_data[g] ? 3 : g_explicit_data[g] ? 1 : readonly ? 0 : zero ? 2 : 1;
+                int kind=g_initial_thread[g] ? 6 : g_rootfs_call[g] ? 5 : g_once_data[g] ? 4 : g_init_data[g] ? 3 : g_explicit_data[g] ? 1 : readonly ? 0 : zero ? 2 : 1;
                 if(kind!=section) continue;
                 emit_data_section(out,kind);
             }

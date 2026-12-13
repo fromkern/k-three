@@ -75,6 +75,42 @@ int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return 
             src=self.path/'bad.c';src.write_text(code)
             self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,
                            '-o',self.path/'bad.o'],False)
+    def test_initial_thread_section_reserves_full_stack(self):
+        import json
+        source=self.path/'stack.c';obj=source.with_suffix('.o')
+        cc=[ROOT/'tools/k3-linux-cc','--k3-object-format=elf-sections','-c',source,'-o',obj]
+        source.write_text("""
+struct Info { int *task; unsigned long flags; int count; int cpu; };
+int owner = 41;
+extern int init_stack[];
+struct Info init_thread_info __attribute__((section(".data..init_thread_info"))) = {&owner,0,1,0};
+int check(void){
+    if((int *)&init_thread_info != init_stack || init_stack[6560])return -1;
+    init_stack[6560] = *init_thread_info.task + init_thread_info.count;
+    return init_stack[6560];
+}
+""")
+        self.run_tool(cc)
+        native=read_object(obj)
+        self.assertEqual(native['sections'][-1]['name'],'.data..init_thread_info')
+        entry=self.path/'boot.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_check\n_start: li r7,#2000000\ncall fn_check\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        image=self.path/'stack.k3b';layout=self.path/'layout.json'
+        for base in [1000000,3812798743493]:
+            command=[sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--map',layout,
+                     '--base',base,start,obj,'-o',image]
+            self.run_tool(command)
+            symbols=json.loads(layout.read_text())['exports']
+            low=symbols['g_init_stack']
+            self.assertEqual(low%6561,0)
+            self.assertEqual(symbols['g_init_thread_info'],low)
+            self.assertEqual(symbols['g___end_init_stack'],low+6561)
+            self.assertIn('r0 = 42\n',self.run_tool([VM,'--stack','2000000','-d',image]).stdout)
+        source.write_text('struct S{int x;};struct S init_thread_info __attribute__((section(".data..init_thread_info")))={1};')
+        self.run_tool(cc)
+        self.run_tool(command,False)
+
     def test_rootfs_initcall_retains_private_function_relocation(self):
         source=self.path/'root.c';obj=source.with_suffix('.o')
         cc=[ROOT/'tools/k3-linux-cc','--k3-object-format=elf-sections','-c',source,'-o',obj]

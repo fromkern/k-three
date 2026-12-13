@@ -83,11 +83,11 @@ def validate_object(obj):
                 'invalid relocation symbol')
         if kind=='REL17': require((words[offset]+40)%81 in (18,19,20,21),'REL17 site is not a branch')
     if version==2:
-        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=8,'invalid native sections')
+        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=9,'invalid native sections')
         position=0;seen=set()
         for section in sections:
             fields(section,('name','offset','size'));name=section['name']
-            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data','.data..once','.initcallrootfs.init') and name not in seen,'invalid/repeated native section')
+            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data','.data..once','.initcallrootfs.init','.data..init_thread_info') and name not in seen,'invalid/repeated native section')
             seen.add(name)
             require(integer(section['offset'],position,position) and integer(section['size'],0,len(words)-position),'invalid section word extent')
             position+=section['size']
@@ -107,6 +107,22 @@ def encode_address(address):
     require(0<=address<R,'relocated address exceeds architectural namespace')
     return address if address<=MAX else address-R
 
+# Same geometry as arch/k3/include/asm/thread_info.h. The section must
+# be last so padding does not invalidate any intra-object displacement.
+THREAD_WORDS=3**8
+def initial_stack(obj):
+    sections=obj.get('sections',())
+    for section in sections:
+        if section['name']!='.data..init_thread_info':continue
+        require(section is sections[-1] and section['size']==4,
+                'invalid initial thread layout')
+        require(any(s['name']=='g_init_thread_info' and s['global'] and
+                    s['offset']==section['offset'] for s in obj['symbols'])
+                and 'g_init_thread_info' not in obj.get('weak',()),
+                'initial thread section lacks a strong thread_info definition')
+        return section
+    return None
+
 def link(objects,base,entry):
     require(integer(base,0,R-1),'invalid image base')
     require(1<=len(objects)<=1024,'expected 1..1024 input objects')
@@ -115,7 +131,15 @@ def link(objects,base,entry):
     exports={}
     weak_exports=set()
     for obj in objects:
-        padding=(-(base+len(words)))%obj['alignment']
+        stack=initial_stack(obj)
+        pos=base+len(words)
+        padding=(-pos)%obj['alignment']
+        if stack:
+            if obj['alignment']<=THREAD_WORDS:
+                padding=(-pos-stack['offset'])%THREAD_WORDS
+            require((pos+padding)%obj['alignment']==0 and
+                    (pos+padding+stack['offset'])%THREAD_WORDS==0,
+                    'incompatible initial stack and object alignment')
         require(len(words)+padding+len(obj['words'])<=WORDS,'linked image exceeds tool word capacity')
         require(base+len(words)+padding+len(obj['words'])<=R,'linked image exceeds architectural namespace')
         words.extend([0]*padding)
@@ -137,6 +161,15 @@ def link(objects,base,entry):
                 exports[name]=address
         modules.append((module_base,local))
         words.extend(obj['words'])
+        if stack:
+            low=module_base+stack['offset']
+            high=low+THREAD_WORDS
+            require(high<R and high-base<=WORDS,'initial stack exceeds image capacity')
+            words.extend([0]*(THREAD_WORDS-stack['size']))
+            for name,value in [('g_init_stack',low),('g_init_thread_union',low),
+                               ('g___start_init_stack',low),('g___end_init_stack',high)]:
+                require(name not in exports,'duplicate export: '+name)
+                exports[name]=value
     require(words,'cannot link an empty executable')
     require(entry in exports,'entry symbol is not exported: '+entry)
     start=exports[entry]

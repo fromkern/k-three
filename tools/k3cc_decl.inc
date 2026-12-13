@@ -248,7 +248,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
         function_contract attr={0};
         int cleanup=0;
         parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL);
-        if(attr.rootfs_call || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
+        if(attr.initial_thread || attr.rootfs_call || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
            attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -374,7 +374,7 @@ static void parse_static_local(FILE *out)
     int type=parse_declarator_head(base,&name,false);
     type=parse_array_declarator(type);
     function_attributes(&attr,false);
-    if(attr.retain || attr.rootfs_call || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
+    if(attr.initial_thread || attr.retain || attr.rootfs_call || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
        attr.no_return || attr.init_data || attr.explicit_data || attr.init_text || attr.format)
         type_error("unsupported static local attribute");
     if(attr.once_data && (g_types[type].qualifiers&T_CONST))
@@ -422,7 +422,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     bool annotated=contract.once_data || contract.alloc_result || contract.alloc_size || contract.nonnull || contract.no_inline || contract.weak || contract.no_instrument || contract.pure || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
     if(match_tok(TOK_SEMI)) {
-        if(contract.retain || contract.rootfs_call || annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
+        if(contract.initial_thread || contract.retain || contract.rootfs_call || annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
         return;
     }
     token *name=NULL;
@@ -444,6 +444,11 @@ static void parse_external_declaration(FILE *out)
              * consumer is a linker-collected table. Keep attributes local
              * to this declarator, never the next one after a comma. */
             if(object_attr.retain && external) type_error("used requires a definition");
+            if(object_attr.initial_thread && (!g_sections || internal || external ||
+               object_attr.rootfs_call || object_attr.init_data || object_attr.explicit_data ||
+               g_types[type].kind!=TY_STRUCT || g_types[type].qualifiers&T_CONST ||
+               cur_tok()->type!=TOK_ASSIGN))
+                type_error("initial thread section requires an exported initialized record");
             if(object_attr.rootfs_call && (!g_sections || !internal || external ||
                object_attr.init_data || object_attr.explicit_data || !type_is_pointer(type) ||
                g_types[g_types[type].base].kind!=TY_FUNCTION || cur_tok()->type!=TOK_ASSIGN))
@@ -457,6 +462,7 @@ static void parse_external_declaration(FILE *out)
             int object=find_global(name->text);
             if(object_attr.rootfs_call && !g_global_references[object][0])
                 type_error("rootfs initcall requires a symbolic function address");
+            g_initial_thread[object] |= object_attr.initial_thread;
             g_rootfs_call[object] |= object_attr.rootfs_call;
             g_global_line[object]=name->line;
             g_global_used[object] |= object_attr.maybe_unused || object_attr.retain;
