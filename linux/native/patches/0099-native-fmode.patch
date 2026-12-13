@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/types.h
++++ b/include/linux/types.h
+@@ -185,7 +185,11 @@
+ 
+ typedef unsigned int __bitwise gfp_t;
+ typedef unsigned int __bitwise slab_flags_t;
++#ifdef __K3_NATIVE_T27__
++typedef struct k3_fmode fmode_t;
++#else
+ typedef unsigned int __bitwise fmode_t;
++#endif
+ 
+ #if defined(__K3_NATIVE_T27__)
+ typedef unsigned long phys_addr_t;
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -112,6 +112,47 @@
+  * to O_WRONLY and O_RDWR via the strange trick in do_dentry_open()
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_fmode.h>
++#define FMODE_READ k3_fmode_bit(0)
++#define FMODE_WRITE k3_fmode_bit(1)
++#define FMODE_LSEEK k3_fmode_bit(2)
++#define FMODE_PREAD k3_fmode_bit(3)
++#define FMODE_PWRITE k3_fmode_bit(4)
++#define FMODE_EXEC k3_fmode_bit(5)
++#define FMODE_WRITE_RESTRICTED k3_fmode_bit(6)
++#define FMODE_CAN_ATOMIC_WRITE k3_fmode_bit(7)
++#define FMODE_32BITHASH k3_fmode_bit(9)
++#define FMODE_64BITHASH k3_fmode_bit(10)
++#define FMODE_NOCMTIME k3_fmode_bit(11)
++#define FMODE_RANDOM k3_fmode_bit(12)
++#define FMODE_HAS_METADATA k3_fmode_bit(13)
++#define FMODE_PATH k3_fmode_bit(14)
++#define FMODE_ATOMIC_POS k3_fmode_bit(15)
++#define FMODE_WRITER k3_fmode_bit(16)
++#define FMODE_CAN_READ k3_fmode_bit(17)
++#define FMODE_CAN_WRITE k3_fmode_bit(18)
++#define FMODE_OPENED k3_fmode_bit(19)
++#define FMODE_CREATED k3_fmode_bit(20)
++#define FMODE_STREAM k3_fmode_bit(21)
++#define FMODE_CAN_ODIRECT k3_fmode_bit(22)
++#define FMODE_NOREUSE k3_fmode_bit(23)
++#define FMODE_BACKING k3_fmode_bit(24)
++#define FMODE_NONOTIFY k3_fmode_bit(25)
++#define FMODE_NONOTIFY_PERM k3_fmode_bit(26)
++#define FMODE_NOWAIT k3_fmode_bit(27)
++#define FMODE_NEED_UNMOUNT k3_fmode_bit(28)
++#define FMODE_NOACCOUNT k3_fmode_bit(29)
++#define FMODE_FSNOTIFY_MASK k3_fmode_join(FMODE_NONOTIFY, FMODE_NONOTIFY_PERM)
++#define FMODE_FSNOTIFY_NONE(mode) (k3_notify_mode(&(mode)) == 1)
++#ifdef CONFIG_FANOTIFY_ACCESS_PERMISSIONS
++#define FMODE_FSNOTIFY_HSM(mode) ({ unsigned long __m = k3_notify_mode(&(mode)); __m == 0 || __m == 4; })
++#define FMODE_FSNOTIFY_ACCESS_PERM(mode) (k3_notify_mode(&(mode)) == 0)
++#else
++#define FMODE_FSNOTIFY_ACCESS_PERM(mode) 0
++#define FMODE_FSNOTIFY_HSM(mode) 0
++#endif
++#else
+ /* file is open for reading */
+ #define FMODE_READ		((__force fmode_t)(1 << 0))
+ /* file is open for writing */
+@@ -220,6 +261,7 @@
+ #else
+ #define FMODE_FSNOTIFY_ACCESS_PERM(mode) 0
+ #define FMODE_FSNOTIFY_HSM(mode)	0
++#endif
+ #endif
+ 
+ /*
+@@ -349,6 +391,17 @@
+ struct readahead_control;
+ 
+ /* Match RWF_* bits to IOCB bits */
++#ifdef __K3_NATIVE_T27__
++#define IOCB_HIPRI (1 << 0)
++#define IOCB_DSYNC (1 << 1)
++#define IOCB_SYNC (1 << 2)
++#define IOCB_NOWAIT (1 << 3)
++#define IOCB_APPEND (1 << 4)
++#define IOCB_NOAPPEND (1 << 5)
++#define IOCB_ATOMIC (1 << 6)
++#define IOCB_DONTCACHE (1 << 7)
++#define IOCB_NOSIGNAL (1 << 8)
++#else
+ #define IOCB_HIPRI		(__force int) RWF_HIPRI
+ #define IOCB_DSYNC		(__force int) RWF_DSYNC
+ #define IOCB_SYNC		(__force int) RWF_SYNC
+@@ -357,6 +410,7 @@
+ #define IOCB_ATOMIC		(__force int) RWF_ATOMIC
+ #define IOCB_DONTCACHE		(__force int) RWF_DONTCACHE
+ #define IOCB_NOSIGNAL		(__force int) RWF_NOSIGNAL
++#endif
+ 
+ /* non-RWF related bits - start at 16 */
+ #define IOCB_EVENTFD		(1 << 16)
+@@ -410,7 +464,11 @@
+ 	void (*ki_complete)(struct kiocb *iocb, long ret);
+ 	void			*private;
+ 	int			ki_flags;
++#ifdef __K3_NATIVE_T27__
++	unsigned int		ki_ioprio; /* Numeric I/O priority. */
++#else
+ 	u16			ki_ioprio; /* See linux/ioprio.h */
++#endif
+ 	u8			ki_write_stream;
+ 	union {
+ 		/*
+@@ -2804,7 +2862,11 @@
+ 
+ static inline void file_accessed(struct file *file)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!((file->f_flags / O_NOATIME) % 2))
++#else
+ 	if (!(file->f_flags & O_NOATIME))
++#endif
+ 		touch_atime(&file->f_path);
+ }
+ 
+@@ -3053,14 +3115,22 @@
+ /* Get the path to display in /proc/<pid>/maps */
+ static inline const struct path *file_user_path(const struct file *f)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&f->f_mode, FMODE_BACKING)))
++#else
+ 	if (unlikely(f->f_mode & FMODE_BACKING))
++#endif
+ 		return backing_file_user_path(f);
+ 	return &f->f_path;
+ }
+ /* Get the inode whose inode number to display in /proc/<pid>/maps */
+ static inline const struct inode *file_user_inode(const struct file *f)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&f->f_mode, FMODE_BACKING)))
++#else
+ 	if (unlikely(f->f_mode & FMODE_BACKING))
++#endif
+ 		return d_inode(backing_file_user_path(f)->dentry);
+ 	return file_inode(f);
+ }
+@@ -3396,8 +3466,12 @@
+ 
+ static inline void file_set_fsnotify_mode(struct file *file, fmode_t mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&file->f_mode, FMODE_FSNOTIFY_MASK, mode);
++#else
+ 	file->f_mode &= ~FMODE_FSNOTIFY_MASK;
+ 	file->f_mode |= mode;
++#endif
+ }
+ 
+ static inline bool inode_is_open_for_write(const struct inode *inode)
+@@ -3981,13 +4055,29 @@
+ static inline int iocb_flags(struct file *file)
+ {
+ 	int res = 0;
++#ifdef __K3_NATIVE_T27__
++	if ((file->f_flags / O_APPEND) % 2)
++#else
+ 	if (file->f_flags & O_APPEND)
++#endif
+ 		res |= IOCB_APPEND;
++#ifdef __K3_NATIVE_T27__
++	if ((file->f_flags / O_DIRECT) % 2)
++#else
+ 	if (file->f_flags & O_DIRECT)
++#endif
+ 		res |= IOCB_DIRECT;
++#ifdef __K3_NATIVE_T27__
++	if ((file->f_flags / O_DSYNC) % 2)
++#else
+ 	if (file->f_flags & O_DSYNC)
++#endif
+ 		res |= IOCB_DSYNC;
++#ifdef __K3_NATIVE_T27__
++	if ((file->f_flags / __O_SYNC) % 2)
++#else
+ 	if (file->f_flags & __O_SYNC)
++#endif
+ 		res |= IOCB_SYNC;
+ 	return res;
+ }
+@@ -3997,6 +4087,43 @@
+ {
+ 	int kiocb_flags = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	BUILD_BUG_ON(IOCB_NOSIGNAL >= IOCB_EVENTFD);
++	kiocb_flags = k3_decode_rwf(flags);
++	if (kiocb_flags < 0)
++		return -EOPNOTSUPP;
++	if (!kiocb_flags)
++		return 0;
++	if (unlikely((kiocb_flags & IOCB_APPEND) && (kiocb_flags & IOCB_NOAPPEND)))
++		return -EINVAL;
++
++	if (kiocb_flags & IOCB_NOWAIT) {
++		if (!(k3_fmode_has(&ki->ki_filp->f_mode, FMODE_NOWAIT)))
++			return -EOPNOTSUPP;
++	}
++	if (kiocb_flags & IOCB_ATOMIC) {
++		if (rw_type != WRITE)
++			return -EOPNOTSUPP;
++		if (!(k3_fmode_has(&ki->ki_filp->f_mode, FMODE_CAN_ATOMIC_WRITE)))
++			return -EOPNOTSUPP;
++	}
++	if (kiocb_flags & IOCB_DONTCACHE) {
++		/* file system must support it */
++		if (!(ki->ki_filp->f_op->fop_flags & FOP_DONTCACHE))
++			return -EOPNOTSUPP;
++		/* DAX mappings not supported */
++		if (IS_DAX(ki->ki_filp->f_mapping->host))
++			return -EOPNOTSUPP;
++	}
++	if (kiocb_flags & IOCB_SYNC)
++		kiocb_flags |= IOCB_DSYNC;
++
++	if ((kiocb_flags & IOCB_NOAPPEND) && (ki->ki_flags & IOCB_APPEND)) {
++		if (IS_APPEND(file_inode(ki->ki_filp)))
++			return -EPERM;
++		ki->ki_flags = k3_flags_word_clear(ki->ki_flags, IOCB_APPEND);
++	}
++#else
+ 	/* make sure there's no overlap between RWF and private IOCB flags */
+ 	BUILD_BUG_ON((__force int) RWF_SUPPORTED & IOCB_EVENTFD);
+ 
+@@ -4034,6 +4161,7 @@
+ 			return -EPERM;
+ 		ki->ki_flags &= ~IOCB_APPEND;
+ 	}
++#endif
+ 
+ 	ki->ki_flags |= kiocb_flags;
+ 	return 0;
+@@ -4117,14 +4245,24 @@
+ struct ctl_table;
+ int __init list_bdev_fs_names(char *buf, size_t size);
+ 
++#ifdef __K3_NATIVE_T27__
++#define __FMODE_EXEC 32
++#define ACC_MODE(x) ("\004\002\006\006"[(unsigned int)(x) % 4U])
++#define OPEN_FMODE(flag) k3_open_fmode(flag)
++#else
+ #define __FMODE_EXEC		((__force int) FMODE_EXEC)
+ 
+ #define ACC_MODE(x) ("\004\002\006\006"[(x)&O_ACCMODE])
+ #define OPEN_FMODE(flag) ((__force fmode_t)((flag + 1) & O_ACCMODE))
++#endif
+ 
+ static inline bool is_sxid(umode_t mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (mode / S_ISGID) % 4;
++#else
+ 	return mode & (S_ISUID | S_ISGID);
++#endif
+ }
+ 
+ static inline int check_sticky(struct mnt_idmap *idmap,

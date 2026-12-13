@@ -195,4 +195,28 @@ _Bool k3_atomic_long_add_negative(long value,atomic_long_t *v);
 #define atomic_long_add_negative_relaxed k3_atomic_long_add_negative
 #define atomic_long_add_negative_acquire k3_atomic_long_add_negative
 #define atomic_long_add_negative_release k3_atomic_long_add_negative
+
+/* Recheck the sign after interference. Compute the next value in the
+ * unsigned residue domain so both signed endpoints wrap on T27. */
+static inline _Bool atomic_inc_unless_negative(atomic_t *v)
+{
+    int old = atomic_read(v);
+    while (old >= 0) {
+        int next = (int)((unsigned int)old + 1U);
+        if (atomic_try_cmpxchg(v, &old, next))
+            return 1;
+    }
+    return 0;
+}
+
+static inline _Bool atomic_dec_unless_positive(atomic_t *v)
+{
+    int old = atomic_read(v);
+    while (old <= 0) {
+        int next = (int)((unsigned int)old - 1U);
+        if (atomic_try_cmpxchg(v, &old, next))
+            return 1;
+    }
+    return 0;
+}
 #endif

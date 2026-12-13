@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/quota.h
++++ b/include/linux/quota.h
+@@ -63,7 +63,11 @@
+ #define QTYPE_MASK_PRJ (1 << PRJQUOTA)
+ 
+ typedef __kernel_uid32_t qid_t; /* Type in which we store ids in memory */
++#ifdef __K3_NATIVE_T27__
++typedef __k3_s54 qsize_t;
++#else
+ typedef long long qsize_t;	/* Type in which we store sizes */
++#endif
+ 
+ struct kqid {			/* Type in which we store the quota identifier */
+ 	union {
+@@ -403,7 +407,11 @@
+ 	unsigned int spc_warnlimit;	/* Limit for number of space warnings */
+ 	unsigned int ino_warnlimit;	/* Ditto for inodes */
+ 	unsigned int rt_spc_warnlimit;	/* Ditto for real-time space */
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 ino;
++#else
+ 	unsigned long long ino;		/* Inode number of quota file */
++#endif
+ 	blkcnt_t blocks;		/* Number of 512-byte blocks in the file */
+ 	blkcnt_t nextents;		/* Number of extents in the file */
+ };
+@@ -503,8 +511,15 @@
+ /* Bitmap of quota types where flag is set in flags */
+ static __always_inline unsigned dquot_state_types(unsigned flags, unsigned flag)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (flag != DQUOT_USAGE_ENABLED && flag != DQUOT_LIMITS_ENABLED &&
++	    flag != DQUOT_SUSPENDED)
++		__builtin_trap();
++	return (flags / flag) % (1U << MAXQUOTAS);
++#else
+ 	BUILD_BUG_ON_NOT_POWER_OF_2(flag);
+ 	return (flags / flag) & ((1 << MAXQUOTAS) - 1);
++#endif
+ }
+ 
+ #ifdef CONFIG_QUOTA_NETLINK_INTERFACE
+--- a/include/linux/file.h
++++ b/include/linux/file.h
+@@ -30,6 +30,31 @@
+ extern struct file *alloc_file_clone(struct file *, int flags,
+ 	const struct file_operations *);
+ 
++#ifdef __K3_NATIVE_T27__
++/* File addresses need no tagging alignment. Keep the reference and
++ * position-lock obligations together in a separate native flag cell.
++ * fs/file.c also adds FDPUT_POS_UNLOCK directly to f.word. */
++struct fd {
++	struct file *file;
++	unsigned long word;
++};
++#define FDPUT_FPUT       1UL
++#define FDPUT_POS_UNLOCK 3UL
++#define fd_file(f) ((f).file)
++#define EMPTY_FD (struct fd){0}
++static inline bool fd_empty(struct fd f)
++{
++	return unlikely(!f.file);
++}
++static inline struct fd BORROWED_FD(struct file *f)
++{
++	return (struct fd){ f, 0 };
++}
++static inline struct fd CLONED_FD(struct file *f)
++{
++	return (struct fd){ f, FDPUT_FPUT };
++}
++#else
+ /* either a reference to struct file + flags
+  * (cloned vs. borrowed, pos locked), with
+  * flags stored in lower bits of value,
+@@ -57,6 +82,7 @@
+ 	return (struct fd){(unsigned long)f | FDPUT_FPUT};
+ }
+ 
++#endif
+ static inline void fdput(struct fd fd)
+ {
+ 	if (unlikely(fd.word & FDPUT_FPUT))
+@@ -140,8 +166,13 @@
+  * Do not use directly.
+  */
+ struct fd_prepare {
++#ifdef __K3_NATIVE_T27__
++	int err;
++	int __fd; /* do not access directly */
++#else
+ 	s32 err;
+ 	s32 __fd; /* do not access directly */
++#endif
+ 	struct file *__file; /* do not access directly */
+ };
+ 
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -935,8 +935,13 @@
+ 		struct hlist_head	i_dentry;
+ 		struct rcu_head		i_rcu;
+ 	};
++#ifdef __K3_NATIVE_T27__
++	k3_atomic54_t		i_version;
++	k3_atomic54_t		i_sequence;
++#else
+ 	atomic64_t		i_version;
+ 	atomic64_t		i_sequence; /* see futex */
++#endif
+ 	atomic_t		i_count;
+ 	atomic_t		i_dio_count;
+ 	atomic_t		i_writecount;
+@@ -1399,7 +1404,11 @@
+ 	file_ref_t			f_ref;
+ 	/* --- cacheline 3 boundary (192 bytes) --- */
+ } __randomize_layout
++#ifdef __K3_NATIVE_T27__
++; /* struct fd stores obligations separately from the address. */
++#else
+   __attribute__((aligned(4)));	/* lest something weird decides that 2 is OK */
++#endif
+ 
+ struct file_handle {
+ 	__u32 handle_bytes;

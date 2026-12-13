@@ -16,11 +16,20 @@ Use `--config boot_defconfig` on the first command for the minimal build.
 The probe exits nonzero while the kernel and RNG targets fail. Run the
 remaining commands independently.
 Inspect `kernel-report.json` for each target and `verified-stages.json` for
-VM results. The latter covers a closed group of 37 objects linked with
-test entry points at two addresses. A standalone `lib/find_bit.o` imports
+VM results. The guest links 37 configured objects with additional Kbuild objects,
+including `process.o`, `cmdline.o` and test entry points, at two addresses. A standalone `lib/find_bit.o` imports
 the bounded RNG sampler. Its entropy provider remains unresolved.
 
 ## Compiler and interfaces
+
+- Sectioned objects carry weak function bindings through the assembler,
+  ELF symbols and final relocation. A strong definition overrides a weak
+  one in either link order. An unresolved weak function address is zero.
+  Weak data definitions remain unsupported.
+- The compiler frees temporary statement expression code after staging
+  each function. Forced-inline templates survive for later callers.
+  Parameter arrays with an omitted outer bound decay to pointers while
+  retaining the element stride.
 
 - Sectioned compilations retain prototype and aggregate metadata across
   lexer windows. Field storage is shared within the existing translation
@@ -105,7 +114,29 @@ both VM addresses. It covers embedded NULs, octet 255 and replacement of
 out-of-range characters. Registration through the real printk subsystem,
 memory discovery and execution of `setup_arch()` remain unverified.
 
-The host modpost build does not validate a native kernel link or module
-ingestion. The native RNG provider, initial task, exception entry and
-scheduler integration remain incomplete. No kernel image has reached
+## Boot path and verification limits
+
+The supervisor entry relocates against the end of the initial stack.
+The architecture scheduler object imports the upstream initial task,
+thread information and `start_kernel`. Kbuild compiles that object and the
+guest checks task binding with a separate fixture. The initial task and
+the kernel entry are still unresolved in a complete image.
+
+The trap frame has a seven-cell register prefix and one saved privilege
+cell. The VM test installs the actual Kbuild vector, triggers a supervisor
+trap and checks register restoration, the saved mode and `ERET`. It uses
+a separate entry point. Linux user exception dispatch remains incomplete.
+
+The upstream printk ring buffer compiles with native sequence arithmetic.
+Register diagnostics in `traps.o` import `_printk` and `panic`. Neither
+the complete logging subsystem nor the early console registration path
+has executed. The minimal profile also builds `init/noinitramfs.o` and
+checks the rootfs initcall section and relocation.
+
+File and VMA flags use distinct two-cell types. File descriptor references
+keep their full address separate from the release and position-lock flags.
+The cache selector uses powers of three, with nine-cell minimum alignment
+and a 2187-cell largest bucket. Allocator initialization, filesystem
+operations and the RNG provider remain open. Host modpost validates its
+build and the object transport only. No kernel image has reached
 `start_kernel()`.

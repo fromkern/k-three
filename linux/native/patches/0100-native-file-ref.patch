@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/file_ref.h
++++ b/include/linux/file_ref.h
+@@ -27,7 +27,17 @@
+  * 0xFFFFFFFFFFFFFFFFUL
+  */
+ 
+-#ifdef CONFIG_64BIT
++#ifdef __K3_NATIVE_T27__
++/* Nonnegative signed counts are live. Split the negative residue
++ * interval between saturation and released states, with the reset
++ * points halfway into each zone. -1 is the last-put transition. */
++#define FILE_REF_ONEREF		0UL
++#define FILE_REF_MAXREF		3812798742493UL
++#define FILE_REF_SATURATED	4765998428117UL
++#define FILE_REF_RELEASED	5719198113740UL
++#define FILE_REF_DEAD		6672397799364UL
++#define FILE_REF_NOREF		7625597484986UL
++#elif defined(CONFIG_64BIT)
+ #define FILE_REF_ONEREF		0x0000000000000000UL
+ #define FILE_REF_MAXREF		0x7FFFFFFFFFFFFFFFUL
+ #define FILE_REF_SATURATED	0xA000000000000000UL
+@@ -117,7 +127,11 @@
+  */
+ static __always_inline void file_ref_inc(file_ref_t *ref)
+ {
++#ifdef __K3_NATIVE_T27__
++	long prior = atomic_long_fetch_add_relaxed(1, &ref->refcnt);
++#else
+ 	long prior = atomic_long_fetch_inc_relaxed(&ref->refcnt);
++#endif
+ 	WARN_ONCE(prior < 0, "file_ref_inc() on a released file reference");
+ }
+ 
+--- a/include/linux/unicode.h
++++ b/include/linux/unicode.h
+@@ -11,6 +11,26 @@
+ #define UNICODE_MAJ_SHIFT		16
+ #define UNICODE_MIN_SHIFT		8
+ 
++#ifdef __K3_NATIVE_T27__
++/* Unicode age is the numeric version used by filesystem formats.
++ * Return each decoded octet as a native scalar. */
++#define UNICODE_AGE(maj, min, rev) ((unsigned int)(maj) * 65536U + (unsigned int)(min) * 256U + (unsigned int)(rev))
++#define UTF8_LATEST UNICODE_AGE(12, 1, 0)
++static inline unsigned int unicode_major(unsigned int age)
++{
++	return age / 65536U % 256U;
++}
++
++static inline unsigned int unicode_minor(unsigned int age)
++{
++	return age / 256U % 256U;
++}
++
++static inline unsigned int unicode_rev(unsigned int age)
++{
++	return age % 256U;
++}
++#else
+ #define UNICODE_AGE(MAJ, MIN, REV)			\
+ 	(((unsigned int)(MAJ) << UNICODE_MAJ_SHIFT) |	\
+ 	 ((unsigned int)(MIN) << UNICODE_MIN_SHIFT) |	\
+@@ -32,6 +52,7 @@
+ {
+ 	return age & 0xff;
+ }
++#endif
+ 
+ /*
+  * Two normalization forms are supported:
