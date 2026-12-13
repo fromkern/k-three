@@ -79,6 +79,21 @@ static void parse_string_initializer(initializer_target *target,int type,int off
     for(int i=0;i<length;i++)
         store_initializer_constant(target,offset+i,convert_constant(g_string_values[string][i],g_types[type].base));
 }
+/* The record source can itself be an effectful compound literal. Evaluate
+ * it even for an empty UP lock, then copy only its actual native cells. */
+static void initialize_local_record(initializer_target *target,int type,int offset,int node)
+{
+    record_source(target->out,type,node);
+    if(!type_words(type)) return;
+    fprintf(target->out,"    push r1\n");
+    gen_local_addr(target->out,target->local);
+    if(offset) {
+        fprintf(target->out,"    li r0, #%d\n",offset);
+        gen_index_addr(target->out);
+    }
+    fprintf(target->out,"    mov r2, r1\n    pop r1\n");
+    emit_record_copy(target->out,type);
+}
 static void parse_object_initializer(initializer_target *target,int type,int offset,int nesting)
 {
     if(g_types[type].kind==TY_STRUCT &&
@@ -109,11 +124,7 @@ static void parse_object_initializer(initializer_target *target,int type,int off
        cur_tok()->type!=TOK_LBRACE) {
         reset_expression_arena();
         int node=parse_assignment_node();
-        record_source(target->out,type,node);
-        fprintf(target->out,"    push r1\n");
-        gen_local_addr(target->out,target->local);
-        fprintf(target->out,"    mov r2, r1\n    pop r1\n");
-        emit_record_copy(target->out,type);
+        initialize_local_record(target,type,offset,node);
         return;
     }
     expect_tok(TOK_LBRACE,"brace-enclosed aggregate initializer");
@@ -150,14 +161,29 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         }
         if(!depth) type_error("too many aggregate initializers");
         int part,child=initializer_path_type(type,path,depth,&part);
-        /* An explicit brace or character string consumes its complete object.
-         * Otherwise brace elision initializes the first scalar descendant. */
+        /* Brace elision descends through array/record children until
+         * the initializer matches. A record expression consumes the whole
+         * matching child, not the first scalar field of that child. */
+        int expr=-1;
         while(aggregate_type(child) && cur_tok()->type!=TOK_LBRACE &&
-              !(character_array(child) && cur_tok()->type==TOK_STR)) {
+              (expr>=0 || !(character_array(child) && cur_tok()->type==TOK_STR))) {
+            if(!target->static_storage && g_types[child].kind==TY_STRUCT) {
+                if(expr<0) { reset_expression_arena();expr=parse_assignment_node(); }
+                if(unqualified_type(child)==unqualified_type(g_nodes[expr].type)) break;
+            }
             if(depth==MAX_INIT_DEPTH) type_error("initializer path is too deeply nested");
             path[depth++]=0;child=initializer_path_type(type,path,depth,&part);
         }
-        parse_object_initializer(target,child,offset+part,nesting+1);
+        if(expr<0) parse_object_initializer(target,child,offset+part,nesting+1);
+        else if(g_types[child].kind==TY_STRUCT) {
+            for(int i=0;i<type_words(child);i++) diagnose_initializer_write(target,offset+part+i);
+            initialize_local_record(target,child,offset+part,expr);
+        } else {
+            if(!type_assignable(child,value_type(expr))) type_error("incompatible initializer");
+            diagnose_initializer_write(target,offset+part);
+            emit_value(target->out,expr);emit_conversion(target->out,child);
+            emit_local_store(target->out,target->local,offset+part);
+        }
         advance_initializer_path(type,path,&depth);
         if(!match_tok(TOK_COMMA)) break;
     }

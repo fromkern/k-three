@@ -40,6 +40,21 @@ class ObjectInitializers(unittest.TestCase):
             self.assertIn('r0 = 42\n',result.stdout)
             self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertIn('status=halted',result.stdout)
+    def test_nested_record_expression_and_empty_lock(self):
+        self.execute('''struct Empty {};
+struct Lock { struct Empty raw; };
+struct Pair { int x,y; };
+struct Item { int id; struct Lock lock; struct Pair p; int tail; };
+int main(void) {
+    int i=20;
+    struct Pair pair={21,22};
+    struct Item one={.id=7,.lock=(struct Lock){.raw={}},.p=pair,9};
+    struct Item two={8,(struct Lock){},(struct Pair){i++,22},10};
+    struct Pair flat[2]={1,2,3,4};
+    if(one.p.x!=21 || one.p.y!=22 || one.tail!=9 || one.id!=7)return -1;
+    if(i!=21 || two.id!=8 || two.tail!=10 || flat[1].y!=4)return -2;
+    return two.p.x+two.p.y;
+}''')
     def test_nested_struct_arrays_designator_continuation_and_overrides(self):
         self.execute('''struct Inner{int a[3];int b;};
 struct Outer{int prefix;struct Inner part[2];int tail;};
