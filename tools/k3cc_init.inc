@@ -3,7 +3,7 @@
  * .field[index] = value continues at the following subobject, including when
  * the source elides inner braces. All offsets are native logical word units. */
 #define MAX_INIT_DEPTH 64
-typedef struct { FILE *out; int local; size_t start; bool static_storage; bool written[K3_MAX_WORDS]; } initializer_target;
+typedef struct { FILE *out; int local,tail_words; size_t start; bool static_storage; bool written[K3_MAX_WORDS]; } initializer_target;
 static void diagnose_initializer_write(initializer_target *target,int offset)
 {
     if(target->written[offset]) native_diagnostic("override-init",cur_tok()->line,"explicit initializer replaces an earlier native cell value");
@@ -188,6 +188,20 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         }
         if(!depth) type_error("too many aggregate initializers");
         int part,child=initializer_path_type(type,path,depth,&part);
+        /* GNU static flexible-array initialization extends only this
+         * definition. Keep the shared record type and sizeof unchanged. */
+        if(g_types[child].kind==TY_ARRAY && !g_types[child].count) {
+            if(!target->static_storage || nesting || depth!=1 ||
+               g_types[type].kind!=TY_STRUCT || part!=type_words(type) ||
+               path[0]+1!=initializer_children(type) || target->tail_words)
+                type_error("flexible initializer requires a final top-level static member");
+            child=complete_static_array(child,g_token_pos);
+            int extra=type_words(child);
+            if((size_t)extra>K3_MAX_WORDS-g_init_pool_used)
+                type_error("flexible initializer exceeds static storage");
+            target->tail_words=extra;
+            g_init_pool_used+=(size_t)extra;
+        }
         /* Brace elision descends through array/record children until
          * the initializer matches. A record expression consumes the whole
          * matching child, not the first scalar field of that child. */

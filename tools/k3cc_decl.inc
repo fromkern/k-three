@@ -138,6 +138,7 @@ static void record_source(FILE *out,int type,int node)
         type_error("incompatible aggregate result");
     emit_address(out,node);
 }
+static int complete_static_array(int type,size_t i);
 #include "k3cc_init.inc"
 
 /* A block-scope compound literal owns one slot for the enclosing block.
@@ -300,12 +301,11 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
 /* Infer a scalar table's extent before allocating static storage. Do not
  * evaluate expressions here. The typed initializer parser runs exactly once.
  * Aggregate brace elision and sparse designators need a subobject cursor. */
-static int complete_static_array(int type)
+static int complete_static_array(int type,size_t i)
 {
     int element=g_types[type].base;
-    if(cur_tok()->type!=TOK_ASSIGN || aggregate_type(element))
+    if(aggregate_type(element))
         type_error("incomplete static array requires a scalar initializer list");
-    size_t i=g_token_pos+1;
     bool braces=g_tokens[i].type==TOK_LBRACE;
     if(braces) i++;
     if(g_tokens[i].type==TOK_STR &&
@@ -351,7 +351,10 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
     bool opaque_external=external && g_types[type].kind==TY_STRUCT &&
         !g_structs[g_types[type].base].complete;
     if(!external && g_types[type].kind==TY_ARRAY && !g_types[type].count)
-        type=complete_static_array(type);
+    {
+        if(cur_tok()->type!=TOK_ASSIGN) type_error("missing static array initializer");
+        type=complete_static_array(type,g_token_pos+1);
+    }
     bool unbounded=external && g_types[type].kind==TY_ARRAY && !g_types[type].count;
     if(unbounded) (void)type_words(g_types[type].base);
     if(external && cur_tok()->type==TOK_ASSIGN) type_error("extern initializers are unsupported");
@@ -399,6 +402,8 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
         g_global_init_counts[index]=words;
         initializer_target target={.start=start,.static_storage=true};
         parse_object_initializer(&target,type,0,0);
+        g_global_sizes[index]+=target.tail_words;
+        g_global_init_counts[index]+=target.tail_words;
     } else {
         /* Scalar braces share the typed initializer grammar and range checks. */
         if(g_init_pool_used==K3_MAX_WORDS) type_error("too many static initializer words");
@@ -420,8 +425,12 @@ static void parse_static_local(FILE *out)
     function_attributes(&attr,false);
     token *name=NULL;
     int type=parse_declarator_head(base,&name,false);
-    type=parse_array_declarator(type);
+    type=parse_array_declarator_mode(type,true);
     function_attributes(&attr,false);
+    if(g_types[type].kind==TY_ARRAY && !g_types[type].count) {
+        if(cur_tok()->type!=TOK_ASSIGN) type_error("missing static array initializer");
+        type=complete_static_array(type,g_token_pos+1);
+    }
     if(attr.initial_thread || attr.retain || attr.rootfs_call || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
        attr.no_return || attr.init_data || attr.explicit_data || attr.init_text || attr.format)
         type_error("unsupported static local attribute");

@@ -23,6 +23,20 @@ class Sections(unittest.TestCase):
         source.write_text('''const int readonly=1;int value=41;int *pointer=&value;int zero[9];
 int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return zero[2];}''')
         self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]);return obj
+    def test_local_static_string_table(self):
+        source=self.path/'table.c'
+        source.write_text("""int lookup(int n){
+ static const char *const names[]={"abc","xyz","bye",};
+ if(sizeof(names)!=3)return -1;
+ return names[n][0];
+}""")
+        obj=self.path/'table.o'
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj])
+        native=read_object(obj)
+        table,=[s for s in native['symbols'] if s['name'].startswith('g_.local.')]
+        refs={r['offset'] for r in native['relocations'] if r['symbol'].startswith('__str_')}
+        self.assertTrue(set(range(table['offset'],table['offset']+3))<=refs)
+
     def test_actual_sections_cross_relocations_and_nobits_execute(self):
         obj=self.compile();native=read_object(obj)
         self.assertEqual(native['version'],2);self.assertEqual([s['name'] for s in native['sections']],['.text','.rodata','.data','.bss'])
