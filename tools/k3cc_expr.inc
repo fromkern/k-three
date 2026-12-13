@@ -435,7 +435,7 @@ direct_call:
                     local=-1;
                 }
                 if(local>=0) g_locals[local].used=true;
-                else g_global_used[global]=true;
+                else { g_global_used[global]=true;g_global_uses[global]++; }
                 int type=local>=0 ? g_locals[local].type : g_global_types[global];
                 n=new_expression(EX_VARIABLE,type,-1,-1);
                 g_nodes[n].local=local>=0;g_nodes[n].reference=local>=0 ? local : global;
@@ -455,16 +455,24 @@ postfix_tail:
             if(!type_is_pointer(pointer) || g_types[g_types[pointer].base].kind!=TY_FUNCTION)
                 type_error("called expression is not a function pointer");
             native_signature *signature=&g_signatures[g_types[g_types[pointer].base].base];
-            if(g_types[signature->result].kind==TY_STRUCT) type_error("aggregate function pointer calling convention is not implemented");
-            for(int i=0;i<signature->count;i++) if(g_types[signature->parameters[i]].kind==TY_STRUCT)
-                type_error("aggregate function pointer calling convention is not implemented");
+            bool records=g_types[signature->result].kind==TY_STRUCT;
+            for(int i=0;i<signature->count;i++)
+                records|=g_types[signature->parameters[i]].kind==TY_STRUCT;
+            if(records && signature->variadic)
+                type_error("aggregate function pointer calling convention requires a fixed prototype");
+            if(g_nodes[n].kind==EX_VARIABLE && !g_nodes[n].local) {
+                int id=g_nodes[n].reference;
+                g_global_invocations[id]++;
+                g_global_record_callback[id]=records;
+            }
             int call=new_expression(EX_INDIRECT_CALL,signature->result,n,-1);
             if(cur_tok()->type!=TOK_RPAREN) do {
                 if(g_nodes[call].argc==MAX_ARGS) type_error("indirect call argument capacity exceeded");
-                int argument=parse_assignment_node();require_value(argument);
-                int index=g_nodes[call].argc++;
-                if((index>=signature->count && !signature->variadic) ||
-                   (index<signature->count && !type_assignable(signature->parameters[index],value_type(argument))))
+                int argument=parse_assignment_node();
+                int index=g_nodes[call].argc++,actual=value_type(argument);
+                if(g_types[actual].kind!=TY_STRUCT) require_value(argument);
+                if((index>=signature->count && (!signature->variadic || g_types[actual].kind==TY_STRUCT)) ||
+                   (index<signature->count && !direct_argument_matches(signature->parameters[index],actual)))
                     type_error("incompatible function pointer argument");
                 g_nodes[call].arguments[index]=argument;
             } while(match_tok(TOK_COMMA));
@@ -816,7 +824,7 @@ static void emit_address(FILE *out,int n)
         if(e->local) fprintf(out,"    li r1, #%lld\n    add r1, r3, r1\n",(long long)e->value);
         else fprintf(out,"    li r1, g_%s\n",g_globals[e->reference]);
         if(e->record_parameter) fprintf(out,"    load r1, [r1]\n");
-    } else if((e->kind==EX_CALL || e->kind==EX_ASSIGN) && g_types[e->type].kind==TY_STRUCT) {
+    } else if((e->kind==EX_CALL || e->kind==EX_INDIRECT_CALL || e->kind==EX_ASSIGN) && g_types[e->type].kind==TY_STRUCT) {
         emit_value(out,n);
         fprintf(out,"    mov r1, r0\n");
     } else if(e->kind==EX_STATEMENT && (e->statement_lvalue || g_types[e->type].kind==TY_STRUCT)) fputs(g_fragments[e->reference],out);
@@ -881,6 +889,29 @@ static void emit_named_call(FILE *out,const char *name,const char *label)
     }
 }
 
+static bool emit_result_slot(FILE *out,expression *e)
+{
+    /* A fixed aggregate return takes one caller-owned address
+     * immediately beyond the existing stack arguments. Push it first so
+     * all scalar registers and the SP+2 overflow convention stay intact. */
+    bool aggregate=g_types[e->type].kind==TY_STRUCT;
+    if(aggregate) {
+        size_t offset=reserve_call_record(e->type);
+        fprintf(out,"    li r1, #-%zu\n    add r1, r3, r1\n    push r1\n",offset);
+    }
+    return aggregate;
+}
+
+static void emit_record_argument(FILE *out,int arg,int type)
+{
+    /* Snapshot each record before evaluating the next argument.
+     * Its private address consumes one normal argument slot. */
+    size_t offset=reserve_call_record(type);
+    emit_address(out,arg);
+    fprintf(out,"    li r2, #-%zu\n    add r2, r3, r2\n    push r2\n",offset);
+    emit_record_copy(out,type);
+}
+
 static void emit_call_value(FILE *out,expression *e)
 {
     if(strcmp(e->name,"__builtin_k3_current_ip")==0) {
@@ -891,23 +922,11 @@ static void emit_call_value(FILE *out,expression *e)
     if(strcmp(e->name,"__builtin_constant_p")==0) {
         fprintf(out,"    li r0, #%d\n",constant_query(e->arguments[0]));return;
     }
-    /* A fixed direct aggregate return takes one caller-owned address
-     * immediately beyond the existing stack arguments. Push it first so
-     * all scalar registers and the SP+2 overflow convention stay intact. */
-    bool aggregate=g_types[e->type].kind==TY_STRUCT;
-    if(aggregate) {
-        size_t offset=reserve_call_record(e->type);
-        fprintf(out,"    li r1, #-%zu\n    add r1, r3, r1\n    push r1\n",offset);
-    }
+    bool aggregate=emit_result_slot(out,e);
     for(int i=0;i<e->argc;i++) {
         int arg=e->arguments[i],type=value_type(arg);
         if(g_types[type].kind==TY_STRUCT) {
-            /* Snapshot each record before evaluating the next argument.
-             * Its private address consumes one normal argument slot. */
-            size_t offset=reserve_call_record(type);
-            emit_address(out,arg);
-            fprintf(out,"    li r2, #-%zu\n    add r2, r3, r2\n    push r2\n",offset);
-            emit_record_copy(out,type);
+            emit_record_argument(out,arg,type);
             continue;
         }
         emit_value(out,arg);
@@ -979,24 +998,27 @@ static void emit_value(FILE *out,int n)
     case EX_INDIRECT_CALL: {
         native_signature *signature=&g_signatures[g_types[g_types[value_type(e->left)].base].base];
         fprintf(out,"    push r6\n");emit_value(out,e->left);fprintf(out,"    push r0\n");
+        bool aggregate=emit_result_slot(out,e);
         for(int i=0;i<e->argc;i++) {
-            emit_value(out,e->arguments[i]);
-            emit_conversion(out,i<signature->count ? signature->parameters[i] : integer_promotion_type(value_type(e->arguments[i])));
+            int arg=e->arguments[i],type=value_type(arg);
+            if(g_types[type].kind==TY_STRUCT) {
+                emit_record_argument(out,arg,type);
+                continue;
+            }
+            emit_value(out,arg);
+            emit_conversion(out,i<signature->count ? signature->parameters[i] : integer_promotion_type(type));
             fprintf(out,"    push r0\n");
         }
-        static const int registers[5]={0,1,2,4,5};
-        if(e->argc>5) {
-            emit_stack_arguments(out,e->argc);
-            fprintf(out,"    li r5, #%d\n    add r5, r7, r5\n    load r5, [r5]\n",e->argc-4);
-        } else {
-            for(int i=e->argc-1;i>=0;i--) fprintf(out,"    pop r%d\n",registers[i]);
-            if(e->argc==5) fprintf(out,"    mov r6, r5\n");
-            fprintf(out,"    pop r5\n");
-            if(e->argc==5) fprintf(out,"    push r6\n");
-        }
+        static const int registers[4]={0,1,2,4};
+        if(e->argc>4) emit_stack_arguments(out,e->argc);
+        else for(int i=e->argc-1;i>=0;i--) fprintf(out,"    pop r%d\n",registers[i]);
+        /* Target sits above the overflow slots and optional result address. */
+        int spill=e->argc>4 ? e->argc-4 : 0;
+        fprintf(out,"    li r5, #%d\n    add r5, r7, r5\n    load r5, [r5]\n",spill+aggregate);
         fprintf(out,"    push r6\n    push r3\n    call r5\n    pop r3\n    pop r6\n");
-        if(e->argc>=5) fprintf(out,"    addi r7, #%d\n",e->argc-4);
-        if(e->argc>5) fprintf(out,"    pop r5\n"); /* saved target */
+        if(spill) fprintf(out,"    addi r7, #%d\n",spill);
+        if(aggregate) fprintf(out,"    pop r0\n");
+        fprintf(out,"    pop r5\n");
         fprintf(out,"    pop r6\n");break;
     }
     case EX_UNARY:

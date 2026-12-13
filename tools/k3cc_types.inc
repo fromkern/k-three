@@ -321,8 +321,6 @@ static int function_type_suffix(int result)
         type=decay_type(type);
         if(g_types[type].kind==TY_VOID)
             type_error("function pointer parameter cannot have void type");
-        /* Aggregate signatures may be stored/compared as function pointers.
-         * Calling them still rejects until aggregate argument/result lowering. */
         parameters[count++]=type;
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_RPAREN,"')' after function pointer parameters");

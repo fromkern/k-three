@@ -649,6 +649,32 @@ typedef int (*dispatch_t)(distance_t, unsigned, unsigned);
 int distance(unsigned a,unsigned b){return b-a;}
 int invoke(distance_t fn,unsigned a,unsigned b){return fn(a,b);}
 int main(void){dispatch_t call=invoke;return call(distance,9,51);}""")
+    def test_indirect_record_snapshots_and_hidden_return(self):
+        self.execute("""
+struct Pair { int a, b; };
+typedef struct Pair (*Fn)(int,struct Pair,int,int,struct Pair,int);
+struct Pair build(int a,struct Pair b,int c,int d,struct Pair e,int f){
+    int old=b.a; b.a=0; e.b=0;
+    return (struct Pair){a+old+c, d+e.a+f};
+}
+struct Pair get(void){return (struct Pair){4,5};}
+int visits;
+Fn pick(void){ visits++; return build; }
+int main(void){
+    struct Pair (*source)(void)=get;
+    struct Pair p=source();
+    struct Pair q=pick()(1,p,p.a=10,2,p,15);
+    if(visits!=1 || p.a!=10 || p.b!=5 || q.a!=15 || q.b!=27)return -1;
+    return q.a+q.b;
+}""")
+        self.execute("""
+struct Pair { int a,b; };
+typedef void (*Visit)(struct Pair);
+int result;
+void add(struct Pair p){result=p.a+p.b;p.a=0;}
+int main(void){Visit v=add;struct Pair p={17,25};v(p);if(p.a!=17)return -1;return result;}
+""")
+
     def test_function_typedefs_and_static_inline_annotations(self):
         self.execute('''typedef int Operation(int);
 typedef Operation *Callback;

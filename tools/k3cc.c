@@ -373,6 +373,8 @@ static bool g_global_is_array[MAX_GLOBALS];
 static bool g_global_internal[MAX_GLOBALS],g_global_used[MAX_GLOBALS];
 static int g_global_line[MAX_GLOBALS];
 static size_t g_global_count = 0;
+static size_t g_global_uses[MAX_GLOBALS],g_global_invocations[MAX_GLOBALS];
+static bool g_global_record_callback[MAX_GLOBALS];
 
 /* Constant array initializers for globals are collected while parsing and
  * emitted in the data section at the end.  A single pool bounded by the VM
@@ -1511,6 +1513,13 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
     /* Standalone assembly cannot import an unresolved array extent. */
     if(!g_link_symbols) for(size_t i=0;i<g_global_count;i++) {
         native_type type=g_types[g_global_types[i]];
+        /* Only a closed image can prove an uninitialized callback stays
+         * null. Any non-call use might assign it or let its address escape. */
+        if(g_global_invocations[i] && g_global_invocations[i]==g_global_uses[i] &&
+           !g_global_external[i] && !g_global_references[i][0] && !g_global_values[i])
+            type_error(g_global_record_callback[i] ?
+                "null callback target for aggregate function pointer calling convention" :
+                "null function pointer call");
         if(g_global_external[i] && type.kind==TY_ARRAY && !type.count)
             type_error("incomplete external array requires a definition or --link-symbols");
     }
