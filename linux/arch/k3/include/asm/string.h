@@ -22,6 +22,35 @@ static inline void *memset(void *s, int c, size_t count)
 }
 
 #ifdef __K3_NATIVE_T27__
+/* Search full cells. Narrowing each load to a tryte would misidentify
+ * nonzero high trits as zero in copy_struct_to_user padding checks. */
+#define __HAVE_ARCH_MEMCHR
+#define __HAVE_ARCH_MEMCHR_INV
+static inline void *k3_search_cells(const void *start, int c, size_t n, _Bool inverse)
+{
+    const int *cell = start;
+    int needle = (char)c;
+    if (n && (unsigned long)start > 7625597484986UL - (n - 1))
+        __builtin_trap();
+    while (n) {
+        if ((*cell == needle) != inverse)
+            return (void *)cell;
+        if (--n)
+            ++cell;
+    }
+    return (void *)0;
+}
+
+static inline void *memchr(const void *s, int c, size_t n)
+{
+    return k3_search_cells(s, c, n, 0);
+}
+
+static inline void *memchr_inv(const void *s, int c, size_t n)
+{
+    return k3_search_cells(s, c, n, 1);
+}
+
 #define __HAVE_ARCH_STRNCMP
 static inline int strncmp(const char *a, const char *b, size_t n)
 {

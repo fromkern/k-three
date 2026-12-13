@@ -1,0 +1,310 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/slab.h
++++ b/include/linux/slab.h
+@@ -539,4 +539,10 @@
+  * Setting ARCH_DMA_MINALIGN in arch headers allows that.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Native kmalloc pointers reserve two low trits for XArray tags.
++ * Custom slab caches retain the architecture's cell alignment.
++ */
++#define ARCH_KMALLOC_MINALIGN 9
++#else
+ #ifdef ARCH_HAS_DMA_MINALIGN
+ #if ARCH_DMA_MINALIGN > 8 && !defined(ARCH_KMALLOC_MINALIGN)
+@@ -552,4 +558,5 @@
+ #endif
+ 
++#endif
+ /*
+  * Setting ARCH_SLAB_MINALIGN in arch headers allows a different alignment.
+@@ -578,12 +585,38 @@
+  * and ARCH_SLAB_MINALIGN, but here we only assume the former alignment.
+  */
++#ifdef __K3_NATIVE_T27__
++/* A custom slab object needs only a cell. kmalloc and large objects
++ * have stronger requirements checked at the native front ends below.
++ * Keep result and allocation-size diagnostics on the raw entry points.
++ */
++static_assert(ARCH_SLAB_MINALIGN == 1);
++#if defined(CONFIG_RANDOM_KMALLOC_CACHES) || defined(CONFIG_SLAB_BUCKETS)
++#error K3 requires native randomized and custom bucket selection
++#endif
++#else
+ #define __assume_kmalloc_alignment __assume_aligned(ARCH_KMALLOC_MINALIGN)
+ #define __assume_slab_alignment __assume_aligned(ARCH_SLAB_MINALIGN)
+ #define __assume_page_alignment __assume_aligned(PAGE_SIZE)
+ 
++#endif
+ /*
+  * Kmalloc array related definitions
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++/* Cache indices are base-three exponents. Index zero denotes a zero
++ * request. No binary 96/192 buckets participate in this layout.
++ */
++#define KMALLOC_SHIFT_LOW 2
++#define KMALLOC_SHIFT_HIGH (K3_PAGE_TRITS + 1)
++#define KMALLOC_SHIFT_MAX (K3_PAGE_TRITS + MAX_PAGE_ORDER)
++#define KMALLOC_MIN_SIZE ARCH_KMALLOC_MINALIGN
++#define KMALLOC_MAX_CACHE_SIZE (PAGE_SIZE * 3UL)
++#define KMALLOC_MAX_ORDER MAX_PAGE_ORDER
++#define KMALLOC_MAX_SIZE (PAGE_SIZE * MAX_ORDER_NR_PAGES)
++static_assert(KMALLOC_SHIFT_MAX < 27);
++static_assert(KMALLOC_MIN_SIZE == (1UL << KMALLOC_SHIFT_LOW));
++static_assert(KMALLOC_MAX_CACHE_SIZE == (1UL << KMALLOC_SHIFT_HIGH));
++#else
+ /*
+  * SLUB directly allocates requests fitting in to an order-1 page
+@@ -603,4 +636,5 @@
+ #define KMALLOC_MAX_ORDER	(KMALLOC_SHIFT_MAX - PAGE_SHIFT)
+ 
++#endif
+ /*
+  * Kmalloc subsystem.
+@@ -679,5 +713,9 @@
+ extern unsigned long random_kmalloc_seed;
+ 
++#ifdef __K3_NATIVE_T27__
++static __always_inline enum kmalloc_cache_type k3_kmalloc_type(gfp_t flags)
++#else
+ static __always_inline enum kmalloc_cache_type kmalloc_type(gfp_t flags, unsigned long caller)
++#endif
+ {
+ 	/*
+@@ -709,4 +747,40 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* The configured allocator has no caller-randomized caches. */
++static __always_inline enum kmalloc_cache_type kmalloc_type(gfp_t flags, unsigned long caller)
++{
++	(void)caller;
++	return k3_kmalloc_type(flags);
++}
++#endif
++
++#ifdef __K3_NATIVE_T27__
++/* The page allocator handles larger requests before this selector.
++ * Reject an out-of-domain direct call before it can index kmalloc_caches.
++ */
++static __always_inline unsigned int __kmalloc_index(size_t size,
++						    bool size_is_constant)
++{
++	unsigned int index = KMALLOC_SHIFT_LOW;
++	size_t cells = KMALLOC_MIN_SIZE;
++
++	(void)size_is_constant;
++	if (!size)
++		return 0;
++	if (size > KMALLOC_MAX_CACHE_SIZE)
++		__builtin_trap();
++	while (cells < size) {
++		cells *= 3;
++		index++;
++	}
++	return index;
++}
++#define kmalloc_index(s) ({ \
++	_Static_assert(!__builtin_constant_p(s) || (size_t)(s) <= KMALLOC_MAX_CACHE_SIZE, \
++		       "unexpected size in kmalloc_index()"); \
++	__kmalloc_index((s), true); \
++})
++#else
+ /*
+  * Figure out which kmalloc slab an allocation of a certain size
+@@ -765,4 +839,5 @@
+ static_assert(PAGE_SHIFT <= 20);
+ #define kmalloc_index(s) __kmalloc_index(s, true)
++#endif
+ 
+ #include <linux/alloc_tag.h>
+@@ -779,9 +854,19 @@
+  */
+ void *kmem_cache_alloc_noprof(struct kmem_cache *cachep,
+-			      gfp_t flags) __assume_slab_alignment __malloc;
++			      gfp_t flags)
++#ifdef __K3_NATIVE_T27__
++				__must_check __malloc;
++#else
++				__assume_slab_alignment __malloc;
++#endif
+ #define kmem_cache_alloc(...)			alloc_hooks(kmem_cache_alloc_noprof(__VA_ARGS__))
+ 
+ void *kmem_cache_alloc_lru_noprof(struct kmem_cache *s, struct list_lru *lru,
+-			    gfp_t gfpflags) __assume_slab_alignment __malloc;
++			    gfp_t gfpflags)
++#ifdef __K3_NATIVE_T27__
++				__must_check __malloc;
++#else
++				__assume_slab_alignment __malloc;
++#endif
+ #define kmem_cache_alloc_lru(...)	alloc_hooks(kmem_cache_alloc_lru_noprof(__VA_ARGS__))
+ 
+@@ -839,5 +924,10 @@
+ 
+ void *kmem_cache_alloc_node_noprof(struct kmem_cache *s, gfp_t flags,
+-				   int node) __assume_slab_alignment __malloc;
++				   int node)
++#ifdef __K3_NATIVE_T27__
++				__must_check __malloc;
++#else
++				__assume_slab_alignment __malloc;
++#endif
+ #define kmem_cache_alloc_node(...)	alloc_hooks(kmem_cache_alloc_node_noprof(__VA_ARGS__))
+ 
+@@ -852,5 +942,10 @@
+ 
+ void *kmem_cache_alloc_from_sheaf_noprof(struct kmem_cache *cachep, gfp_t gfp,
+-			struct slab_sheaf *sheaf) __assume_slab_alignment __malloc;
++			struct slab_sheaf *sheaf)
++#ifdef __K3_NATIVE_T27__
++				__must_check __malloc;
++#else
++				__assume_slab_alignment __malloc;
++#endif
+ #define kmem_cache_alloc_from_sheaf(...)	\
+ 			alloc_hooks(kmem_cache_alloc_from_sheaf_noprof(__VA_ARGS__))
+@@ -868,5 +963,9 @@
+ #define PASS_BUCKET_PARAM(_b)		(_b)
+ #else
++#ifdef __K3_NATIVE_T27__
++#define DECL_BUCKET_PARAMS(_size, _b)	size_t _size
++#else
+ #define DECL_BUCKET_PARAMS(_size, _b)	size_t (_size)
++#endif
+ #define PASS_BUCKET_PARAMS(_size, _b)	(_size)
+ #define PASS_BUCKET_PARAM(_b)		NULL
+@@ -879,4 +978,28 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++/* Keep these symbols as real SLUB imports. Native cache creation must
++ * supply matching ternary size classes before allocation is available.
++ */
++void *__kmalloc_noprof(size_t size, gfp_t flags)
++				__must_check __alloc_size(1);
++
++void *__kmalloc_node_noprof(DECL_BUCKET_PARAMS(size, b), gfp_t flags, int node)
++				__must_check __alloc_size(1);
++
++void *__kmalloc_cache_noprof(struct kmem_cache *s, gfp_t flags, size_t size)
++				__must_check __alloc_size(3);
++
++void *__kmalloc_cache_node_noprof(struct kmem_cache *s, gfp_t gfpflags,
++				  int node, size_t size)
++				__must_check __alloc_size(4);
++
++void *__kmalloc_large_noprof(size_t size, gfp_t flags)
++				__must_check __alloc_size(1);
++
++void *__kmalloc_large_node_noprof(size_t size, gfp_t flags, int node)
++				__must_check __alloc_size(1);
++
++#else
+ void *__kmalloc_noprof(size_t size, gfp_t flags)
+ 				__assume_kmalloc_alignment __alloc_size(1);
+@@ -897,4 +1020,25 @@
+ void *__kmalloc_large_node_noprof(size_t size, gfp_t flags, int node)
+ 				__assume_page_alignment __alloc_size(1);
++
++#endif
++
++#ifdef __K3_NATIVE_T27__
++static inline void *k3_kmalloc_checked(void *p, size_t size)
++{
++	if (!p)
++		return NULL;
++	if (!size) {
++		if (p != ZERO_SIZE_PTR)
++			__builtin_trap();
++	} else {
++		size_t alignment = size > KMALLOC_MAX_CACHE_SIZE ?
++			PAGE_SIZE : ARCH_KMALLOC_MINALIGN;
++
++		if (ZERO_OR_NULL_PTR(p) || (unsigned long)p % alignment)
++			__builtin_trap();
++	}
++	return p;
++}
++#endif
+ 
+ /**
+@@ -955,4 +1099,19 @@
+ static __always_inline __alloc_size(1) void *kmalloc_noprof(size_t size, gfp_t flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	void *p;
++
++	if (__builtin_constant_p(size) && size) {
++		if (size > KMALLOC_MAX_CACHE_SIZE)
++			p = __kmalloc_large_noprof(size, flags);
++		else
++			p = __kmalloc_cache_noprof(
++				kmalloc_caches[k3_kmalloc_type(flags)][kmalloc_index(size)],
++				flags, size);
++	} else {
++		p = __kmalloc_noprof(size, flags);
++	}
++	return k3_kmalloc_checked(p, size);
++#else
+ 	if (__builtin_constant_p(size) && size) {
+ 		unsigned int index;
+@@ -967,4 +1126,5 @@
+ 	}
+ 	return __kmalloc_noprof(size, flags);
++#endif
+ }
+ #define kmalloc(...)				alloc_hooks(kmalloc_noprof(__VA_ARGS__))
+@@ -1072,7 +1232,12 @@
+ 	__alloc_flex(kvzalloc, default_gfp(__VA_ARGS__), typeof(P), FAM, COUNT)
+ 
++#ifdef __K3_NATIVE_T27__
++#define kmem_buckets_alloc(_b, _size, _flags) \
++	alloc_hooks(kmalloc_node_noprof((_size), (_flags), NUMA_NO_NODE))
++#else
+ #define kmem_buckets_alloc(_b, _size, _flags)	\
+ 	alloc_hooks(__kmalloc_node_noprof(PASS_BUCKET_PARAMS(_size, _b), _flags, NUMA_NO_NODE))
+ 
++#endif
+ #define kmem_buckets_alloc_track_caller(_b, _size, _flags)	\
+ 	alloc_hooks(__kmalloc_node_track_caller_noprof(PASS_BUCKET_PARAMS(_size, _b), _flags, NUMA_NO_NODE, _RET_IP_))
+@@ -1080,4 +1245,19 @@
+ static __always_inline __alloc_size(1) void *kmalloc_node_noprof(size_t size, gfp_t flags, int node)
+ {
++#ifdef __K3_NATIVE_T27__
++	void *p;
++
++	if (__builtin_constant_p(size) && size) {
++		if (size > KMALLOC_MAX_CACHE_SIZE)
++			p = __kmalloc_large_node_noprof(size, flags, node);
++		else
++			p = __kmalloc_cache_node_noprof(
++				kmalloc_caches[k3_kmalloc_type(flags)][kmalloc_index(size)],
++				flags, node, size);
++	} else {
++		p = __kmalloc_node_noprof(size, flags, node);
++	}
++	return k3_kmalloc_checked(p, size);
++#else
+ 	if (__builtin_constant_p(size) && size) {
+ 		unsigned int index;
+@@ -1092,4 +1272,5 @@
+ 	}
+ 	return __kmalloc_node_noprof(PASS_BUCKET_PARAMS(size, NULL), flags, node);
++#endif
+ }
+ #define kmalloc_node(...)			alloc_hooks(kmalloc_node_noprof(__VA_ARGS__))
+@@ -1177,7 +1358,11 @@
+ 	if (unlikely(check_mul_overflow(n, size, &bytes)))
+ 		return NULL;
++#ifdef __K3_NATIVE_T27__
++	return kmalloc_node_noprof(bytes, flags, node);
++#else
+ 	if (__builtin_constant_p(n) && __builtin_constant_p(size))
+ 		return kmalloc_node_noprof(bytes, flags, node);
+ 	return __kmalloc_node_noprof(PASS_BUCKET_PARAMS(bytes, NULL), flags, node);
++#endif
+ }
+ #define kmalloc_array_node(...)			alloc_hooks(kmalloc_array_node_noprof(__VA_ARGS__))

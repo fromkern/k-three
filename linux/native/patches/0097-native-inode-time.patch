@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -759,6 +759,9 @@
+ 	/* reserved wait address bit 3 */
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_atomic54.h>
++#endif
+ enum inode_state_flags_enum {
+ 	I_NEW			= (1U << __I_NEW),
+ 	I_SYNC			= (1U << __I_SYNC),
+@@ -825,12 +828,17 @@
+ 	};
+ 	dev_t			i_rdev;
+ 	loff_t			i_size;
++#ifdef __K3_NATIVE_T27__
++	k3_atomic54_t		i_atime_sec, i_mtime_sec, i_ctime_sec;
++	unsigned int		i_atime_nsec, i_mtime_nsec, i_ctime_nsec;
++#else
+ 	time64_t		i_atime_sec;
+ 	time64_t		i_mtime_sec;
+ 	time64_t		i_ctime_sec;
+ 	u32			i_atime_nsec;
+ 	u32			i_mtime_nsec;
+ 	u32			i_ctime_nsec;
++#endif
+ 	u32			i_generation;
+ 	spinlock_t		i_lock;	/* i_blocks, i_bytes, maybe i_size */
+ 	unsigned short          i_bytes;
+@@ -1875,7 +1883,11 @@
+ 
+ static inline time64_t inode_get_atime_sec(const struct inode *inode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_atomic54_read(&inode->i_atime_sec);
++#else
+ 	return READ_ONCE(inode->i_atime_sec);
++#endif
+ }
+ 
+ static inline long inode_get_atime_nsec(const struct inode *inode)
+@@ -1894,7 +1906,11 @@
+ static inline struct timespec64 inode_set_atime_to_ts(struct inode *inode,
+ 						      struct timespec64 ts)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_atomic54_set(&inode->i_atime_sec, ts.tv_sec);
++#else
+ 	WRITE_ONCE(inode->i_atime_sec, ts.tv_sec);
++#endif
+ 	WRITE_ONCE(inode->i_atime_nsec, ts.tv_nsec);
+ 	return ts;
+ }
+@@ -1910,7 +1926,11 @@
+ 
+ static inline time64_t inode_get_mtime_sec(const struct inode *inode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_atomic54_read(&inode->i_mtime_sec);
++#else
+ 	return READ_ONCE(inode->i_mtime_sec);
++#endif
+ }
+ 
+ static inline long inode_get_mtime_nsec(const struct inode *inode)
+@@ -1928,7 +1948,11 @@
+ static inline struct timespec64 inode_set_mtime_to_ts(struct inode *inode,
+ 						      struct timespec64 ts)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_atomic54_set(&inode->i_mtime_sec, ts.tv_sec);
++#else
+ 	WRITE_ONCE(inode->i_mtime_sec, ts.tv_sec);
++#endif
+ 	WRITE_ONCE(inode->i_mtime_nsec, ts.tv_nsec);
+ 	return ts;
+ }
+@@ -1950,16 +1974,32 @@
+  * different states of the file, and that are often fooled by multiple
+  * operations that occur in the same coarse-grained timer tick.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Position 20 leaves room for every nanosecond value below it,
++ * even as a signed balanced residue. Keep one-cell publication. */
++#define I_CTIME_QUERIED (1U << 20)
++#else
+ #define I_CTIME_QUERIED		((u32)BIT(31))
++#endif
+ 
+ static inline time64_t inode_get_ctime_sec(const struct inode *inode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_atomic54_read(&inode->i_ctime_sec);
++#else
+ 	return READ_ONCE(inode->i_ctime_sec);
++#endif
+ }
+ 
+ static inline long inode_get_ctime_nsec(const struct inode *inode)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int value = READ_ONCE(inode->i_ctime_nsec);
++
++	return value >= I_CTIME_QUERIED ? value - I_CTIME_QUERIED : value;
++#else
+ 	return READ_ONCE(inode->i_ctime_nsec) & ~I_CTIME_QUERIED;
++#endif
+ }
+ 
+ static inline struct timespec64 inode_get_ctime(const struct inode *inode)
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -646,9 +646,11 @@
+ 					 */
+ 	union {
+ 		pte_t orig_pte;		/* Value of PTE at the time of fault */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ 		pmd_t orig_pmd;		/* Value of PMD at the time of fault,
+ 					 * used by PMD fault only.
+ 					 */
++#endif
+ 	};
+ 
+ 	struct page *cow_page;		/* Page handler may use for COW fault */

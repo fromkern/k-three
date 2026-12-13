@@ -5,6 +5,24 @@
  * Architecture trap and exception handler, register dump, and signal dispatch.
  */
 
+#ifdef __K3_NATIVE_T27__
+#include <linux/printk.h>
+#include <linux/panic.h>
+#include <asm/k3_trap.h>
+
+void k3_show_registers(const struct pt_regs *regs)
+{
+    pr_emerg("r0=%d r1=%d r2=%d r3=%d\n", regs->r0, regs->r1, regs->r2, regs->r3);
+    pr_emerg("r4=%d r5=%d r6=%d\n", regs->r4, regs->r5, regs->r6);
+}
+
+void k3_kernel_die(const char *str, const struct pt_regs *regs, long err)
+{
+    if (regs)
+        k3_show_registers(regs);
+    panic("%s (error %ld)", str, err);
+}
+#else
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -57,3 +75,4 @@ void k3_kernel_die(const char *str, const struct pt_regs *regs, long err)
     }
     fflush(stdout);
 }
+#endif

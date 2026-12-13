@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/dqblk_qtree.h
++++ b/include/linux/dqblk_qtree.h
+@@ -46,6 +46,22 @@
+ int qtree_entry_unused(struct qtree_mem_dqinfo *info, char *disk);
+ static inline int qtree_depth(struct qtree_mem_dqinfo *info)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Quota files store four-octet block references and 32-bit IDs.
++	 * Count digits of the maximum ID to avoid overflowing the capacity
++	 * product for large blocks. dqi_usable_bs counts external octets. */
++	unsigned int epb = info->dqi_usable_bs / 4U;
++	unsigned int id = 4294967295U;
++	int depth = 0;
++
++	if (epb < 2)
++		__builtin_trap();
++	do {
++		id /= epb;
++		++depth;
++	} while (id);
++	return depth;
++#else
+ 	unsigned int epb = info->dqi_usable_bs >> 2;
+ 	unsigned long long entries = epb;
+ 	int i;
+@@ -53,6 +69,7 @@
+ 	for (i = 1; entries < (1ULL << 32); i++)
+ 		entries *= epb;
+ 	return i;
++#endif
+ }
+ int qtree_get_next_id(struct qtree_mem_dqinfo *info, struct kqid *qid);
+ 

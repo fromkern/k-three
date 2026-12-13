@@ -1,0 +1,253 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/bitops.h
++++ b/include/linux/bitops.h
+@@ -297,6 +297,8 @@
+ 	return word ? __ffs(word) : BITS_PER_LONG;
+ }
+ 
++#endif /* native bitops selection */
++
+ /**
+  * assign_bit - Assign value to a bit in memory
+  * @nr: the bit to set
+@@ -309,6 +311,7 @@
+ #define __assign_bit(nr, addr, value)					\
+ 	((value) ? __set_bit((nr), (addr)) : __clear_bit((nr), (addr)))
+ 
++#ifndef __K3_NATIVE_T27__
+ /**
+  * __ptr_set_bit - Set bit in a pointer's value
+  * @nr: the bit to set
+--- a/include/linux/pm.h
++++ b/include/linux/pm.h
+@@ -526,6 +526,19 @@
+ 
+ #define PM_EVENT_INVALID	(-1)
+ #define PM_EVENT_ON		0x0000
++#ifdef __K3_NATIVE_T27__
++#define PM_EVENT_FREEZE		BIT(0)
++#define PM_EVENT_SUSPEND	BIT(1)
++#define PM_EVENT_HIBERNATE	BIT(2)
++#define PM_EVENT_QUIESCE	BIT(3)
++#define PM_EVENT_RESUME		BIT(4)
++#define PM_EVENT_THAW		BIT(5)
++#define PM_EVENT_RESTORE	BIT(6)
++#define PM_EVENT_RECOVER	BIT(7)
++#define PM_EVENT_USER		BIT(8)
++#define PM_EVENT_REMOTE		BIT(9)
++#define PM_EVENT_AUTO		BIT(10)
++#else
+ #define PM_EVENT_FREEZE		0x0001
+ #define PM_EVENT_SUSPEND	0x0002
+ #define PM_EVENT_HIBERNATE	0x0004
+@@ -537,6 +550,7 @@
+ #define PM_EVENT_USER		0x0100
+ #define PM_EVENT_REMOTE		0x0200
+ #define PM_EVENT_AUTO		0x0400
++#endif
+ 
+ #define PM_EVENT_SLEEP		(PM_EVENT_SUSPEND | PM_EVENT_HIBERNATE)
+ #define PM_EVENT_USER_SUSPEND	(PM_EVENT_USER | PM_EVENT_SUSPEND)
+@@ -661,6 +675,19 @@
+ 
+ struct dev_pm_info {
+ 	pm_message_t		power_state;
++#ifdef __K3_NATIVE_T27__
++	bool			can_wakeup;
++	bool			async_suspend;
++	bool			in_dpm_list;	/* Owned by the PM core */
++	bool			is_prepared;	/* Owned by the PM core */
++	bool			is_suspended;	/* Ditto */
++	bool			is_noirq_suspended;
++	bool			is_late_suspended;
++	bool			no_pm;
++	bool			early_init;	/* Owned by the PM core */
++	bool			direct_complete;	/* Owned by the PM core */
++	unsigned long		driver_flags;
++#else
+ 	bool			can_wakeup:1;
+ 	bool			async_suspend:1;
+ 	bool			in_dpm_list:1;	/* Owned by the PM core */
+@@ -672,12 +699,22 @@
+ 	bool			early_init:1;	/* Owned by the PM core */
+ 	bool			direct_complete:1;	/* Owned by the PM core */
+ 	u32			driver_flags;
++#endif
+ 	spinlock_t		lock;
+ #ifdef CONFIG_PM_SLEEP
+ 	struct list_head	entry;
+ 	struct completion	completion;
+ 	struct wakeup_source	*wakeup;
+ 	bool			work_in_progress;	/* Owned by the PM core */
++#ifdef __K3_NATIVE_T27__
++	bool			wakeup_path;
++	bool			syscore;
++	bool			no_pm_callbacks;	/* Owned by the PM core */
++	bool			smart_suspend;	/* Owned by the PM core */
++	bool			must_resume;		/* Owned by the PM core */
++	bool			may_skip_resume;	/* Set by subsystems */
++	bool			strict_midlayer;
++#else
+ 	bool			wakeup_path:1;
+ 	bool			syscore:1;
+ 	bool			no_pm_callbacks:1;	/* Owned by the PM core */
+@@ -685,8 +722,13 @@
+ 	bool			must_resume:1;		/* Owned by the PM core */
+ 	bool			may_skip_resume:1;	/* Set by subsystems */
+ 	bool			strict_midlayer:1;
++#endif
++#else
++#ifdef __K3_NATIVE_T27__
++	bool			should_wakeup;
+ #else
+ 	bool			should_wakeup:1;
++#endif
+ #endif
+ #ifdef CONFIG_PM
+ 	struct hrtimer		suspend_timer;
+@@ -722,7 +764,11 @@
+ 	struct pm_subsys_data	*subsys_data;  /* Owned by the subsystem. */
+ 	void (*set_latency_tolerance)(struct device *, s32);
+ 	struct dev_pm_qos	*qos;
++#ifdef __K3_NATIVE_T27__
++	bool			detach_power_off;	/* Owned by the driver core */
++#else
+ 	bool			detach_power_off:1;	/* Owned by the driver core */
++#endif
+ };
+ 
+ extern int dev_pm_get_subsys_data(struct device *dev);
+--- a/include/linux/device.h
++++ b/include/linux/device.h
+@@ -698,23 +698,46 @@
+ 
+ 	enum device_removable	removable;
+ 
++#ifdef __K3_NATIVE_T27__
++	bool			offline_disabled;
++	bool			offline;
++	bool			of_node_reused;
++	bool			state_synced;
++#else
+ 	bool			offline_disabled:1;
+ 	bool			offline:1;
+ 	bool			of_node_reused:1;
+ 	bool			state_synced:1;
++#endif
+ #if defined(CONFIG_ARCH_HAS_SYNC_DMA_FOR_DEVICE) || \
+     defined(CONFIG_ARCH_HAS_SYNC_DMA_FOR_CPU) || \
+     defined(CONFIG_ARCH_HAS_SYNC_DMA_FOR_CPU_ALL)
++#ifdef __K3_NATIVE_T27__
++	bool			dma_coherent;
++#else
+ 	bool			dma_coherent:1;
+ #endif
++#endif
+ #ifdef CONFIG_DMA_OPS_BYPASS
++#ifdef __K3_NATIVE_T27__
++	bool			dma_ops_bypass;
++#else
+ 	bool			dma_ops_bypass : 1;
+ #endif
++#endif
+ #ifdef CONFIG_DMA_NEED_SYNC
++#ifdef __K3_NATIVE_T27__
++	bool			dma_skip_sync;
++#else
+ 	bool			dma_skip_sync:1;
+ #endif
++#endif
+ #ifdef CONFIG_IOMMU_DMA
++#ifdef __K3_NATIVE_T27__
++	bool			dma_iommu;
++#else
+ 	bool			dma_iommu:1;
++#endif
+ #endif
+ 
+ 	DECLARE_BITMAP(flags, DEV_FLAG_COUNT);
+@@ -768,7 +791,11 @@
+ 	struct list_head c_node;
+ 	struct device link_dev;
+ 	enum device_link_state status;
++#ifdef __K3_NATIVE_T27__
++	unsigned long flags;
++#else
+ 	u32 flags;
++#endif
+ 	refcount_t rpm_active;
+ 	struct kref kref;
+ 	struct work_struct rm_work;
+@@ -968,12 +995,20 @@
+ #endif
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline void dev_pm_set_driver_flags(struct device *dev, unsigned long flags)
++#else
+ static inline void dev_pm_set_driver_flags(struct device *dev, u32 flags)
++#endif
+ {
+ 	dev->power.driver_flags = flags;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline bool dev_pm_test_driver_flags(struct device *dev, unsigned long flags)
++#else
+ static inline bool dev_pm_test_driver_flags(struct device *dev, u32 flags)
++#endif
+ {
+ 	return !!(dev->power.driver_flags & flags);
+ }
+@@ -1265,7 +1300,11 @@
+ static inline int __must_check device_add_group(struct device *dev,
+ 					const struct attribute_group *grp)
+ {
++#ifdef __K3_NATIVE_T27__
++	const struct attribute_group *groups[2] = { grp, NULL };
++#else
+ 	const struct attribute_group *groups[] = { grp, NULL };
++#endif
+ 
+ 	return device_add_groups(dev, groups);
+ }
+@@ -1273,7 +1312,11 @@
+ static inline void device_remove_group(struct device *dev,
+ 				       const struct attribute_group *grp)
+ {
++#ifdef __K3_NATIVE_T27__
++	const struct attribute_group *groups[2] = { grp, NULL };
++#else
+ 	const struct attribute_group *groups[] = { grp, NULL };
++#endif
+ 
+ 	device_remove_groups(dev, groups);
+ }
+@@ -1313,7 +1356,11 @@
+ void device_links_supplier_sync_state_resume(void);
+ void device_link_wait_removal(void);
+ 
++#ifdef __K3_NATIVE_T27__
++static inline bool device_link_test(const struct device_link *link, unsigned long flags)
++#else
+ static inline bool device_link_test(const struct device_link *link, u32 flags)
++#endif
+ {
+ 	return !!(link->flags & flags);
+ }
+--- a/include/linux/pm_wakeup.h
++++ b/include/linux/pm_wakeup.h
+@@ -59,8 +59,13 @@
+ 	unsigned long		expire_count;
+ 	unsigned long		wakeup_count;
+ 	struct device		*dev;
++#ifdef __K3_NATIVE_T27__
++	bool			active;
++	bool			autosleep_enabled;
++#else
+ 	bool			active:1;
+ 	bool			autosleep_enabled:1;
++#endif
+ };
+ 
+ #define for_each_wakeup_source(ws) \

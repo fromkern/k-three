@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/stat.h
++++ b/include/uapi/linux/stat.h
+@@ -18,6 +18,18 @@
+ #define S_ISGID  0002000
+ #define S_ISVTX  0001000
+ 
++#ifdef __K3_NATIVE_T27__
++/* Linux mode numbers are external octal values, with the file type
++ * above the twelve permission and special bits. */
++#define K3_MODE_TYPE(m) (((unsigned int)(m) / 4096U) % 16U * 4096U)
++#define S_ISLNK(m)	(K3_MODE_TYPE(m) == S_IFLNK)
++#define S_ISREG(m)	(K3_MODE_TYPE(m) == S_IFREG)
++#define S_ISDIR(m)	(K3_MODE_TYPE(m) == S_IFDIR)
++#define S_ISCHR(m)	(K3_MODE_TYPE(m) == S_IFCHR)
++#define S_ISBLK(m)	(K3_MODE_TYPE(m) == S_IFBLK)
++#define S_ISFIFO(m)	(K3_MODE_TYPE(m) == S_IFIFO)
++#define S_ISSOCK(m)	(K3_MODE_TYPE(m) == S_IFSOCK)
++#else
+ #define S_ISLNK(m)	(((m) & S_IFMT) == S_IFLNK)
+ #define S_ISREG(m)	(((m) & S_IFMT) == S_IFREG)
+ #define S_ISDIR(m)	(((m) & S_IFMT) == S_IFDIR)
+@@ -25,6 +37,7 @@
+ #define S_ISBLK(m)	(((m) & S_IFMT) == S_IFBLK)
+ #define S_ISFIFO(m)	(((m) & S_IFMT) == S_IFIFO)
+ #define S_ISSOCK(m)	(((m) & S_IFMT) == S_IFSOCK)
++#endif
+ 
+ #define S_IRWXU 00700
+ #define S_IRUSR 00400
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -3245,12 +3245,22 @@
+ 
+ static inline bool execute_ok(struct inode *inode)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int mode = inode->i_mode;
++
++	return mode % 2 || (mode / 8) % 2 || (mode / 64) % 2 || S_ISDIR(mode);
++#else
+ 	return (inode->i_mode & S_IXUGO) || S_ISDIR(inode->i_mode);
++#endif
+ }
+ 
+ static inline bool inode_wrong_type(const struct inode *inode, umode_t mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return K3_MODE_TYPE(inode->i_mode) != K3_MODE_TYPE(mode);
++#else
+ 	return (inode->i_mode ^ mode) & S_IFMT;
++#endif
+ }
+ 
+ /**

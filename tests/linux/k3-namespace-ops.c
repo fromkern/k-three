@@ -30,9 +30,19 @@ int k3_namespace_ops(void)
     if (test_bit(K3_CLONE_NEWUTS, flags.words) ||
         !test_bit(K3_CLONE_NEWIPC, flags.words) ||
         !test_bit(K3_CLONE_NEWPID, flags.words)) return 2;
+#ifdef CONFIG_UTS_NS
+    /* Enabled namespaces allocate through kernel/utsname.c. The disabled
+     * fallback below is exercised by boot_defconfig only. */
+    if (k3_clone_requested(&raw, K3_CLONE_NEWUTS)) return 3;
+#else
     if (copy_utsname(raw, NULL, &old) != &old) return 3;
+#endif
     raw.octets[3] += 4;
+#ifdef CONFIG_UTS_NS
+    if (!k3_clone_requested(&raw, K3_CLONE_NEWUTS)) return 4;
+#else
     if (copy_utsname(raw, NULL, &old) != ERR_PTR(-EINVAL)) return 4;
+#endif
     if (unshare_userns(CLONE_NEWUSER + CLONE_NEWUTS, NULL) != -EINVAL) return 5;
     if (unshare_userns(CLONE_NEWUTS + CLONE_NEWPID, NULL)) return 6;
     set.cred = (struct cred *)&old;

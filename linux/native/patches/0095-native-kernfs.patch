@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/kernfs.h
++++ b/include/linux/kernfs.h
+@@ -92,6 +92,32 @@
+ 	struct mutex open_file_mutex[NR_KERNFS_LOCKS];
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++enum kernfs_node_type {
++	KERNFS_DIR		= (1U << 0),
++	KERNFS_FILE		= (1U << 1),
++	KERNFS_LINK		= (1U << 2),
++};
++
++#define KERNFS_TYPE_MASK		40U
++#define KERNFS_FLAG_MASK		(21523360U - KERNFS_TYPE_MASK)
++#define KERNFS_MAX_USER_XATTRS		128
++#define KERNFS_USER_XATTR_SIZE_LIMIT	131072U
++
++enum kernfs_node_flag {
++	KERNFS_ACTIVATED	= (1U << 4),
++	KERNFS_NS		= (1U << 5),
++	KERNFS_HAS_SEQ_SHOW	= (1U << 6),
++	KERNFS_HAS_MMAP		= (1U << 7),
++	KERNFS_LOCKDEP		= (1U << 8),
++	KERNFS_HIDDEN		= (1U << 9),
++	KERNFS_SUICIDAL		= (1U << 10),
++	KERNFS_SUICIDED		= (1U << 11),
++	KERNFS_EMPTY_DIR	= (1U << 12),
++	KERNFS_HAS_RELEASE	= (1U << 13),
++	KERNFS_REMOVING		= (1U << 14),
++};
++#else
+ enum kernfs_node_type {
+ 	KERNFS_DIR		= 0x0001,
+ 	KERNFS_FILE		= 0x0002,
+@@ -117,7 +143,17 @@
+ 	KERNFS_REMOVING		= 0x4000,
+ };
+ 
++#endif
+ /* @flags for kernfs_create_root() */
++#ifdef __K3_NATIVE_T27__
++enum kernfs_root_flag {
++	KERNFS_ROOT_CREATE_DEACTIVATED = 1,
++	KERNFS_ROOT_EXTRA_OPEN_PERM_CHECK = 3,
++	KERNFS_ROOT_SUPPORT_EXPORTOP = 9,
++	KERNFS_ROOT_SUPPORT_USER_XATTR = 27,
++	KERNFS_ROOT_INVARIANT_PARENT = 81,
++};
++#else
+ enum kernfs_root_flag {
+ 	/*
+ 	 * kernfs_nodes are created in the deactivated state and invisible.
+@@ -154,6 +190,7 @@
+ 	 */
+ 	KERNFS_ROOT_INVARIANT_PARENT		= 0x0010,
+ };
++#endif
+ 
+ /* type-specific structures for kernfs_node union members */
+ struct kernfs_elem_dir {
+@@ -221,11 +258,17 @@
+ 		struct kernfs_elem_attr		attr;
+ 	};
+ 
++#ifdef __K3_NATIVE_T27__
++	/* One inode cell plus a reuse generation. Export handles need
++	 * an explicit conversion before crossing the filesystem ABI. */
++	__k3_u54		id;
++#else
+ 	/*
+ 	 * 64bit unique ID.  On 64bit ino setups, id is the ino.  On 32bit,
+ 	 * the low 32bits are ino and upper generation.
+ 	 */
+ 	u64			id;
++#endif
+ 
+ 	void			*priv;
+ 	struct kernfs_iattrs	*iattr;
+@@ -351,6 +394,17 @@
+ 	return kn->flags & KERNFS_TYPE_MASK;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline ino_t kernfs_id_ino(__k3_u54 id)
++{
++	return id.low;
++}
++
++static inline ino_t kernfs_id_gen(__k3_u54 id)
++{
++	return id.high;
++}
++#else
+ static inline ino_t kernfs_id_ino(u64 id)
+ {
+ 	/* id is ino if ino_t is 64bit; otherwise, low 32bits */
+@@ -369,6 +423,7 @@
+ 		return id >> 32;
+ }
+ 
++#endif
+ static inline ino_t kernfs_ino(struct kernfs_node *kn)
+ {
+ 	return kernfs_id_ino(kn->id);
+@@ -477,7 +532,11 @@
+ void kernfs_init(void);
+ 
+ struct kernfs_node *kernfs_find_and_get_node_by_id(struct kernfs_root *root,
++#ifdef __K3_NATIVE_T27__
++						   __k3_u54 id);
++#else
+ 						   u64 id);
++#endif
+ #else	/* CONFIG_KERNFS */
+ 
+ static inline enum kernfs_node_type kernfs_type(struct kernfs_node *kn)

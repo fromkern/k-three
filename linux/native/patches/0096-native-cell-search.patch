@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/uaccess.h
++++ b/include/linux/uaccess.h
+@@ -10,6 +10,9 @@
+ #include <linux/ucopysize.h>
+ 
+ #include <asm/uaccess.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/string.h>
++#endif
+ 
+ /*
+  * Architectures that support memory tagging (assigning tags to memory regions,
+--- a/include/linux/string.h
++++ b/include/linux/string.h
+@@ -312,7 +312,9 @@
+ }
+ #endif
+ 
++#ifndef __HAVE_ARCH_MEMCHR_INV
+ void *memchr_inv(const void *s, int c, size_t n);
++#endif
+ char *strreplace(char *str, char old, char new);
+ 
+ /**
+--- a/lib/string.c
++++ b/lib/string.c
+@@ -815,6 +815,7 @@
+ EXPORT_SYMBOL(memchr);
+ #endif
+ 
++#ifndef __HAVE_ARCH_MEMCHR_INV
+ static void *check_bytes8(const u8 *start, u8 value, unsigned int bytes)
+ {
+ 	while (bytes) {
+@@ -881,3 +882,4 @@
+ 	return check_bytes8(start, value, bytes % 8);
+ }
+ EXPORT_SYMBOL(memchr_inv);
++#endif
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -936,7 +936,11 @@
+ static inline void inode_state_clear_raw(struct inode *inode,
+ 					 enum inode_state_flags_enum flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(inode->i_state, k3_flags_word_clear(inode->i_state, flags));
++#else
+ 	WRITE_ONCE(inode->i_state, inode->i_state & ~flags);
++#endif
+ }
+ 
+ static inline void inode_state_clear(struct inode *inode,
+@@ -965,7 +969,11 @@
+ {
+ 	enum inode_state_flags_enum flags;
+ 	flags = inode->i_state;
++#ifdef __K3_NATIVE_T27__
++	flags = k3_flags_word_clear(flags, clearflags);
++#else
+ 	flags &= ~clearflags;
++#endif
+ 	flags |= setflags;
+ 	inode_state_assign_raw(inode, flags);
+ }

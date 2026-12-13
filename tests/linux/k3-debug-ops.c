@@ -42,5 +42,11 @@ int k3_debug_ops(void)
     end = get_options("-2,3-5,010!", 6, ints);
     if (ints[0] != 5 || ints[1] != -2 || ints[2] != 3 || ints[3] != 4 || ints[4] != 5 || ints[5] != 8 || *end != '!') return 15;
     if (!parse_option_str("a,abc,d", "abc") || parse_option_str("abc,d", "ab")) return 16;
+    words[0] = 0;
+    words[1] = 19683;
+    words[2] = 0;
+    if (memchr_inv(words, 0, 3) != words + 1 || memchr_inv(words, 0, 1)) return 17;
+    if (memchr(words + 1, 0, 2) != words + 2 || memchr(words + 1, 0, 1)) return 18;
+    if (memchr_inv(NULL, 0, 0) || memchr(NULL, 0, 0)) return 19;
     return 0;
 }
