@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Audit production Kbuild inputs without linking test providers into Linux."""
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+from k3ld import initial_stack, link, read_object
+
+# Keep the scope explicit. This is a diagnostic link of the boot dependencies,
+# independent of Kbuild's complete vmlinux target.
+TARGETS = [
+    'arch/k3/kernel/head.o', 'arch/k3/kernel/entry.o',
+    'arch/k3/kernel/process.o', 'arch/k3/kernel/sched.o',
+    'arch/k3/kernel/setup.o', 'arch/k3/kernel/traps.o',
+    'arch/k3/kernel/irq.o', 'arch/k3/kernel/signal.o',
+    'arch/k3/kernel/time.o', 'arch/k3/kernel/sys_k3.o',
+    'arch/k3/kernel/ptrace.o',
+    'init/main.o', 'init/init_task.o', 'kernel/sched/core.o', 'kernel/sched/build_utility.o',
+    'mm/init-mm.o', 'kernel/nsproxy.o', 'kernel/pid.o', 'kernel/cred.o',
+    'fs/file.o', 'fs/fs_struct.o', 'kernel/signal.o', 'kernel/irq/dummychip.o',
+    'kernel/irq/irqdesc.o', 'kernel/irq/chip.o', 'kernel/softirq.o',
+    'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o',
+    'kernel/panic.o', 'lib/cmdline.o', 'lib/find_bit.o',
+    'drivers/char/random.o', 'arch/k3/lib/random_linux.o',
+]
+
+
+def audit(work, build):
+    out = work / 'out'
+    report = json.loads((work / 'kernel-report.json').read_text())
+    targets = TARGETS.copy()
+    config = set((out / '.config').read_text().splitlines())
+    if 'CONFIG_MODULES=y' in config:
+        targets.append('arch/k3/kernel/k3_ksyms.o')
+    if 'CONFIG_BLK_DEV_INITRD=y' not in config:
+        targets.append('init/noinitramfs.o')
+    # Use the same native toolchain and build rules as the real vmlinux job.
+    if build:
+        job = next(s for s in report['upstream_targets'] if s['stage'] == 'vmlinux')
+        command = job['command']
+        if command[-1] != 'vmlinux' or Path(command[2]).resolve() != work / 'source':
+            raise ValueError('unexpected Kbuild directory or target')
+        # Do not replay arbitrary command lines from a report.
+        # The generic build and explicit single-object goals can both
+        # invoke arch/k3. Serialize to avoid racing fixdep on the same .d.
+        command = ['make', '-C', str(work/'source'), 'O='+str(out), 'ARCH=k3',
+                   'CC='+str(ROOT/'tools/k3-linux-cc'), 'LD='+str(ROOT/'tools/k3-linux-ld'),
+                   '-j1', '-k', *targets]
+        with (work/'boot-inputs.log').open('w') as log:
+            status = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
+                                    timeout=300, check=False).returncode
+    else:
+        status = None
+    for stage in report['kernel_objects']:
+        for item in stage['objects']:
+            path = Path(item['path']).relative_to(out).as_posix()
+            if path not in targets:
+                targets.append(path)
+    inputs = {}
+    missing = []
+    sections = defaultdict(int)
+    exports = defaultdict(list)
+    imports = defaultdict(list)
+    for target in targets:
+        path = out / target
+        if not path.is_file():
+            missing.append(target)
+            continue
+        obj = read_object(path)
+        inputs[target] = obj
+        for section in obj.get('sections', []):
+            sections[section['name']] += section['size']
+        for symbol in obj['symbols']:
+            if symbol['global']:
+                exports[symbol['name']].append(target)
+        if initial_stack(obj):
+            for name in ('g_init_stack','g_init_thread_union','g___start_init_stack','g___end_init_stack'):
+                exports[name].append(target)
+        local = {s['name'] for s in obj['symbols']} | set(obj.get('weak', []))
+        for name in sorted({r['symbol'] for r in obj['relocations'] if r['symbol']} - local):
+            imports[name].append(target)
+    # k3ld publishes the setup bounds only for a real collected table.
+    if sections.get('.init.setup'):
+        for name in ('g___setup_start', 'g___setup_end'):
+            exports[name].append('<linker>')
+    unresolved = {key: values for key, values in imports.items() if key not in exports}
+    conflicts = {key: strong for key, values in exports.items()
+                 if len(strong := [t for t in values if key not in inputs.get(t, {}).get('weak', [])]) > 1}
+    error = None
+    try:
+        _, _, layout = link(list(inputs.values()), 3**13, 'start')
+    except ValueError as exc:
+        error = str(exc)
+        layout = None
+    summary = dict(scope='selected upstream boot dependencies', kbuild_exit=status,
+                   objects=list(inputs), missing_objects=missing, section_cells=sections,
+                   unresolved=unresolved, duplicate_strong=conflicts, exports=exports,
+                   link_error=error, layout=layout)
+    path = work / ('boot-link.json' if build else 'boot-link-inspect.json')
+    path.write_text(json.dumps(summary, indent=2, sort_keys=True)+'\n')
+    print(f'{len(inputs)} objects, {len(missing)} missing, {len(unresolved)} unresolved, '
+          f'{len(conflicts)} conflicting symbols, link error {error!r}')
+    return int(bool(status or missing or unresolved or conflicts or error))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--workdir', type=Path, required=True)
+    parser.add_argument('--build', action='store_true', help='request production objects through make -k')
+    args = parser.parse_args()
+    sys.exit(audit(args.workdir.resolve(), args.build))

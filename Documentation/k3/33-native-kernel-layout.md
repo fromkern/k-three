@@ -10,11 +10,19 @@ root with an unmodified upstream source directory and a new work directory.
 python3 linux/scripts/probe-native-kernel.py --upstream "$LINUX_SOURCE" --workdir "$WORK"
 python3 tests/test_kernel_prepare.py --workdir "$WORK"
 python3 tests/test_native_kbuild.py --upstream "$LINUX_SOURCE" --output "$WORK-modpost"
+python3 linux/scripts/audit-native-link.py --workdir "$WORK" --build
 ```
 
 Use `--config boot_defconfig` on the first command for the minimal build.
 The probe exits nonzero while the kernel and RNG targets fail. Run the
-remaining commands independently.
+remaining commands in order, even when the probe fails. Keep each Kbuild
+job on the same output directory sequential to avoid races on dependency
+files. The link audit asks Kbuild for a selected set of production objects
+and writes section sizes, missing objects, symbol providers and unresolved
+imports to `boot-link.json`. It attempts a native link at cell 1594323 and
+returns failure for incomplete inputs. Omit `--build` to inspect existing
+objects in `boot-link-inspect.json` without replacing the build report.
+The audit does not supply providers or build a complete kernel.
 Inspect `kernel-report.json` for each target and `verified-stages.json` for
 VM results. The guest links 37 configured objects with additional Kbuild objects,
 including `process.o`, `cmdline.o` and test entry points, at two addresses. A standalone `lib/find_bit.o` imports
@@ -33,7 +41,7 @@ the bounded RNG sampler. Its entropy provider remains unresolved.
 
 - Sectioned compilations retain prototype and aggregate metadata across
   lexer windows. Field storage is shared within the existing translation
-  unit budget. Direct calls snapshot by-value records, including results
+  unit budget. Direct and indirect calls snapshot by-value records, including results
   from statement expressions. Block-scope record literals and assignments
   evaluate their operands even for empty UP lock records.
 - The compiler selects typed C11 generic associations and infers initialized
@@ -116,16 +124,25 @@ memory discovery and execution of `setup_arch()` remain unverified.
 
 ## Boot path and verification limits
 
-The supervisor entry relocates against the end of the initial stack.
-The architecture scheduler object imports the upstream initial task,
-thread information and `start_kernel`. Kbuild compiles that object and the
-guest checks task binding with a separate fixture. The initial task and
-the kernel entry are still unresolved in a complete image.
+Kbuild produces upstream `init/init_task.o` and `mm/init-mm.o`. The native
+linker places the four-cell initial thread record at a multiple of 6561
+and reserves the remainder of that stack. The supervisor entry loads its
+upper boundary, installs the vector, then calls `k3_boot_start`. The
+scheduler object imports `start_kernel`, which is still unresolved.
+The binding test runs separately. No full scheduler startup has run.
 
 The trap frame has a seven-cell register prefix and one saved privilege
-cell. The VM test installs the actual Kbuild vector, triggers a supervisor
-trap and checks register restoration, the saved mode and `ERET`. It uses
-a separate entry point. Linux user exception dispatch remains incomplete.
+cell. Guest tests exercise a supervisor breakpoint, hardware IRQ 0 with
+an observer and `ERET`. A dedicated vector exercises user signal frames.
+Linux generic IRQ routing, user syscall dispatch and signal delivery have
+not executed. The typed syscall entry points still require Linux providers.
+
+The assembler and ELF transport preserve `.init.rodata` and trailing
+`.init.setup` sections. The native linker collects private three-cell
+parameter records in input order and relocates their string and function
+addresses. General GNU linker scripts and archive linking are still open.
+Large zero-fill arrays use the existing image capacity. Designated sparse
+arrays store explicit values in the existing initializer pool.
 
 The upstream printk ring buffer compiles with native sequence arithmetic.
 Register diagnostics in `traps.o` import `_printk` and `panic`. Neither
