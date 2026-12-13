@@ -83,11 +83,11 @@ def validate_object(obj):
                 'invalid relocation symbol')
         if kind=='REL17': require((words[offset]+40)%81 in (18,19,20,21),'REL17 site is not a branch')
     if version==2:
-        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=9,'invalid native sections')
+        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=11,'invalid native sections')
         position=0;seen=set()
         for section in sections:
             fields(section,('name','offset','size'));name=section['name']
-            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data','.data..once','.initcallrootfs.init','.data..init_thread_info') and name not in seen,'invalid/repeated native section')
+            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data','.data..once','.initcallrootfs.init','.data..init_thread_info','.init.rodata','.init.setup') and name not in seen,'invalid/repeated native section')
             seen.add(name)
             require(integer(section['offset'],position,position) and integer(section['size'],0,len(words)-position),'invalid section word extent')
             position+=section['size']
@@ -130,8 +130,20 @@ def link(objects,base,entry):
     modules=[]
     exports={}
     weak_exports=set()
+    setup_tables=[]
+    setup_words=[]
     for obj in objects:
         stack=initial_stack(obj)
+        setup=next((sec for sec in obj.get('sections',()) if sec['name']=='.init.setup'),None)
+        end=len(obj['words'])
+        if setup:
+            end=setup['offset']
+            require(setup is obj['sections'][-1] and setup['size'] and not setup['size']%3,
+                    'expected complete trailing three-cell setup records')
+            require(all(not sym['global'] for sym in obj['symbols'] if sym['offset']>=end),
+                    'setup records must be private')
+        setup_tables.append((end,len(setup_words)))
+        setup_words.extend(obj['words'][end:])
         pos=base+len(words)
         padding=(-pos)%obj['alignment']
         if stack:
@@ -140,8 +152,8 @@ def link(objects,base,entry):
             require((pos+padding)%obj['alignment']==0 and
                     (pos+padding+stack['offset'])%THREAD_WORDS==0,
                     'incompatible initial stack and object alignment')
-        require(len(words)+padding+len(obj['words'])<=WORDS,'linked image exceeds tool word capacity')
-        require(base+len(words)+padding+len(obj['words'])<=R,'linked image exceeds architectural namespace')
+        require(len(words)+padding+end+len(setup_words)<=WORDS,'linked image exceeds tool word capacity')
+        require(base+len(words)+padding+end+len(setup_words)<=R,'linked image exceeds architectural namespace')
         words.extend([0]*padding)
         module_base=base+len(words)
         local={}
@@ -160,7 +172,7 @@ def link(objects,base,entry):
                     weak_exports.discard(name)
                 exports[name]=address
         modules.append((module_base,local))
-        words.extend(obj['words'])
+        words.extend(obj['words'][:end])
         if stack:
             low=module_base+stack['offset']
             high=low+THREAD_WORDS
@@ -170,16 +182,34 @@ def link(objects,base,entry):
                                ('g___start_init_stack',low),('g___end_init_stack',high)]:
                 require(name not in exports,'duplicate export: '+name)
                 exports[name]=value
+    # Collect the private parameter records in input order. Their offsets
+    # are no longer module-relative, including relocations inside records.
+    setup_base=base+len(words)
+    if setup_words:
+        require(len(words)+len(setup_words)<=WORDS and setup_base+len(setup_words)<R,
+                'setup table exceeds image capacity')
+        words.extend(setup_words)
+        for name,address in [('g___setup_start',setup_base),('g___setup_end',base+len(words))]:
+            require(name not in exports,'duplicate export: '+name)
+            exports[name]=address
     require(words,'cannot link an empty executable')
     require(entry in exports,'entry symbol is not exported: '+entry)
     start=exports[entry]
     require(base<=start<base+len(words),'entry symbol is outside payload')
-    for obj,(module_base,local) in zip(objects,modules):
+    for obj,(module_base,local),(end,table) in zip(objects,modules,setup_tables):
+        moved=end<len(obj['words'])
+        if moved:
+            for symbol in obj['symbols']:
+                if symbol['offset']>=end:
+                    local[symbol['name']]=setup_base+table+symbol['offset']-end
         weak=set(obj.get('weak',()))
         for relocation in obj['relocations']:
             kind=relocation['type']
             name=relocation['symbol']
-            if kind=='BASE27': target=module_base
+            if kind=='BASE27':
+                target=module_base
+                if moved and end<=relocation['addend']<=len(obj['words']):
+                    target=setup_base+table-end
             elif name in weak: target=exports.get(name,0)
             else:
                 require(name in local or name in exports,'undefined symbol: '+name)
@@ -188,6 +218,9 @@ def link(objects,base,entry):
             if kind=='WRAP27':target%=R
             require(0<=target<R,'relocated target exceeds architectural namespace')
             site=module_base+relocation['offset']
+            if moved and relocation['offset']>=end:
+                require(kind!='REL17','branch inside setup table')
+                site=setup_base+table+relocation['offset']-end
             index=site-base
             if kind=='REL17':
                 require(site+1<R,'branch continuation exceeds architectural namespace')

@@ -38,7 +38,7 @@ static int contract_index(void)
     return (int)arg->val;
 }
 
-static void parse_attributes(function_contract *contract,bool internal_inline,int *cleanup)
+static void parse_attributes(function_contract *contract,bool internal_inline,int *cleanup,bool object)
 {
     while(cur_tok()->type==TOK_IDENT && !strcmp(cur_tok()->text,"__attribute__")) {
         advance_tok();
@@ -84,11 +84,20 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
             else if(!strcmp(name->text,"__warn_unused_result__") || !strcmp(name->text,"warn_unused_result"))
                 contract->warn_unused=true;
             else if(!strcmp(name->text,"__noreturn__") || !strcmp(name->text,"noreturn")) contract->no_return=true;
+            else if(object && (!strcmp(name->text,"aligned") || !strcmp(name->text,"__aligned__"))) {
+                expect_tok(TOK_LPAREN,"'(' after aligned");
+                int type;
+                if(parse_integer_constant_expression("native word alignment",&type)!=1)
+                    type_error("only one-word aligned attributes are implemented");
+                expect_tok(TOK_RPAREN,"')' after alignment");
+            }
             else if(!strcmp(name->text,"__section__") || !strcmp(name->text,"section")) {
                 expect_tok(TOK_LPAREN,"'(' before section");
                 char section[MAX_STR];
                 parse_section_name(section);
-                if(!strcmp(section,".init.text")) contract->init_text=true;
+                if(!strcmp(section,".init.setup")) contract->setup=true;
+                else if(!strcmp(section,".init.rodata")) contract->init_rodata=true;
+                else if(!strcmp(section,".init.text")) contract->init_text=true;
                 else if(!strcmp(section,".init.data")) contract->init_data=true;
                 else if(!strcmp(section,".data")) contract->explicit_data=true;
                 else if(!strcmp(section,".data..once")) contract->once_data=true;
@@ -188,7 +197,7 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
     if(contract.retain) type_error("used function emission is unsupported");
-    if(contract.initial_thread || contract.rootfs_call || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
+    if(contract.setup || contract.init_rodata || contract.initial_thread || contract.rootfs_call || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
 }
 
@@ -353,5 +362,5 @@ static void check_printf_call(expression *call, function_contract contract)
 
 static void function_attributes(function_contract *contract,bool internal_inline)
 {
-    parse_attributes(contract,internal_inline,NULL);
+    parse_attributes(contract,internal_inline,NULL,false);
 }

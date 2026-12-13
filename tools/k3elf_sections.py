@@ -6,11 +6,11 @@ Section order preserves native object offsets; this is not a module ABI or
 section-regrouping linker. Canonical re-encoding validates every ELF field.
 """
 import struct
-from k3elf import EH,SH,SYM,RELA,ABI,KINDS,LIMIT,need,align
+from k3elf import EH,SH,SYM,RELA,ABI,KINDS,LIMIT,MAX_WORDS,need,align
 FLAGS=0x4b330002
 PROPERTIES={'.text':(1,6),'.rodata':(1,2),'.data':(1,3),'.bss':(8,3),
             '.init.text':(1,6),'.init.data':(1,3),'.data..once':(1,3),'.initcallrootfs.init':(1,3),
-            '.data..init_thread_info':(1,3)}
+            '.data..init_thread_info':(1,3),'.init.rodata':(1,2),'.init.setup':(1,3)}
 
 def section_for(obj,offset):
     for i,s in enumerate(obj['sections']):
@@ -87,7 +87,7 @@ def decode(data):
     secs=[];words=[]
     for i in range(n):
         offset,size=struct.unpack_from('<QQ',note,prefix+fixed+16*i)
-        need(offset==len(words) and size<=65536-len(words),'invalid native word extent')
+        need(offset==len(words) and size<=MAX_WORDS-len(words),'invalid native word extent')
         name=cstring(names,headers[i+1][0]);need(name in PROPERTIES,'unknown native section')
         need(headers[i+1][5]==size*8,'section serialization size mismatch')
         if name=='.bss':need(headers[i+1][1]==8,'.bss must be NOBITS');values=[0]*size

@@ -218,7 +218,7 @@ $(BUILD)/k3dbg: $(BUILD)/k3dbg.o $(BUILD)/image.o $(BUILD)/disasm.o $(LIB)
 $(BUILD)/k3forth: $(BUILD)/k3forth.o $(BUILD)/image.o $(LIB)
 	$(CC) $(STD) $(WARNFLAGS) $(CFLAGS) $(CPPFLAGS) $^ -o $@
 
-$(BUILD)/k3cc: tools/k3cc.c $(wildcard tools/k3cc_*.inc) runtime/uword.c | $(BUILD)
+$(BUILD)/k3cc: tools/k3cc.c $(wildcard tools/k3cc_*.inc) runtime/uword.c core/image.h core/memory.h core/ternary.h | $(BUILD)
 	$(CC) $(STD) $(WARNFLAGS) $(CFLAGS) $(CPPFLAGS) $< -o $@
 
 $(BUILD)/boot.o: linux/arch/k3/boot.c | $(BUILD)
@@ -346,7 +346,7 @@ $(BUILD)/k3dbg_debug: tools/k3dbg.c core/vm.c core/control.c core/memory.c core/
 $(BUILD)/k3forth_debug: tools/k3forth.c core/vm.c core/control.c core/memory.c core/isa.c core/ternary.c core/packed.c core/syscall.c core/image.c core/io.c | $(BUILD)
 	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
 
-$(BUILD)/k3cc_debug: tools/k3cc.c $(wildcard tools/k3cc_*.inc) runtime/uword.c | $(BUILD)
+$(BUILD)/k3cc_debug: tools/k3cc.c $(wildcard tools/k3cc_*.inc) runtime/uword.c core/image.h core/memory.h core/ternary.h | $(BUILD)
 	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $< -o $@
 
 examples: $(TOOLS)

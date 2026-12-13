@@ -139,7 +139,10 @@ static int type_words(int type)
     }
     if(t.kind==TY_ARRAY) {
         int size=type_words(t.base);
-        if(t.count<=0 || size>K3_MAX_WORDS/t.count) type_error("array exceeds compiler capacity");
+        /* A sectioned zero-fill array needs no initializer pool. Keep the
+         * existing stack, record and initialized-data checks at allocation. */
+        int limit=g_sections ? K3_IMAGE_MAX_WORDS : K3_MAX_WORDS;
+        if(t.count<=0 || size>limit/t.count) type_error("array exceeds compiler capacity");
         return size*t.count;
     }
     type_error("sizeof incomplete type or invalid object type");
@@ -292,7 +295,7 @@ static int parse_array_declarator_mode(int type,bool allow_incomplete_outer)
         if(allow_incomplete_outer && depth==0 && cur_tok()->type==TOK_RBRACKET) bound=0;
         else {
             bound=parse_integer_constant_expression("array bound",&bound_type);
-            if(bound<=0 || bound>K3_MAX_WORDS) type_error("array size must be a positive constant within compiler capacity");
+            if(bound<=0 || bound>(g_sections ? K3_IMAGE_MAX_WORDS : K3_MAX_WORDS)) type_error("array size must be a positive constant within compiler capacity");
         }
         counts[depth++]=(int)bound;
         expect_tok(TOK_RBRACKET,"']' after array size");

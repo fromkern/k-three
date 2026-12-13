@@ -42,6 +42,12 @@ SECTIONS
     . = K3_ROUND_UP(K3_PAGE_WORDS);
     __init_begin = .;
     .init.text : { *(.init.text .init.text.*) }
+    .init.rodata : { *(.init.rodata) }
+    .init.setup : {
+        __setup_start = .;
+        KEEP(*(.init.setup))
+        __setup_end = .;
+    }
     .init.data : {
         *(.init.data .init.data.*)
         __initcall_start = .;

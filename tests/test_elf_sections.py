@@ -23,6 +23,86 @@ class Sections(unittest.TestCase):
         source.write_text('''const int readonly=1;int value=41;int *pointer=&value;int zero[9];
 int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return zero[2];}''')
         self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]);return obj
+    def test_sparse_descriptor_array_relocations(self):
+        src=self.path/'sparse.c'
+        obj=src.with_suffix('.o')
+        src.write_text('''struct entry {int tag;int *p;int extra;};
+int shared=20;
+struct entry ring[6561]={
+ [6560]={.tag=22,.p=&shared},
+ [2]={.tag=4,.p=&shared},[2]={.extra=7},
+ [0]={.tag=1}};
+int main(void){
+ if(ring[2].tag || ring[2].p || ring[2].extra!=7)return -1;
+ if(ring[6559].tag || ring[0].tag!=1)return -2;
+ return ring[6560].tag+*ring[6560].p;
+}''')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj])
+        native=read_object(obj)
+        pos=next(s['offset'] for s in native['symbols'] if s['name']=='g_ring')
+        refs=[r['offset'] for r in native['relocations'] if r['symbol']=='g_shared']
+        self.assertEqual(refs,[pos+6560*3+1])
+        asm=self.path/'start.s';start=asm.with_suffix('.o')
+        asm.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',asm,'-o',start])
+        for base in (1000000,3**27//2+1000):
+            image=self.path/'sparse.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+
+    def test_large_zero_fill_does_not_consume_initializer_or_stack_storage(self):
+        source=self.path/'large.c'
+        obj=source.with_suffix('.o')
+        cmd=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]
+        source.write_text('static char ring[177147];int n[2]={1,2};int get(void){return ring[177146]+n[1];}')
+        self.run_tool(cmd)
+        native=read_object(obj)
+        bss=next(s for s in native['sections'] if s['name']=='.bss')
+        self.assertEqual(bss['size'],177147)
+        self.assertLess(obj.stat().st_size,177147)
+        for invalid in ['int x[531442];','int x[177147]={0};',
+                        'int f(void){int x[177147];return x[0];}',
+                        'struct Big {char data[177147];};struct Big b;']:
+            source.write_text(invalid)
+            self.run_tool(cmd,good=False)
+
+    def test_setup_table_collects_private_records_and_relocates_fields(self):
+        objects=[]
+        for i,tag in enumerate(('A','B')):
+            source=self.path/f'option{i}.c'
+            obj=source.with_suffix('.o')
+            source.write_text('''struct param { const char *name; int (*fn)(char *); int early; };
+static int parse(char *arg){return arg[0]-45;}
+static const char key[] __attribute__((section(".init.rodata"))) __attribute__((aligned(1)))="'''+tag+'''";
+static struct param option __attribute__((used,section(".init.setup"),aligned(__alignof__(struct param))))={key,parse,'''+str(i)+'''};
+''')
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj])
+            sections={s['name']:s['size'] for s in read_object(obj)['sections']}
+            self.assertEqual((sections['.init.setup'],sections['.init.rodata']),(3,2))
+            objects.append(obj)
+        reader=self.path/'reader.c'
+        reader.write_text('''struct param { const char *name; int (*fn)(char *); int early; };
+extern const struct param __setup_start[],__setup_end[];
+int main(void){
+ const struct param *a=__setup_start,*b=a+1;
+ if(b+1!=__setup_end || a->early || !b->early)return -1;
+ if(a->name[0]!=65 || b->name[0]!=66)return -2;
+ return a->fn((char *)a->name)+b->fn((char *)b->name)+b->early;
+}''')
+        obj=reader.with_suffix('.o')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',reader,'-o',obj])
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        for base in (1000000,3**27//2+1000):
+            image=self.path/'params.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,*objects,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+
     def test_local_static_string_table(self):
         source=self.path/'table.c'
         source.write_text("""int lookup(int n){

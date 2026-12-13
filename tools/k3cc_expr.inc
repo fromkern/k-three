@@ -852,7 +852,7 @@ static void emit_record_copy(FILE *out,int type);
 static size_t reserve_call_record(int type)
 {
     int words=type_words(type);
-    if(!g_in_function || words<=0 || g_frame_words>K3_MAX_WORDS-(size_t)words)
+    if(!g_in_function || words<=0 || (size_t)words>K3_MAX_WORDS-g_frame_words)
         type_error("invalid aggregate call slot");
     g_frame_words+=(size_t)words;
     if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;

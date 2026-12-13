@@ -3,9 +3,31 @@
  * .field[index] = value continues at the following subobject, including when
  * the source elides inner braces. All offsets are native logical word units. */
 #define MAX_INIT_DEPTH 64
-typedef struct { FILE *out; int local,tail_words; size_t start; bool static_storage; bool written[K3_MAX_WORDS]; } initializer_target;
+typedef struct { FILE *out; int local,tail_words; size_t start; bool static_storage,sparse; bool written[K3_MAX_WORDS]; } initializer_target;
+/* Large designated tables consume the same bounded pool as dense data,
+ * but only for explicitly initialized cells. Keep the order index sorted
+ * without moving references or invalidating override diagnostics. */
+static size_t initializer_slot(initializer_target *target,int offset)
+{
+    if(!target->sparse) return target->start+(size_t)offset;
+    size_t lo=target->start,hi=g_init_pool_used;
+    while(lo<hi) {
+        size_t mid=lo+(hi-lo)/2;
+        if(g_sparse_offset[g_sparse_order[mid]]<offset) lo=mid+1;
+        else hi=mid;
+    }
+    if(lo<g_init_pool_used && g_sparse_offset[g_sparse_order[lo]]==offset)
+        return g_sparse_order[lo];
+    if(g_init_pool_used==K3_MAX_WORDS) type_error("too many explicit static initializer words");
+    memmove(g_sparse_order+lo+1,g_sparse_order+lo,(g_init_pool_used-lo)*sizeof(*g_sparse_order));
+    size_t slot=g_init_pool_used++;
+    g_sparse_order[lo]=slot;
+    g_sparse_offset[slot]=offset;
+    return slot;
+}
 static void diagnose_initializer_write(initializer_target *target,int offset)
 {
+    if(target->sparse) offset=(int)initializer_slot(target,offset);
     if(target->written[offset]) native_diagnostic("override-init",cur_tok()->line,"explicit initializer replaces an earlier native cell value");
     target->written[offset]=true;
 }
@@ -55,7 +77,7 @@ static void advance_initializer_path(int root,int *path,int *depth)
 static void store_initializer_constant(initializer_target *target,int offset,int64_t value)
 {
     if(target->static_storage) {
-        size_t slot=target->start+(size_t)offset;
+        size_t slot=initializer_slot(target,offset);
         g_init_pool[slot]=value;g_init_references[slot][0]='\0';
     } else {
         fprintf(target->out,"    li r0, #%lld\n",(long long)value);
@@ -65,6 +87,14 @@ static void store_initializer_constant(initializer_target *target,int offset,int
 static void clear_initializer_object(initializer_target *target,int type,int offset)
 {
     int words=type_words(type);
+    if(target->sparse) {
+        for(size_t i=target->start;i<g_init_pool_used;i++)
+            if(g_sparse_offset[i]>=offset && g_sparse_offset[i]<offset+words) {
+                g_init_pool[i]=0;
+                g_init_references[i][0]='\0';
+            }
+        return;
+    }
     for(int i=0;i<words;i++) store_initializer_constant(target,offset+i,0);
 }
 static bool character_array(int type)
@@ -136,7 +166,7 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         }
         diagnose_initializer_write(target,offset);
         if(target->static_storage) {
-            size_t slot=target->start+(size_t)offset;
+            size_t slot=initializer_slot(target,offset);
             g_init_pool[slot]=0;g_init_references[slot][0]='\0';
             if(type_is_pointer(type)) parse_pointer_initializer(type,&g_init_pool[slot],g_init_references[slot]);
             else g_init_pool[slot]=convert_constant(parse_const_int("static initializer element"),type);
