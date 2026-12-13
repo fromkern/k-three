@@ -242,6 +242,7 @@ int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
           'void_object':'int main(){void x;return 0;}',
           'void_deref':'int main(){void *p=0;return *p;}',
           'void_value':'void f(void){}int main(){return f();}',
+          'conflicting_union':'struct A{union{int a;int b;};};struct A t={.a=1,.b=2};int main(){return 0;}',
           'nested_tail':'struct A{int x;int a[];};struct B{struct A b;};struct B b={{1,{2}}};int main(){return 0;}',
           'local_tail':'struct A{int x;int a[];};int main(){struct A a={1,{2}};return 0;}',
           'inferred_sparse':'int a[]={[5]=1};int main(){return 0;}',
@@ -333,6 +334,15 @@ int values(int a,int b,int c,int d,char fifth,unsigned char sixth,_Bool seventh,
 }
 int main(void){F f=values;return f(1,2,3,4,9842,-1,-10,42);}
 ''')
+    def test_first_anonymous_union_member_and_following_field(self):
+        self.execute('''struct Node {int prev;union {unsigned int flags;struct {int n;} atomic;};int next;};
+struct Node a={1,3,5};
+struct Node b={.flags=9,.next=11};
+int main(void){
+ struct Node c={.prev=13,.flags=3,7};
+ if(c.next!=7 || a.next!=5 || b.prev!=0)return -1;
+ return a.atomic.n+a.next+b.flags+b.next+c.prev+1;}''')
+
     def test_static_flexible_tail_is_per_definition(self):
         self.execute('''struct A {int n;int values[];};
 struct A a={.n=2,.values={10,12}};

@@ -418,6 +418,11 @@ static int parse_type_specifier(void)
                     if(words>K3_MAX_WORDS-origin) type_error("anonymous aggregate exceeds compiler capacity");
                     for(int i=0;i<inner->field_count;i++) {
                         field_def field=inner->fields[i];
+                        /* An anonymous union contributes one positional
+                         * initializer. Nested anonymous alternatives have no
+                         * unambiguous flattened first member. */
+                        if(inner->is_union && inner->field_count>1)
+                            field.initializer_span=(!i && !field.promoted) ? inner->field_count : 0;
                         field.promoted=true;
                         if(find_field(si,field.name)>=0) type_error("duplicate promoted aggregate field");
                         reserve_field(outer);
@@ -425,8 +430,6 @@ static int parse_type_specifier(void)
                         outer->fields[outer->field_count++]=field;
                     }
                     if(origin+words>outer->total_size) outer->total_size=origin+words;
-                    /* A single promoted member has no overlapping alternative. */
-                    outer->anonymous_union|=(inner->is_union && inner->field_count!=1) || inner->anonymous_union;
                     continue;
                 }
                 do {
@@ -442,7 +445,7 @@ static int parse_type_specifier(void)
                     if(words>K3_MAX_WORDS-origin) type_error("aggregate exceeds compiler capacity");
                     field_def *field=&structure->fields[structure->field_count++];
                     snprintf(field->name,MAX_IDENT,"%s",name->text);
-                    field->promoted=false;field->type=member;field->size=words;field->offset=origin;
+                    field->initializer_span=1;field->promoted=false;field->type=member;field->size=words;field->offset=origin;
                     if(origin+words>structure->total_size) structure->total_size=origin+words;
                 } while(match_tok(TOK_COMMA));
                 expect_tok(TOK_SEMI,"';' after field declaration");

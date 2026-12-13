@@ -28,10 +28,8 @@ static int initializer_child(int type,int index,int *offset)
     }
     struct_def *record=&g_structs[g_types[type].base];
     field_def *field=&record->fields[index];
-    /* Zeroing storage also initializes the unused union. A designator
-     * outside it is safe. Reject paths that select overlapping fields. */
-    if(record->is_union || (record->anonymous_union && field->promoted))
-        type_error("union aggregate initialization is not implemented");
+    if(record->is_union || !field->initializer_span)
+        type_error("unsupported union initializer alternative");
     *offset=field->offset;return field->type;
 }
 static int initializer_path_type(int root,const int *path,int depth,int *offset)
@@ -46,7 +44,11 @@ static void advance_initializer_path(int root,int *path,int *depth)
 {
     while(*depth) {
         int unused,parent=initializer_path_type(root,path,*depth-1,&unused);
-        if(++path[*depth-1]<initializer_children(parent)) return;
+        int step=1;
+        if(g_types[parent].kind==TY_STRUCT)
+            step=g_structs[g_types[parent].base].fields[path[*depth-1]].initializer_span;
+        path[*depth-1]+=step;
+        if(path[*depth-1]<initializer_children(parent)) return;
         --*depth;
     }
 }

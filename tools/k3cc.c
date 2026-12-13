@@ -401,6 +401,7 @@ typedef struct {
     int  offset;                /* word offset from struct base */
     int  size;                  /* 1 for scalar, N for array */
     int  type;
+    int initializer_span;       /* flattened fields consumed, 0 for a union alternative */
     bool promoted;              /* validated in an anonymous nested record */
 } field_def;
 
@@ -410,7 +411,7 @@ typedef struct {
     int       field_capacity;
     int       field_count;
     int       total_size;       /* sum of all field sizes */
-    bool      complete, is_union, anonymous_union;
+    bool      complete, is_union;
 } struct_def;
 
 static struct_def *g_structs;
