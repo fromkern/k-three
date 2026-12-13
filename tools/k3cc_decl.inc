@@ -499,6 +499,26 @@ static void parse_external_declaration(FILE *out)
         if(annotated) type_error("attribute requires a function");
         if(inline_hint) type_error("inline requires a function declaration");
         for(;;) {
+            /* A function typedef may declare multiple prototypes in a
+             * single declaration, interleaved with pointer objects. */
+            if(g_types[type].kind==TY_FUNCTION) {
+                if(contract.initial_thread || contract.setup || contract.init_rodata ||
+                   contract.rootfs_call || contract.once_data || contract.init_data ||
+                   contract.explicit_data || contract.retain || contract.maybe_unused)
+                    type_error("unsupported placement on a function typedef declaration");
+                if(find_global(name->text)>=0 || find_enum_value(name->text)>=0 ||
+                   find_alias(name->text)>=0)
+                    type_error("function conflicts with ordinary identifier");
+                if(!g_parsing_unsigned_runtime && strncmp(name->text,"__k3u_",6)==0)
+                    type_error("reserved native unsigned runtime identifier");
+                native_signature *sig=&g_signatures[g_types[type].base];
+                record_function(name->text,sig->count,false,internal,sig->result,
+                                sig->parameters,sig->variadic,name->line);
+                if(g_link_symbols) fprintf(out,".extern fn_%s\n",name->text);
+                if(!match_tok(TOK_COMMA)) break;
+                name=NULL;type=parse_declarator_head(base,&name,false);
+                continue;
+            }
             type=parse_array_declarator_mode(type,true);
             function_contract object_attr=contract;
             parse_attributes(&object_attr,false,NULL,true);
