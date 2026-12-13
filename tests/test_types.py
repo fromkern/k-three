@@ -32,6 +32,12 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_statement_fragments_retire_between_functions(self):
+        source='static inline __attribute__((always_inline)) int inc(int i){return ({i+1;});}\n'
+        for i in range(36):
+            source+=f'int fn{i}(int i){{'+ 'i=({i+1;});'*30 +'return inc(i); }\n'
+        self.execute(source+'int main(void){return inc(fn35(10));}',base=1000000)
+
     def test_unsized_parameter_arrays(self):
         self.execute("""
 int sum(int a[][2]) { return a[0][0]+a[1][1]; }

@@ -584,6 +584,7 @@ static void parse_external_declaration(FILE *out)
     }
     g_current_variadic=variadic;g_current_named_count=count;
     g_current_return_type=type;g_frame_max=g_frame_words;g_frame_label=++g_label_counter;
+    int fragment_base=g_fragment_count;
     g_in_function=true;g_function_name=function_name;g_function_literal=-1;
     FILE *body=compiler_stage();
     g_target_count=0;g_label_definitions=0;
@@ -611,6 +612,14 @@ static void parse_external_declaration(FILE *out)
         for(int i=0;i<count;i++) fprintf(out,"; parameter %s: frame word %d, type %d\n",g_locals[i].name,g_locals[i].index,g_locals[i].type);
     }
     compiler_copy_stage(out,body);fprintf(out,"\n");
+    /* All body expressions have now been copied into the staged function.
+     * Keep earlier inline templates and retain this template only after
+     * releasing its temporary statement expressions. */
+    while(g_fragment_count>fragment_base) {
+        char *fragment=g_fragments[--g_fragment_count];
+        g_fragment_bytes-=strlen(fragment);
+        free(fragment);
+    }
     if(g_forcing_inline) {
         int id=retain_statement_fragment(out);
         /* Break and continue restore the fixed frame, whose final size is
