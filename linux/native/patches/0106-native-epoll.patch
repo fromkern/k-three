@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/poll.h
++++ b/include/linux/poll.h
+@@ -14,7 +14,4 @@
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_poll.h>
+-#ifdef CONFIG_EPOLL
+-#error T27 epoll needs eventpoll syscall field conversion
+-#endif
+ #endif
+ 
+--- a/include/linux/eventpoll.h
++++ b/include/linux/eventpoll.h
+@@ -11,4 +11,8 @@
+ #include <uapi/linux/eventpoll.h>
+ #include <uapi/linux/kcmp.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_epoll.h>
++#include <linux/uaccess.h>
++#endif
+ 
+ 
+@@ -83,7 +87,16 @@
+ 		 struct epoll_event __user *uevent)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct epoll_event wire;
++
++	if (!access_ok(uevent, sizeof(wire)) ||
++	    !k3_epoll_export(revents, &data, &wire) ||
++	    __copy_to_user(uevent, &wire, sizeof(wire)))
++		return NULL;
++#else
+ 	if (__put_user(revents, &uevent->events) ||
+ 	    __put_user(data, &uevent->data))
+ 		return NULL;
++#endif
+ 
+ 	return uevent+1;
+--- a/fs/eventpoll.c
++++ b/fs/eventpoll.c
+@@ -40,5 +40,7 @@
+ #include <linux/capability.h>
+ #include <linux/seqlock.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET_RX_BUSY_POLL)
+ #include <net/busy_poll.h>
++#endif
+ 
+ /*
+@@ -220,4 +222,12 @@
+ #define EP_MAX_NESTS 4
+ 
++#ifdef __K3_NATIVE_T27__
++typedef struct k3_epoll_event ep_kernel_event;
++#define EP_INVERT(mask) (K3_POLL_ALL - (mask))
++#else
++typedef struct epoll_event ep_kernel_event;
++#define EP_INVERT(mask) (~(mask))
++#endif
++
+ #define EP_MAX_EVENTS (INT_MAX / sizeof(struct epoll_event))
+ 
+@@ -297,5 +307,5 @@
+ 
+ 	/* The structure that describe the interested events and the source fd */
+-	struct epoll_event event;
++	ep_kernel_event event;
+ };
+ 
+@@ -1460,5 +1470,5 @@
+ 	 * until the next EPOLL_CTL_MOD will be issued.
+ 	 */
+-	if (!(epi->event.events & ~EP_PRIVATE_BITS))
++	if (!(epi->event.events & EP_INVERT(EP_PRIVATE_BITS)))
+ 		goto out_unlock;
+ 
+@@ -1766,5 +1776,5 @@
+  */
+ static struct epitem *ep_alloc_epitem(struct eventpoll *ep,
+-				      const struct epoll_event *event,
++				      const ep_kernel_event *event,
+ 				      struct file *tfile, int fd)
+ {
+@@ -1839,5 +1849,5 @@
+  * Must be called with "mtx" held.
+  */
+-static int ep_insert(struct eventpoll *ep, const struct epoll_event *event,
++static int ep_insert(struct eventpoll *ep, const ep_kernel_event *event,
+ 		     struct file *tfile, int fd, int full_check)
+ {
+@@ -1923,5 +1933,5 @@
+  */
+ static int ep_modify(struct eventpoll *ep, struct epitem *epi,
+-		     const struct epoll_event *event)
++		     const ep_kernel_event *event)
+ {
+ 	int pwake = 0;
+@@ -2452,5 +2462,9 @@
+ 	BUILD_BUG_ON(EPOLL_CLOEXEC != O_CLOEXEC);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags && flags != EPOLL_CLOEXEC)
++#else
+ 	if (flags & ~EPOLL_CLOEXEC)
++#endif
+ 		return -EINVAL;
+ 	/*
+@@ -2500,13 +2514,13 @@
+ 
+ #ifdef CONFIG_PM_SLEEP
+-static inline void ep_take_care_of_epollwakeup(struct epoll_event *epev)
++static inline void ep_take_care_of_epollwakeup(ep_kernel_event *epev)
+ {
+ 	if ((epev->events & EPOLLWAKEUP) && !capable(CAP_BLOCK_SUSPEND))
+-		epev->events &= ~EPOLLWAKEUP;
++		epev->events &= EP_INVERT(EPOLLWAKEUP);
+ }
+ #else
+-static inline void ep_take_care_of_epollwakeup(struct epoll_event *epev)
+-{
+-	epev->events &= ~EPOLLWAKEUP;
++static inline void ep_take_care_of_epollwakeup(ep_kernel_event *epev)
++{
++	epev->events &= EP_INVERT(EPOLLWAKEUP);
+ }
+ #endif
+@@ -2524,7 +2538,13 @@
+ }
+ 
+-int do_epoll_ctl(int epfd, int op, int fd, struct epoll_event *epds,
++int do_epoll_ctl(int epfd, int op, int fd, struct epoll_event *input,
+ 		 bool nonblock)
+ {
++#ifdef __K3_NATIVE_T27__
++	ep_kernel_event decoded;
++	ep_kernel_event *epds = &decoded;
++#else
++	ep_kernel_event *epds = input;
++#endif
+ 	int error;
+ 	int full_check = 0;
+@@ -2546,4 +2566,11 @@
+ 		return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* The syscall and io_uring both supply an already copied wire record.
++	 * EPOLL_CTL_DEL does not have a record, even for an invalid user pointer. */
++	if (ep_op_has_event(op) && !k3_epoll_import(input, epds))
++		return -EINVAL;
++#endif
++
+ 	/* Check if EPOLLWAKEUP is allowed */
+ 	if (ep_op_has_event(op))
+@@ -2568,5 +2595,5 @@
+ 			goto error_tgt_fput;
+ 		if (op == EPOLL_CTL_ADD && (is_file_epoll(fd_file(tf)) ||
+-				(epds->events & ~EPOLLEXCLUSIVE_OK_BITS)))
++				(epds->events & EP_INVERT(EPOLLEXCLUSIVE_OK_BITS))))
+ 			goto error_tgt_fput;
+ 	}

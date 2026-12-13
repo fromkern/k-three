@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/bvec.h
++++ b/include/linux/bvec.h
+@@ -84,5 +84,9 @@
+ 	unsigned int            bi_bvec_done;	/* number of bytes completed in
+ 						   current bvec */
++#ifdef __K3_NATIVE_T27__
++}; /* Native fields occupy whole T27 cells. No binary packing. */
++#else
+ } __packed __aligned(4);
++#endif
+ 
+ struct bvec_iter_all {
+@@ -217,6 +221,11 @@
+ 		bv->bv_offset = 0;
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		bv->bv_page = bvec->bv_page + bvec->bv_offset / PAGE_SIZE;
++		bv->bv_offset = bvec->bv_offset % PAGE_SIZE;
++#else
+ 		bv->bv_page = bvec->bv_page + (bvec->bv_offset >> PAGE_SHIFT);
+ 		bv->bv_offset = bvec->bv_offset & ~PAGE_MASK;
++#endif
+ 	}
+ 	bv->bv_len = min_t(unsigned int, PAGE_SIZE - bv->bv_offset,

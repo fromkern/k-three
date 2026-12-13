@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/security.h
++++ b/include/linux/security.h
+@@ -32,5 +32,7 @@
+ #include <linux/string.h>
+ #include <linux/mm.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET) || defined(CONFIG_SECURITY_NETWORK)
+ #include <linux/sockptr.h>
++#endif
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BPF_SYSCALL)
+ #include <linux/bpf.h>
+@@ -623,5 +625,9 @@
+ static inline u64 lsm_name_to_attr(const char *name)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (u64){ { LSM_ATTR_UNDEF } };
++#else
+ 	return LSM_ATTR_UNDEF;
++#endif
+ }
+ 
+@@ -1272,5 +1278,9 @@
+ static inline void security_cred_getsecid(const struct cred *c, u32 *secid)
+ {
++#ifdef __K3_NATIVE_T27__
++	memset(secid, 0, sizeof(*secid));
++#else
+ 	*secid = 0;
++#endif
+ }
+ 
+@@ -1829,4 +1839,5 @@
+ }
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET) || defined(CONFIG_SECURITY_NETWORK)
+ static inline int security_socket_getpeersec_stream(struct socket *sock,
+ 						    sockptr_t optval,
+@@ -1836,4 +1847,5 @@
+ 	return -ENOPROTOOPT;
+ }
++#endif
+ 
+ static inline int security_socket_getpeersec_dgram(struct socket *sock, struct sk_buff *skb, u32 *secid)
+--- a/include/linux/uio.h
++++ b/include/linux/uio.h
+@@ -7,4 +7,7 @@
+ 
+ #include <linux/kernel.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/string.h>
++#endif
+ #include <linux/mm_types.h>
+ #include <linux/ucopysize.h>
+@@ -42,5 +45,9 @@
+ 
+ struct iov_iter {
++#ifdef __K3_NATIVE_T27__
++	enum iter_type iter_type;
++#else
+ 	u8 iter_type;
++#endif
+ 	bool nofault;
+ 	bool data_source;
+@@ -321,4 +328,21 @@
+  * nothing in that case.
+  */
++#ifdef __K3_NATIVE_T27__
++static inline void iov_iter_truncate(struct iov_iter *i, size_t count)
++{
++	if (i->count > count)
++		i->count = count;
++}
++
++static inline void k3_iov_iter_truncate_wide(struct iov_iter *i, __k3_u54 count)
++{
++	/* A nonzero upper limb always exceeds any native size_t. */
++	if (!count.high)
++		iov_iter_truncate(i, count.low);
++}
++#define iov_iter_truncate(i, n) \
++	_Generic((n), __k3_u54: k3_iov_iter_truncate_wide, \
++		 default: iov_iter_truncate)((i), (n))
++#else
+ static inline void iov_iter_truncate(struct iov_iter *i, u64 count)
+ {
+@@ -332,4 +356,5 @@
+ 		i->count = count;
+ }
++#endif
+ 
+ /*
+@@ -373,4 +398,15 @@
+ 			void __user *buf, size_t count)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* READ and WRITE are the only directions. Clear the whole record
++	 * first, including the high cell of the overlaid loff_t. */
++	WARN_ON(direction != READ && direction != WRITE);
++	memset(i, 0, sizeof(*i));
++	i->iter_type = ITER_UBUF;
++	i->data_source = direction;
++	i->ubuf = buf;
++	i->count = count;
++	i->nr_segs = 1;
++#else
+ 	WARN_ON(direction & ~(READ | WRITE));
+ 	*i = (struct iov_iter) {
+@@ -381,4 +417,5 @@
+ 		.nr_segs = 1
+ 	};
++#endif
+ }
+ /* Flags for iov_iter_get/extract_pages*() */
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -40,5 +40,7 @@
+ #include <linux/syscalls.h>
+ #include <linux/syscore_ops.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_VMCORE_INFO)
+ #include <linux/vmcore_info.h>
++#endif
+ #include <linux/ratelimit.h>
+ #include <linux/kmsg_dump.h>

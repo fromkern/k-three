@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -22,6 +22,10 @@
+ #include <linux/kernel.h>
+ #include <linux/mm.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ #include <linux/tty.h>
+ #include <linux/tty_driver.h>
++#else
++struct tty_driver;
++#endif
+ #include <linux/console.h>
+ #include <linux/init.h>
+@@ -4420,5 +4424,7 @@
+ 
+ 	/* Setup the default TTY line discipline. */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ 	n_tty_init();
++#endif
+ 
+ 	/*

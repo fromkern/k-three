@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+--- a/include/linux/memblock.h
++++ b/include/linux/memblock.h
+@@ -11,4 +11,7 @@
+ #include <linux/init.h>
+ #include <linux/mm.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/limits.h>
++#endif
+ #include <asm/dma.h>
+ 
+@@ -23,5 +26,10 @@
+  * highest possible page
+  */
++#ifdef __K3_NATIVE_T27__
++/* Both the last PFN and the exclusive 3^21 limit fit one native word. */
++extern unsigned long max_possible_pfn;
++#else
+ extern unsigned long long max_possible_pfn;
++#endif
+ 
+ /**
+@@ -384,5 +392,9 @@
+ 
+ /* Flags for memblock allocation APIs */
++#ifdef __K3_NATIVE_T27__
++#define MEMBLOCK_ALLOC_ANYWHERE	PHYS_ADDR_MAX
++#else
+ #define MEMBLOCK_ALLOC_ANYWHERE	(~(phys_addr_t)0)
++#endif
+ #define MEMBLOCK_ALLOC_ACCESSIBLE	0
+ /*
+--- a/mm/memblock.c
++++ b/mm/memblock.c
+@@ -111,5 +111,9 @@
+ unsigned long min_low_pfn;
+ unsigned long max_pfn;
++#ifdef __K3_NATIVE_T27__
++unsigned long max_possible_pfn;
++#else
+ unsigned long long max_possible_pfn;
++#endif
+ 
+ #ifdef CONFIG_MEMBLOCK_KHO_SCRATCH

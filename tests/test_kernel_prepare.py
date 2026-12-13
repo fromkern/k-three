@@ -483,7 +483,7 @@ int k3_verify_mm_inherit(void)
     # Keep real imports unresolved until Linux supplies the boot task,
     # stack and start_kernel. Only the binding operation runs in the guest.
     sys.path.insert(0,str(ROOT/'tools'))
-    from k3ld import read_object
+    from k3ld import read_object, initial_stack
     def build_unit(directory,unit):
         path=directory+'/'+unit+'.o'
         cmd=[('obj='+directory if arg.startswith('obj=') else arg) for arg in base]
@@ -506,6 +506,23 @@ int k3_verify_mm_inherit(void)
     requires(head,{'g_init_stack','fn_k3_boot_start','kernel_trap_entry'})
     if not any(r['symbol']=='g_init_stack' and r['type']=='ABS27' and r['addend']==offsets['K3_STACK_WORDS'] for r in head['relocations']):
         raise ValueError('entry must use the full initial stack')
+    task=build_unit('init','init_task')
+    stack=initial_stack(task)
+    if not stack or stack['size']!=4 or not any(
+            r['offset']==stack['offset'] and r['symbol']=='g_init_task'
+            and r['type']=='WRAP27' and r['addend']==0 for r in task['relocations']):
+        raise ValueError('initial thread_info does not reference the upstream boot task')
+    requires(task,{'g_init_stack','g_init_mm','g_init_fs','g_init_cred','g_init_struct_pid'})
+    mm=build_unit('mm','init-mm')
+    requires(mm,{'g_init_user_ns'})
+    if not {'g_init_mm','fn_setup_initial_init_mm','g_vma_dummy_vm_ops'} <= {
+            sym['name'] for sym in mm['symbols'] if sym['global']}:
+        raise ValueError('missing upstream initial address space definitions')
+    clock=build_unit('kernel/sched','clock')
+    requires(clock,{'g_jiffies','g_static_key_initialized','fn_warn_slowpath_fmt'})
+    dispatch=build_unit('arch/k3/kernel','sys_k3')
+    requires(dispatch,{'fn_sys_exit','fn_sys_read','fn_sys_write','fn_sys_getpid',
+                       'fn_sys_sched_yield','fn_sys_restart_syscall'})
     boot=build_unit('arch/k3/kernel','sched')
     requires(boot,{'fn_start_kernel','fn_k3_boot_bind_task','g_init_task','g_init_thread_info','g_init_stack'})
     build_unit('arch/k3/kernel','process')
@@ -630,7 +647,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov')
     imports=[]
     body=[]
     linked=[]

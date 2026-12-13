@@ -1,61 +1,58 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/*
- * arch/k3/kernel/vmlinux.lds.S
- *
- * Linker script for the K-Three Balanced Ternary Linux Kernel.
- */
-
-#define K3_RAM_START        0x0000
-#define K3_KERNEL_PAGES     2
-#define K3_PAGE_SIZE        729
-#define K3_USER_START       (K3_KERNEL_PAGES * K3_PAGE_SIZE) /* 1458 */
-#define K3_RAM_END          6560
-#define K3_EXT_RAM_END      16777215                         /* 16M words physical RAM */
+/* Native cell addresses. Ternary alignment requires integer division,
+ * not a power-of-two mask. Keep the image above the control aperture. */
+#include <generated/asm-offsets.h>
+#define K3_IMAGE_BASE 1594323
+#define K3_ROUND_UP(n) (((. + (n) - 1) / (n)) * (n))
 
 OUTPUT_ARCH(k3)
 ENTRY(start)
 
 SECTIONS
 {
-    /* Kernel code starts at physical address 0 */
-    . = K3_RAM_START;
+    . = K3_IMAGE_BASE;
     _stext = .;
     __text_start = .;
-
     .text : {
-        *(.head.text)
-        *(.text)
-        *(.text.*)
+        KEEP(*(.head.text))
+        *(.text .text.*)
     }
     _etext = .;
+    ASSERT(start == _stext, "K3 boot entry must be first")
 
-    . = ALIGN(K3_PAGE_SIZE);
+    . = K3_ROUND_UP(K3_PAGE_WORDS);
     __rodata_start = .;
-    .rodata : {
-        *(.rodata)
-        *(.rodata.*)
-    }
+    .rodata : { *(.rodata .rodata.*) }
     __rodata_end = .;
 
-    /* Kernel Data & BSS in Page 1 (729..1457) */
-    . = K3_PAGE_SIZE;
+    . = K3_ROUND_UP(K3_STACK_WORDS);
     __data_start = .;
-    .data : {
-        *(.data)
-        *(.data.*)
+    .data..init_thread_info : {
+        __start_init_stack = .;
+        init_stack = .;
+        init_thread_union = .;
+        KEEP(*(.data..init_thread_info))
+        . = K3_STACK_WORDS;
+        __end_init_stack = .;
     }
+    ASSERT(init_thread_info == init_stack, "K3 initial thread missing or misplaced")
+    .data : { *(.data .data.*) }
     __data_end = .;
 
-    . = ALIGN(4);
-    __bss_start = .;
-    .bss : {
-        *(.bss)
-        *(.bss.*)
+    . = K3_ROUND_UP(K3_PAGE_WORDS);
+    __init_begin = .;
+    .init.text : { *(.init.text .init.text.*) }
+    .init.data : {
+        *(.init.data .init.data.*)
+        __initcall_start = .;
+        __initcallrootfs_start = .;
+        KEEP(*(.initcallrootfs.init))
+        __initcall_end = .;
     }
+    . = K3_ROUND_UP(K3_PAGE_WORDS);
+    __init_end = .;
+    __bss_start = .;
+    .bss : { *(.bss .bss.*) *(COMMON) }
     __bss_end = .;
     _end = .;
-
-    /* User Space Boundary begins at Page 2 (Address 1458) */
-    . = K3_USER_START;
-    __user_start = .;
 }

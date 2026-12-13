@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/scripts/head-object-list.txt
++++ b/scripts/head-object-list.txt
+@@ -18,4 +18,5 @@
+ arch/csky/kernel/head.o
+ arch/hexagon/kernel/head.o
++arch/k3/kernel/head.o
+ arch/loongarch/kernel/head.o
+ arch/m68k/68000/head.o

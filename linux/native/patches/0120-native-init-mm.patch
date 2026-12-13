@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/mm/init-mm.c
++++ b/mm/init-mm.c
+@@ -6,14 +6,30 @@
+ #include <linux/list.h>
+ #include <linux/cpumask.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/mm.h>
++#if defined(CONFIG_MMU) || defined(CONFIG_SMP) || NR_CPUS != 1
++#error T27 initial address space requires the uniprocessor NOMMU port
++#endif
++#else
+ #include <linux/mman.h>
++#endif
+ #include <linux/pgtable.h>
+ 
+ #include <linux/atomic.h>
+ #include <linux/user_namespace.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IOMMU_API)
+ #include <linux/iommu.h>
++#endif
+ #include <asm/mmu.h>
+ 
+ #ifndef INIT_MM_CONTEXT
+ #define INIT_MM_CONTEXT(name)
++#endif
++
++#ifdef __K3_NATIVE_T27__
++/* The supervisor runs in ASID 0. A K3 pgd_t identifies the translation
++ * context, not a memory-resident tree of binary page tables. */
++static pgd_t k3_kernel_root = { .asid = 0 };
++#define swapper_pg_dir (&k3_kernel_root)
+ #endif
+ 
+@@ -45,5 +61,9 @@
+ #endif
+ 	.user_ns	= &init_user_ns,
++#ifdef __K3_NATIVE_T27__
++	.cpu_bitmap	= { 0UL },
++#else
+ 	.cpu_bitmap	= CPU_BITS_NONE,
++#endif
+ 	INIT_MM_CONTEXT(init_mm)
+ };

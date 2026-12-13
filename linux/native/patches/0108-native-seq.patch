@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/seq_file.h
++++ b/include/linux/seq_file.h
+@@ -127,7 +127,20 @@
+ 		seq_putc(m, s[0]);
+ 	else
++#ifdef __K3_NATIVE_T27__
++		seq_write(m, s, strlen(s));
++#else
+ 		seq_write(m, s, __builtin_strlen(s));
+-}
+-
++#endif
++}
++
++#ifdef __K3_NATIVE_T27__
++void seq_put_decimal_ull_width(struct seq_file *m, const char *delimiter,
++			       __k3_u54 num, unsigned int width);
++void seq_put_decimal_ull(struct seq_file *m, const char *delimiter,
++			 __k3_u54 num);
++void seq_put_decimal_ll(struct seq_file *m, const char *delimiter, __k3_s54 num);
++void seq_put_hex_ll(struct seq_file *m, const char *delimiter,
++		    __k3_u54 v, unsigned int width);
++#else
+ void seq_put_decimal_ull_width(struct seq_file *m, const char *delimiter,
+ 			       unsigned long long num, unsigned int width);
+@@ -137,4 +150,5 @@
+ void seq_put_hex_ll(struct seq_file *m, const char *delimiter,
+ 		    unsigned long long v, unsigned int width);
++#endif
+ 
+ void seq_escape_mem(struct seq_file *m, const char *src, size_t len,
+@@ -247,4 +261,8 @@
+ }
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_USER_NS)
++extern struct user_namespace init_user_ns;
++#endif
++
+ static inline struct user_namespace *seq_user_ns(struct seq_file *seq)
+ {
+@@ -252,5 +270,7 @@
+ 	return seq->file->f_cred->user_ns;
+ #else
++#ifndef __K3_NATIVE_T27__
+ 	extern struct user_namespace init_user_ns;
++#endif
+ 	return &init_user_ns;
+ #endif
+--- a/fs/seq_file.c
++++ b/fs/seq_file.c
+@@ -676,4 +676,31 @@
+ EXPORT_SYMBOL(__seq_puts);
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_seq.h>
++
++void seq_put_decimal_ull_width(struct seq_file *m, const char *delimiter,
++			       __k3_u54 num, unsigned int width)
++{
++	k3_seq_decimal(m, delimiter, num, width, false, false);
++}
++
++void seq_put_decimal_ull(struct seq_file *m, const char *delimiter,
++			 __k3_u54 num)
++{
++	seq_put_decimal_ull_width(m, delimiter, num, 0);
++}
++EXPORT_SYMBOL(seq_put_decimal_ull);
++
++void seq_put_hex_ll(struct seq_file *m, const char *delimiter,
++		    __k3_u54 v, unsigned int width)
++{
++	k3_seq_hex(m, delimiter, v, width);
++}
++
++void seq_put_decimal_ll(struct seq_file *m, const char *delimiter, __k3_s54 num)
++{
++	k3_seq_signed(m, delimiter, num);
++}
++#else
+ /**
+  * seq_put_decimal_ull_width - A helper routine for putting decimal numbers
+@@ -811,4 +838,5 @@
+ 	seq_set_overflow(m);
+ }
++#endif
+ EXPORT_SYMBOL(seq_put_decimal_ll);
+ 

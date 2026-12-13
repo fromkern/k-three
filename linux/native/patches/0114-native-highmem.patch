@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/alloc_tag.h
++++ b/include/linux/alloc_tag.h
+@@ -255,6 +255,12 @@
+ 
+ #endif /* CONFIG_MEM_ALLOC_PROFILING */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MEM_ALLOC_PROFILING)
++/* No tag exists in this configuration. Preserve the allocation result
++ * and the single evaluation of the unprofiled branch. */
++#define alloc_hooks_tag(_tag, _do_alloc) (_do_alloc)
++#define alloc_hooks(_do_alloc) (_do_alloc)
++#else
+ #define alloc_hooks_tag(_tag, _do_alloc)				\
+ ({									\
+ 	typeof(_do_alloc) _res;						\
+@@ -273,5 +279,6 @@
+ 	DEFINE_ALLOC_TAG(_alloc_tag);					\
+ 	alloc_hooks_tag(&_alloc_tag, _do_alloc);			\
+ })
++#endif
+ 
+ #endif /* _LINUX_ALLOC_TAG_H */
+--- a/include/linux/highmem.h
++++ b/include/linux/highmem.h
+@@ -603,6 +603,16 @@
+ 	kunmap_local(to);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Every representable folio size divides the limb radix 3^27.
++ * Casting the balanced low limb to unsigned gives its residue.
++ */
++static inline size_t k3_file_folio_offset(struct folio *folio, loff_t pos)
++{
++	return offset_in_folio(folio, pos.low);
++}
++#endif
++
+ /**
+  * memcpy_from_file_folio - Copy some bytes from a file folio.
+  * @to: The destination buffer.
+@@ -618,7 +628,11 @@
+ static inline size_t memcpy_from_file_folio(char *to, struct folio *folio,
+ 		loff_t pos, size_t len)
+ {
++#ifdef __K3_NATIVE_T27__
++	size_t offset = k3_file_folio_offset(folio, pos);
++#else
+ 	size_t offset = offset_in_folio(folio, pos);
++#endif
+ 	char *from = kmap_local_folio(folio, offset);
+ 
+ 	if (folio_test_partial_kmap(folio)) {

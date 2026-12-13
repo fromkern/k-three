@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/sched/clock.h
++++ b/include/linux/sched/clock.h
+@@ -12,6 +12,26 @@
+  *
+  * Please use one of the three interfaces below.
+  */
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_HAVE_UNSTABLE_SCHED_CLOCK) || defined(CONFIG_GENERIC_SCHED_CLOCK) || \
++    defined(CONFIG_ARCH_WANTS_NO_INSTR) || defined(CONFIG_JUMP_LABEL)
++#error Native K3 scheduler clock requires the stable jiffies provider
++#endif
++#include <linux/jiffies.h>
++
++/* The default upstream provider samples the native single-word tick counter.
++ * Subtract in the same unsigned domain before widening to nanoseconds.
++ */
++static inline __k3_u54 k3_sched_clock_from_ticks(unsigned long ticks)
++{
++	return jiffies_to_nsecs(ticks - INITIAL_JIFFIES);
++}
++
++extern __k3_u54 sched_clock(void);
++extern __k3_u54 running_clock(void);
++extern __k3_u54 sched_clock_cpu(int cpu);
++#define sched_clock_noinstr sched_clock
++#else
+ extern u64 sched_clock(void);
+ 
+ #if defined(CONFIG_ARCH_WANTS_NO_INSTR) || defined(CONFIG_GENERIC_SCHED_CLOCK)
+@@ -28,6 +48,7 @@
+  */
+ extern u64 running_clock(void);
+ extern u64 sched_clock_cpu(int cpu);
++#endif
+ 
+ 
+ extern void sched_clock_init(void);
+@@ -49,6 +70,22 @@
+ {
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline __k3_u54 cpu_clock(int cpu)
++{
++	return sched_clock();
++}
++
++static inline __k3_u54 local_clock_noinstr(void)
++{
++	return sched_clock_noinstr();
++}
++
++static inline __k3_u54 local_clock(void)
++{
++	return sched_clock();
++}
++#else
+ static inline u64 cpu_clock(int cpu)
+ {
+ 	return sched_clock();
+@@ -63,6 +100,7 @@
+ {
+ 	return sched_clock();
+ }
++#endif
+ #else
+ extern int sched_clock_stable(void);
+ extern void clear_sched_clock_stable(void);
+--- a/kernel/sched/clock.c
++++ b/kernel/sched/clock.c
+@@ -55,19 +55,36 @@
+  */
+ 
+ #include <linux/sched/clock.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/jiffies.h>
++#include <linux/export.h>
++#include <linux/jump_label.h>
++#include <linux/sched_clock.h>
++#include <linux/irqflags.h>
++#else
+ #include "sched.h"
++#endif
+ 
+ /*
+  * Scheduler clock - returns current time in nanosec units.
+  * This is default implementation.
+  * Architectures and sub-architectures can override this.
+  */
++#ifdef __K3_NATIVE_T27__
++notrace __k3_u54 __weak sched_clock(void)
++{
++	return k3_sched_clock_from_ticks(jiffies);
++}
++#else
+ notrace unsigned long long __weak sched_clock(void)
+ {
+ 	return (unsigned long long)(jiffies - INITIAL_JIFFIES)
+ 					* (NSEC_PER_SEC / HZ);
+ }
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MODULES)
+ EXPORT_SYMBOL_GPL(sched_clock);
++#endif
+ 
+ static DEFINE_STATIC_KEY_FALSE(sched_clock_running);
+ 
+@@ -484,6 +501,17 @@
+ 	local_irq_enable();
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++notrace __k3_u54 sched_clock_cpu(int cpu)
++{
++	/* No jump labels on T27. This is the typed static-key test behind
++	 * static_branch_likely, without the unreachable type-error call. */
++	if (!static_key_true(&sched_clock_running.key))
++		return (__k3_u54){ 0, 0 };
++
++	return sched_clock();
++}
++#else
+ notrace u64 sched_clock_cpu(int cpu)
+ {
+ 	if (!static_branch_likely(&sched_clock_running))
+@@ -491,6 +519,7 @@
+ 
+ 	return sched_clock();
+ }
++#endif
+ 
+ #endif /* !CONFIG_HAVE_UNSTABLE_SCHED_CLOCK */
+ 
+@@ -502,7 +531,11 @@
+  * On bare metal this function should return the same as local_clock.
+  * Architectures and sub-architectures can override this.
+  */
++#ifdef __K3_NATIVE_T27__
++notrace __k3_u54 __weak running_clock(void)
++#else
+ notrace u64 __weak running_clock(void)
++#endif
+ {
+ 	return local_clock();
+ }

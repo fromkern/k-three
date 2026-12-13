@@ -25,7 +25,7 @@ KBUILD_CFLAGS += -pipe
 KBUILD_CFLAGS += -fno-builtin -ffreestanding
 
 # Kernel entry point and core object directories
-head-y := arch/k3/kernel/entry.o
+# scripts/head-object-list.txt orders head.o first in vmlinux.a.
 core-y += arch/k3/kernel/ arch/k3/fs/
 libs-y += arch/k3/lib/
 

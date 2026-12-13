@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/trace/syscall.h
++++ b/include/trace/syscall.h
+@@ -5,5 +5,12 @@
+ #include <linux/tracepoint.h>
+ #include <linux/unistd.h>
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_TRACING) && \
++	!defined(CONFIG_TRACEPOINTS) && !defined(CONFIG_FTRACE_SYSCALLS) && \
++	!defined(CONFIG_EVENT_TRACING) && !defined(CONFIG_RING_BUFFER)
++/* Without tracing, syscall_metadata needs only opaque event pointers. */
++struct trace_event_call;
++#else
+ #include <linux/trace_events.h>
++#endif
+ #include <linux/thread_info.h>
+ 

@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/kernel_stat.h
++++ b/include/linux/kernel_stat.h
+@@ -52,6 +52,12 @@
+ #define kcpustat_cpu(cpu) per_cpu(kernel_cpustat, cpu)
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_switch_count.h>
++extern __k3_u54 nr_context_switches_cpu(int cpu);
++extern __k3_u54 nr_context_switches(void);
++#else
+ extern unsigned long long nr_context_switches_cpu(int cpu);
+ extern unsigned long long nr_context_switches(void);
++#endif
+ 
+ extern unsigned int kstat_irqs_cpu(unsigned int irq, int cpu);
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -90,4 +90,7 @@
+ 
+ #include "sched.h"
++#ifdef __K3_NATIVE_T27__
++#include <linux/kernel_stat.h>
++#endif
+ #include "stats.h"
+ 
+@@ -5366,4 +5369,15 @@
+ EXPORT_SYMBOL(single_task_running);
+ 
++#ifdef __K3_NATIVE_T27__
++__k3_u54 nr_context_switches_cpu(int cpu)
++{
++	return k3_read_switches(&cpu_rq(cpu)->nr_switches);
++}
++
++__k3_u54 nr_context_switches(void)
++{
++	return nr_context_switches_cpu(0);
++}
++#else
+ unsigned long long nr_context_switches_cpu(int cpu)
+ {
+@@ -5381,4 +5395,5 @@
+ 	return sum;
+ }
++#endif
+ 
+ /*
+@@ -6892,5 +6907,9 @@
+ 	is_switch = prev != next;
+ 	if (likely(is_switch)) {
++#ifdef __K3_NATIVE_T27__
++		k3_count_switch(&rq->nr_switches);
++#else
+ 		rq->nr_switches++;
++#endif
+ 		/*
+ 		 * RCU users of rcu_dereference(rq->curr) may not see
+--- a/fs/proc/stat.c
++++ b/fs/proc/stat.c
+@@ -171,11 +171,19 @@
+ 	show_all_irqs(p);
+ 
++#ifdef __K3_NATIVE_T27__
++	seq_put_decimal_ull(p, "\nctxt ", nr_context_switches());
++	seq_puts(p, "\n");
++#endif
+ 	seq_printf(p,
++#ifndef __K3_NATIVE_T27__
+ 		"\nctxt %llu\n"
++#endif
+ 		"btime %llu\n"
+ 		"processes %lu\n"
+ 		"procs_running %u\n"
+ 		"procs_blocked %u\n",
++#ifndef __K3_NATIVE_T27__
+ 		nr_context_switches(),
++#endif
+ 		(unsigned long long)boottime.tv_sec,
+ 		total_forks,

@@ -7,6 +7,42 @@
 #define K3_PAGE_TRITS 6
 #define K3_PAGE_SIZE 729UL
 #define PAGE_SIZE K3_PAGE_SIZE
+
+/* The reference CPU has no virtually indexed cache. kmap_local_page()
+ * supplies the supervisor alias, so user and kernel pages use the same
+ * full-cell operations. Check spans before writing even the first word.
+ */
+static inline void clear_page(void *address)
+{
+    unsigned long *cells = address;
+    if ((unsigned long)address > 7625597484986UL - (PAGE_SIZE - 1))
+        __builtin_trap();
+    for (unsigned long i = 0; i < PAGE_SIZE; ++i)
+        cells[i] = 0;
+}
+
+static inline void copy_page(void *target, const void *source)
+{
+    unsigned long *dst = target;
+    const unsigned long *src = source;
+    if ((unsigned long)target > 7625597484986UL - (PAGE_SIZE - 1) ||
+        (unsigned long)source > 7625597484986UL - (PAGE_SIZE - 1))
+        __builtin_trap();
+    for (unsigned long i = 0; i < PAGE_SIZE; ++i)
+        dst[i] = src[i];
+}
+
+struct page;
+static inline void clear_user_page(void *address, unsigned long vaddr, struct page *page)
+{
+    clear_page(address);
+}
+
+static inline void copy_user_page(void *target, const void *source,
+                                  unsigned long vaddr, struct page *page)
+{
+    copy_page(target, source);
+}
 #define K3_EXT_TOTAL_PAGES 10460353203UL
 #define K3_TOTAL_PAGES K3_EXT_TOTAL_PAGES
 #define K3_PAGE_DOWN(address) (((unsigned long)(address)/729UL)*729UL)

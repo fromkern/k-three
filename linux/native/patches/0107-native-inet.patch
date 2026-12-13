@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/inet_dscp.h
++++ b/include/net/inet_dscp.h
+@@ -43,6 +43,32 @@
+  * DSCP because of backward compatibility (as these bits used to represent the
+  * IPv4 Precedence in RFC 791's TOS field and were ignored).
+  */
++#ifdef __K3_NATIVE_T27__
++#define INET_DSCP_LEGACY_TOS_MASK ((dscp_t){ { 28 } })
++
++/* The DS field is one network octet. Its two least significant
++ * bits encode ECN, independently of native T27 shift operations.
++ */
++static inline bool inet_validate_dscp(__u8 val)
++{
++	return val.octets[0] <= 255 && val.octets[0] % 4 == 0;
++}
++
++static inline dscp_t inet_dsfield_to_dscp(__u8 dsfield)
++{
++	if (dsfield.octets[0] > 255)
++		__builtin_trap();
++	dsfield.octets[0] = dsfield.octets[0] / 4 * 4;
++	return dsfield;
++}
++
++static inline __u8 inet_dscp_to_dsfield(dscp_t dscp)
++{
++	if (!inet_validate_dscp(dscp))
++		__builtin_trap();
++	return dscp;
++}
++#else
+ #define INET_DSCP_LEGACY_TOS_MASK ((__force dscp_t)0x1c)
+ 
+ static inline dscp_t inet_dsfield_to_dscp(__u8 dsfield)
+@@ -59,5 +85,6 @@
+ {
+ 	return !(val & ~INET_DSCP_MASK);
+ }
++#endif
+ 
+ #endif /* _INET_DSCP_H */
+--- a/include/linux/init_task.h
++++ b/include/linux/init_task.h
+@@ -6,7 +6,9 @@
+ #include <linux/irqflags.h>
+ #include <linux/utsname.h>
+ #include <linux/lockdep.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TRACING)
+ #include <linux/ftrace.h>
++#endif
+ #include <linux/ipc.h>
+ #include <linux/pid_namespace.h>
+ #include <linux/user_namespace.h>
+@@ -15,12 +17,19 @@
+ #include <linux/rbtree.h>
+ #include <linux/refcount.h>
+ #include <linux/sched/autogroup.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <net/net_namespace.h>
++#endif
+ #include <linux/sched/rt.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_LIVEPATCH)
+ #include <linux/livepatch.h>
++#endif
+ #include <linux/mm_types.h>
+ 
+ #include <asm/thread_info.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm-generic/resource.h>
++#endif
+ 
+ extern struct files_struct init_files;
+ extern struct fs_struct init_fs;
+--- a/include/linux/ptrace.h
++++ b/include/linux/ptrace.h
+@@ -28,7 +28,11 @@
+  * flags.  When the a task is stopped the ptracer owns task->ptrace.
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#define PT_SEIZED	(1U << 16)
++#else
+ #define PT_SEIZED	0x00010000	/* SEIZE used, enable new behavior */
++#endif
+ #define PT_PTRACED	0x00000001
+ 
+ #define PT_OPT_FLAG_SHIFT	3
+@@ -187,6 +191,15 @@
+ 	ptrace_event(event, message);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Called under siglock and the tasklist write lock by ptrace_init_task. */
++static inline void k3_ptrace_init_jobctl(struct task_struct *child)
++{
++	k3_task_flags_zero(&child->jobctl.flags);
++	child->jobctl.stop_signal = 0;
++}
++#endif
++
+ /**
+  * ptrace_init_task - initialize ptrace state for a new child
+  * @child:		new child task
+@@ -201,7 +214,11 @@
+ {
+ 	INIT_LIST_HEAD(&child->ptrace_entry);
+ 	INIT_LIST_HEAD(&child->ptraced);
++#ifdef __K3_NATIVE_T27__
++	k3_ptrace_init_jobctl(child);
++#else
+ 	child->jobctl = 0;
++#endif
+ 	child->ptrace = 0;
+ 	child->parent = child->real_parent;
+ 
+@@ -210,7 +227,11 @@
+ 		__ptrace_link(child, current->parent, current->ptracer_cred);
+ 
+ 		if (child->ptrace & PT_SEIZED)
++#ifdef __K3_NATIVE_T27__
++			task_set_jobctl_pending(child, &JOBCTL_TRAP_STOP);
++#else
+ 			task_set_jobctl_pending(child, JOBCTL_TRAP_STOP);
++#endif
+ 		else
+ 			sigaddset(&child->pending.signal, SIGSTOP);
+ 	}
+--- a/include/linux/atomic.h
++++ b/include/linux/atomic.h
+@@ -4,6 +4,8 @@
+ #define _LINUX_ATOMIC_H
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_linux_atomic.h>
++/* On T27, atomic_long_t is exactly atomic_t. */
++#define ATOMIC_LONG_INIT(i) ATOMIC_INIT(i)
+ #else
+ #include <linux/types.h>
+ 
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -1581,8 +1581,13 @@
+ 	 * Time slack values; these are used to round up poll() and
+ 	 * select() etc timeout values. These are in nanoseconds.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	__k3_u54			timer_slack_ns;
++	__k3_u54			default_timer_slack_ns;
++#else
+ 	u64				timer_slack_ns;
+ 	u64				default_timer_slack_ns;
++#endif
+ 
+ #if defined(CONFIG_KASAN_GENERIC) || defined(CONFIG_KASAN_SW_TAGS)
+ 	unsigned int			kasan_depth;
+--- a/init/init_task.c
++++ b/init/init_task.c
+@@ -10,7 +10,9 @@
+ #include <linux/init.h>
+ #include <linux/fs.h>
+ #include <linux/mm.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_AUDIT)
+ #include <linux/audit.h>
++#endif
+ #include <linux/numa.h>
+ #include <linux/scs.h>
+ #include <linux/plist.h>
+@@ -147,7 +149,11 @@
+ 	.journal_info	= NULL,
+ 	INIT_CPU_TIMERS(init_task)
+ 	.pi_lock	= __RAW_SPIN_LOCK_UNLOCKED(init_task.pi_lock),
++#ifdef __K3_NATIVE_T27__
++	.timer_slack_ns = { 50000, 0 }, /* 50 usec default slack */
++#else
+ 	.timer_slack_ns = 50000, /* 50 usec default slack */
++#endif
+ 	.thread_pid	= &init_struct_pid,
+ 	.thread_node	= LIST_HEAD_INIT(init_signals.thread_head),
+ #ifdef CONFIG_AUDIT

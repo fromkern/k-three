@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/init/init_task.c
++++ b/init/init_task.c
+@@ -1,3 +1,11 @@
+ // SPDX-License-Identifier: GPL-2.0
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MODULES
++#error "T27 module export records are not supported"
++#endif
++/* Built-in init_task remains globally visible to the native linker.
++ * The module export record uses ELF .long and a binary relocation. */
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/init_task.h>
+ #include <linux/export.h>

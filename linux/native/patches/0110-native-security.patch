@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+--- a/include/linux/security.h
++++ b/include/linux/security.h
+@@ -32,7 +32,9 @@
+ #include <linux/string.h>
+ #include <linux/mm.h>
+ #include <linux/sockptr.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BPF_SYSCALL)
+ #include <linux/bpf.h>
++#endif
+ #include <uapi/linux/lsm.h>
+ #include <linux/lsm/selinux.h>
+ #include <linux/lsm/smack.h>
