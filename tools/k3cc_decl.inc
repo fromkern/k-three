@@ -297,6 +297,52 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after variable declaration");
 }
+/* Infer a scalar table's extent before allocating static storage. Do not
+ * evaluate expressions here. The typed initializer parser runs exactly once.
+ * Aggregate brace elision and sparse designators need a subobject cursor. */
+static int complete_static_array(int type)
+{
+    int element=g_types[type].base;
+    if(cur_tok()->type!=TOK_ASSIGN || aggregate_type(element))
+        type_error("incomplete static array requires a scalar initializer list");
+    size_t i=g_token_pos+1;
+    bool braces=g_tokens[i].type==TOK_LBRACE;
+    if(braces) i++;
+    if(g_tokens[i].type==TOK_STR &&
+       (g_types[element].kind==TY_CHAR || g_types[element].kind==TY_UCHAR ||
+        (g_string_wide[g_tokens[i].val] && unqualified_type(element)==1))) {
+        int count=1;
+        while(i<g_token_count && g_tokens[i].type==TOK_STR) {
+            int length=g_string_lengths[g_tokens[i++].val];
+            if(length>K3_MAX_WORDS-count) type_error("static string exceeds array capacity");
+            count+=length;
+        }
+        return intern_type(TY_ARRAY,element,count,0);
+    }
+    if(!braces) type_error("array requires a brace-enclosed initializer");
+    int count=0,depth=0;
+    bool first=true;
+    for(;i<g_token_count;i++) {
+        int t=g_tokens[i].type;
+        if(!depth && t==TOK_RBRACE) {
+            if(!count) type_error("cannot infer an empty array bound");
+            return intern_type(TY_ARRAY,element,count,0);
+        }
+        if(!depth && t==TOK_COMMA) { first=true;continue; }
+        if(first) {
+            if(t==TOK_LBRACKET) type_error("inferred array designators are unsupported");
+            if(++count>K3_MAX_WORDS) type_error("static table exceeds array capacity");
+            first=false;
+        }
+        if(t==TOK_LPAREN || t==TOK_LBRACKET || t==TOK_LBRACE) depth++;
+        if(t==TOK_RPAREN || t==TOK_RBRACKET || t==TOK_RBRACE) {
+            if(!depth) break;
+            depth--;
+        }
+    }
+    type_error("unterminated inferred array initializer");
+    return type;
+}
 static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external,bool init_data,bool explicit_data)
 {
     if(find_alias(name)>=0 || find_function(name)>=0 || find_enum_value(name)>=0) type_error("conflicting ordinary identifier");
@@ -304,6 +350,8 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
      * sizeof, field access and definitions still require completion. */
     bool opaque_external=external && g_types[type].kind==TY_STRUCT &&
         !g_structs[g_types[type].base].complete;
+    if(!external && g_types[type].kind==TY_ARRAY && !g_types[type].count)
+        type=complete_static_array(type);
     bool unbounded=external && g_types[type].kind==TY_ARRAY && !g_types[type].count;
     if(unbounded) (void)type_words(g_types[type].base);
     if(external && cur_tok()->type==TOK_ASSIGN) type_error("extern initializers are unsupported");
@@ -433,7 +481,7 @@ static void parse_external_declaration(FILE *out)
         if(annotated) type_error("attribute requires a function");
         if(inline_hint) type_error("inline requires a function declaration");
         for(;;) {
-            type=parse_array_declarator_mode(type,external);
+            type=parse_array_declarator_mode(type,true);
             function_contract object_attr=contract;
             if(g_token_pos+3<g_token_count &&
                (!strcmp(g_tokens[g_token_pos+3].text,"aligned") ||

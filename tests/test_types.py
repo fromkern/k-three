@@ -242,6 +242,8 @@ int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
           'void_object':'int main(){void x;return 0;}',
           'void_deref':'int main(){void *p=0;return *p;}',
           'void_value':'void f(void){}int main(){return f();}',
+          'inferred_sparse':'int a[]={[5]=1};int main(){return 0;}',
+          'inferred_empty':'int a[]={};int main(){return 0;}',
           'static_record_mismatch':'struct A{int a;};struct B{int a;};struct A a=(struct B){42};int main(){return 0;}',
           'unsupported_object_alignment':'int a __attribute__((aligned(2)));int main(){return 0;}',
           'void_condition':'void f(void){}int main(){if(f())return 1;return 0;}',
@@ -329,6 +331,14 @@ int values(int a,int b,int c,int d,char fifth,unsigned char sixth,_Bool seventh,
 }
 int main(void){F f=values;return f(1,2,3,4,9842,-1,-10,42);}
 ''')
+    def test_static_scalar_array_extents(self):
+        self.execute('''extern const char * const names[];
+const char * const names[]={"abc", "de", "",};
+static int data[]={{1}, 2, (3+4)};
+static char text[]="a" "b";
+int main(void){if(sizeof(names)!=3||sizeof(data)!=3||sizeof(text)!=3)return -1;
+return names[1][1]-text[1]+data[2]+32;}''')
+
     def test_static_nested_record_literal(self):
         self.execute('''typedef struct {int n;int *p;} Cell;
 struct Lock {union {Cell rlock;};};
