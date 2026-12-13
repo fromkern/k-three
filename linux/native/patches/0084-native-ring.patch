@@ -1,0 +1,810 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/kernel/printk/internal.h
++++ b/kernel/printk/internal.h
+@@ -4,4 +4,8 @@
+  */
+ #include <linux/console.h>
++#ifdef __K3_NATIVE_T27__
++/* Only the wakeup declaration is required here. */
++extern int rcuwait_wake_up(struct rcuwait *w);
++#endif
+ #include <linux/percpu.h>
+ #include <linux/types.h>
+@@ -55,7 +59,13 @@
+ enum printk_info_flags {
+ 	/* always show on console, ignore console_loglevel */
++#ifdef __K3_NATIVE_T27__
++	LOG_FORCE_CON = 1U << 0,
++	LOG_NEWLINE = 1U << 1,
++	LOG_CONT = 1U << 3,
++#else
+ 	LOG_FORCE_CON	= 1,
+ 	LOG_NEWLINE	= 2,	/* text ended with a newline */
+ 	LOG_CONT	= 8,	/* text is a fragment of a continuation line */
++#endif
+ };
+ 
+--- a/kernel/printk/printk_ringbuffer.h
++++ b/kernel/printk/printk_ringbuffer.h
+@@ -16,4 +16,22 @@
+  * set by the ringbuffer code.
+  */
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u54 prb_seq_t;
++typedef unsigned int prb_caller_t;
++typedef unsigned long prb_index_t;
++
++struct printk_info {
++	prb_seq_t seq;
++	__k3_u54 ts_nsec;
++	unsigned int text_len;
++	unsigned int facility;
++	unsigned int flags;
++	unsigned int level;
++	prb_caller_t caller_id;
++#else
++typedef u64 prb_seq_t;
++typedef u32 prb_caller_t;
++typedef u64 prb_index_t;
++
+ struct printk_info {
+ 	u64	seq;		/* sequence number */
+@@ -24,4 +42,5 @@
+ 	u8	level:3;	/* syslog level */
+ 	u32	caller_id;	/* thread id or processor id */
++#endif
+ 
+ 	struct dev_printk_info	dev_info;
+@@ -124,4 +143,51 @@
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_log.h>
++/* Sequence numbers count records modulo 3^54. Only a single low
++ * cell is published atomically. Since every ring size divides 3^27,
++ * that cell is also sufficient for the descriptor array index.
++ */
++#define PRB_INITIAL_SEQ(bits) { 0UL - _DESCS_COUNT(bits), 0UL - 1UL }
++#define PRB_ZERO_SEQ { 0, 0 }
++#define prb_seq_low(v) ((v).low)
++static inline prb_seq_t prb_seq_word(unsigned long low)
++{
++	prb_seq_t seq = { low, 0 };
++	return seq;
++}
++static inline prb_seq_t prb_seq_add(prb_seq_t seq, unsigned long delta)
++{
++	unsigned long prior = seq.low;
++	seq.low += delta;
++	if (seq.low < prior)
++		seq.high++;
++	return seq;
++}
++static inline bool prb_seq_eq(prb_seq_t a, prb_seq_t b)
++{
++	return a.low == b.low && a.high == b.high;
++}
++static inline bool prb_seq_lt(prb_seq_t a, prb_seq_t b)
++{
++	return a.high == b.high ? a.low < b.low : a.high < b.high;
++}
++static inline bool prb_seq_zero(prb_seq_t seq)
++{
++	return !seq.low && !seq.high;
++}
++/* Nearest candidate to the first readable record. The T27 modulus
++ * is odd so the midpoint has no tie. The natural-to-signed conversion
++ * reinterprets a residue above the midpoint as a negative distance.
++ */
++static inline prb_seq_t k3_prb_expand(prb_seq_t base, unsigned long low)
++{
++	long delta = (long)(low - base.low);
++
++	if (delta < 0 && low > base.low)
++		base.high--;
++	if (delta > 0 && low < base.low)
++		base.high++;
++	base.low = low;
++	return base;
++}
+ #define _DATA_SIZE(order) K3_LOG_SIZE(order)
+ #define _DESCS_COUNT(order) K3_LOG_SIZE(order)
+@@ -130,4 +196,12 @@
+ #define DESC_ID(sv) K3_LOG_ID(sv)
+ #else
++#define PRB_INITIAL_SEQ(bits) (-(u64)_DESCS_COUNT(bits))
++#define PRB_ZERO_SEQ 0
++#define prb_seq_low(v) (v)
++#define prb_seq_word(v) ((u64)(v))
++#define prb_seq_add(v, d) ((v) + (d))
++#define prb_seq_eq(a, b) ((a) == (b))
++#define prb_seq_lt(a, b) ((a) < (b))
++#define prb_seq_zero(v) ((v) == 0)
+ #define _DATA_SIZE(sz_bits)	(1UL << (sz_bits))
+ #define _DESCS_COUNT(ct_bits)	(1U << (ct_bits))
+@@ -275,10 +349,10 @@
+ 	[0] = {											\
+ 		/* will be incremented to 0 on the first reservation */				\
+-		.seq = -(u64)_DESCS_COUNT(descbits),						\
++		.seq = PRB_INITIAL_SEQ(descbits),						\
+ 	},											\
+ 	/* the initial head and tail */								\
+ 	[_DESCS_COUNT(descbits) - 1] = {							\
+ 		/* reports the first seq value during the bootstrap phase */			\
+-		.seq = 0,									\
++		.seq = PRB_ZERO_SEQ,									\
+ 	},											\
+ };												\
+@@ -336,5 +410,5 @@
+ 		 struct printk_record *r);
+ bool prb_reserve_in_last(struct prb_reserved_entry *e, struct printk_ringbuffer *rb,
+-			 struct printk_record *r, u32 caller_id, unsigned int max_size);
++			 struct printk_record *r, prb_caller_t caller_id, unsigned int max_size);
+ void prb_commit(struct prb_reserved_entry *e);
+ void prb_final_commit(struct prb_reserved_entry *e);
+@@ -384,5 +458,5 @@
+  */
+ #define prb_for_each_record(from, rb, s, r) \
+-for ((s) = from; prb_read_valid(rb, s, r); (s) = (r)->info->seq + 1)
++for ((s) = from; prb_read_valid(rb, s, r); (s) = prb_seq_add((r)->info->seq, 1))
+ 
+ /**
+@@ -402,17 +476,21 @@
+  */
+ #define prb_for_each_info(from, rb, s, i, lc) \
+-for ((s) = from; prb_read_valid_info(rb, s, i, lc); (s) = (i)->seq + 1)
+-
+-bool prb_read_valid(struct printk_ringbuffer *rb, u64 seq,
++for ((s) = from; prb_read_valid_info(rb, s, i, lc); (s) = prb_seq_add((i)->seq, 1))
++
++bool prb_read_valid(struct printk_ringbuffer *rb, prb_seq_t seq,
+ 		    struct printk_record *r);
+-bool prb_read_valid_info(struct printk_ringbuffer *rb, u64 seq,
++bool prb_read_valid_info(struct printk_ringbuffer *rb, prb_seq_t seq,
+ 			 struct printk_info *info, unsigned int *line_count);
+ 
+-u64 prb_first_seq(struct printk_ringbuffer *rb);
+-u64 prb_first_valid_seq(struct printk_ringbuffer *rb);
+-u64 prb_next_seq(struct printk_ringbuffer *rb);
+-u64 prb_next_reserve_seq(struct printk_ringbuffer *rb);
+-
+-#ifdef CONFIG_64BIT
++prb_seq_t prb_first_seq(struct printk_ringbuffer *rb);
++prb_seq_t prb_first_valid_seq(struct printk_ringbuffer *rb);
++prb_seq_t prb_next_seq(struct printk_ringbuffer *rb);
++prb_seq_t prb_next_reserve_seq(struct printk_ringbuffer *rb);
++
++#ifdef __K3_NATIVE_T27__
++#define __u64seq_to_ulseq(seq) prb_seq_low(seq)
++#define __ulseq_to_u64seq(rb, low) k3_prb_expand(prb_first_seq(rb), (low))
++#define ULSEQ_MAX(rb) (prb_seq_low(prb_first_seq(rb)) + 3812798742493UL)
++#elif defined(CONFIG_64BIT)
+ 
+ #define __u64seq_to_ulseq(u64seq) (u64seq)
+--- a/kernel/printk/printk_ringbuffer.c
++++ b/kernel/printk/printk_ringbuffer.c
+@@ -371,5 +371,5 @@
+  * descriptor ID or a sequence number.
+  */
+-static struct prb_desc *to_desc(struct prb_desc_ring *desc_ring, u64 n)
++static struct prb_desc *to_desc(struct prb_desc_ring *desc_ring, prb_index_t n)
+ {
+ 	return &desc_ring->descs[DESC_INDEX(desc_ring, n)];
+@@ -380,5 +380,5 @@
+  * descriptor ID or a sequence number.
+  */
+-static struct printk_info *to_info(struct prb_desc_ring *desc_ring, u64 n)
++static struct printk_info *to_info(struct prb_desc_ring *desc_ring, prb_index_t n)
+ {
+ 	return &desc_ring->infos[DESC_INDEX(desc_ring, n)];
+@@ -446,5 +446,5 @@
+ static enum desc_state desc_read(struct prb_desc_ring *desc_ring,
+ 				 unsigned long id, struct prb_desc *desc_out,
+-				 u64 *seq_out, u32 *caller_id_out)
++				 prb_seq_t *seq_out, prb_caller_t *caller_id_out)
+ {
+ 	struct printk_info *info = to_info(desc_ring, id);
+@@ -463,5 +463,7 @@
+ 		 * the inconsistent state.
+ 		 */
+-		goto out;
++		if (desc_out)
++			atomic_long_set(&desc_out->state_var, state_val);
++		return d_state;
+ 	}
+ 
+@@ -544,5 +546,4 @@
+ 	state_val = atomic_long_read(state_var); /* LMM(desc_read:E) */
+ 	d_state = get_desc_state(id, state_val);
+-out:
+ 	if (desc_out)
+ 		atomic_long_set(&desc_out->state_var, state_val);
+@@ -1303,5 +1304,5 @@
+  */
+ static struct prb_desc *desc_reopen_last(struct prb_desc_ring *desc_ring,
+-					 u32 caller_id, unsigned long *id_out)
++					 prb_caller_t caller_id, unsigned long *id_out)
+ {
+ 	unsigned long prev_state_val;
+@@ -1310,5 +1311,5 @@
+ 	struct prb_desc *d;
+ 	unsigned long id;
+-	u32 cid;
++	prb_caller_t cid;
+ 
+ 	id = atomic_long_read(&desc_ring->head_id);
+@@ -1349,4 +1350,16 @@
+ 	*id_out = id;
+ 	return d;
++}
++
++/* A reopened descriptor must be committed before the reservation
++ * buffer is discarded. Otherwise IRQ state has already been restored.
++ */
++static bool prb_reserve_failed(struct prb_reserved_entry *reopened,
++			       struct printk_record *r)
++{
++	if (reopened)
++		prb_commit(reopened);
++	memset(r, 0, sizeof(*r));
++	return false;
+ }
+ 
+@@ -1394,5 +1407,5 @@
+  */
+ bool prb_reserve_in_last(struct prb_reserved_entry *e, struct printk_ringbuffer *rb,
+-			 struct printk_record *r, u32 caller_id, unsigned int max_size)
++			 struct printk_record *r, prb_caller_t caller_id, unsigned int max_size)
+ {
+ 	struct prb_desc_ring *desc_ring = &rb->desc_ring;
+@@ -1408,5 +1421,5 @@
+ 	if (!d) {
+ 		local_irq_restore(e->irqflags);
+-		goto fail_reopen;
++		return prb_reserve_failed(NULL, r);
+ 	}
+ 
+@@ -1428,18 +1441,18 @@
+ 	 */
+ 	if (caller_id != info->caller_id)
+-		goto fail;
++		return prb_reserve_failed(e, r);
+ 
+ 	if (BLK_DATALESS(&d->text_blk_lpos)) {
+ 		if (WARN_ON_ONCE(info->text_len != 0)) {
+-			pr_warn_once("wrong text_len value (%hu, expecting 0)\n",
+-				     info->text_len);
++			pr_warn_once("wrong text_len value (%u, expecting 0)\n",
++				     (unsigned int)info->text_len);
+ 			info->text_len = 0;
+ 		}
+ 
+ 		if (!data_check_size(&rb->text_data_ring, r->text_buf_size))
+-			goto fail;
++			return prb_reserve_failed(e, r);
+ 
+ 		if (r->text_buf_size > max_size)
+-			goto fail;
++			return prb_reserve_failed(e, r);
+ 
+ 		r->text_buf = data_alloc(rb, r->text_buf_size,
+@@ -1447,5 +1460,5 @@
+ 	} else {
+ 		if (!get_data(&rb->text_data_ring, &d->text_blk_lpos, &data_size))
+-			goto fail;
++			return prb_reserve_failed(e, r);
+ 
+ 		/*
+@@ -1455,6 +1468,6 @@
+ 		 */
+ 		if (WARN_ON_ONCE(info->text_len > data_size)) {
+-			pr_warn_once("wrong text_len value (%hu, expecting <=%u)\n",
+-				     info->text_len, data_size);
++			pr_warn_once("wrong text_len value (%u, expecting <=%u)\n",
++				     (unsigned int)info->text_len, data_size);
+ 			info->text_len = data_size;
+ 		}
+@@ -1462,8 +1475,8 @@
+ 
+ 		if (!data_check_size(&rb->text_data_ring, r->text_buf_size))
+-			goto fail;
++			return prb_reserve_failed(e, r);
+ 
+ 		if (r->text_buf_size > max_size)
+-			goto fail;
++			return prb_reserve_failed(e, r);
+ 
+ 		r->text_buf = data_realloc(rb, r->text_buf_size,
+@@ -1471,5 +1484,5 @@
+ 	}
+ 	if (r->text_buf_size && !r->text_buf)
+-		goto fail;
++		return prb_reserve_failed(e, r);
+ 
+ 	r->info = info;
+@@ -1478,11 +1491,4 @@
+ 
+ 	return true;
+-fail:
+-	prb_commit(e);
+-	/* prb_commit() re-enabled interrupts. */
+-fail_reopen:
+-	/* Make it clear to the caller that the re-reserve failed. */
+-	memset(r, 0, sizeof(*r));
+-	return false;
+ }
+ 
+@@ -1504,5 +1510,5 @@
+  * records, all printk() messages will get printed.
+  */
+-static u64 desc_last_finalized_seq(struct printk_ringbuffer *rb)
++static prb_seq_t desc_last_finalized_seq(struct printk_ringbuffer *rb)
+ {
+ 	struct prb_desc_ring *desc_ring = &rb->desc_ring;
+@@ -1520,5 +1526,5 @@
+ }
+ 
+-static bool _prb_read_valid(struct printk_ringbuffer *rb, u64 *seq,
++static bool _prb_read_valid(struct printk_ringbuffer *rb, prb_seq_t *seq,
+ 			    struct printk_record *r, unsigned int *line_count);
+ 
+@@ -1531,55 +1537,55 @@
+ {
+ 	struct prb_desc_ring *desc_ring = &rb->desc_ring;
+-	u64 old_seq = desc_last_finalized_seq(rb);
++	prb_seq_t old_seq = desc_last_finalized_seq(rb);
+ 	unsigned long oldval;
+ 	unsigned long newval;
+-	u64 finalized_seq;
+-	u64 try_seq;
+-
+-try_again:
+-	finalized_seq = old_seq;
+-	try_seq = finalized_seq + 1;
+-
+-	/* Try to find later finalized records. */
+-	while (_prb_read_valid(rb, &try_seq, NULL, NULL)) {
+-		finalized_seq = try_seq;
+-		try_seq++;
+-	}
+-
+-	/* No update needed if no later finalized record was found. */
+-	if (finalized_seq == old_seq)
+-		return;
+-
+-	oldval = __u64seq_to_ulseq(old_seq);
+-	newval = __u64seq_to_ulseq(finalized_seq);
+-
+-	/*
+-	 * Set the sequence number of a later finalized record that has been
+-	 * seen.
+-	 *
+-	 * Guarantee the record data is visible to other CPUs before storing
+-	 * its sequence number. This pairs with desc_last_finalized_seq:A.
+-	 *
+-	 * Memory barrier involvement:
+-	 *
+-	 * If desc_last_finalized_seq:A reads from
+-	 * desc_update_last_finalized:A, then desc_read:A reads from
+-	 * _prb_commit:B.
+-	 *
+-	 * Relies on:
+-	 *
+-	 * RELEASE from _prb_commit:B to desc_update_last_finalized:A
+-	 *    matching
+-	 * ACQUIRE from desc_last_finalized_seq:A to desc_read:A
+-	 *
+-	 * Note: _prb_commit:B and desc_update_last_finalized:A can be
+-	 *       different CPUs. However, the desc_update_last_finalized:A
+-	 *       CPU (which performs the release) must have previously seen
+-	 *       _prb_commit:B.
+-	 */
+-	if (!atomic_long_try_cmpxchg_release(&desc_ring->last_finalized_seq,
+-				&oldval, newval)) { /* LMM(desc_update_last_finalized:A) */
++	prb_seq_t finalized_seq;
++	prb_seq_t try_seq;
++
++	for (;;) {
++		finalized_seq = old_seq;
++		try_seq = prb_seq_add(finalized_seq, 1);
++
++		/* Try to find later finalized records. */
++		while (_prb_read_valid(rb, &try_seq, NULL, NULL)) {
++			finalized_seq = try_seq;
++			try_seq = prb_seq_add(try_seq, 1);
++		}
++
++		/* No update needed if no later finalized record was found. */
++		if (prb_seq_eq(finalized_seq, old_seq))
++			return;
++
++		oldval = __u64seq_to_ulseq(old_seq);
++		newval = __u64seq_to_ulseq(finalized_seq);
++
++		/*
++		 * Set the sequence number of a later finalized record that has been
++		 * seen.
++		 *
++		 * Guarantee the record data is visible to other CPUs before storing
++		 * its sequence number. This pairs with desc_last_finalized_seq:A.
++		 *
++		 * Memory barrier involvement:
++		 *
++		 * If desc_last_finalized_seq:A reads from
++		 * desc_update_last_finalized:A, then desc_read:A reads from
++		 * _prb_commit:B.
++		 *
++		 * Relies on:
++		 *
++		 * RELEASE from _prb_commit:B to desc_update_last_finalized:A
++		 *    matching
++		 * ACQUIRE from desc_last_finalized_seq:A to desc_read:A
++		 *
++		 * Note: _prb_commit:B and desc_update_last_finalized:A can be
++		 *       different CPUs. However, the desc_update_last_finalized:A
++		 *       CPU (which performs the release) must have previously seen
++		 *       _prb_commit:B.
++		 */
++		if (atomic_long_try_cmpxchg_release(&desc_ring->last_finalized_seq,
++					&oldval, newval)) /* LMM(desc_update_last_finalized:A) */
++			return;
+ 		old_seq = __ulseq_to_u64seq(rb, oldval);
+-		goto try_again;
+ 	}
+ }
+@@ -1633,8 +1639,8 @@
+ 	struct prb_desc *d;
+ 	unsigned long id;
+-	u64 seq;
++	prb_seq_t seq;
+ 
+ 	if (!data_check_size(&rb->text_data_ring, r->text_buf_size))
+-		goto fail;
++		return prb_reserve_failed(NULL, r);
+ 
+ 	/*
+@@ -1650,5 +1656,5 @@
+ 		atomic_long_inc(&rb->fail);
+ 		local_irq_restore(e->irqflags);
+-		goto fail;
++		return prb_reserve_failed(NULL, r);
+ 	}
+ 
+@@ -1682,8 +1688,8 @@
+ 	 * details about how the initializer bootstraps the descriptors.
+ 	 */
+-	if (seq == 0 && DESC_INDEX(desc_ring, id) != 0)
+-		info->seq = DESC_INDEX(desc_ring, id);
++	if (prb_seq_zero(seq) && DESC_INDEX(desc_ring, id) != 0)
++		info->seq = prb_seq_word(DESC_INDEX(desc_ring, id));
+ 	else
+-		info->seq = seq + DESCS_COUNT(desc_ring);
++		info->seq = prb_seq_add(seq, DESCS_COUNT(desc_ring));
+ 
+ 	/*
+@@ -1693,5 +1699,5 @@
+ 	 * readers. (For seq==0 there is no previous descriptor.)
+ 	 */
+-	if (info->seq > 0)
++	if (!prb_seq_zero(info->seq))
+ 		desc_make_final(rb, DESC_ID(id - 1));
+ 
+@@ -1701,5 +1707,5 @@
+ 		prb_commit(e);
+ 		/* prb_commit() re-enabled interrupts. */
+-		goto fail;
++		return prb_reserve_failed(NULL, r);
+ 	}
+ 
+@@ -1710,8 +1716,4 @@
+ 
+ 	return true;
+-fail:
+-	/* Make it clear to the caller that the reserve failed. */
+-	memset(r, 0, sizeof(*r));
+-	return false;
+ }
+ EXPORT_SYMBOL_IF_KUNIT(prb_reserve);
+@@ -1846,5 +1848,5 @@
+  */
+ static bool copy_data(struct prb_data_ring *data_ring,
+-		      struct prb_data_blk_lpos *blk_lpos, u16 len, char *buf,
++		      struct prb_data_blk_lpos *blk_lpos, unsigned int len, char *buf,
+ 		      unsigned int buf_size, unsigned int *line_count)
+ {
+@@ -1896,10 +1898,10 @@
+  */
+ static int desc_read_finalized_seq(struct prb_desc_ring *desc_ring,
+-				   unsigned long id, u64 seq,
++				   unsigned long id, prb_seq_t seq,
+ 				   struct prb_desc *desc_out)
+ {
+ 	struct prb_data_blk_lpos *blk_lpos = &desc_out->text_blk_lpos;
+ 	enum desc_state d_state;
+-	u64 s;
++	prb_seq_t s;
+ 
+ 	d_state = desc_read(desc_ring, id, desc_out, &s, NULL);
+@@ -1913,5 +1915,5 @@
+ 	    d_state == desc_reserved ||
+ 	    d_state == desc_committed ||
+-	    s != seq) {
++	    !prb_seq_eq(s, seq)) {
+ 		return -EINVAL;
+ 	}
+@@ -1936,10 +1938,10 @@
+  * See desc_read_finalized_seq() for error return values.
+  */
+-static int prb_read(struct printk_ringbuffer *rb, u64 seq,
++static int prb_read(struct printk_ringbuffer *rb, prb_seq_t seq,
+ 		    struct printk_record *r, unsigned int *line_count)
+ {
+ 	struct prb_desc_ring *desc_ring = &rb->desc_ring;
+-	struct printk_info *info = to_info(desc_ring, seq);
+-	struct prb_desc *rdesc = to_desc(desc_ring, seq);
++	struct printk_info *info = to_info(desc_ring, prb_seq_low(seq));
++	struct prb_desc *rdesc = to_desc(desc_ring, prb_seq_low(seq));
+ 	atomic_long_t *state_var = &rdesc->state_var;
+ 	struct prb_desc desc;
+@@ -1975,5 +1977,5 @@
+ 
+ /* Get the sequence number of the tail descriptor. */
+-u64 prb_first_seq(struct printk_ringbuffer *rb)
++prb_seq_t prb_first_seq(struct printk_ringbuffer *rb)
+ {
+ 	struct prb_desc_ring *desc_ring = &rb->desc_ring;
+@@ -1981,5 +1983,5 @@
+ 	struct prb_desc desc;
+ 	unsigned long id;
+-	u64 seq;
++	prb_seq_t seq;
+ 
+ 	for (;;) {
+@@ -2034,10 +2036,10 @@
+  *         reserved.
+  */
+-u64 prb_next_reserve_seq(struct printk_ringbuffer *rb)
++prb_seq_t prb_next_reserve_seq(struct printk_ringbuffer *rb)
+ {
+ 	struct prb_desc_ring *desc_ring = &rb->desc_ring;
+ 	unsigned long last_finalized_id;
+ 	atomic_long_t *state_var;
+-	u64 last_finalized_seq;
++	prb_seq_t last_finalized_seq;
+ 	unsigned long head_id;
+ 	struct prb_desc desc;
+@@ -2052,66 +2054,68 @@
+ 	 */
+ 
+-try_again:
+-	last_finalized_seq = desc_last_finalized_seq(rb);
+-
+-	/*
+-	 * @head_id is loaded after @last_finalized_seq to ensure that
+-	 * it points to the record with @last_finalized_seq or newer.
+-	 *
+-	 * Memory barrier involvement:
+-	 *
+-	 * If desc_last_finalized_seq:A reads from
+-	 * desc_update_last_finalized:A, then
+-	 * prb_next_reserve_seq:A reads from desc_reserve:D.
+-	 *
+-	 * Relies on:
+-	 *
+-	 * RELEASE from desc_reserve:D to desc_update_last_finalized:A
+-	 *    matching
+-	 * ACQUIRE from desc_last_finalized_seq:A to prb_next_reserve_seq:A
+-	 *
+-	 * Note: desc_reserve:D and desc_update_last_finalized:A can be
+-	 *       different CPUs. However, the desc_update_last_finalized:A CPU
+-	 *       (which performs the release) must have previously seen
+-	 *       desc_read:C, which implies desc_reserve:D can be seen.
+-	 */
+-	head_id = atomic_long_read(&desc_ring->head_id); /* LMM(prb_next_reserve_seq:A) */
+-
+-	d = to_desc(desc_ring, last_finalized_seq);
+-	state_var = &d->state_var;
+-
+-	/* Extract the ID, used to specify the descriptor to read. */
+-	last_finalized_id = DESC_ID(atomic_long_read(state_var));
+-
+-	/* Ensure @last_finalized_id is correct. */
+-	err = desc_read_finalized_seq(desc_ring, last_finalized_id, last_finalized_seq, &desc);
+-
+-	if (err == -EINVAL) {
+-		if (last_finalized_seq == 0) {
+-			/*
+-			 * No record has been finalized or even reserved yet.
+-			 *
+-			 * The @head_id is initialized such that the first
+-			 * increment will yield the first record (seq=0).
+-			 * Handle it separately to avoid a negative @diff
+-			 * below.
+-			 */
+-			if (head_id == DESC0_ID(desc_ring->count_bits))
+-				return 0;
+-
+-			/*
+-			 * One or more descriptors are already reserved. Use
+-			 * the descriptor ID of the first one (@seq=0) for
+-			 * the @diff below.
+-			 */
+-			last_finalized_id = DESC0_ID(desc_ring->count_bits) + 1;
+-		} else {
+-			/* Record must have been overwritten. Try again. */
+-			goto try_again;
++	for (;;) {
++		last_finalized_seq = desc_last_finalized_seq(rb);
++
++		/*
++		 * @head_id is loaded after @last_finalized_seq to ensure that
++		 * it points to the record with @last_finalized_seq or newer.
++		 *
++		 * Memory barrier involvement:
++		 *
++		 * If desc_last_finalized_seq:A reads from
++		 * desc_update_last_finalized:A, then
++		 * prb_next_reserve_seq:A reads from desc_reserve:D.
++		 *
++		 * Relies on:
++		 *
++		 * RELEASE from desc_reserve:D to desc_update_last_finalized:A
++		 *    matching
++		 * ACQUIRE from desc_last_finalized_seq:A to prb_next_reserve_seq:A
++		 *
++		 * Note: desc_reserve:D and desc_update_last_finalized:A can be
++		 *       different CPUs. However, the desc_update_last_finalized:A CPU
++		 *       (which performs the release) must have previously seen
++		 *       desc_read:C, which implies desc_reserve:D can be seen.
++		 */
++		head_id = atomic_long_read(&desc_ring->head_id); /* LMM(prb_next_reserve_seq:A) */
++
++		d = to_desc(desc_ring, prb_seq_low(last_finalized_seq));
++		state_var = &d->state_var;
++
++		/* Extract the ID, used to specify the descriptor to read. */
++		last_finalized_id = DESC_ID(atomic_long_read(state_var));
++
++		/* Ensure @last_finalized_id is correct. */
++		err = desc_read_finalized_seq(desc_ring, last_finalized_id, last_finalized_seq, &desc);
++
++		if (err == -EINVAL) {
++			if (prb_seq_zero(last_finalized_seq)) {
++				/*
++				 * No record has been finalized or even reserved yet.
++				 *
++				 * The @head_id is initialized such that the first
++				 * increment will yield the first record (seq=0).
++				 * Handle it separately to avoid a negative @diff
++				 * below.
++				 */
++				if (head_id == DESC0_ID(desc_ring->count_bits))
++					return prb_seq_word(0);
++
++				/*
++				 * One or more descriptors are already reserved. Use
++				 * the descriptor ID of the first one (@seq=0) for
++				 * the @diff below.
++				 */
++				last_finalized_id = DESC0_ID(desc_ring->count_bits) + 1;
++			} else {
++				/* Record must have been overwritten. Try again. */
++				continue;
++			}
+ 		}
++		break;
+ 	}
+ 
+ 	/* Diff of known descriptor IDs to compute related sequence numbers. */
+-	diff = head_id - last_finalized_id;
++	diff = DESC_ID(head_id - last_finalized_id);
+ 
+ 	/*
+@@ -2120,5 +2124,5 @@
+ 	 * next (not yet reserved) record. Thus +1 is needed.
+ 	 */
+-	return (last_finalized_seq + diff + 1);
++	return prb_seq_add(last_finalized_seq, diff + 1);
+ }
+ 
+@@ -2136,8 +2140,8 @@
+  *       to print any and all records that have been finalized.
+  */
+-static bool _prb_read_valid(struct printk_ringbuffer *rb, u64 *seq,
++static bool _prb_read_valid(struct printk_ringbuffer *rb, prb_seq_t *seq,
+ 			    struct printk_record *r, unsigned int *line_count)
+ {
+-	u64 tail_seq;
++	prb_seq_t tail_seq;
+ 	int err;
+ 
+@@ -2145,5 +2149,5 @@
+ 		tail_seq = prb_first_seq(rb);
+ 
+-		if (*seq < tail_seq) {
++		if (prb_seq_lt(*seq, tail_seq)) {
+ 			/*
+ 			 * Behind the tail. Catch up and try again. This
+@@ -2154,5 +2158,5 @@
+ 		} else if (err == -ENOENT) {
+ 			/* Record exists, but the data was lost. Skip. */
+-			(*seq)++;
++			*seq = prb_seq_add(*seq, 1);
+ 
+ 		} else {
+@@ -2177,6 +2181,6 @@
+ 			if (panic_on_this_cpu() &&
+ 			    (!debug_non_panic_cpus || legacy_allow_panic_sync) &&
+-			    ((*seq + 1) < prb_next_reserve_seq(rb))) {
+-				(*seq)++;
++			    prb_seq_lt(prb_seq_add(*seq, 1), prb_next_reserve_seq(rb))) {
++				*seq = prb_seq_add(*seq, 1);
+ 			} else {
+ 				return false;
+@@ -2211,5 +2215,5 @@
+  * Failure means @seq refers to a record not yet available to the reader.
+  */
+-bool prb_read_valid(struct printk_ringbuffer *rb, u64 seq,
++bool prb_read_valid(struct printk_ringbuffer *rb, prb_seq_t seq,
+ 		    struct printk_record *r)
+ {
+@@ -2242,5 +2246,5 @@
+  * Failure means @seq refers to a record not yet available to the reader.
+  */
+-bool prb_read_valid_info(struct printk_ringbuffer *rb, u64 seq,
++bool prb_read_valid_info(struct printk_ringbuffer *rb, prb_seq_t seq,
+ 			 struct printk_info *info, unsigned int *line_count)
+ {
+@@ -2267,10 +2271,10 @@
+  *         ringbuffer is empty, 0 is returned.
+  */
+-u64 prb_first_valid_seq(struct printk_ringbuffer *rb)
+-{
+-	u64 seq = 0;
++prb_seq_t prb_first_valid_seq(struct printk_ringbuffer *rb)
++{
++	prb_seq_t seq = PRB_ZERO_SEQ;
+ 
+ 	if (!_prb_read_valid(rb, &seq, NULL, NULL))
+-		return 0;
++		return prb_seq_word(0);
+ 
+ 	return seq;
+@@ -2294,7 +2298,7 @@
+  *         for readers.
+  */
+-u64 prb_next_seq(struct printk_ringbuffer *rb)
+-{
+-	u64 seq;
++prb_seq_t prb_next_seq(struct printk_ringbuffer *rb)
++{
++	prb_seq_t seq;
+ 
+ 	seq = desc_last_finalized_seq(rb);
+@@ -2307,6 +2311,6 @@
+ 	 * record at index 0 exists.
+ 	 */
+-	if (seq != 0)
+-		seq++;
++	if (!prb_seq_zero(seq))
++		seq = prb_seq_add(seq, 1);
+ 
+ 	/*
+@@ -2315,5 +2319,5 @@
+ 	 */
+ 	while (_prb_read_valid(rb, &seq, NULL, NULL))
+-		seq++;
++		seq = prb_seq_add(seq, 1);
+ 
+ 	return seq;
+@@ -2363,6 +2367,12 @@
+ 	descs[_DESCS_COUNT(descbits) - 1].text_blk_lpos.next = FAILED_LPOS;
+ 
++#ifdef __K3_NATIVE_T27__
++	infos[0].seq.low = 0UL - _DESCS_COUNT(descbits);
++	infos[0].seq.high = 0UL - 1UL;
++	infos[_DESCS_COUNT(descbits) - 1].seq = prb_seq_word(0);
++#else
+ 	infos[0].seq = -(u64)_DESCS_COUNT(descbits);
+ 	infos[_DESCS_COUNT(descbits) - 1].seq = 0;
++#endif
+ }
+ EXPORT_SYMBOL_IF_KUNIT(prb_init);
