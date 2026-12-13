@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/uts_namespace.h
++++ b/include/linux/uts_namespace.h
+@@ -2,6 +2,9 @@
+ #ifndef _LINUX_UTS_NAMESPACE_H
+ #define _LINUX_UTS_NAMESPACE_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone.h>
++#endif
+ #include <linux/ns_common.h>
+ #include <uapi/linux/utsname.h>
+ 
+@@ -51,7 +54,11 @@
+ static inline struct uts_namespace *copy_utsname(u64 flags,
+ 	struct user_namespace *user_ns, struct uts_namespace *old_ns)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&flags, K3_CLONE_NEWUTS))
++#else
+ 	if (flags & CLONE_NEWUTS)
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
+ 	return old_ns;
+--- a/include/linux/ipc_namespace.h
++++ b/include/linux/ipc_namespace.h
+@@ -2,6 +2,9 @@
+ #ifndef __IPC_NAMESPACE_H__
+ #define __IPC_NAMESPACE_H__
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone.h>
++#endif
+ #include <linux/err.h>
+ #include <linux/idr.h>
+ #include <linux/rwsem.h>
+@@ -159,7 +162,11 @@
+ static inline struct ipc_namespace *copy_ipcs(u64 flags,
+ 	struct user_namespace *user_ns, struct ipc_namespace *ns)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&flags, K3_CLONE_NEWIPC))
++#else
+ 	if (flags & CLONE_NEWIPC)
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
+ 	return ns;
+--- a/include/linux/pid_namespace.h
++++ b/include/linux/pid_namespace.h
+@@ -2,6 +2,9 @@
+ #ifndef _LINUX_PID_NS_H
+ #define _LINUX_PID_NS_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone.h>
++#endif
+ #include <linux/sched.h>
+ #include <linux/bug.h>
+ #include <linux/mm.h>
+@@ -108,7 +111,11 @@
+ static inline struct pid_namespace *copy_pid_ns(u64 flags,
+ 	struct user_namespace *user_ns, struct pid_namespace *ns)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&flags, K3_CLONE_NEWPID))
++#else
+ 	if (flags & CLONE_NEWPID)
++#endif
+ 		ns = ERR_PTR(-EINVAL);
+ 	return ns;
+ }
+--- a/include/linux/time_namespace.h
++++ b/include/linux/time_namespace.h
+@@ -3,6 +3,9 @@
+ #define _LINUX_TIMENS_H
+ 
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone.h>
++#endif
+ #include <linux/sched.h>
+ #include <linux/nsproxy.h>
+ #include <linux/ns_common.h>
+@@ -135,7 +138,11 @@
+ 				    struct user_namespace *user_ns,
+ 				    struct time_namespace *old_ns)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&flags, K3_CLONE_NEWTIME))
++#else
+ 	if (flags & CLONE_NEWTIME)
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
+ 	return old_ns;
+--- a/include/net/net_namespace.h
++++ b/include/net/net_namespace.h
+@@ -5,6 +5,9 @@
+ #ifndef __NET_NET_NAMESPACE_H
+ #define __NET_NET_NAMESPACE_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone.h>
++#endif
+ #include <linux/atomic.h>
+ #include <linux/refcount.h>
+ #include <linux/workqueue.h>
+@@ -224,7 +227,11 @@
+ static inline struct net *copy_net_ns(u64 flags,
+ 	struct user_namespace *user_ns, struct net *old_net)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&flags, K3_CLONE_NEWNET))
++#else
+ 	if (flags & CLONE_NEWNET)
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 	return old_net;
+ }
+--- a/include/linux/user_namespace.h
++++ b/include/linux/user_namespace.h
+@@ -2,6 +2,9 @@
+ #ifndef _LINUX_USER_NAMESPACE_H
+ #define _LINUX_USER_NAMESPACE_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone.h>
++#endif
+ #include <linux/kref.h>
+ #include <linux/nsproxy.h>
+ #include <linux/ns_common.h>
+@@ -219,7 +222,11 @@
+ static inline int unshare_userns(unsigned long unshare_flags,
+ 				 struct cred **new_cred)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_user_requested(unshare_flags))
++#else
+ 	if (unshare_flags & CLONE_NEWUSER)
++#endif
+ 		return -EINVAL;
+ 	return 0;
+ }
+--- a/include/linux/nsproxy.h
++++ b/include/linux/nsproxy.h
+@@ -2,6 +2,9 @@
+ #ifndef _LINUX_NSPROXY_H
+ #define _LINUX_NSPROXY_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone.h>
++#endif
+ #include <linux/refcount.h>
+ #include <linux/spinlock.h>
+ #include <linux/sched.h>
+@@ -60,7 +63,11 @@
+ 
+ static inline struct cred *nsset_cred(struct nsset *set)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_user_requested(set->flags))
++#else
+ 	if (set->flags & CLONE_NEWUSER)
++#endif
+ 		return (struct cred *)set->cred;
+ 
+ 	return NULL;
+--- a/include/linux/hrtimer_defs.h
++++ b/include/linux/hrtimer_defs.h
+@@ -103,11 +103,19 @@
+ 	unsigned int			cpu;
+ 	unsigned int			active_bases;
+ 	unsigned int			clock_was_set_seq;
++#ifdef __K3_NATIVE_T27__
++	bool hres_active;
++	bool in_hrtirq;
++	bool hang_detected;
++	bool softirq_activated;
++	bool online;
++#else
+ 	unsigned int			hres_active		: 1,
+ 					in_hrtirq		: 1,
+ 					hang_detected		: 1,
+ 					softirq_activated       : 1,
+ 					online			: 1;
++#endif
+ #ifdef CONFIG_HIGH_RES_TIMERS
+ 	unsigned int			nr_events;
+ 	unsigned short			nr_retries;
