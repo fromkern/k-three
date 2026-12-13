@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/init/main.c
++++ b/init/main.c
+@@ -103,5 +103,7 @@
+ #include <linux/ptrace.h>
+ #include <linux/pti.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ #include <linux/blkdev.h>
++#endif
+ #include <linux/sched/clock.h>
+ #include <linux/sched/task.h>
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -17,4 +17,13 @@
+  *	01Mar01 Andrew Morton
+  */
++
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MODULES
++#error "T27 printk module export metadata is not supported"
++#endif
++/* Retain all built-in definitions and their native symbol bindings. */
++#define __DISABLE_EXPORTS
++#include <asm/k3_task_flags.h>
++#endif
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+@@ -2824,5 +2833,9 @@
+ 		console_list_lock();
+ 		for_each_console(con)
++#ifdef __K3_NATIVE_T27__
++			console_srcu_write_flags(con, k3_flags_word_clear(con->flags, CON_SUSPENDED));
++#else
+ 			console_srcu_write_flags(con, con->flags & ~CON_SUSPENDED);
++#endif
+ 		console_list_unlock();
+ 
+@@ -3618,5 +3631,9 @@
+ 	__pr_flush(console, 1000, true);
+ 	console_list_lock();
++#ifdef __K3_NATIVE_T27__
++	console_srcu_write_flags(console, k3_flags_word_clear(console->flags, CON_ENABLED));
++#else
+ 	console_srcu_write_flags(console, console->flags & ~CON_ENABLED);
++#endif
+ 	console_list_unlock();
+ 
+@@ -4156,5 +4173,9 @@
+ 	if (bootcon_registered &&
+ 	    ((newcon->flags & (CON_CONSDEV | CON_BOOT)) == CON_CONSDEV)) {
++#ifdef __K3_NATIVE_T27__
++		newcon->flags = k3_flags_word_clear(newcon->flags, CON_PRINTBUFFER);
++#else
+ 		newcon->flags &= ~CON_PRINTBUFFER;
++#endif
+ 	}
+ 
+@@ -4197,5 +4218,9 @@
+ 	} else if (newcon->flags & CON_CONSDEV) {
+ 		/* Only the new head can have CON_CONSDEV set. */
++#ifdef __K3_NATIVE_T27__
++		console_srcu_write_flags(console_first(), k3_flags_word_clear(console_first()->flags, CON_CONSDEV));
++#else
+ 		console_srcu_write_flags(console_first(), console_first()->flags & ~CON_CONSDEV);
++#endif
+ 		hlist_add_head_rcu(&newcon->node, &console_list);
+ 
+@@ -4282,5 +4307,9 @@
+ 
+ 	/* Disable it unconditionally */
++#ifdef __K3_NATIVE_T27__
++	console_srcu_write_flags(console, k3_flags_word_clear(console->flags, CON_ENABLED));
++#else
+ 	console_srcu_write_flags(console, console->flags & ~CON_ENABLED);
++#endif
+ 
+ 	if (res < 0)
+@@ -4403,5 +4432,9 @@
+ 
+ 	/* Only the new head can have CON_CONSDEV set. */
++#ifdef __K3_NATIVE_T27__
++	console_srcu_write_flags(cur_pref_con, k3_flags_word_clear(cur_pref_con->flags, CON_CONSDEV));
++#else
+ 	console_srcu_write_flags(cur_pref_con, cur_pref_con->flags & ~CON_CONSDEV);
++#endif
+ 	hlist_add_head_rcu(&con->node, &console_list);
+ }
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -243,4 +243,13 @@
+  * done within __do_sys_*().
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(__SYSCALL_DEFINEx)
++/* Native int, long and pointers all occupy one T27 cell. Typed callers
++ * pass these directly. Do not introduce an ELF alias or a binary long
++ * long sign-extension wrapper. Metadata is emitted by SYSCALL_DEFINEx. */
++#define __SYSCALL_DEFINEx(x, name, ...) \
++	asmlinkage long sys##name(__MAP(x,__SC_DECL,__VA_ARGS__)); \
++	ALLOW_ERROR_INJECTION(sys##name, ERRNO); \
++	asmlinkage long sys##name(__MAP(x,__SC_DECL,__VA_ARGS__))
++#endif
+ #ifndef __SYSCALL_DEFINEx
+ #define __SYSCALL_DEFINEx(x, name, ...)					\
+--- a/include/linux/writeback.h
++++ b/include/linux/writeback.h
+@@ -11,5 +11,7 @@
+ #include <linux/flex_proportions.h>
+ #include <linux/backing-dev-defs.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ #include <linux/blk_types.h>
++#endif
+ #include <linux/pagevec.h>
+ 
+@@ -91,4 +93,5 @@
+ };
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ static inline blk_opf_t wbc_to_write_flags(struct writeback_control *wbc)
+ {
+@@ -102,4 +105,5 @@
+ 	return flags;
+ }
++#endif
+ 
+ #ifdef CONFIG_CGROUP_WRITEBACK
