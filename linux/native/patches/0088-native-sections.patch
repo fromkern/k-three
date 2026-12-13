@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/asm-generic/sections.h
++++ b/include/asm-generic/sections.h
+@@ -57,5 +57,12 @@
+ extern char __noinstr_text_start[], __noinstr_text_end[];
+ 
++#ifdef __K3_NATIVE_T27__
++/* Linker symbols only. Taking their addresses yields a single-cell
++ * pointer without allocating storage or declaring an object of type void.
++ */
++extern __visible const char __nosave_begin, __nosave_end;
++#else
+ extern __visible const void __nosave_begin, __nosave_end;
++#endif
+ 
+ /* Function descriptor handling (if any).  Override in asm/sections.h */
+@@ -92,5 +99,11 @@
+ 				   size_t size)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Compare distances so a high T27 address cannot wrap below end. */
++	return virt >= begin && virt <= end &&
++		size <= (unsigned long)end - (unsigned long)virt;
++#else
+ 	return virt >= begin && virt + size <= end;
++#endif
+ }
+ 
+@@ -109,4 +122,9 @@
+ 				     size_t size)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Express the strict upper comparison without forming virt + size. */
++	return virt < end && (virt > begin ||
++		size > (unsigned long)begin - (unsigned long)virt);
++#else
+ 	void *vend = virt + size;
+ 
+@@ -115,4 +133,5 @@
+ 
+ 	return false;
++#endif
+ }
+ 
+--- a/include/linux/interrupt.h
++++ b/include/linux/interrupt.h
+@@ -308,5 +308,9 @@
+ struct irq_affinity_desc {
+ 	struct cpumask	mask;
++#ifdef __K3_NATIVE_T27__
++	bool		is_managed;
++#else
+ 	unsigned int	is_managed : 1;
++#endif
+ };
+ 

@@ -11,7 +11,11 @@
 static inline void __delay(unsigned long loops)
 {
     while (loops--) {
+#ifdef __K3_NATIVE_T27__
+        __builtin_k3_compiler_barrier();
+#else
         __asm__ __volatile__("" : : : "memory");
+#endif
     }
 }
 

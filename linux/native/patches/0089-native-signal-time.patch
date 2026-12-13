@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/sched/signal.h
++++ b/include/linux/sched/signal.h
+@@ -33,19 +33,31 @@
+ 	int			ac_flag;
+ 	long			ac_exitcode;
+ 	unsigned long		ac_mem;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54			ac_utime, ac_stime;
++#else
+ 	u64			ac_utime, ac_stime;
++#endif
+ 	unsigned long		ac_minflt, ac_majflt;
+ };
+ 
+ struct cpu_itimer {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 expires;
++	__k3_u54 incr;
++#else
+ 	u64 expires;
+ 	u64 incr;
++#endif
+ };
+ 
+ /*
+  * This is the atomic variant of task_cputime, which can be used for
+  * storing and updating task_cputime statistics without locking.
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_signal_time.h>
++#else
+ struct task_cputime_atomic {
+ 	atomic64_t utime;
+ 	atomic64_t stime;
+@@ -58,6 +70,7 @@
+ 		.stime = ATOMIC64_INIT(0),			\
+ 		.sum_exec_runtime = ATOMIC64_INIT(0),		\
+ 	}
++#endif
+ /**
+  * struct thread_group_cputimer - thread group interval timer counts
+  * @cputime_atomic:	atomic thread group interval timers.
+@@ -131,13 +144,22 @@
+ 	 * process will inherit a flag if they should look for a
+ 	 * child_subreaper process at exit.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	bool		is_child_subreaper;
++	bool		has_child_subreaper;
++#else
+ 	unsigned int		is_child_subreaper:1;
+ 	unsigned int		has_child_subreaper:1;
++#endif
+ 
+ #ifdef CONFIG_POSIX_TIMERS
+ 
+ 	/* POSIX.1b Interval Timers */
++#ifdef __K3_NATIVE_T27__
++	bool		timer_create_restore_ids;
++#else
+ 	unsigned int		timer_create_restore_ids:1;
++#endif
+ 	atomic_t		next_posix_timer_id;
+ 	struct hlist_head	posix_timers;
+ 	struct hlist_head	ignored_posix_timers;
+@@ -192,8 +214,13 @@
+ #else
+ 	u64 utime, stime, cutime, cstime;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 gtime;
++	__k3_u54 cgtime;
++#else
+ 	u64 gtime;
+ 	u64 cgtime;
++#endif
+ 	struct prev_cputime prev_cputime;
+ 	unsigned long nvcsw, nivcsw, cnvcsw, cnivcsw;
+ 	unsigned long min_flt, maj_flt, cmin_flt, cmaj_flt;
+--- a/include/linux/sched/cputime.h
++++ b/include/linux/sched/cputime.h
+@@ -43,10 +43,21 @@
+ }
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++static inline __k3_u54 task_gtime(struct task_struct *t)
++{
++	unsigned long flags = arch_local_irq_save();
++	__k3_u54 result = t->gtime;
++
++	arch_local_irq_restore(flags);
++	return result;
++}
++#else
+ static inline u64 task_gtime(struct task_struct *t)
+ {
+ 	return t->gtime;
+ }
++#endif
+ #endif
+ 
+ #ifdef CONFIG_ARCH_HAS_SCALED_CPUTIME
+@@ -58,12 +69,21 @@
+ 	*stimescaled = t->stimescaled;
+ }
+ #else
++#ifdef __K3_NATIVE_T27__
++static inline void task_cputime_scaled(struct task_struct *t,
++				       __k3_u54 *utimescaled,
++				       __k3_u54 *stimescaled)
++{
++	task_cputime(t, utimescaled, stimescaled);
++}
++#else
+ static inline void task_cputime_scaled(struct task_struct *t,
+ 				       u64 *utimescaled,
+ 				       u64 *stimescaled)
+ {
+ 	task_cputime(t, utimescaled, stimescaled);
+ }
++#endif
+ #endif
+ 
+ #ifdef __K3_NATIVE_T27__
+@@ -145,15 +165,24 @@
+  * If thread group time is being maintained, get the structure for the
+  * running CPU and update the utime field there.
+  */
++#ifdef __K3_NATIVE_T27__
++static inline void account_group_user_time(struct task_struct *tsk,
++					   __k3_u54 cputime)
++#else
+ static inline void account_group_user_time(struct task_struct *tsk,
+ 					   u64 cputime)
++#endif
+ {
+ 	struct thread_group_cputimer *cputimer = get_running_cputimer(tsk);
+ 
+ 	if (!cputimer)
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_cputime_add(&cputimer->cputime_atomic.utime, cputime);
++#else
+ 	atomic64_add(cputime, &cputimer->cputime_atomic.utime);
++#endif
+ }
+ 
+ /**
+@@ -166,15 +195,24 @@
+  * If thread group time is being maintained, get the structure for the
+  * running CPU and update the stime field there.
+  */
++#ifdef __K3_NATIVE_T27__
++static inline void account_group_system_time(struct task_struct *tsk,
++					     __k3_u54 cputime)
++#else
+ static inline void account_group_system_time(struct task_struct *tsk,
+ 					     u64 cputime)
++#endif
+ {
+ 	struct thread_group_cputimer *cputimer = get_running_cputimer(tsk);
+ 
+ 	if (!cputimer)
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_cputime_add(&cputimer->cputime_atomic.stime, cputime);
++#else
+ 	atomic64_add(cputime, &cputimer->cputime_atomic.stime);
++#endif
+ }
+ 
+ /**
+@@ -187,15 +225,24 @@
+  * If thread group time is being maintained, get the structure for the
+  * running CPU and update the sum_exec_runtime field there.
+  */
++#ifdef __K3_NATIVE_T27__
++static inline void account_group_exec_runtime(struct task_struct *tsk,
++					      __k3_u54 ns)
++#else
+ static inline void account_group_exec_runtime(struct task_struct *tsk,
+ 					      unsigned long long ns)
++#endif
+ {
+ 	struct thread_group_cputimer *cputimer = get_running_cputimer(tsk);
+ 
+ 	if (!cputimer)
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_cputime_add(&cputimer->cputime_atomic.sum_exec_runtime, ns);
++#else
+ 	atomic64_add(ns, &cputimer->cputime_atomic.sum_exec_runtime);
++#endif
+ }
+ 
+ static inline void prev_cputime_init(struct prev_cputime *prev)

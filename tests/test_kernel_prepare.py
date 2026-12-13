@@ -41,7 +41,7 @@ def main():
         raise ValueError('native storage bytes and binary crypto octets are not separated')
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_mm_inherit(void);int k3_verify_rq(void);int k3_signal_ops(void);int k3_cap_ops(void);int k3_vtime_ops(void);int k3_xarray_ops(void);int k3_dev_ops(void);int k3_work_ops(void);int k3_address_ops(void);int k3_rate_ops(void);int k3_clock_ops(void);int k3_radix_ops(void);int k3_uevent_ops(void);int k3_boot_task_ops(void);int k3_range_ops(void);int k3_debug_ops(void);int k3_mount_ops(void);int k3_namespace_ops(void);int k3_ring_ops(void);int k3_clone_ops(void);int k3_hrtimer_ops(void);int k3_vma_ops(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_mm_inherit(void);int k3_verify_rq(void);int k3_signal_ops(void);int k3_cap_ops(void);int k3_vtime_ops(void);int k3_xarray_ops(void);int k3_dev_ops(void);int k3_work_ops(void);int k3_address_ops(void);int k3_rate_ops(void);int k3_clock_ops(void);int k3_radix_ops(void);int k3_uevent_ops(void);int k3_boot_task_ops(void);int k3_range_ops(void);int k3_debug_ops(void);int k3_mount_ops(void);int k3_namespace_ops(void);int k3_ring_ops(void);int k3_clone_ops(void);int k3_hrtimer_ops(void);int k3_vma_ops(void);int k3_section_ops(void);int k3_signal_time_ops(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n#include <linux/cpumask.h>\n#include <linux/smp.h>\n'
     text+='#include <linux/ktime.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
@@ -246,6 +246,9 @@ static int verify_components(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  struct thread_info *saved_ti=current_thread_info();
  struct thread_info temp_ti={0};int bit_number=TIF_NEED_RESCHED;
  k3_preempt_bind(&temp_ti);
+ set_thread_flag(TIF_NOTIFY_SIGNAL);
+ if(read_thread_flags()!=81 || !tif_test_bit(TIF_NOTIFY_SIGNAL))return -163;
+ clear_thread_flag(TIF_NOTIFY_SIGNAL);
  set_thread_flag(TIF_SIGPENDING);set_thread_flag(TIF_NEED_RESCHED);
  if(!tif_test_bit(bit_number++) || bit_number!=2 || !tif_need_resched())return -96;
  preempt_fold_need_resched();
@@ -295,7 +298,12 @@ static int verify_components(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  ma=k3_ktime_unsigned_ns(instant);
  if(ma.high!=7625597484986UL || ma.low!=7624597484986UL)return -133;
  return 42;}
-int main(void){if(k3_vma_ops())return -160;return verify_components();}
+int main(void){
+ if(k3_vma_ops())return -160;
+ if(k3_section_ops())return -161;
+ if(k3_signal_time_ops())return -162;
+ return verify_components();
+}
 '''
     unit=source/'arch/k3/lib/k3-verify.c';unit.write_text(text)
     base=[arg for arg in report['kernel_objects'][0]['command'] if not str(arg).endswith('.o')]
@@ -500,7 +508,7 @@ int k3_verify_mm_inherit(void)
                 and not r['addend'] and r['type']=='WRAP27' for r in root['relocations']):
             raise ValueError('missing rootfs initcall relocation')
     checks=[out/'arch/k3/kernel/process.o',out/'lib/cmdline.o']
-    for unit in ('signal','cap','vtime','xarray','dev','work','address','rate','clock','radix','uevent','boot-task','range','debug','mount','namespace','ring','clone','hrtimer','vma'):
+    for unit in ('signal','cap','vtime','xarray','dev','work','address','rate','clock','radix','uevent','boot-task','range','debug','mount','namespace','ring','clone','hrtimer','vma','section','signal-time'):
         name='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(name+'.c')).write_bytes((ROOT/'tests/linux'/(name+'.c')).read_bytes())
         obj='arch/k3/lib/'+name+'.o'

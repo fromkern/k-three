@@ -34,6 +34,11 @@ struct thread_info {
 #define TIF_NOTIFY_RESUME       2   /* Callback on return to user mode */
 #define TIF_MEMDIE              3   /* Process killed by OOM killer */
 
+#ifdef __K3_NATIVE_T27__
+#define TIF_NOTIFY_SIGNAL       4
+#define _TIF_NOTIFY_SIGNAL      (1UL << TIF_NOTIFY_SIGNAL)
+#endif
+
 #define _TIF_SIGPENDING         (1 << TIF_SIGPENDING)
 #define _TIF_NEED_RESCHED       (1 << TIF_NEED_RESCHED)
 #define _TIF_NOTIFY_RESUME      (1 << TIF_NOTIFY_RESUME)
