@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Target]
+Name=rescue.target
+Requires=basic.target
+Enabled=false

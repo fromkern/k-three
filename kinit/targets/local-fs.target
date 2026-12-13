@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Target]
+Name=local-fs.target
+Requires=early.target
+Enabled=false

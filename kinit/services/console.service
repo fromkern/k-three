@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Service]
+Name=console
+Exec=/bin/kbox sh
+Type=simple
+Restart=always
+RestartDelay=1000
+RestartLimit=5
+RestartWindow=10000
+After=basic.target
+Enabled=false

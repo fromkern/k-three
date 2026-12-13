@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Target]
+Name=reboot.target
+Requires=shutdown.target
+Enabled=false

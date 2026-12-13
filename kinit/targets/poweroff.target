@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Target]
+Name=poweroff.target
+Requires=shutdown.target
+Enabled=false

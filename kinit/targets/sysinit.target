@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Target]
+Name=sysinit.target
+Requires=local-fs.target
+Enabled=false
