@@ -14,23 +14,38 @@ by the user; commit3332521 records it as renames, retaining its tests and histor
   concurrently developed parent kernel/toolchain. Scratch uses build/tmp.
 - kinit preserved: 69-case parser plus graph checks, seven lifecycle scenario
   groups, service transaction engine, logging/IPC codec, targets and host process
-  adapter. Relocated native tool paths fixed. kctl shares the existing source
+  adapter. New boot coordinator requires PID1, acknowledges console/std fds,
+  root cwd/environment, filesystem creation/mount/verification, wait-any receipts
+  and shutdown. A partially failed service start still requires service cleanup;
+  a returning reboot/poweroff enters recoverable failure, never fake success. Relocated native tool paths fixed. kctl shares
+  the existing source
   and codec; host requests return3 while transport is unavailable.
 - klibc: native-cell memory/string primitives, checked signed T27 decimal codec,
   64-block first-fit reusable arena with split/coalescing, calloc/realloc,
   allocation/overflow failure handling, short-I/O callback wrappers, supplied
   startup/environment validation. Native transport returns abstract ENOSYS;
   no guessed kernel trap numbers or Linux startup stack are invented.
+  Added bounded runtime initialization, reverse finalizers/flush and explicit
+  termination-return failure. tr_entry_call accepts real argc/argv/envp through
+  the documented compiler C ABI; an assembly fixture verifies the relocated
+  vectors at both address placements. Raw Linux loader entry remains unknown.
 - ksh: bounded native parser and environment; quote/escape/variable/status
   expansion, pipes, list/script foundations and redirection plans. Real host
   fork/execve/pipe/open/dup/wait execution, PATH lookup, scripts, cd/pwd,
   assignment/export/unset/exit and status builtins. Four-command plans,
-  eight environment entries, twelve arguments per command. Unsupported POSIX
+  eight environment entries, twelve arguments per command. Added native-capable
+  pipeline execution with explicit descriptor/PID ownership, concurrent launch,
+  cancel/reap recovery and unresolved-child records. A real host adapter verifies
+  it independently; the existing working host shell remains unchanged. Unsupported POSIX
   syntax, resource limits and snapshot semantics documented in ksh/docs/README.md.
 - kutils: all19 requested commands in a host multicall implementation, command
   links generated in build/host/bin. Native callback-driven cat/head/tail,
   literal-grep and wc algorithms; checked T27 counts, bounded line/tail storage,
-  real I/O errors. Options/compatibility limits documented in kutils/docs.md.
+  real I/O errors. Native application dispatch now covers true/false/echo/clear/env
+  and stdin/file cat/head/tail/literal-grep/wc through supplied I/O callbacks.
+  ku_program connects real runtime argc/argv/envp and statuses to that frontend;
+  absent adapters return unavailable rather than pretending an operation ran.
+  Options/compatibility limits are documented in kutils/docs.md.
 - kfetch: host reference reads real uname/procfs/sysconf data, explicitly labels
   host/octet units and errors on unavailable queries. No fake native system data.
 - klogin: bounded native passwd-format parser, T27 IDs and name/path validation.
@@ -45,24 +60,27 @@ by the user; commit3332521 records it as renames, retaining its tests and histor
 
 Full Trinitas make check runs host regression, ASan/UBSan with leak detection,
 and actual native compiler/assembler/linker/VM checks; it includes all original
-kinit suites. Final logs are build/check.log, build/logs/*.log and kinit/build/logs.
+kinit suites. Current milestone log: build/continue-check.log; per-group logs are in
+build/logs/*.log and kinit/build/logs. Targeted runs support --group selections.
 
-Host unit groups: klibc, ksh parser, kutils streams, klogin accounts; original
-kinit has five additional groups. Host integration checks real shell execution,
-all19 applets, actual kernel/system data, deterministic newc packaging, and
-shell-to-multicall pipelines. kctl unavailable and klogin denied return codes are
-verified. The complete corresponding sanitizer suites pass outside ptrace.
-Leak detection is enabled, not suppressed. These are host reference results.
+Host unit groups: program/runtime/entry/executor/application/boot plus the four
+original Trinitas groups; original kinit has five additional preserved groups.
+The executor has injected failure vectors and a real host pipeline/failed-exec
+integration. Host integration retains all19 applets, system queries, rootfs,
+shell pipelines and explicit unavailable/denied control and login results.
+The matching ASan/UBSan suites keep leak detection enabled outside ptrace.
+These are host reference results, not native Linux execution.
 
-Native VM groups: klibc, ksh parser, kutils stream algorithms, klogin account
-parser and four original kinit harness groups. Each executes at bases1000000
-and3812798743493 with default one-million-step budget and stack5900:16 successful
-runs halt with r0=42. No VM/compiler/image limits are increased. The shell uses
-four-command/eight-variable fixed tables and utilities use a4374-character tail
-ring to fit the actual compiler's per-array capacity. Native source hashes and
-results are recorded in build/native/results.json; command output in
-build/native/*/test.log and kinit/build/native/*.log. These are freestanding
-native algorithms, not Linux userspace, process execution or boot evidence.
+Native VM groups: ten Trinitas harnesses (the six new program/runtime/entry/
+executor/application/boot groups and four original groups), plus four preserved
+kinit harnesses. Each executes at1000000 and3812798743493:28 successful runs halt
+with r0=42 using the existing one-million-step budget and stack5900. No compiler,
+image, stack or VM limits were raised. Native result manifests include current
+source hashes; per-group outputs live in build/native/*/test.log and
+kinit/build/native/*.log. The entry fixture passes relocated argc/argv/envp
+through assembly into C; the combined program fixture executes utility dispatch
+with short-write handling and actual status propagation. These are standalone
+VM fixtures, not Linux executables or installed rootfs programs.
 
 Rootfs tests compare repeated archive/manifest output, independently parse newc,
 check epoch/ownership/permissions and locked credentials, reject external field
@@ -77,7 +95,9 @@ make rootfs emits build/rootfs, build/initramfs.cpio, build/rootfs-manifest.json
    Existing simulation execve/pipe/dup success placeholders cannot validate this.
 2. Implement klibc native syscall/entry adapters against real verified interfaces.
    Add native executable frontends for shell, utilities, fetch, ctl and login;
-   core modules already generate native K3O/VM code without host runtime calls.
+   runtime/entry/utility/executor modules now generate native code without host
+   runtime calls. Verified loader/transport bindings and remaining native OS
+   frontend wiring are still required.
 3. Connect kinit PID1 console/mount/process/orphan-reaping event loop and native
    shell executor; test real fork/exec/pipes/redirection under upstream Linux.
 4. Implement authenticated service IPC dispatch/responses, persistent enable/reload,
@@ -86,6 +106,10 @@ make rootfs emits build/rootfs, build/initramfs.cpio, build/rootfs-manifest.json
    session. Define a checked native Linux payload manifest for packaging, then
    install verified executables and /init and demonstrate an actual native boot.
 
-Native Linux OS frontends, secure login, executable installation and final boot
-remain unimplemented/blocked. The build and artifacts report these boundaries
-explicitly. See docs/architecture.md, docs/rootfs.md and kinit/docs/platform.md.
+Native Linux syscall/loader adapters, secure login, executable installation and
+final boot remain unimplemented/blocked. Native C-call frontend/runtime/execution
+logic is implemented and tested, with no claim of a Linux trap or initial stack.
+The build and artifacts report these boundaries explicitly. See docs/architecture.md, docs/rootfs.md and kinit/docs/platform.md.
+
+Exact current kernel handoff: [docs/kernel-handoff.md](docs/kernel-handoff.md).
+No linux/, core/, parent tools/, compiler, assembler or linker files were edited.

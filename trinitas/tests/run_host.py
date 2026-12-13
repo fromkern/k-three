@@ -12,6 +12,12 @@ spec = importlib.util.spec_from_file_location('host_builder', ROOT / 'tools/buil
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
 GROUPS = {
+    'program': (['kutils/include','klibc/include'], ['klibc/src/runtime.c','klibc/src/entry.c','kutils/src/program.c','kutils/src/app.c','kutils/src/text.c','klibc/src/string.c','klibc/src/io.c','kutils/tests/test_program.c']),
+    'runtime': (['klibc/include'], ['klibc/src/runtime.c', 'klibc/tests/test_runtime.c']),
+    'entry': (['klibc/include'], ['klibc/src/runtime.c', 'klibc/src/entry.c', 'klibc/tests/entry_fixture.c', 'klibc/tests/test_entry.c']),
+    'executor': (['ksh/include'], ['ksh/src/parser.c', 'ksh/src/execute.c', 'ksh/src/host_exec.c', 'ksh/tests/test_executor.c']),
+    'kutils_app': (['kutils/include','klibc/include'], ['kutils/src/app.c','kutils/src/text.c','klibc/src/string.c','klibc/src/io.c','kutils/tests/test_app.c']),
+    'boot': (['kinit/include'], ['kinit/src/boot.c','kinit/tests/test_boot.c']),
     'klibc': (['klibc/include'], ['klibc/src/string.c', 'klibc/src/arena.c', 'klibc/src/io.c', 'klibc/tests/test_klibc.c']),
     'ksh': (['ksh/include'], ['ksh/src/parser.c', 'ksh/tests/test_parser.c']),
     'kutils': (['kutils/include'], ['kutils/src/text.c', 'kutils/tests/test_text.c']),
@@ -22,6 +28,7 @@ GROUPS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sanitize', action='store_true')
+    parser.add_argument('--group', action='append', choices=GROUPS)
     args = parser.parse_args()
     builder.prepare()
     output = ROOT / 'build' / ('host-sanitize' if args.sanitize else 'host')
@@ -32,7 +39,8 @@ def main():
         environment['ASAN_OPTIONS'] = 'detect_leaks=1:halt_on_error=1'
         environment['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
     suffix = '-sanitize' if args.sanitize else ''
-    for name, (includes, sources) in GROUPS.items():
+    selected = {name: GROUPS[name] for name in args.group} if args.group else GROUPS
+    for name, (includes, sources) in selected.items():
         executable = output / ('test_' + name)
         with (logs / (name + suffix + '.log')).open('w') as log:
             command = builder.compiler() + builder.flags(args.sanitize) + ['-I' + path for path in includes] + sources + ['-o', executable]
@@ -40,6 +48,8 @@ def main():
             subprocess.run([executable], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=30, env=environment)
         print('HOST UNIT PASS', name + suffix, flush=True)
+    if args.group:
+        return
     integrations = {
         'ksh-integration': [sys.executable, 'ksh/tests/test_host.py', output / 'ksh'],
         'kutils-integration': [sys.executable, 'kutils/tests/test_host.py', output / 'kutils', output / 'kfetch'],

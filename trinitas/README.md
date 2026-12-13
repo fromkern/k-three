@@ -11,11 +11,11 @@ execution and boot remain blocked by the unfinished kernel userspace ABI.
 
 | Component | Implemented | Current execution boundary |
 | --- | --- | --- |
-| kinit | Parser, dependency/target graph, lifecycle, restart/timeouts, logs, IPC codec, transaction engine | Native algorithms and host reference process adapter; Linux PID1 pending |
+| kinit | Service graph/lifecycle/logging/IPC, transaction engine and acknowledged PID1 boot/shutdown coordinator | Native algorithms and host reference process adapter; Linux PID1 pending |
 | kctl | Request validation and trusted-peer authorization policy | Host frontend explicitly reports unavailable transport |
-| klibc | Character-cell memory/strings, reusable bounded arena/calloc/realloc, T27 numbers, I/O callbacks, startup/environment validation | Native freestanding runtime; Linux trap wrappers unavailable |
-| ksh | Bounded parser/environment, quotes/expansion, pipelines/redirections, list/script foundations | Native parser; real host command execution |
-| kutils | 19 essential applets, stream algorithms, bounded counts | Native stream core; real host filesystem/process adapter |
+| klibc | Character-cell memory/strings, bounded allocator, T27 numbers, runtime/finalizers and C ABI argc/argv/envp entry | Native freestanding runtime; Linux trap wrappers unavailable |
+| ksh | Bounded parser/environment, quotes/expansion, pipelines/redirections, list/script foundations | Native parser and pipeline execution layer; real host process adapter |
+| kutils | 19 essential applets, stream algorithms, bounded counts | Native runtime application frontend and stream core; host filesystem adapter |
 | kfetch | Kernel/host/memory/uptime information from real queries | Host reference; native queries pending |
 | klogin | Account parsing, name validation and login denial | Native account core; secure authentication/session backend pending |
 
@@ -52,6 +52,7 @@ commits remain available. kctl's shared source remains under kinit/kctl to keep
 its protocol coupled to the manager. The new tree does not change the kernel,
 compiler, assembler, linker or parent shared build infrastructure.
 
-Read [architecture and boundaries](docs/architecture.md),
+Read [kernel handoff requirements](docs/kernel-handoff.md),
+[architecture and boundaries](docs/architecture.md),
 [root filesystem packaging](docs/rootfs.md), component docs, and
 [TRINITAS_PROGRESS.md](TRINITAS_PROGRESS.md) for verified results and exact blockers.
