@@ -3,7 +3,7 @@
 
 `ki_log_init` initializes a fixed ring of 27 records with no heap dependency.
 Each record stores a caller-supplied monotonic millisecond timestamp, severity,
-service label of at most 39 characters and message of at most 161 characters.
+service label of at most 47 characters and message of at most 161 characters.
 Labels and messages must be printable ASCII, preventing line-feed and terminal
 control injection. Severity is debug (0), info (1), warning (2), error (3).
 The threshold filters lower severities. Core output uses plain text; terminal
