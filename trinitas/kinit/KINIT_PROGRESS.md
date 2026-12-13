@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # kinit checkpoint — 2026-12-13
 
-Working directory: ~/k-three/kinit, inside parent repository on main.
+Working directory: ~/k-three/trinitas/kinit, inside parent repository on main.
+Relocated into Trinitas without removing features or tests; Git follows the rename.
 All changes are kinit-owned. No branch, push, kernel/toolchain/shared build edits
 or edits to pre-existing licensing/user changes. Slogan: zero has two sides.
 

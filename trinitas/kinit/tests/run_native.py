@@ -7,7 +7,7 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = ROOT.parent
+PROJECT = ROOT.parents[1]
 GROUPS = {
     'config': ['config', 'dependency'],
     'lifecycle': ['lifecycle'],

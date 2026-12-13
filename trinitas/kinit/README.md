@@ -16,7 +16,7 @@ build/kctl status    # explicit unavailable transport, exits nonzero
 ```
 
 The local build uses workspace temporary files because the shared /tmp may be
-full. Host tools require C11/POSIX, Python3 and the parent's already-built native
+full. Host tools require C11/POSIX, Python3 and the K-THREE repository's already-built native
 toolchain. No shared rebuild or kernel changes are performed.
 
 Implemented components:
