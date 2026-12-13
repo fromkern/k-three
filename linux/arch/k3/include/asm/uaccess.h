@@ -12,6 +12,7 @@ void k3_uaccess_set_asid(unsigned long asid);
 _Bool access_ok(const void *address, unsigned long count);
 unsigned long raw_copy_from_user(void *to, const void *from, unsigned long count);
 unsigned long raw_copy_to_user(void *to, const void *from, unsigned long count);
+unsigned long clear_user(void *to, unsigned long count);
 #define __get_user(x, p) ({ \
     __typeof__(p) __p = (p); \
     _Static_assert(sizeof(*__p) == 1, "get_user requires a native scalar cell"); \

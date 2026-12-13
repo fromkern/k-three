@@ -16,15 +16,16 @@ _Bool access_ok(const void *address, unsigned long count)
     if (!count) return 1;
     return user_asid != 0 && count - 1 <= 7625597484986UL - start;
 }
-static unsigned long copy(void *to, const void *from, unsigned long count, int out)
+static unsigned long copy(void *to, const void *from, unsigned long count, int operation)
 {
     if (!count) return 0;
     unsigned long flags = arch_local_irq_save();
     unsigned long result = count;
-    const void *user = out ? to : from;
+    const void *user = operation ? to : from;
     if (count <= 3812798742493UL && access_ok(user, count)) {
         int left;
-        if (out) left = k3t_copy_to_user(user_asid, (int)to, (int)from, count);
+        if (operation == 2) left = k3t_clear_user(user_asid, (int)to, count);
+        else if (operation) left = k3t_copy_to_user(user_asid, (int)to, (int)from, count);
         else left = k3t_copy_from_user((int)to, user_asid, (int)from, count);
         if (left < 0) __builtin_trap();
         result = (unsigned long)left;
@@ -39,4 +40,8 @@ unsigned long raw_copy_from_user(void *to, const void *from, unsigned long count
 unsigned long raw_copy_to_user(void *to, const void *from, unsigned long count)
 {
     return copy(to, from, count, 1);
+}
+unsigned long clear_user(void *to, unsigned long count)
+{
+    return copy(to, 0, count, 2);
 }

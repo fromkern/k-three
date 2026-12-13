@@ -11,4 +11,5 @@
  */
 k3_word k3t_copy_from_user(k3_addr destination, k3_word asid, k3_addr source, k3_word count);
 k3_word k3t_copy_to_user(k3_word asid, k3_addr destination, k3_addr source, k3_word count);
+k3_word k3t_clear_user(k3_word asid, k3_addr destination, k3_word count);
 #endif
