@@ -61,7 +61,7 @@ typedef struct equ {
 
 typedef struct declaration {
     char name[64];
-    bool exported, external;
+    bool exported, external, weak;
 } declaration_t;
 
 typedef struct relocation {
@@ -777,8 +777,9 @@ static bool operand_branch(assembler_t *as, int line,
         *out = value;
     } else {
         int id = find_label(as, in->ops[index]);
-        if (id < 0) {
-            int declaration = find_declaration(as, in->ops[index]);
+        int declaration = find_declaration(as, in->ops[index]);
+        /* A local definition can be preempted by the final strong binding. */
+        if (id < 0 || (declaration >= 0 && as->declarations[declaration].weak)) {
             if (g_object_mode && declaration >= 0 && as->declarations[declaration].external) {
                 *out = 0;
                 return add_relocation(as, line, pc, "REL17", in->ops[index], 0);
@@ -1245,6 +1246,13 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             continue;
         }
 
+        if (strcmp(in.mnem, ".WEAK") == 0) {
+            if (!g_object_mode) report(as,lineno,"weak binding requires object output");
+            else if (need_operands(as,lineno,&in,1) && pass==1 &&
+                     add_declaration(as,lineno,in.ops[0],false))
+                as->declarations[find_declaration(as,in.ops[0])].weak=true;
+            continue;
+        }
         if (strcmp(in.mnem, ".GLOBAL") == 0 || strcmp(in.mnem, ".EXTERN") == 0) {
             if (need_operands(as, lineno, &in, 1) && pass == 1)
                 (void)add_declaration(as, lineno, in.ops[0], strcmp(in.mnem, ".GLOBAL") == 0);
@@ -1408,6 +1416,12 @@ static bool run_pass(assembler_t *as, const char *filepath, int pass, int64_t *p
 
 static bool write_object(const char *path, const assembler_t *as)
 {
+    for(size_t i=0;i<as->ndeclarations;i++) {
+        if(as->declarations[i].weak && !as->nsections) {
+            fprintf(stderr,"weak binding requires sectioned output\n");
+            return false;
+        }
+    }
     for(int section=0;section<as->nsections;section++) if(strcmp(as->section_names[section],".bss")==0) {
         int64_t start=as->section_offsets[section],end=section+1<as->nsections ? as->section_offsets[section+1] : as->nwords;
         for(int64_t i=start;i<end;i++) if(bt_word_value(&as->words[i])!=0) {
@@ -1425,7 +1439,8 @@ static bool write_object(const char *path, const assembler_t *as)
     fputs("],\"symbols\":[", out);
     for (int i = 0; i < as->nlabels; ++i) {
         int declaration = find_declaration(as, as->labels[i].name);
-        bool exported = declaration >= 0 && as->declarations[declaration].exported;
+        bool exported = declaration >= 0 && (as->declarations[declaration].exported ||
+                                             as->declarations[declaration].weak);
         fprintf(out, "%s{\"name\":\"%s\",\"offset\":%" PRId64 ",\"global\":%s}",
                 i ? "," : "", as->labels[i].name, as->labels[i].addr, exported ? "true" : "false");
     }
@@ -1436,6 +1451,18 @@ static bool write_object(const char *path, const assembler_t *as)
                 i ? "," : "", r->offset, r->type, r->symbol, r->addend);
     }
     fputs("]",out);
+    bool first_weak=true;
+    for(size_t i=0;i<as->ndeclarations;i++) {
+        const declaration_t *d=&as->declarations[i];
+        if(!d->weak) continue;
+        bool needed=find_label(as,d->name)>=0;
+        for(size_t j=0;!needed && j<as->nrelocations;j++)
+            needed=!strcmp(as->relocations[j].symbol,d->name);
+        if(!needed) continue;
+        fprintf(out,"%s\"%s\"",first_weak ? ",\"weak\":[" : ",",d->name);
+        first_weak=false;
+    }
+    if(!first_weak) fputc(']',out);
     if(as->nsections) {
         fputs(",\"sections\":[",out);
         for(int i=0;i<as->nsections;i++) {

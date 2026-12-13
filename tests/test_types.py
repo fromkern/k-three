@@ -32,6 +32,24 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_unsized_parameter_arrays(self):
+        self.execute("""
+int sum(int a[][2]) { return a[0][0]+a[1][1]; }
+int main(void) {
+    int a[2][2]={{10,0},{0,11}};
+    int (*f)(int a[][2])=sum;
+    return sum(a)+f(a);
+}
+""")
+        for param in ('int a[2][]', 'void a[]'):
+            unit=self.path/'invalid.c'
+            unit.write_text(f'extern int bad({param});')
+            self.assertNotEqual(self.run_tool([CC,str(unit),'-o',str(self.path/'bad.s')]).returncode,0)
+
+    def test_many_external_declarations(self):
+        self.execute(''.join(f'extern int ext{i};\n' for i in range(512))+
+                     'int last=42; int main(void){return last;}')
+
     def test_runtime_offsetof_keeps_cell_stride_and_single_evaluation(self):
         self.execute("""
 struct Node { int prefix; int data[3]; };

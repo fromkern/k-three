@@ -50,6 +50,7 @@ static FILE *compiler_temporary_file(void)
 
 #define MAX_TOKENS 65536 /* real kernel macro expansions; bounded host resource */
 #define MAX_VARS 256
+#define MAX_GLOBALS 2048
 #define MAX_FUNCS 64
 #define MAX_IDENT 64
 #define MAX_FUNCTIONS 1024
@@ -165,7 +166,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool no_instrument,pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data,retain,rootfs_call; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
+typedef struct { bool weak,no_instrument,pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data,retain,rootfs_call; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -363,14 +364,14 @@ static int g_loop_markers[MAX_LOOP_DEPTH];
 static bool g_in_function,g_last_statement_falls=true;
 static int g_block_depth;
 
-static char g_globals[MAX_VARS][MAX_IDENT];
-static int64_t g_global_values[MAX_VARS];
-static int g_global_sizes[MAX_VARS];
-static int g_global_types[MAX_VARS];
-static bool g_global_external[MAX_VARS],g_init_data[MAX_VARS],g_explicit_data[MAX_VARS],g_once_data[MAX_VARS],g_rootfs_call[MAX_VARS];
-static bool g_global_is_array[MAX_VARS];
-static bool g_global_internal[MAX_VARS],g_global_used[MAX_VARS];
-static int g_global_line[MAX_VARS];
+static char g_globals[MAX_GLOBALS][MAX_IDENT];
+static int64_t g_global_values[MAX_GLOBALS];
+static int g_global_sizes[MAX_GLOBALS];
+static int g_global_types[MAX_GLOBALS];
+static bool g_global_external[MAX_GLOBALS],g_init_data[MAX_GLOBALS],g_explicit_data[MAX_GLOBALS],g_once_data[MAX_GLOBALS],g_rootfs_call[MAX_GLOBALS];
+static bool g_global_is_array[MAX_GLOBALS];
+static bool g_global_internal[MAX_GLOBALS],g_global_used[MAX_GLOBALS];
+static int g_global_line[MAX_GLOBALS];
 static size_t g_global_count = 0;
 
 /* Constant array initializers for globals are collected while parsing and
@@ -378,10 +379,10 @@ static size_t g_global_count = 0;
  * memory size keeps the compiler allocation-free. */
 static int64_t g_init_pool[K3_MAX_WORDS];
 static size_t g_init_pool_used = 0;
-static size_t g_global_init_start[MAX_VARS];
-static int g_global_init_counts[MAX_VARS];
-static int g_global_struct_idx[MAX_VARS]; /* -1 unless a struct instance */
-static char g_global_references[MAX_VARS][MAX_IDENT+16];
+static size_t g_global_init_start[MAX_GLOBALS];
+static int g_global_init_counts[MAX_GLOBALS];
+static int g_global_struct_idx[MAX_GLOBALS]; /* -1 unless a struct instance */
+static char g_global_references[MAX_GLOBALS][MAX_IDENT+16];
 static char g_init_references[K3_MAX_WORDS][MAX_IDENT+16];
 
 /* ── Struct type table ─────────────────────────────────────────────────────

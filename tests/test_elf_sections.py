@@ -43,6 +43,38 @@ int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return 
                 self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
                 result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertEqual(images[0],images[1])
+    def test_weak_function_binding_and_unresolved_address(self):
+        def unit(name,source):
+            src=self.path/(name+'.c');obj=src.with_suffix('.o');src.write_text(source)
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj])
+            return obj
+        weak=unit('fallback','int __attribute__((weak)) hook(void);'
+                  'int hook(void){return 7;}int invoke(void){return hook();}')
+        alt=unit('alt','int __attribute__((__weak__)) hook(void){return 8;}')
+        strong=unit('strong','int hook(void){return 42;}')
+        caller=unit('caller','int hook(void) __attribute__((weak));'
+                    'int main(void){int (*p)(void)=hook;return p?p():77;}')
+        self.assertIn('WEAK',self.run_tool(['readelf','-sW',weak]).stdout)
+        self.assertEqual(read_object(caller)['weak'],['fn_hook'])
+        for name in ['main','invoke']:
+            entry=self.path/'start.s';start=self.path/'start.o'
+            entry.write_text(f'.global _start\n.extern fn_{name}\n_start: li r7,#2000000\ncall fn_{name}\nhalt\n')
+            self.run_tool([ASM,'-r',entry,'-o',start])
+            cases=[([weak],7),([weak,alt],7),([alt,weak],8),([strong,weak],42),([weak,strong],42)]
+            if name=='main':cases.append(([],77))
+            for group,expected in cases:
+                image=self.path/'guest.k3b'
+                self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',1000000,
+                               start,caller,*group,'-o',image])
+                run=self.run_tool([VM,'--stack','2000000','-d',image])
+                self.assertIn(f'r0 = {expected}\n',run.stdout)
+                self.assertIn('r7 = 2000000\n',run.stdout)
+        self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,start,weak,strong,strong,
+                       '-o',self.path/'bad.k3b'],False)
+        for code in ('static int f(void) __attribute__((weak));','int x __attribute__((weak));'):
+            src=self.path/'bad.c';src.write_text(code)
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,
+                           '-o',self.path/'bad.o'],False)
     def test_rootfs_initcall_retains_private_function_relocation(self):
         source=self.path/'root.c';obj=source.with_suffix('.o')
         cc=[ROOT/'tools/k3-linux-cc','--k3-object-format=elf-sections','-c',source,'-o',obj]

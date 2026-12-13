@@ -77,6 +77,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
             else if(!strcmp(name->text,"__noinline__") || !strcmp(name->text,"noinline"))
                 contract->no_inline=true;
             else if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
+            else if(!strcmp(name->text,"weak") || !strcmp(name->text,"__weak__")) contract->weak=true;
             else if(!strcmp(name->text,"__no_instrument_function__") ||
                     !strcmp(name->text,"no_instrument_function")) contract->no_instrument=true;
             else if(!strcmp(name->text,"pure") || !strcmp(name->text,"__pure__")) contract->pure=true;
@@ -176,6 +177,9 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     /* T27 emits no profiling hooks and rejects -finstrument-functions.
      * Preserve this constraint across declarations, including inline bodies. */
     old->no_instrument |= contract.no_instrument;
+    if(contract.weak && (symbol->internal || !g_sections || !g_link_symbols))
+        type_error("weak functions require external linkage and sectioned relocatable output");
+    old->weak |= contract.weak;
     old->pure |= contract.pure;
     old->no_return |= contract.no_return;
     if(contract.warn_unused && g_types[symbol->result_type].kind==TY_VOID)

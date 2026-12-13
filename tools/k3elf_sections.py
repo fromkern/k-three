@@ -25,16 +25,17 @@ def encode(obj):
     def string(name):
         at=len(strings);strings.extend(name.encode('ascii')+b'\0');return at
     syms=[SYM.pack(0,0,0,0,0,0)]+[SYM.pack(0,3,0,i+1,0,0) for i in range(n)]
+    weak=set(obj.get('weak',()))
     indices={};ordered=sorted(obj['symbols'],key=lambda s:s['global'])
     locals_count=1+n+sum(not s['global'] for s in ordered)
     for s in ordered:
         i=section_for(obj,s['offset']);indices[s['name']]=len(syms)
-        syms.append(SYM.pack(string(s['name']),16 if s['global'] else 0,0,i+1,(s['offset']-secs[i]['offset'])*8,0))
+        syms.append(SYM.pack(string(s['name']),32 if s['name'] in weak else 16 if s['global'] else 0,0,i+1,(s['offset']-secs[i]['offset'])*8,0))
     rels=[[] for _ in secs]
     for r in obj['relocations']:
         name=r['symbol']
         if name and name not in indices:
-            indices[name]=len(syms);syms.append(SYM.pack(string(name),16,0,0,0,0))
+            indices[name]=len(syms);syms.append(SYM.pack(string(name),32 if name in weak else 16,0,0,0,0))
         i=section_for(obj,r['offset']);symbol=1 if r['type']=='BASE27' else indices[name]
         rels[i].append(RELA.pack((r['offset']-secs[i]['offset'])*8,(symbol<<32)|KINDS[r['type']],r['addend']))
     need(len(syms)<=65536+n+1,'sectioned ELF symbol capacity exceeded')
@@ -94,15 +95,16 @@ def decode(data):
             values=[w[0] for w in struct.iter_unpack('<q',raw)]
         secs.append({'name':name,'offset':offset,'size':size});words.extend(values)
     strings=content(n+1);symbols=content(n+2);need(len(symbols)%SYM.size==0 and len(symbols)//SYM.size<=65536+n+1,'invalid symbol table')
-    records=list(SYM.iter_unpack(symbols));defined=[];symbolnames={}
+    records=list(SYM.iter_unpack(symbols));defined=[];symbolnames={};weak=[]
     for i,(name,info,other,section,value,size) in enumerate(records):
         if i<=n:continue
         text=cstring(strings,name);symbolnames[i]=text
-        need(info in (0,16) and other==0 and size==0,'unsupported native symbol metadata')
+        if info==32:weak.append(text)
+        need(info in (0,16,32) and other==0 and size==0,'unsupported native symbol metadata')
         if section:
             need(1<=section<=n and value%8==0 and value//8<=secs[section-1]['size'],'invalid native symbol section/value')
-            defined.append({'name':text,'offset':secs[section-1]['offset']+value//8,'global':info==16})
-        else:need(info==16 and value==0,'invalid undefined symbol')
+            defined.append({'name':text,'offset':secs[section-1]['offset']+value//8,'global':info!=0})
+        else:need(info in (16,32) and value==0,'invalid undefined symbol')
     relocs=[];kinds={v:k for k,v in KINDS.items()}
     for i in range(n):
         raw=content(n+3+i);need(len(raw)%RELA.size==0,'invalid section relocation size')
@@ -113,6 +115,7 @@ def decode(data):
             need(symbol==1 if kind==2 else symbol in symbolnames,'invalid section relocation symbol')
             relocs.append({'offset':secs[i]['offset']+offset//8,'type':kinds[kind],'symbol':'' if kind==2 else symbolnames[symbol],'addend':addend})
     obj={'format':'K3O','version':2,'word_trits':27,'alignment':alignment,'words':words,'symbols':defined,'relocations':relocs,'sections':secs}
+    if weak:obj['weak']=weak
     from k3ld import validate_object
     validate_object(obj)
     need(encode(obj)==data,'noncanonical or unsupported native section metadata')

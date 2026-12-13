@@ -49,7 +49,7 @@ def read_object(path):
 
 def validate_object(obj):
     version=obj.get('version') if type(obj) is dict else None
-    fields(obj,('format','version','word_trits','alignment','words','symbols','relocations')+ (('sections',) if version==2 else ()))
+    fields(obj,('format','version','word_trits','alignment','words','symbols','relocations')+ (('sections',) if version==2 else ()) + (('weak',) if version==2 and 'weak' in obj else ()))
     require(obj['format']=='K3O' and type(obj['version']) is int and obj['version'] in (1,2) and
             type(obj['word_trits']) is int and obj['word_trits']==27,'unsupported object format/architecture')
     alignment=obj['alignment']
@@ -95,6 +95,12 @@ def validate_object(obj):
                 require(not any(words[section['offset']:position]),'nonzero .bss word')
                 require(not any(section['offset']<=r['offset']<position for r in relocations),'relocation in .bss')
         require(position==len(words),'sections do not cover object')
+        if 'weak' in obj:
+            weak=obj['weak']
+            require(type(weak) is list and 0<len(weak)<=WORDS and all(symbol_name(x) for x in weak),
+                    'invalid weak symbol list')
+            eligible={s['name'] for s in symbols if s['global']} | ({r['symbol'] for r in relocations}-names)
+            require(len(set(weak))==len(weak) and set(weak)<=eligible,'invalid weak symbol binding')
     return obj
 
 def encode_address(address):
@@ -107,6 +113,7 @@ def link(objects,base,entry):
     words=[]
     modules=[]
     exports={}
+    weak_exports=set()
     for obj in objects:
         padding=(-(base+len(words)))%obj['alignment']
         require(len(words)+padding+len(obj['words'])<=WORDS,'linked image exceeds tool word capacity')
@@ -114,13 +121,20 @@ def link(objects,base,entry):
         words.extend([0]*padding)
         module_base=base+len(words)
         local={}
+        weak=set(obj.get('weak',()))
         for symbol in obj['symbols']:
             address=module_base+symbol['offset']
             require(address<R,'symbol exceeds architectural namespace')
             local[symbol['name']]=address
             if symbol['global']:
-                require(symbol['name'] not in exports,'duplicate export: '+symbol['name'])
-                exports[symbol['name']]=address
+                name=symbol['name']
+                if name in weak:
+                    if name in exports:continue
+                    weak_exports.add(name)
+                else:
+                    require(name not in exports or name in weak_exports,'duplicate export: '+name)
+                    weak_exports.discard(name)
+                exports[name]=address
         modules.append((module_base,local))
         words.extend(obj['words'])
     require(words,'cannot link an empty executable')
@@ -128,10 +142,12 @@ def link(objects,base,entry):
     start=exports[entry]
     require(base<=start<base+len(words),'entry symbol is outside payload')
     for obj,(module_base,local) in zip(objects,modules):
+        weak=set(obj.get('weak',()))
         for relocation in obj['relocations']:
             kind=relocation['type']
             name=relocation['symbol']
             if kind=='BASE27': target=module_base
+            elif name in weak: target=exports.get(name,0)
             else:
                 require(name in local or name in exports,'undefined symbol: '+name)
                 target=local[name] if name in local else exports[name]

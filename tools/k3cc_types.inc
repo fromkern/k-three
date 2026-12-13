@@ -244,7 +244,8 @@ static void parse_word_layout_attributes(void)
          * Keep layout handling here, including unsupported layout errors. */
         if(g_token_pos+3<g_token_count && g_tokens[g_token_pos+3].type==TOK_IDENT) {
             const char *name=g_tokens[g_token_pos+3].text;
-            if(!strcmp(name,"no_instrument_function") || !strcmp(name,"__no_instrument_function__") ||
+            if(!strcmp(name,"weak") || !strcmp(name,"__weak__") ||
+               !strcmp(name,"no_instrument_function") || !strcmp(name,"__no_instrument_function__") ||
                !strcmp(name,"pure") || !strcmp(name,"__pure__") ||
                !strcmp(name,"alloc_size") || !strcmp(name,"__alloc_size__") ||
                !strcmp(name,"nonnull") || !strcmp(name,"__nonnull__") ||
@@ -284,6 +285,7 @@ static int parse_array_declarator_mode(int type,bool allow_incomplete_outer)
 {
     int counts[16],depth=0;
     while(match_tok(TOK_LBRACKET)) {
+        if(g_types[type].kind==TY_VOID) type_error("array element cannot have void type");
         if(depth==16) type_error("array declarator is too deep");
         int bound_type;
         int64_t bound;
@@ -315,7 +317,7 @@ static int function_type_suffix(int result)
         if(count==MAX_ARGS) type_error("function pointer parameter capacity exceeded");
         token *unused=NULL;
         int type=parse_declarator_head(parse_type_specifier(),&unused,true);
-        type=parse_array_declarator(type);
+        type=parse_array_declarator_mode(type,true);
         type=decay_type(type);
         if(g_types[type].kind==TY_VOID)
             type_error("function pointer parameter cannot have void type");
