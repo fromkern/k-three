@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/init/do_mounts.c
++++ b/init/do_mounts.c
+@@ -2,10 +2,14 @@
+ #include <linux/module.h>
+ #include <linux/sched.h>
++#ifndef __K3_NATIVE_T27__
+ #include <linux/ctype.h>
+ #include <linux/fd.h>
+ #include <linux/tty.h>
+ #include <linux/suspend.h>
++#endif
+ #include <linux/root_dev.h>
++#ifndef __K3_NATIVE_T27__
+ #include <linux/security.h>
++#endif
+ #include <linux/delay.h>
+ #include <linux/mount.h>
+@@ -31,5 +35,10 @@
+ #include "do_mounts.h"
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_mount.h>
++int root_mountflags = K3_ROOT_MOUNT_DEFAULT;
++#else
+ int root_mountflags = MS_RDONLY | MS_SILENT;
++#endif
+ static char __initdata saved_root_name[64];
+ static int root_wait;
+@@ -46,16 +55,24 @@
+ static int __init readonly(char *str)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_root_mount_setup(&root_mountflags, str, true);
++#else
+ 	if (*str)
+ 		return 0;
+ 	root_mountflags |= MS_RDONLY;
+ 	return 1;
++#endif
+ }
+ 
+ static int __init readwrite(char *str)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_root_mount_setup(&root_mountflags, str, false);
++#else
+ 	if (*str)
+ 		return 0;
+ 	root_mountflags &= ~MS_RDONLY;
+ 	return 1;
++#endif
+ }
+ 
+@@ -85,4 +102,14 @@
+ 	int sec;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (kstrtoint(str, 0, &sec) || sec < 0) {
++		pr_warn("ignoring invalid rootwait value\n");
++		root_wait = -1;
++	} else {
++		root_wait = k3_root_wait_ms(sec);
++		if (root_wait < 0)
++			pr_warn("ignoring excessive rootwait value\n");
++	}
++#else
+ 	if (kstrtoint(str, 0, &sec) || sec < 0) {
+ 		pr_warn("ignoring invalid rootwait value\n");
+@@ -100,4 +127,5 @@
+ 	/* Fallback to indefinite wait */
+ 	root_wait = -1;
++#endif
+ 
+ 	return 1;
+@@ -238,6 +266,11 @@
+ 		panic("VFS: Unable to mount root fs on %s", b);
+ 	}
++#ifdef __K3_NATIVE_T27__
++	if (!k3_root_readonly(flags)) {
++		flags = k3_root_mount_mode(flags, true);
++#else
+ 	if (!(flags & SB_RDONLY)) {
+ 		flags |= SB_RDONLY;
++#endif
+ 		goto retry;
+ 	}
