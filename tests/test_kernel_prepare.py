@@ -23,7 +23,7 @@ def main():
         raise ValueError('missing upstream runqueue offset')
     bounds=definitions('bounds.h');offsets=definitions('asm-offsets.h')
     # Expected native storage, independently checked by guest frame/oracle tests.
-    for name,value in {'PT_SIZE':7,'PT_R0':6,'PT_R6':0,'TI_SIZE':4,'THREAD_STRUCT_SIZE':5,'K3_STACK_WORDS':6561,'K3_STACK_ORDER':2,'K3_PAGE_WORDS':729}.items():
+    for name,value in {'PT_SIZE':7,'K3_FRAME_MODE':7,'K3_FRAME_SIZE':8,'PT_R0':6,'PT_R6':0,'TI_SIZE':4,'THREAD_STRUCT_SIZE':5,'K3_STACK_WORDS':6561,'K3_STACK_ORDER':2,'K3_PAGE_WORDS':729}.items():
         if offsets.get(name)!=value:raise ValueError('bad native offset '+name)
     if bounds.get('NR_PAGEFLAGS')!=20 or bounds.get('MAX_NR_ZONES')!=2 or bounds.get('SPINLOCK_SIZE')!=0:raise ValueError('unexpected minimal-config upstream bounds')
     for stage in report['kernel_objects']:
@@ -41,7 +41,7 @@ def main():
         raise ValueError('native storage bytes and binary crypto octets are not separated')
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_mm_inherit(void);int k3_verify_rq(void);int k3_signal_ops(void);int k3_cap_ops(void);int k3_vtime_ops(void);int k3_xarray_ops(void);int k3_dev_ops(void);int k3_work_ops(void);int k3_address_ops(void);int k3_rate_ops(void);int k3_clock_ops(void);int k3_radix_ops(void);int k3_uevent_ops(void);int k3_boot_task_ops(void);int k3_range_ops(void);int k3_debug_ops(void);int k3_mount_ops(void);int k3_namespace_ops(void);int k3_ring_ops(void);int k3_clone_ops(void);int k3_hrtimer_ops(void);int k3_vma_ops(void);int k3_section_ops(void);int k3_signal_time_ops(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_mm_inherit(void);int k3_verify_rq(void);int k3_signal_ops(void);int k3_cap_ops(void);int k3_vtime_ops(void);int k3_xarray_ops(void);int k3_dev_ops(void);int k3_work_ops(void);int k3_address_ops(void);int k3_rate_ops(void);int k3_clock_ops(void);int k3_radix_ops(void);int k3_uevent_ops(void);int k3_boot_task_ops(void);int k3_range_ops(void);int k3_debug_ops(void);int k3_mount_ops(void);int k3_namespace_ops(void);int k3_ring_ops(void);int k3_clone_ops(void);int k3_hrtimer_ops(void);int k3_vma_ops(void);int k3_section_ops(void);int k3_ioport_ops(void);int k3_ioprio_ops(void);int k3_signal_time_ops(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n#include <linux/cpumask.h>\n#include <linux/smp.h>\n'
     text+='#include <linux/ktime.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
@@ -302,6 +302,8 @@ int main(void){
  if(k3_vma_ops())return -160;
  if(k3_section_ops())return -161;
  if(k3_signal_time_ops())return -162;
+ if(k3_ioport_ops())return -164;
+ if(k3_ioprio_ops())return -165;
  return verify_components();
 }
 '''
@@ -485,6 +487,7 @@ int k3_verify_mm_inherit(void)
     def requires(obj,names):
         refs={r['symbol'] for r in obj['relocations']}-{s['name'] for s in obj['symbols']}
         if not names<=refs:raise ValueError('missing kernel imports: '+repr(names-refs))
+    build_unit('arch/k3/kernel','entry')
     head=build_unit('arch/k3/kernel','head')
     if not any(s['name']=='start' and s['global'] and not s['offset'] for s in head['symbols']):
         raise ValueError('missing boot entry')
@@ -508,7 +511,7 @@ int k3_verify_mm_inherit(void)
                 and not r['addend'] and r['type']=='WRAP27' for r in root['relocations']):
             raise ValueError('missing rootfs initcall relocation')
     checks=[out/'arch/k3/kernel/process.o',out/'lib/cmdline.o']
-    for unit in ('signal','cap','vtime','xarray','dev','work','address','rate','clock','radix','uevent','boot-task','range','debug','mount','namespace','ring','clone','hrtimer','vma','section','signal-time'):
+    for unit in ('signal','cap','vtime','xarray','dev','work','address','rate','clock','radix','uevent','boot-task','range','debug','mount','namespace','ring','clone','hrtimer','vma','section','signal-time','ioport','ioprio'):
         name='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(name+'.c')).write_bytes((ROOT/'tests/linux'/(name+'.c')).read_bytes())
         obj='arch/k3/lib/'+name+'.o'
@@ -547,8 +550,43 @@ int k3_verify_rq(void)
     (source/'arch/k3/lib/k3-uart.c').write_bytes((ROOT/'tests/linux/k3-uart.c').read_bytes())
     run([*base,'arch/k3/lib/k3-uart.o'],'uart-kbuild')
     uart_objects=[out/'arch/k3/lib/k3-uart.o']+[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
+    # Exercise the actual Kbuild vector and ERET. Check the discarded
+    # mode slot before the next push, independently of the C frame fixture.
+    trap_source=work/'trap-entry.s'
+    trap_source.write_text('''.global _start
+.extern kernel_trap_entry
+_start:
+li r7,#2000000
+li r0,kernel_trap_entry
+setvec r0
+li r0,#42
+li r1,#11
+li r2,#12
+li r3,#13
+li r4,#14
+li r5,#15
+li r6,#16
+trap #3
+subi r5,#15
+brnz r5,bad_frame
+subi r7,#1
+load r5,[r7]
+addi r7,#1
+halt
+bad_frame:
+li r0,#-1
+halt
+''')
+    trap_start=work/'trap-entry.o'
+    run([asm,'-r',trap_source,'-o',trap_start],'trap-entry')
     executions=[]
     for address in [1000000,M+1000]:
+        trap=work/'trap.k3b'
+        run([sys.executable,ROOT/'tools/k3ld.py','--assembler',asm,'--base',address,
+             trap_start,out/'arch/k3/kernel/entry.o','-o',trap],'trap-link-'+str(address))
+        result=run([vm,'--control','--stack','2000000','-s','1000','-d',trap],'trap-run-'+str(address))
+        if any(f'r{i} = {v}\n' not in result.stdout for i,v in enumerate([42,11,12,13,14,0,16,2000000])):
+            raise ValueError('trap frame or ERET mismatch: '+result.stdout)
         image=work/'guest.k3b';run([sys.executable,ROOT/'tools/k3ld.py','--assembler',asm,'--base',address,start,*objects,'-o',image],'guest-link-'+str(address))
         r=run([vm,'--control','--stack','2000000','-s','100000000','-d',image],'guest-run-'+str(address))
         if 'r0 = 42\n' not in r.stdout or 'r7 = 2000000\n' not in r.stdout:raise ValueError('native guest result/frame mismatch: '+r.stdout)
@@ -558,7 +596,7 @@ int k3_verify_rq(void)
         (work/('uart-run-'+str(address)+'.log')).write_bytes(output.stdout+output.stderr)
         if output.returncode or not output.stdout.startswith(b'a\x00\xff??zr0 = 42\n') or b'r7 = 2000000\n' not in output.stdout:
             raise ValueError('counted UART write or stack restoration failed')
-        executions.append({'base':address,'exit':0,'uart_verified':True})
+        executions.append({'base':address,'exit':0,'uart_verified':True,'kernel_trap_verified':True})
     result={'full_prepare_complete':report['full_prepare_complete'],'full_prepare_exit':report['stages'][1]['exit'],'bounds':bounds,'offsets':offsets,'native_kernel_object_count':sum(len(s['objects']) for s in report['kernel_objects']),'atomic_oracle_pairs':len(pairs),'native_task_flags_verified':True,'native_task_reporting_component_verified':True,'full_task_struct_layout_verified':True,'rq_offsets':rq_offsets,'native_prandom_record_step_verified':True,'native_random_rejection_math_verified':True,'rng_adapter_compile_exit':adapter['exit'],'rng_provider_integrated':False,'native_word_pointer_exchange_verified':True,'native_call_irq_constants_compile_checked':True,'irq_work_runtime_verified':False,'native_bitmap_operations_verified':True,'native_bitmap_scans_verified':True,'native_perf_wire_verified':True,'native_allocation_metadata_verified':True,'native_mmio_page_irq_verified':True,'native_alignment_size_swab_verified':True,'native_wide_division_verified':True,'native_signal_layouts_verified':True,'native_signal_ops_verified':True,'native_cap_ops_verified':True,'native_vtime_flags_verified':True,'native_xarray_entries_verified':True,'native_folio_unlock_verified':True,'native_work_metadata_verified':True,'native_device_numbers_verified':True,'native_address_ops_verified':True,'setup_object_verified':True,'native_user_copy_permissions_verified':True,'executions':executions,'is_linux_boot':False}
     (work/'verified-stages.json').write_text(json.dumps(result,indent=2)+'\n')
     print('Actual upstream bounds and native offsets verified; '+str(result['native_kernel_object_count'])+' configured Kbuild objects including lib/kstrtox.o, 49 atomic oracle pairs, native perf/allocator/MMIO/page/IRQ/codec and division/signal/uaccess checks, two guest executions passed; full prepare exit '+str(result['full_prepare_exit']))

@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/ioprio.h
++++ b/include/uapi/linux/ioprio.h
+@@ -11,11 +11,19 @@
+ #define IOPRIO_CLASS_SHIFT	13
+ #define IOPRIO_NR_CLASSES	8
+ #define IOPRIO_CLASS_MASK	(IOPRIO_NR_CLASSES - 1)
++#ifdef __K3_NATIVE_T27__
++/* The syscall ABI passes a numeric 16-bit priority in a native word.
++ * Binary masks and shifts are not T27 trit operators. */
++#define IOPRIO_PRIO_MASK 8191UL
++#define IOPRIO_PRIO_CLASS(p) (((int)(p) / 8192) % 8)
++#define IOPRIO_PRIO_DATA(p) ((int)(p) % 8192)
++#else
+ #define IOPRIO_PRIO_MASK	((1UL << IOPRIO_CLASS_SHIFT) - 1)
+ 
+ #define IOPRIO_PRIO_CLASS(ioprio)	\
+ 	(((ioprio) >> IOPRIO_CLASS_SHIFT) & IOPRIO_CLASS_MASK)
+ #define IOPRIO_PRIO_DATA(ioprio)	((ioprio) & IOPRIO_PRIO_MASK)
++#endif
+ 
+ /*
+  * These are the io priority classes as implemented by the BFQ and mq-deadline
+@@ -40,9 +48,15 @@
+  * can be specified using the lower 3-bits of the priority data.
+  */
+ #define IOPRIO_LEVEL_NR_BITS		3
++#ifdef __K3_NATIVE_T27__
++#define IOPRIO_NR_LEVELS 8
++#define IOPRIO_LEVEL_MASK 7
++#define IOPRIO_PRIO_LEVEL(p) ((int)(p) % 8)
++#else
+ #define IOPRIO_NR_LEVELS		(1 << IOPRIO_LEVEL_NR_BITS)
+ #define IOPRIO_LEVEL_MASK		(IOPRIO_NR_LEVELS - 1)
+ #define IOPRIO_PRIO_LEVEL(ioprio)	((ioprio) & IOPRIO_LEVEL_MASK)
++#endif
+ 
+ #define IOPRIO_BE_NR			IOPRIO_NR_LEVELS
+ 
+@@ -72,10 +86,16 @@
+  */
+ #define IOPRIO_HINT_SHIFT		IOPRIO_LEVEL_NR_BITS
+ #define IOPRIO_HINT_NR_BITS		10
++#ifdef __K3_NATIVE_T27__
++#define IOPRIO_NR_HINTS 1024
++#define IOPRIO_HINT_MASK 1023
++#define IOPRIO_PRIO_HINT(p) (((int)(p) / 8) % 1024)
++#else
+ #define IOPRIO_NR_HINTS			(1 << IOPRIO_HINT_NR_BITS)
+ #define IOPRIO_HINT_MASK		(IOPRIO_NR_HINTS - 1)
+ #define IOPRIO_PRIO_HINT(ioprio)	\
+ 	(((ioprio) >> IOPRIO_HINT_SHIFT) & IOPRIO_HINT_MASK)
++#endif
+ 
+ /*
+  * I/O hints.
+@@ -107,6 +127,17 @@
+ /*
+  * Return an I/O priority value based on a class, a level and a hint.
+  */
++#ifdef __K3_NATIVE_T27__
++static __always_inline unsigned int ioprio_value(int prioclass, int priolevel,
++                                                  int priohint)
++{
++	if (IOPRIO_BAD_VALUE(prioclass, IOPRIO_NR_CLASSES) ||
++	    IOPRIO_BAD_VALUE(priolevel, IOPRIO_NR_LEVELS) ||
++	    IOPRIO_BAD_VALUE(priohint, IOPRIO_NR_HINTS))
++		return IOPRIO_CLASS_INVALID * 8192;
++	return prioclass * 8192 + priohint * 8 + priolevel;
++}
++#else
+ static __always_inline __u16 ioprio_value(int prioclass, int priolevel,
+ 					  int priohint)
+ {
+@@ -118,6 +149,7 @@
+ 	return (prioclass << IOPRIO_CLASS_SHIFT) |
+ 		(priohint << IOPRIO_HINT_SHIFT) | priolevel;
+ }
++#endif
+ 
+ #define IOPRIO_PRIO_VALUE(prioclass, priolevel)			\
+ 	ioprio_value(prioclass, priolevel, IOPRIO_HINT_NONE)

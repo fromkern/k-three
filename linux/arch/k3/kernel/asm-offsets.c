@@ -14,6 +14,8 @@ int main(void)
     DEFINE(PT_R5, __builtin_offsetof(struct pt_regs,r5));
     DEFINE(PT_R6, __builtin_offsetof(struct pt_regs,r6));
     DEFINE(PT_SIZE, sizeof(struct pt_regs));
+    DEFINE(K3_FRAME_MODE, __builtin_offsetof(struct k3_exception_frame,saved_mode));
+    DEFINE(K3_FRAME_SIZE, sizeof(struct k3_exception_frame));
     DEFINE(TI_TASK, __builtin_offsetof(struct thread_info,task));
     DEFINE(TI_FLAGS, __builtin_offsetof(struct thread_info,flags));
     DEFINE(TI_PREEMPT_COUNT, __builtin_offsetof(struct thread_info,preempt_count));

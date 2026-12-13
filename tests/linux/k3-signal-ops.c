@@ -2,11 +2,17 @@
 #define COMPILE_OFFSETS
 #include <linux/sched.h>
 #include <linux/signal.h>
+#include <asm/ptrace.h>
 int k3_signal_ops(void);
 int k3_signal_ops(void)
 {
 	sigset_t a, b, c;
 	int n;
+
+	struct k3_exception_frame from_kernel = { 0 };
+	struct k3_exception_frame from_user = { 0 };
+	from_user.saved_mode = 1;
+	if (!user_mode(&from_user.regs) || user_mode(&from_kernel.regs)) return 20;
 
 	sigemptyset(&a);
 	sigemptyset(&b);

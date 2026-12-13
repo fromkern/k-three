@@ -17,8 +17,10 @@
     .equ SYS_GETC, 2
     .equ SYS_PUTS, 4
 
+.global kernel_trap_entry
 kernel_trap_entry:
     ; 1. Save user registers onto the kernel stack (r7)
+    push r0                 ; reserve the mode slot above the register prefix
     push r0
     push r1
     push r2
@@ -26,6 +28,13 @@ kernel_trap_entry:
     push r4
     push r5
     push r6
+
+    ; Snapshot supervisor control register 13 (saved privilege mode).
+    li r0, #531454
+    load r0, [r0]
+    mov r1, r7
+    addi r1, #K3_FRAME_MODE
+    store r0, [r1]
 
     ; 2. Determine trap source / dispatch syscall
     ; Retrieve saved r0 from stack
@@ -75,6 +84,7 @@ trap_return:
     pop r2
     pop r1
     pop r0
+    addi r7, #1             ; discard the snapshot, ERET uses control state
 
     ; 4. Atomic return to user mode and saved PC
     eret

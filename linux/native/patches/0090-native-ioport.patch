@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/ioport.h
++++ b/include/linux/ioport.h
+@@ -15,4 +15,8 @@
+ #include <linux/minmax.h>
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_ioport.h>
++#include <linux/range.h>
++#endif
+ /*
+  * Resources are tree-like, allowing
+@@ -23,5 +27,9 @@
+ 	resource_size_t end;
+ 	const char *name;
++#ifdef __K3_NATIVE_T27__
++	k3_resource_flags_t flags;
++#else
+ 	unsigned long flags;
++#endif
+ 	unsigned long desc;
+ 	struct resource *parent, *sibling, *child;
+@@ -34,4 +42,5 @@
+  * so don't move them.
+  */
++#ifndef __K3_NATIVE_T27__
+ #define IORESOURCE_BITS		0x000000ff	/* Bus-specific bits */
+ 
+@@ -70,4 +79,5 @@
+ #define IORESOURCE_AUTO		0x40000000
+ #define IORESOURCE_BUSY		0x80000000	/* Driver has marked this resource busy */
++#endif
+ 
+ /* I/O resource extended types */
+@@ -84,8 +94,15 @@
+ 
+ /* PnP DMA specific bits (IORESOURCE_BITS) */
++#ifdef __K3_NATIVE_T27__
++#define IORESOURCE_DMA_TYPE_MASK	K3_IO_PAIR(0)
++#define IORESOURCE_DMA_8BIT		(0<<0)
++#define IORESOURCE_DMA_8AND16BIT	(1<<0)
++#define IORESOURCE_DMA_16BIT		(1UL << 1)
++#else
+ #define IORESOURCE_DMA_TYPE_MASK	(3<<0)
+ #define IORESOURCE_DMA_8BIT		(0<<0)
+ #define IORESOURCE_DMA_8AND16BIT	(1<<0)
+ #define IORESOURCE_DMA_16BIT		(2<<0)
++#endif
+ 
+ #define IORESOURCE_DMA_MASTER		(1<<2)
+@@ -93,4 +110,11 @@
+ #define IORESOURCE_DMA_WORD		(1<<4)
+ 
++#ifdef __K3_NATIVE_T27__
++#define IORESOURCE_DMA_SPEED_MASK	K3_IO_PAIR(6)
++#define IORESOURCE_DMA_COMPATIBLE	(0<<6)
++#define IORESOURCE_DMA_TYPEA		(1<<6)
++#define IORESOURCE_DMA_TYPEB		(1UL << 7)
++#define IORESOURCE_DMA_TYPEF		K3_IO_PAIR(6)
++#else
+ #define IORESOURCE_DMA_SPEED_MASK	(3<<6)
+ #define IORESOURCE_DMA_COMPATIBLE	(0<<6)
+@@ -98,4 +122,5 @@
+ #define IORESOURCE_DMA_TYPEB		(2<<6)
+ #define IORESOURCE_DMA_TYPEF		(3<<6)
++#endif
+ 
+ /* PnP memory I/O specific bits (IORESOURCE_BITS) */
+@@ -103,4 +128,11 @@
+ #define IORESOURCE_MEM_CACHEABLE	(1<<1)	/* dup: IORESOURCE_CACHEABLE */
+ #define IORESOURCE_MEM_RANGELENGTH	(1<<2)	/* dup: IORESOURCE_RANGELENGTH */
++#ifdef __K3_NATIVE_T27__
++#define IORESOURCE_MEM_TYPE_MASK	K3_IO_PAIR(3)
++#define IORESOURCE_MEM_8BIT		(0<<3)
++#define IORESOURCE_MEM_16BIT		(1<<3)
++#define IORESOURCE_MEM_8AND16BIT	(1UL << 4)
++#define IORESOURCE_MEM_32BIT		K3_IO_PAIR(3)
++#else
+ #define IORESOURCE_MEM_TYPE_MASK	(3<<3)
+ #define IORESOURCE_MEM_8BIT		(0<<3)
+@@ -108,4 +140,5 @@
+ #define IORESOURCE_MEM_8AND16BIT	(2<<3)
+ #define IORESOURCE_MEM_32BIT		(3<<3)
++#endif
+ #define IORESOURCE_MEM_SHADOWABLE	(1<<5)	/* dup: IORESOURCE_SHADOWABLE */
+ #define IORESOURCE_MEM_EXPANSIONROM	(1<<6)
+@@ -155,4 +188,9 @@
+ 
+ /* helpers to define resources */
++#ifdef __K3_NATIVE_T27__
++#define __IORESOURCE_INIT(low) K3_RESOURCE_INIT(low, 0)
++#else
++#define __IORESOURCE_INIT(low) (low)
++#endif
+ #define DEFINE_RES_NAMED_DESC(_start, _size, _name, _flags, _desc)	\
+ (struct resource) {							\
+@@ -160,5 +198,5 @@
+ 		.end = (_start) + (_size) - 1,				\
+ 		.name = (_name),					\
+-		.flags = (_flags),					\
++		.flags = __IORESOURCE_INIT(_flags),					\
+ 		.desc = (_desc),					\
+ 	}
+@@ -291,6 +329,24 @@
+ 	return res->end - res->start + 1;
+ }
++#ifdef __K3_NATIVE_T27__
++/* Use the wide accessor if the entire physical namespace is possible.
++ * The conventional resource_size() counts modulo the address radix. */
++static inline __k3_u54 k3_resource_size_wide(const struct resource *res)
++{
++	struct range span = { res->start, res->end };
++	return range_len(&span);
++}
++
+ static inline unsigned long resource_type(const struct resource *res)
+ {
++	return k3_resource_select(&res->flags, IORESOURCE_TYPE_BITS);
++}
++static inline unsigned long resource_ext_type(const struct resource *res)
++{
++	return k3_resource_select(&res->flags, IORESOURCE_EXT_TYPE_BITS);
++}
++#else
++static inline unsigned long resource_type(const struct resource *res)
++{
+ 	return res->flags & IORESOURCE_TYPE_BITS;
+ }
+@@ -299,4 +355,5 @@
+ 	return res->flags & IORESOURCE_EXT_TYPE_BITS;
+ }
++#endif
+ 
+ /*
+@@ -317,5 +374,10 @@
+ static inline bool resource_contains(const struct resource *r1, const struct resource *r2)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_resource_any(&r1->flags, IORESOURCE_UNSET) ||
++	    k3_resource_any(&r2->flags, IORESOURCE_UNSET))
++#else
+ 	if (r1->flags & IORESOURCE_UNSET || r2->flags & IORESOURCE_UNSET)
++#endif
+ 		return false;
+ 
+@@ -353,4 +415,14 @@
+ 
+ /* Convenience shorthand with allocation */
++#ifdef __K3_NATIVE_T27__
++#define request_region(start,n,name)		__request_region(&ioport_resource, (start), (n), (name), k3_resource_low(0))
++#define request_muxed_region(start,n,name)	__request_region(&ioport_resource, (start), (n), (name), k3_resource_low(IORESOURCE_MUXED))
++#define __request_mem_region(start,n,name, excl) __request_region(&iomem_resource, (start), (n), (name), excl)
++#define request_mem_region(start,n,name) __request_region(&iomem_resource, (start), (n), (name), k3_resource_low(0))
++#define request_mem_region_muxed(start, n, name) \
++	__request_region(&iomem_resource, (start), (n), (name), k3_resource_low(IORESOURCE_MUXED))
++#define request_mem_region_exclusive(start,n,name) \
++	__request_region(&iomem_resource, (start), (n), (name), IORESOURCE_EXCLUSIVE)
++#else
+ #define request_region(start,n,name)		__request_region(&ioport_resource, (start), (n), (name), 0)
+ #define request_muxed_region(start,n,name)	__request_region(&ioport_resource, (start), (n), (name), IORESOURCE_MUXED)
+@@ -361,4 +433,5 @@
+ #define request_mem_region_exclusive(start,n,name) \
+ 	__request_region(&iomem_resource, (start), (n), (name), IORESOURCE_EXCLUSIVE)
++#endif
+ #define rename_region(region, newname) do { (region)->name = (newname); } while (0)
+ 
+@@ -366,5 +439,9 @@
+ 					resource_size_t start,
+ 					resource_size_t n,
++#ifdef __K3_NATIVE_T27__
++					const char *name, k3_resource_flags_t flags);
++#else
+ 					const char *name, int flags);
++#endif
+ 
+ /* Compatibility cruft */
+@@ -405,4 +482,25 @@
+ 				  resource_size_t start, resource_size_t n);
+ extern int iomem_map_sanity_check(resource_size_t addr, unsigned long size);
++#ifdef __K3_NATIVE_T27__
++extern bool iomem_is_exclusive(resource_size_t addr);
++extern bool resource_is_exclusive(struct resource *resource, resource_size_t addr,
++				  resource_size_t size);
++
++extern int
++walk_system_ram_range(unsigned long start_pfn, unsigned long nr_pages,
++		void *arg, int (*func)(unsigned long, unsigned long, void *));
++extern int
++walk_mem_res(resource_size_t start, resource_size_t end, void *arg,
++	     int (*func)(struct resource *, void *));
++extern int
++walk_system_ram_res(resource_size_t start, resource_size_t end, void *arg,
++		    int (*func)(struct resource *, void *));
++extern int
++walk_system_ram_res_rev(resource_size_t start, resource_size_t end, void *arg,
++			int (*func)(struct resource *, void *));
++extern int
++walk_iomem_res_desc(unsigned long desc, k3_resource_flags_t flags, resource_size_t start, resource_size_t end,
++		    void *arg, int (*func)(struct resource *, void *));
++#else
+ extern bool iomem_is_exclusive(u64 addr);
+ extern bool resource_is_exclusive(struct resource *resource, u64 addr,
+@@ -424,4 +522,5 @@
+ walk_iomem_res_desc(unsigned long desc, unsigned long flags, u64 start, u64 end,
+ 		    void *arg, int (*func)(struct resource *, void *));
++#endif
+ 
+ struct resource *devm_request_free_mem_region(struct device *dev,
+@@ -432,4 +531,17 @@
+ 		unsigned long size, unsigned long align, const char *name);
+ 
++#ifdef __K3_NATIVE_T27__
++static inline void irqresource_disabled(struct resource *res, unsigned int irq)
++{
++	k3_resource_flags_t disabled = k3_resource_join(IORESOURCE_DISABLED,
++						       IORESOURCE_UNSET);
++	unsigned long state = arch_local_irq_save();
++
++	res->start = irq;
++	res->end = irq;
++	k3_resource_set(&res->flags, k3_resource_join(disabled, k3_resource_low(IORESOURCE_IRQ)));
++	arch_local_irq_restore(state);
++}
++#else
+ static inline void irqresource_disabled(struct resource *res, u32 irq)
+ {
+@@ -438,4 +550,5 @@
+ 	res->flags |= IORESOURCE_IRQ | IORESOURCE_DISABLED | IORESOURCE_UNSET;
+ }
++#endif
+ 
+ extern struct address_space *iomem_get_mapping(void);
