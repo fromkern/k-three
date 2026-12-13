@@ -17,6 +17,11 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(result.returncode==0,good,result.stderr)
         if not good:self.assertEqual(out.read_text(),'preserved')
         return result.stderr
+    def test_no_instrument_is_function_only(self):
+        decl='long __attribute__((__no_instrument_function__)) copy(long n);long copy(long n){return n;}'
+        self.compile(decl,['-Wall','-Werror'])
+        self.compile(decl,['-finstrument-functions'],False)
+        self.compile('int x __attribute__((no_instrument_function));',[],False)
     def test_pure_call_value_diagnostics(self):
         decl='extern int __attribute__((__pure__)) inspect(int);int inspect(int);'
         msg=self.compile(decl+'void f(void){inspect(2);}', ['-Wall','-Werror'],False)

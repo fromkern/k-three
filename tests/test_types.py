@@ -50,6 +50,44 @@ int main(void){
 }
 """)
 
+    def test_direct_goto_function_scope_and_inline_relabeling(self):
+        self.execute("""
+static inline __attribute__((always_inline)) int select(int n){
+    if(n<0)goto fail;
+    return n;
+fail:
+    return 21;
+}
+int twice(int n){
+    int count=0;
+again:
+    { if(++count<2)goto again; }
+    if(count==2)goto done;
+    return -1;
+done:
+    return select(n)+select(-1);
+}
+int main(void){goto fail;return -1;fail:return twice(21);}
+""")
+    def test_object_size_uses_cell_extents_and_unevaluated_operands(self):
+        self.execute("""
+struct Packet { int first; char name[7]; int tail[2]; };
+int check(char *p){
+    return __builtin_object_size(p,0)==7625597484986UL && __builtin_object_size(p,3)==0;
+}
+int main(void){
+    struct Packet x;
+    struct Packet arr[3];
+    int i=0;
+    if(__builtin_object_size(&x,0)!=10 || __builtin_object_size(x.name,0)!=9)return -1;
+    if(__builtin_object_size(&x.name[2],1)!=5 || __builtin_object_size(x.name+7,3)!=0)return -2;
+    if(__builtin_object_size("abc",2)!=4 || __builtin_object_size(arr+1,2)!=20)return -3;
+    if(__builtin_object_size(&arr[1].tail[1],0)!=11)return -4;
+    if(__builtin_object_size(x.name+i++,0)!=7625597484986UL || i!=0)return -5;
+    if(!check(x.name))return -6;
+    return 42;
+}
+""")
     def test_dynamic_offsetof_checks_each_dimension(self):
         c=self.path/'index.c';assembly=self.path/'index.s';image=self.path/'index.k3b'
         for i,j in [('-1','0'),('2','0'),('0','3'),('0','7625597484986UL')]:
@@ -160,6 +198,13 @@ int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
 ''')
     def test_const_void_and_signature_rejections_preserve_output(self):
         cases={
+          'jump_unknown':'int f(void){goto missing;}',
+          'jump_duplicate':'int f(void){a:;a:return 0;}',
+          'jump_cleanup':'void end(int *p){} int f(void){int i __attribute__((cleanup(end)))=1;goto exit;exit:return i;}',
+          'jump_expression':'int f(void){int i=({goto exit;1;});exit:return i;}',
+          'size_mode':'int f(int i){return __builtin_object_size(&i,i);}',
+          'size_bad_mode':'int f(int i){return __builtin_object_size(&i,4);}',
+          'size_nonpointer':'int f(int i){return __builtin_object_size(i,0);}',
           'offset_past_end':'struct S{int a[2];};int main(){return __builtin_offsetof(struct S,a[2]);}',
           'offset_pointer':'struct S{int a[2];};int main(){int *p;return __builtin_offsetof(struct S,a[p]);}',
           'const_scalar':'int main(){const int x=1;x=2;return x;}',

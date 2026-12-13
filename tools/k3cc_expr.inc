@@ -114,6 +114,48 @@ static int binary_node(token_type op,int left,int right)
     if(op==TOK_COMMA) type=b;
     int n=new_expression(EX_BINARY,type,left,right);g_nodes[n].op=op;return n;
 }
+/* Static object size counts addressable cells. Recover the enclosing
+ * object for modes 0/2 and the nearest field for 1/3. No code is emitted
+ * for either argument. Unknown origins use the GCC mode-specific sentinel. */
+static int known_object_cells(int node,bool address,bool field)
+{
+    expression *e=&g_nodes[node];
+    native_type t=g_types[e->type];
+    if(!address) {
+        if(e->kind==EX_ADDRESS) return known_object_cells(e->left,true,field);
+        if(e->kind==EX_CAST && type_is_pointer(value_type(e->left)))
+            return known_object_cells(e->left,false,field);
+        if(e->kind==EX_BINARY && (e->op==TOK_PLUS || e->op==TOK_MINUS)) {
+            int ptr=e->left,index=e->right;
+            if(!type_is_pointer(value_type(ptr))) { ptr=e->right;index=e->left; }
+            int64_t step;
+            if(!type_is_integer(value_type(index)) || !evaluate_constant(index,&step)) return -1;
+            if(type_is_unsigned_word(value_type(index)) && step<0) return -1;
+            if(e->op==TOK_MINUS) step=-step;
+            int left=known_object_cells(ptr,false,field);
+            if(left<0 || step<0) return -1;
+            int stride=pointer_stride(value_type(ptr));
+            if(!stride) return left;
+            if(step>left/stride) return 0;
+            return left-(int)step*stride;
+        }
+        if(t.kind!=TY_ARRAY) return -1;
+    }
+    if(e->kind==EX_DEREFERENCE) return known_object_cells(e->left,false,field);
+    if(e->kind==EX_MEMBER) {
+        int left=known_object_cells(e->left,true,field);
+        if(left<0 || left<e->value) return -1;
+        left-=(int)e->value;
+        if(!field) return left;
+        if(t.kind==TY_ARRAY && !t.count) return -1;
+        int width=type_words(e->type);
+        return width<left ? width : left;
+    }
+    if(e->kind!=EX_VARIABLE && e->kind!=EX_STRING) return -1;
+    if((t.kind==TY_ARRAY && !t.count) || (t.kind==TY_STRUCT && !g_structs[t.base].complete) ||
+       (t.kind==TY_ENUM && !g_enums[t.base].complete)) return -1;
+    return type_words(e->type);
+}
 static int parse_unary_node(void);
 static void emit_conversion(FILE *out,int type);
 #include "k3cc_va.inc"
@@ -229,6 +271,20 @@ static int parse_postfix_node(int n)
                     (natural && kind!=TY_BOOL ? limit*2 : limit);
                 if(bound>INT64_C(3812798742493)) bound-=INT64_C(7625597484987);
                 n=number_node(bound);g_nodes[n].type=unqualified_type(type);return n;
+            }
+            if(strcmp(name,"__builtin_object_size")==0) {
+                int ptr=parse_assignment_node();
+                expect_tok(TOK_COMMA,"',' before object size mode");
+                int mode=parse_assignment_node();
+                expect_tok(TOK_RPAREN,"')' after object size");
+                int64_t m;
+                if(!type_is_pointer(value_type(ptr)) || !type_is_integer(value_type(mode)) ||
+                   !evaluate_constant(mode,&m) || m<0 || m>3)
+                    type_error("object size requires a pointer and constant mode 0..3");
+                int size=known_object_cells(ptr,false,(m%2)!=0);
+                n=number_node(size<0 && m>=2 ? 0 : size);
+                g_nodes[n].type=intern_type(TY_UNSIGNED_WORD,0,1,0);
+                return n;
             }
             if(strcmp(name,"__builtin_expect")==0) {
                 int value=parse_assignment_node();

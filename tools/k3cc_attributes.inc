@@ -77,6 +77,8 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
             else if(!strcmp(name->text,"__noinline__") || !strcmp(name->text,"noinline"))
                 contract->no_inline=true;
             else if(!strcmp(name->text,"__cold__") || !strcmp(name->text,"cold")) contract->cold=true;
+            else if(!strcmp(name->text,"__no_instrument_function__") ||
+                    !strcmp(name->text,"no_instrument_function")) contract->no_instrument=true;
             else if(!strcmp(name->text,"pure") || !strcmp(name->text,"__pure__")) contract->pure=true;
             else if(!strcmp(name->text,"__warn_unused_result__") || !strcmp(name->text,"warn_unused_result"))
                 contract->warn_unused=true;
@@ -115,8 +117,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                                           !strcmp(name->text,"always_inline"))) {
                 contract->force_inline=true;
             } else if(internal_inline) {
-                if(strcmp(name->text,"__gnu_inline__") && strcmp(name->text,"__unused__") &&
-                   strcmp(name->text,"__no_instrument_function__"))
+                if(strcmp(name->text,"__gnu_inline__") && strcmp(name->text,"__unused__"))
                     type_error("unsupported static inline code-generation attribute");
             } else type_error("unsupported native function attribute");
         } while(match_tok(TOK_COMMA));
@@ -172,6 +173,9 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     if((old->pure || contract.pure) && (old->no_return || contract.no_return ||
        g_types[symbol->result_type].kind==TY_VOID))
         type_error("pure function must return a value");
+    /* T27 emits no profiling hooks and rejects -finstrument-functions.
+     * Preserve this constraint across declarations, including inline bodies. */
+    old->no_instrument |= contract.no_instrument;
     old->pure |= contract.pure;
     old->no_return |= contract.no_return;
     if(contract.warn_unused && g_types[symbol->result_type].kind==TY_VOID)

@@ -77,6 +77,7 @@ typedef enum {
     TOK_DEFAULT,
     TOK_FOR,
     TOK_RETURN,
+    TOK_GOTO,
     TOK_BREAK,
     TOK_CONTINUE,
     TOK_ASSIGN,     /* = */
@@ -164,7 +165,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data,retain,rootfs_call; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
+typedef struct { bool no_instrument,pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data,retain,rootfs_call; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -857,6 +858,7 @@ static void lex_internal(const char *src, const char *basedir, int depth)
             else if (strcmp(tok->text, "default") == 0) tok->type = TOK_DEFAULT;
             else if (strcmp(tok->text, "for") == 0) tok->type = TOK_FOR;
             else if (strcmp(tok->text, "return") == 0) tok->type = TOK_RETURN;
+            else if (strcmp(tok->text, "goto") == 0) tok->type = TOK_GOTO;
             else if (strcmp(tok->text, "break") == 0) tok->type = TOK_BREAK;
             else if (strcmp(tok->text, "continue") == 0) tok->type = TOK_CONTINUE;
             else if (strcmp(tok->text, "sizeof") == 0) tok->type = TOK_SIZEOF;
@@ -994,6 +996,26 @@ static int find_global(const char *name)
 #include "k3cc_types.inc"
 #include "k3cc_expr.inc"
 #include "k3cc_const.inc"
+/* Function label identifiers live in the current lexer window. Token
+ * recycling happens only between complete external declarations. */
+typedef struct { const char *name; int id; bool defined; } jump_target;
+static jump_target g_targets[MAX_TOKENS/2];
+static int g_target_count,g_label_definitions;
+static int jump_label(const char *name,bool definition)
+{
+    int i=0;
+    while(i<g_target_count && strcmp(g_targets[i].name,name)) i++;
+    if(i==g_target_count) {
+        if(i==MAX_TOKENS/2) type_error("too many function labels");
+        g_targets[g_target_count++]=(jump_target){name,++g_label_counter,false};
+    }
+    if(definition) {
+        if(g_targets[i].defined) type_error("duplicate statement label");
+        g_targets[i].defined=true;
+        g_label_definitions++;
+    }
+    return g_targets[i].id;
+}
 #include "k3cc_decl.inc"
 #include "k3cc_unsigned.inc"
 #include "k3cc_statement.inc"
@@ -1172,8 +1194,9 @@ static bool parse_switch(FILE *out)
             expect_tok(TOK_COLON, "':' after default");
             fprintf(out, ".L%d:\n", default_label);
         } else {
+            int prior_labels=g_label_definitions;
             parse_statement(out,false);
-            tail_falls=tail_falls && g_last_statement_falls;
+            tail_falls=(tail_falls || prior_labels!=g_label_definitions) && g_last_statement_falls;
         }
     }
     bool falls=!has_default || tail_falls || g_has_break[g_loop_depth-1];
@@ -1188,6 +1211,25 @@ static bool parse_switch(FILE *out)
 static void parse_statement(FILE *out,bool block_item)
 {
     bool falls=true;
+    /* Ordinary statements share one fixed frame. Expression temporaries
+     * and cleanup edges need a different transfer protocol. Fail closed. */
+    while(cur_tok()->type==TOK_IDENT && g_tokens[g_token_pos+1].type==TOK_COLON) {
+        if(g_statement_parse_depth || has_cleanup(0))
+            type_error("label in statement expression or active cleanup scope");
+        int label=jump_label(cur_tok()->text,true);
+        advance_tok();advance_tok();
+        fprintf(out,".L%d:\n",label);
+    }
+    if(match_tok(TOK_GOTO)) {
+        if(g_statement_parse_depth || has_cleanup(0))
+            type_error("goto in statement expression or active cleanup scope");
+        token *label=cur_tok();
+        expect_tok(TOK_IDENT,"label after goto");
+        expect_tok(TOK_SEMI,"';' after goto");
+        fprintf(out,"    jmp .L%d\n",jump_label(label->text,false));
+        g_last_statement_falls=false;
+        return;
+    }
     if (cur_tok()->type==TOK_STATIC) {
         parse_static_local(out);
         g_last_statement_falls=true;
@@ -1403,7 +1445,9 @@ static void parse_block(FILE *out)
     bool falls=true;
     expect_tok(TOK_LBRACE, "'{' to start block");
     while (cur_tok()->type != TOK_RBRACE && cur_tok()->type != TOK_EOF) {
-        parse_statement(out,true);falls=falls && g_last_statement_falls;
+        int prior_labels=g_label_definitions;
+        parse_statement(out,true);
+        falls=(falls || prior_labels!=g_label_definitions) && g_last_statement_falls;
     }
     expect_tok(TOK_RBRACE, "'}' to end block");
     if(falls) emit_cleanups(out,saved_locals);
