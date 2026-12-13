@@ -12,10 +12,12 @@
 #include <generated/asm-offsets.h>
 .section .text
 
-    .equ SYS_EXIT, 0
-    .equ SYS_PUTC, 1
-    .equ SYS_GETC, 2
-    .equ SYS_PUTS, 4
+    ; init_IRQ publishes the handler after line setup with IRQs disabled.
+.global fn_k3_install_irq
+fn_k3_install_irq:
+    li r1, irq_handler
+    store r0, [r1]
+    ret
 
 .global kernel_trap_entry
 kernel_trap_entry:
@@ -36,44 +38,40 @@ kernel_trap_entry:
     addi r1, #K3_FRAME_MODE
     store r0, [r1]
 
-    ; 2. Determine trap source / dispatch syscall
-    ; Retrieve saved r0 from stack
-    mov r0, r7
-    addi r0, #PT_R0
+    ; Supervisor TRAP_REASON is independent of the interrupted r0.
+    li r0, #531451
     load r0, [r0]
+    subi r0, #6
+    brz r0, handle_irq
+    addi r0, #1
+    brnz r0, unhandled_trap
 
-    ; Dispatch basic kernel syscalls:
-    ; Syscall 0: Exit
-    mov r1, r0
-    brz r1, handle_sys_exit
+    ; Supervisor breakpoint. The VM has already advanced saved_pc.
+    ; Never resume a fault or an unimplemented user syscall as success.
+    mov r1, r7
+    addi r1, #K3_FRAME_MODE
+    load r0, [r1]
+    brnz r0, unhandled_trap
+    li r0, #531450
+    load r0, [r0]
+    subi r0, #3
+    brz r0, trap_return
 
-    ; Syscall 1: PUTC (char in r1)
-    subi r1, #1
-    brz r1, handle_sys_putc
+unhandled_trap:
+    ; A nested trap stops the VM without returning to a faulting PC.
+    trap #-1
+    jmp unhandled_trap
 
-    ; Syscall 4: PUTS (str in r1)
-    subi r1, #3
-    brz r1, handle_sys_puts
-
-    jmp trap_return
-
-handle_sys_putc:
+handle_irq:
+    li r5, irq_handler
+    load r5, [r5]
+    brz r5, unhandled_trap
     mov r0, r7
-    addi r0, #PT_R1
-    load r0, [r0]           ; get user r1
-    trap #1                 ; call host console putc
-    jmp trap_return
-
-handle_sys_puts:
-    mov r0, r7
-    addi r0, #PT_R1
-    load r0, [r0]           ; get user r1 (address)
-    trap #4                 ; call host console puts
-    jmp trap_return
-
-handle_sys_exit:
-    ; Terminate process
-    halt
+    push r6
+    push r3
+    call r5
+    pop r3
+    pop r6
 
 trap_return:
     ; 3. Restore user registers from kernel stack
@@ -86,5 +84,8 @@ trap_return:
     pop r0
     addi r7, #1             ; discard the snapshot, ERET uses control state
 
-    ; 4. Atomic return to user mode and saved PC
+    ; 4. Atomic return to interrupted mode and saved PC
     eret
+
+.section .data
+irq_handler: .word 0

@@ -5,6 +5,60 @@
  * Linux interrupt management and dispatch subsystem for K-Three.
  */
 
+#ifdef __K3_NATIVE_T27__
+#include <linux/init.h>
+#include <linux/irqhandler.h>
+#include <linux/hardirq.h>
+#include <asm/irq.h>
+#include <asm/irq_regs.h>
+#include <asm/irqflags.h>
+
+/* Use the opaque interfaces of linux/irq.h and linux/irqdesc.h here.
+ * The architecture neither owns nor dereferences generic IRQ descriptors. */
+struct irq_chip;
+extern struct irq_chip dummy_irq_chip;
+extern void handle_simple_irq(struct irq_desc *desc);
+extern int irq_set_chip(unsigned int irq, const struct irq_chip *chip);
+extern void __irq_set_handler(unsigned int irq, irq_flow_handler_t handle,
+                              int is_chained, const char *name);
+extern int generic_handle_irq(unsigned int irq);
+
+void __init init_IRQ(void)
+{
+    if (!arch_irqs_disabled() || k3t_read(15) != 1)
+        __builtin_trap();
+
+    /* K3 has a global enable and hardware acknowledgement on entry.
+     * Linux's controllerless flow checks descriptor state, runs the
+     * registered actions and accounts events. No per-line mask exists. */
+    for (unsigned int line = 0; line < K3_NR_IRQS; ++line) {
+        if (irq_set_chip(line, &dummy_irq_chip))
+            __builtin_trap();
+        __irq_set_handler(line, handle_simple_irq, 0, "k3");
+    }
+    k3_install_irq(do_IRQ);
+}
+
+void do_IRQ(struct pt_regs *regs)
+{
+    int line = k3_irq_active_line();
+    if (!regs || !arch_irqs_disabled() || line < 0)
+        __builtin_trap();
+
+    /* The trap frame is pinned to this CPU with local IRQs disabled.
+     * Access the real per-CPU register slot as one native pointer cell. */
+    struct pt_regs **slot = this_cpu_ptr(&__irq_regs);
+    struct pt_regs *prev = READ_ONCE(*slot);
+    WRITE_ONCE(*slot, regs);
+    irq_enter();
+    int ret = generic_handle_irq(line);
+    irq_exit();
+    WRITE_ONCE(*slot, prev);
+    if (ret)
+        ack_bad_irq(line);
+}
+
+#else
 #include <stdio.h>
 #include <string.h>
 
@@ -90,3 +144,4 @@ const char *k3_get_irq_name(unsigned int irq)
     }
     return "none";
 }
+#endif /* __K3_NATIVE_T27__ */
