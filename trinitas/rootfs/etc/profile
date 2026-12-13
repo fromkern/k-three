@@ -1,0 +1,7 @@
+# Trinitas initial shell environment
+PATH=/sbin:/bin
+HOME=/
+TERM=linux
+export PATH
+export HOME
+export TERM
