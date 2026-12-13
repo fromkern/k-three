@@ -1,0 +1,272 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/hrtimer_types.h
++++ b/include/linux/hrtimer_types.h
+@@ -41,10 +41,17 @@
+ 	ktime_t				_softexpires;
+ 	enum hrtimer_restart		(*__private function)(struct hrtimer *);
+ 	struct hrtimer_clock_base	*base;
++#ifdef __K3_NATIVE_T27__
++	unsigned int			state;
++	bool				is_rel;
++	bool				is_soft;
++	bool				is_hard;
++#else
+ 	u8				state;
+ 	u8				is_rel;
+ 	u8				is_soft;
+ 	u8				is_hard;
++#endif
+ };
+ 
+ #endif /* _LINUX_HRTIMER_TYPES_H */
+--- a/include/linux/hrtimer.h
++++ b/include/linux/hrtimer.h
+@@ -19,6 +19,13 @@
+ #include <linux/percpu-defs.h>
+ #include <linux/rbtree.h>
+ #include <linux/timer.h>
++
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_hrtimer.h>
++typedef __k3_u54 hrtimer_delta_t;
++#else
++typedef u64 hrtimer_delta_t;
++#endif
+ 
+ /*
+  * Mode arguments of xxx_hrtimer functions:
+@@ -33,11 +40,19 @@
+  *				  hard irq context even on PREEMPT_RT.
+  */
+ enum hrtimer_mode {
++#ifdef __K3_NATIVE_T27__
++	HRTIMER_MODE_ABS	= 0,
++	HRTIMER_MODE_REL	= 1,
++	HRTIMER_MODE_PINNED	= 3,
++	HRTIMER_MODE_SOFT	= 9,
++	HRTIMER_MODE_HARD	= 27,
++#else
+ 	HRTIMER_MODE_ABS	= 0x00,
+ 	HRTIMER_MODE_REL	= 0x01,
+ 	HRTIMER_MODE_PINNED	= 0x02,
+ 	HRTIMER_MODE_SOFT	= 0x04,
+ 	HRTIMER_MODE_HARD	= 0x08,
++#endif
+ 
+ 	HRTIMER_MODE_ABS_PINNED = HRTIMER_MODE_ABS | HRTIMER_MODE_PINNED,
+ 	HRTIMER_MODE_REL_PINNED = HRTIMER_MODE_REL | HRTIMER_MODE_PINNED,
+@@ -103,16 +118,24 @@
+ static inline void hrtimer_set_expires_range(struct hrtimer *timer, ktime_t time, ktime_t delta)
+ {
+ 	timer->_softexpires = time;
++#ifdef __K3_NATIVE_T27__
++	timer->node.expires = k3_hrtimer_add_safe(time, delta);
++#else
+ 	timer->node.expires = ktime_add_safe(time, delta);
+-}
+-
+-static inline void hrtimer_set_expires_range_ns(struct hrtimer *timer, ktime_t time, u64 delta)
++#endif
++}
++
++static inline void hrtimer_set_expires_range_ns(struct hrtimer *timer, ktime_t time, hrtimer_delta_t delta)
+ {
+ 	timer->_softexpires = time;
++#ifdef __K3_NATIVE_T27__
++	timer->node.expires = k3_hrtimer_add_safe(time, k3_hrtimer_from_ns(delta));
++#else
+ 	timer->node.expires = ktime_add_safe(time, ns_to_ktime(delta));
+-}
+-
+-static inline void hrtimer_set_expires_tv64(struct hrtimer *timer, s64 tv64)
++#endif
++}
++
++static inline void hrtimer_set_expires_tv64(struct hrtimer *timer, ktime_t tv64)
+ {
+ 	timer->node.expires = tv64;
+ 	timer->_softexpires = tv64;
+@@ -120,14 +143,26 @@
+ 
+ static inline void hrtimer_add_expires(struct hrtimer *timer, ktime_t time)
+ {
++#ifdef __K3_NATIVE_T27__
++	timer->node.expires = k3_hrtimer_add_safe(timer->node.expires, time);
++	timer->_softexpires = k3_hrtimer_add_safe(timer->_softexpires, time);
++#else
+ 	timer->node.expires = ktime_add_safe(timer->node.expires, time);
+ 	timer->_softexpires = ktime_add_safe(timer->_softexpires, time);
+-}
+-
+-static inline void hrtimer_add_expires_ns(struct hrtimer *timer, u64 ns)
+-{
++#endif
++}
++
++static inline void hrtimer_add_expires_ns(struct hrtimer *timer, hrtimer_delta_t ns)
++{
++#ifdef __K3_NATIVE_T27__
++	ktime_t step = k3_hrtimer_from_ns(ns);
++
++	timer->node.expires = k3_hrtimer_sum(timer->node.expires, step, false);
++	timer->_softexpires = k3_hrtimer_sum(timer->_softexpires, step, false);
++#else
+ 	timer->node.expires = ktime_add_ns(timer->node.expires, ns);
+ 	timer->_softexpires = ktime_add_ns(timer->_softexpires, ns);
++#endif
+ }
+ 
+ static inline ktime_t hrtimer_get_expires(const struct hrtimer *timer)
+@@ -140,16 +175,16 @@
+ 	return timer->_softexpires;
+ }
+ 
+-static inline s64 hrtimer_get_expires_tv64(const struct hrtimer *timer)
++static inline ktime_t hrtimer_get_expires_tv64(const struct hrtimer *timer)
+ {
+ 	return timer->node.expires;
+ }
+-static inline s64 hrtimer_get_softexpires_tv64(const struct hrtimer *timer)
++static inline ktime_t hrtimer_get_softexpires_tv64(const struct hrtimer *timer)
+ {
+ 	return timer->_softexpires;
+ }
+ 
+-static inline s64 hrtimer_get_expires_ns(const struct hrtimer *timer)
++static inline ktime_t hrtimer_get_expires_ns(const struct hrtimer *timer)
+ {
+ 	return ktime_to_ns(timer->node.expires);
+ }
+@@ -158,7 +193,11 @@
+ 
+ static inline ktime_t hrtimer_expires_remaining(const struct hrtimer *timer)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_hrtimer_sum(timer->node.expires, hrtimer_cb_get_time(timer), true);
++#else
+ 	return ktime_sub(timer->node.expires, hrtimer_cb_get_time(timer));
++#endif
+ }
+ 
+ static inline int hrtimer_is_hres_active(struct hrtimer *timer)
+@@ -183,14 +222,26 @@
+ static inline ktime_t
+ __hrtimer_expires_remaining_adjusted(const struct hrtimer *timer, ktime_t now)
+ {
++#ifdef __K3_NATIVE_T27__
++	ktime_t rem = k3_hrtimer_sum(timer->node.expires, now, true);
++#else
+ 	ktime_t rem = ktime_sub(timer->node.expires, now);
++#endif
+ 
+ 	/*
+ 	 * Adjust relative timers for the extra we added in
+ 	 * hrtimer_start_range_ns() to prevent short timeouts.
+ 	 */
+ 	if (IS_ENABLED(CONFIG_TIME_LOW_RES) && timer->is_rel)
++#ifdef __K3_NATIVE_T27__
++	{
++		ktime_t resolution = { hrtimer_resolution, 0 };
++
++		rem = k3_hrtimer_sum(rem, resolution, true);
++	}
++#else
+ 		rem -= hrtimer_resolution;
++#endif
+ 	return rem;
+ }
+ 
+@@ -243,7 +294,7 @@
+ 
+ /* Basic timer operations: */
+ extern void hrtimer_start_range_ns(struct hrtimer *timer, ktime_t tim,
+-				   u64 range_ns, const enum hrtimer_mode mode);
++				   hrtimer_delta_t range_ns, const enum hrtimer_mode mode);
+ 
+ /**
+  * hrtimer_start - (re)start an hrtimer
+@@ -256,7 +307,13 @@
+ static inline void hrtimer_start(struct hrtimer *timer, ktime_t tim,
+ 				 const enum hrtimer_mode mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	hrtimer_delta_t zero = { 0, 0 };
++
++	hrtimer_start_range_ns(timer, tim, zero, mode);
++#else
+ 	hrtimer_start_range_ns(timer, tim, 0, mode);
++#endif
+ }
+ 
+ extern int hrtimer_cancel(struct hrtimer *timer);
+@@ -265,11 +322,15 @@
+ static inline void hrtimer_start_expires(struct hrtimer *timer,
+ 					 enum hrtimer_mode mode)
+ {
+-	u64 delta;
++	hrtimer_delta_t delta;
+ 	ktime_t soft, hard;
+ 	soft = hrtimer_get_softexpires(timer);
+ 	hard = hrtimer_get_expires(timer);
++#ifdef __K3_NATIVE_T27__
++	delta = k3_ktime_unsigned_ns(k3_hrtimer_sum(hard, soft, true));
++#else
+ 	delta = ktime_to_ns(ktime_sub(hard, soft));
++#endif
+ 	hrtimer_start_range_ns(timer, soft, delta, mode);
+ }
+ 
+--- a/kernel/time/hrtimer.c
++++ b/kernel/time/hrtimer.c
+@@ -339,6 +339,9 @@
+  */
+ ktime_t ktime_add_safe(const ktime_t lhs, const ktime_t rhs)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_hrtimer_add_safe(lhs, rhs);
++#else
+ 	ktime_t res = ktime_add_unsafe(lhs, rhs);
+ 
+ 	/*
+@@ -349,6 +352,7 @@
+ 		res = ktime_set(KTIME_SEC_MAX, 0);
+ 
+ 	return res;
++#endif
+ }
+ 
+ EXPORT_SYMBOL_GPL(ktime_add_safe);
+@@ -1171,7 +1175,15 @@
+ 	 */
+ 	timer->is_rel = mode & HRTIMER_MODE_REL;
+ 	if (timer->is_rel)
++#ifdef __K3_NATIVE_T27__
++	{
++		ktime_t resolution = { hrtimer_resolution, 0 };
++
++		tim = ktime_add_safe(tim, resolution);
++	}
++#else
+ 		tim = ktime_add_safe(tim, hrtimer_resolution);
++#endif
+ #endif
+ 	return tim;
+ }
+@@ -1202,7 +1214,7 @@
+ }
+ 
+ static int __hrtimer_start_range_ns(struct hrtimer *timer, ktime_t tim,
+-				    u64 delta_ns, const enum hrtimer_mode mode,
++				    hrtimer_delta_t delta_ns, const enum hrtimer_mode mode,
+ 				    struct hrtimer_clock_base *base)
+ {
+ 	struct hrtimer_cpu_base *this_cpu_base = this_cpu_ptr(&hrtimer_bases);
+@@ -1304,7 +1316,7 @@
+  *		softirq based mode is considered for debug purpose only!
+  */
+ void hrtimer_start_range_ns(struct hrtimer *timer, ktime_t tim,
+-			    u64 delta_ns, const enum hrtimer_mode mode)
++			    hrtimer_delta_t delta_ns, const enum hrtimer_mode mode)
+ {
+ 	struct hrtimer_clock_base *base;
+ 	unsigned long flags;

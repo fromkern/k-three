@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/sched/task.h
++++ b/include/linux/sched/task.h
+@@ -28,8 +28,15 @@
+ 	const char *name;
+ 	int exit_signal;
++#ifdef __K3_NATIVE_T27__
++	bool kthread;
++	bool io_thread;
++	bool user_worker;
++	bool no_files;
++#else
+ 	u32 kthread:1;
+ 	u32 io_thread:1;
+ 	u32 user_worker:1;
+ 	u32 no_files:1;
++#endif
+ 	unsigned long stack;
+ 	unsigned long stack_size;

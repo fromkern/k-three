@@ -1,0 +1,309 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/mm_types.h
++++ b/include/linux/mm_types.h
+@@ -701,5 +701,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_vm_flags.h>
++#else
+ typedef unsigned long vm_flags_t;
++#endif
+ 
+ /*
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -278,4 +278,8 @@
+  * When changing, update also include/trace/events/mmflags.h
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_vma_masks.h>
++#include <asm/k3_folio_order.h>
++#else
+ #define VM_NONE		0x00000000
+ 
+@@ -569,4 +573,5 @@
+  */
+ #define VM_COPY_ON_FORK (VM_PFNMAP | VM_MIXEDMAP | VM_UFFD_WP | VM_MAYBE_GUARD)
++#endif
+ 
+ /*
+@@ -849,5 +854,9 @@
+ 				 vm_flags_t flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_vm_store(&ACCESS_PRIVATE(vma, __vm_flags), flags);
++#else
+ 	ACCESS_PRIVATE(vma, __vm_flags) = flags;
++#endif
+ }
+ 
+@@ -868,5 +877,9 @@
+ {
+ 	vma_assert_write_locked(vma);
++#ifdef __K3_NATIVE_T27__
++	vm_flags_init(vma, flags);
++#else
+ 	WRITE_ONCE(ACCESS_PRIVATE(vma, __vm_flags), flags);
++#endif
+ }
+ 
+@@ -875,5 +888,9 @@
+ {
+ 	vma_start_write(vma);
++#ifdef __K3_NATIVE_T27__
++	k3_vm_modify(&ACCESS_PRIVATE(vma, __vm_flags), flags, VM_NONE);
++#else
+ 	ACCESS_PRIVATE(vma, __vm_flags) |= flags;
++#endif
+ }
+ 
+@@ -882,5 +899,9 @@
+ {
+ 	vma_start_write(vma);
++#ifdef __K3_NATIVE_T27__
++	k3_vm_modify(&ACCESS_PRIVATE(vma, __vm_flags), VM_NONE, flags);
++#else
+ 	ACCESS_PRIVATE(vma, __vm_flags) &= ~flags;
++#endif
+ }
+ 
+@@ -892,5 +913,9 @@
+ 				  vm_flags_t set, vm_flags_t clear)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_vm_modify(&ACCESS_PRIVATE(vma, __vm_flags), set, clear);
++#else
+ 	vm_flags_init(vma, (vma->vm_flags | set) & ~clear);
++#endif
+ }
+ 
+@@ -909,8 +934,12 @@
+ 				       int bit)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON_ONCE(bit != VM_MAYBE_GUARD_BIT))
++#else
+ 	const vm_flags_t mask = BIT(bit);
+ 
+ 	/* Only specific flags are permitted */
+ 	if (WARN_ON_ONCE(!(mask & VM_ATOMIC_SET_ALLOWED)))
++#endif
+ 		return false;
+ 
+@@ -929,5 +958,9 @@
+ 
+ 	if (__vma_flag_atomic_valid(vma, bit))
++#ifdef __K3_NATIVE_T27__
++		set_bit(bit, ACCESS_PRIVATE(vma, __vm_flags).bits.words);
++#else
+ 		set_bit(bit, &ACCESS_PRIVATE(vma, __vm_flags));
++#endif
+ }
+ 
+@@ -942,5 +975,9 @@
+ {
+ 	if (__vma_flag_atomic_valid(vma, bit))
++#ifdef __K3_NATIVE_T27__
++		return test_bit(bit, vma->vm_flags.bits.words);
++#else
+ 		return test_bit(bit, &vma->vm_flags);
++#endif
+ 
+ 	return false;
+@@ -984,4 +1021,7 @@
+ static inline bool vma_is_temporary_stack(const struct vm_area_struct *vma)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_vm_all(&vma->vm_flags, k3_vm_join(VM_STACK, VM_STACK_INCOMPLETE_SETUP));
++#else
+ 	int maybe_stack = vma->vm_flags & (VM_GROWSDOWN | VM_GROWSUP);
+ 
+@@ -994,4 +1034,5 @@
+ 
+ 	return false;
++#endif
+ }
+ 
+@@ -1009,11 +1050,19 @@
+ static inline bool vma_is_accessible(const struct vm_area_struct *vma)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_vm_any(&vma->vm_flags, VM_ACCESS_FLAGS);
++#else
+ 	return vma->vm_flags & VM_ACCESS_FLAGS;
++#endif
+ }
+ 
+ static inline bool is_shared_maywrite(vm_flags_t vm_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_vm_all(&vm_flags, k3_vm_join(VM_SHARED, VM_MAYWRITE));
++#else
+ 	return (vm_flags & (VM_SHARED | VM_MAYWRITE)) ==
+ 		(VM_SHARED | VM_MAYWRITE);
++#endif
+ }
+ 
+@@ -1121,5 +1170,9 @@
+ static inline unsigned int folio_large_order(const struct folio *folio)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_folio_order(folio->_flags_1);
++#else
+ 	return folio->_flags_1 & 0xff;
++#endif
+ }
+ 
+@@ -1179,5 +1232,9 @@
+ 	if (WARN_ON_ONCE(!folio_test_large(folio)))
+ 		return;
++#ifdef __K3_NATIVE_T27__
++	folio->_flags_1 = k3_folio_with_order(folio->_flags_1, 0);
++#else
+ 	folio->_flags_1 &= ~0xffUL;
++#endif
+ #ifdef NR_PAGES_IN_LARGE_FOLIO
+ 	folio->_nr_pages = 0;
+@@ -1404,5 +1461,9 @@
+ static inline pte_t maybe_mkwrite(pte_t pte, struct vm_area_struct *vma)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (likely(k3_vm_any(&vma->vm_flags, VM_WRITE)))
++#else
+ 	if (likely(vma->vm_flags & VM_WRITE))
++#endif
+ 		pte = pte_mkwrite(pte, vma);
+ 	return pte;
+@@ -1712,5 +1773,9 @@
+ static inline bool is_cow_mapping(vm_flags_t flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	return !k3_vm_any(&flags, VM_SHARED) && k3_vm_any(&flags, VM_MAYWRITE);
++#else
+ 	return (flags & (VM_SHARED | VM_MAYWRITE)) == VM_MAYWRITE;
++#endif
+ }
+ 
+@@ -1726,5 +1791,9 @@
+ 	 * write permissions later.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	return k3_vm_any(&flags, k3_vm_join(VM_MAYSHARE, VM_MAYOVERLAY));
++#else
+ 	return flags & (VM_MAYSHARE | VM_MAYOVERLAY);
++#endif
+ }
+ #endif
+@@ -3787,9 +3856,17 @@
+ static inline unsigned long stack_guard_start_gap(const struct vm_area_struct *vma)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_vm_any(&vma->vm_flags, VM_GROWSDOWN))
++#else
+ 	if (vma->vm_flags & VM_GROWSDOWN)
++#endif
+ 		return stack_guard_gap;
+ 
+ 	/* See reasoning around the VM_SHADOW_STACK definition */
++#ifdef __K3_NATIVE_T27__
++	if (k3_vm_any(&vma->vm_flags, VM_SHADOW_STACK))
++#else
+ 	if (vma->vm_flags & VM_SHADOW_STACK)
++#endif
+ 		return PAGE_SIZE;
+ 
+@@ -3812,5 +3889,9 @@
+ 	unsigned long vm_end = vma->vm_end;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_vm_any(&vma->vm_flags, VM_GROWSUP)) {
++#else
+ 	if (vma->vm_flags & VM_GROWSUP) {
++#endif
+ 		vm_end += stack_guard_gap;
+ 		if (vm_end < vma->vm_end)
+@@ -4374,5 +4455,9 @@
+ {
+ 	return vma_is_dax(vma) || (vma->vm_file &&
++#ifdef __K3_NATIVE_T27__
++				   (k3_vm_any(&vma->vm_flags, k3_vm_join(VM_PFNMAP, VM_MIXEDMAP))));
++#else
+ 				   (vma->vm_flags & (VM_PFNMAP | VM_MIXEDMAP)));
++#endif
+ }
+ 
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -780,5 +780,9 @@
+ 	VM_WARN_ON_ONCE(order > MAX_FOLIO_ORDER);
+ 
++#ifdef __K3_NATIVE_T27__
++	folio->_flags_1 = k3_folio_with_order(folio->_flags_1, order);
++#else
+ 	folio->_flags_1 = (folio->_flags_1 & ~0xffUL) | order;
++#endif
+ #ifdef NR_PAGES_IN_LARGE_FOLIO
+ 	folio->_nr_pages = 1U << order;
+--- a/include/linux/pgtable.h
++++ b/include/linux/pgtable.h
+@@ -1601,8 +1601,10 @@
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ static inline int pmd_soft_dirty(pmd_t pmd)
+ {
+ 	return 0;
+ }
++#endif
+ 
+ static inline pte_t pte_mksoft_dirty(pte_t pte)
+@@ -1611,8 +1613,10 @@
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ static inline pmd_t pmd_mksoft_dirty(pmd_t pmd)
+ {
+ 	return pmd;
+ }
++#endif
+ 
+ static inline pte_t pte_clear_soft_dirty(pte_t pte)
+@@ -1621,8 +1625,10 @@
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ static inline pmd_t pmd_clear_soft_dirty(pmd_t pmd)
+ {
+ 	return pmd;
+ }
++#endif
+ 
+ static inline pte_t pte_swp_mksoft_dirty(pte_t pte)
+@@ -1641,18 +1647,24 @@
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ static inline pmd_t pmd_swp_mksoft_dirty(pmd_t pmd)
+ {
+ 	return pmd;
+ }
+-
++#endif
++
++#ifndef __K3_NATIVE_T27__
+ static inline int pmd_swp_soft_dirty(pmd_t pmd)
+ {
+ 	return 0;
+ }
+-
++#endif
++
++#ifndef __K3_NATIVE_T27__
+ static inline pmd_t pmd_swp_clear_soft_dirty(pmd_t pmd)
+ {
+ 	return pmd;
+ }
++#endif
+ #endif
+ 
