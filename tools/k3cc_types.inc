@@ -26,8 +26,9 @@ typedef struct { char name[MAX_IDENT];bool complete; } enum_tag;
 typedef struct { char name[MAX_IDENT];int64_t value; } enum_constant;
 static enum_tag *g_enums;
 static int g_enum_capacity;
-static void free_type_names(void) { free(g_aliases);free(g_enums); }
-static enum_constant g_enum_values[MAX_ENUM_VALUES];
+static enum_constant *g_enum_values;
+static int g_enum_value_capacity;
+static void free_type_names(void) { free(g_aliases);free(g_enums);free(g_enum_values); }
 static int g_enum_count,g_enum_value_count;
 static int find_enum_value(const char *name)
 {

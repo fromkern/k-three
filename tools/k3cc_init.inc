@@ -196,6 +196,7 @@ static void parse_object_initializer(initializer_target *target,int type,int off
     bool zero_initializer=cur_tok()->type==TOK_NUM && cur_tok()->val==0 && g_tokens[g_token_pos+1].type==TOK_RBRACE;
     int path[MAX_INIT_DEPTH]={0},depth=1;
     while(cur_tok()->type!=TOK_RBRACE) {
+        int range_end=-1;
         bool designated=cur_tok()->type==TOK_DOT || cur_tok()->type==TOK_LBRACKET;
         if(designated) {
             used_designator=true;depth=0;int current=type;
@@ -212,6 +213,14 @@ static void parse_object_initializer(initializer_target *target,int type,int off
                     if(g_types[current].kind!=TY_ARRAY) type_error("index designator requires an array");
                     int index_type;int64_t number=parse_integer_constant_expression("array designator",&index_type);
                     if(number<0 || number>=g_types[current].count) type_error("array designator outside object");
+                    if(match_tok(TOK_ELLIPSIS)) {
+                        if(!target->static_storage || depth || target->sparse)
+                            type_error("range requires a dense static array initializer");
+                        int64_t end=parse_integer_constant_expression("array range end",&index_type);
+                        if(end<number || end>=g_types[current].count)
+                            type_error("invalid array initializer range");
+                        range_end=(int)end;
+                    }
                     index=(int)number;expect_tok(TOK_RBRACKET,"']' after array designator");
                 }
                 path[depth++]=index;int unused;current=initializer_child(current,index,&unused);
@@ -257,6 +266,22 @@ static void parse_object_initializer(initializer_target *target,int type,int off
             diagnose_initializer_write(target,offset+part);
             emit_value(target->out,expr);emit_conversion(target->out,child);
             emit_local_store(target->out,target->local,offset+part);
+        }
+        if(range_end>=0) {
+            /* Replicate the completed element including relocations, not
+             * the source expression. Reject ambiguous brace elision. */
+            if(depth!=1) type_error("range must initialize complete array elements");
+            int width=type_words(child);
+            for(int i=path[0]+1;i<=range_end;i++) {
+                for(int j=0;j<width;j++) {
+                    int from=offset+part+j,to=offset+i*width+j;
+                    diagnose_initializer_write(target,to);
+                    size_t a=initializer_slot(target,from),b=initializer_slot(target,to);
+                    g_init_pool[b]=g_init_pool[a];
+                    memcpy(g_init_references[b],g_init_references[a],sizeof(g_init_references[b]));
+                }
+            }
+            path[0]=range_end;
         }
         advance_initializer_path(type,path,&depth);
         if(!match_tok(TOK_COMMA)) break;

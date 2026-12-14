@@ -222,6 +222,11 @@ int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
 ''')
     def test_const_void_and_signature_rejections_preserve_output(self):
         cases={
+          'range_down':'int a[4]={[2 ... 0]=3};',
+          'range_end':'int a[4]={[2 ... 4]=3};',
+          'range_local':'int f(void){int a[3]={[0 ... 2]=3};return a[0];}',
+          'return_deep':'void *f(void){return __builtin_return_address(1);}',
+          'return_dynamic':'void *f(int x){return __builtin_return_address(x);}',
           'jump_unknown':'int f(void){goto missing;}',
           'jump_duplicate':'int f(void){a:;a:return 0;}',
           'jump_cleanup':'void end(int *p){} int f(void){int i __attribute__((cleanup(end)))=1;goto exit;exit:return i;}',
@@ -379,6 +384,41 @@ struct Head h __attribute__((__aligned__(1)))={
 Cell first=(Cell){.p=&h.a[0].n};
 int main(void){return *h.lock.rlock.p+h.lock.rlock.n+*first.p+h.a[1].n;}''')
 
+    def test_sectioned_enumerator_value_growth(self):
+        unit=self.path/'values.c';out=self.path/'values.s'
+        unit.write_text('enum Numbers{'+','.join('N%d'%i for i in range(2100))+
+                        '};_Static_assert(N2099-N1==2098);')
+        ok=self.run_tool([CC,'--no-startup','--sections',unit,'-o',out])
+        self.assertEqual(ok.returncode,0,ok.stderr)
+        bad=self.run_tool([CC,'--no-startup',unit,'-o',out])
+        self.assertNotEqual(bad.returncode,0)
+        self.assertIn('enumerator capacity exceeded',bad.stderr)
+
+    def test_range_designators_preserve_relocations_and_cursor(self):
+        self.execute("""
+        int inc(int x){return x+1;}
+        struct slot { int (*fn)(int); int depth; };
+        struct slot table[6]={[1 ... 4]={.fn=inc,.depth=9},{inc,11}};
+        int main(void){
+            if(table[0].depth || table[5].depth!=11)return 0;
+            int n=2;
+            for(int i=1;i<5;i++)n+=table[i].fn(table[i].depth);
+            return n;
+        }""",base=(3**27-1)//2-100)
+
+    def test_return_address_is_call_site_specific_and_restored(self):
+        self.execute("""
+        void *nested(void){return __builtin_return_address(0);}
+        void *caller(void){
+            void *before=__builtin_return_address(0);
+            void *other=nested();
+            if(before==other || before!=__builtin_return_address(0))return 0;
+            return before;
+        }
+        int main(void){
+            void *a=caller();void *b=caller();
+            return a && b && a!=b ? 42 : 0;
+        }""")
     def test_static_pointer_and_callback_array_initializers(self):
         self.execute('''typedef int (*Operation)(int);
 static int plus(int n){return n+1;}

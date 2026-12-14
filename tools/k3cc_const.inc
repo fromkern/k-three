@@ -187,7 +187,15 @@ static int parse_enum_specifier(void)
             if(count && previous==C_WORD_MAX) type_error("implicit enumerator overflows native signed word");
             value=count ? previous+1 : 0;
         }
-        if(g_enum_value_count==MAX_ENUM_VALUES) type_error("enumerator capacity exceeded");
+        if(g_enum_value_count==g_enum_value_capacity) {
+            int limit=g_sections ? MAX_TOKENS : MAX_ENUM_VALUES;
+            if(g_enum_value_count>=limit) type_error("enumerator capacity exceeded");
+            int capacity=g_enum_value_capacity ? g_enum_value_capacity*2 : 64;
+            if(capacity>limit) capacity=limit;
+            enum_constant *values=realloc(g_enum_values,(size_t)capacity*sizeof(*values));
+            if(!values) type_error("cannot allocate enumerator table");
+            g_enum_values=values;g_enum_value_capacity=capacity;
+        }
         enum_constant *constant=&g_enum_values[g_enum_value_count++];
         snprintf(constant->name,MAX_IDENT,"%s",name->text);constant->value=value;
         previous=value;count++;
