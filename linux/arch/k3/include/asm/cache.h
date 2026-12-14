@@ -8,4 +8,14 @@
 #define SMP_CACHE_BYTES 1
 #define ARCH_DMA_MINALIGN 1
 #define ARCH_SLAB_MINALIGN 1
+
+#ifdef __K3_NATIVE_T27__
+/* Linux mark_readonly() leaves this data writable on architectures
+ * without strict kernel RWX. It must survive free_initmem(). Never use
+ * this placement with a configuration expecting page protection. */
+#if defined(CONFIG_STRICT_KERNEL_RWX) || defined(CONFIG_STRICT_MODULE_RWX)
+#error K3 requires separate protected post-init data mappings for strict RWX
+#endif
+#define __ro_after_init __section(".data")
+#endif
 #endif
