@@ -155,7 +155,7 @@ static FILE *g_u32_runtime_file;
 static bool g_uses_u32;
 static FILE *g_codegen_file;
 static char *g_source;
-static FILE *g_cold_code,*g_init_code;
+static FILE *g_cold_code,*g_init_code,*g_sched_code;
 static bool g_forcing_inline;
 static bool g_current_noreturn,g_expression_noreturn;
 #define MAX_STAGES 130
@@ -167,7 +167,7 @@ static size_t g_fragment_bytes;
 
 #include "k3cc_diag.inc"
 
-typedef struct { bool weak,no_instrument,pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,init_text,init_data,explicit_data,once_data,retain,rootfs_call,initial_thread,setup,init_rodata,param,modinfo; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
+typedef struct { bool weak,no_instrument,pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,sched_text,init_text,init_data,explicit_data,once_data,retain,rootfs_call,initial_thread,setup,init_rodata,param,modinfo; int format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -1855,6 +1855,11 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         fprintf(out, "\n");
     }
 
+    if(g_sched_code) {
+        fprintf(out,".section .sched.text\n");
+        compiler_copy_stage(out,g_sched_code);
+        g_sched_code=NULL;
+    }
     if(!g_sections) emit_literal_pool(out);
 
 }

@@ -250,7 +250,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
         int cleanup=0;
         parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL,false);
         if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.rootfs_call || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
-           attr.init_text || attr.format) type_error("unsupported local object attribute");
+           attr.sched_text || attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
         if(g_local_count==MAX_VARS) type_error("too many local variables");
@@ -441,7 +441,7 @@ static void parse_static_local(FILE *out)
         type=complete_static_array(type,g_token_pos+1);
     }
     if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.retain || attr.rootfs_call || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
-       attr.no_return || attr.init_data || attr.explicit_data || attr.init_text || attr.format)
+       attr.no_return || attr.init_data || attr.explicit_data || attr.sched_text || attr.init_text || attr.format)
         type_error("unsupported static local attribute");
     if(attr.once_data && (g_types[type].qualifiers&T_CONST))
         type_error("once data must be writable");
@@ -486,7 +486,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     int first_base=parse_pointer_declarator(base);
     function_attributes(&contract,false);
-    bool annotated=contract.once_data || contract.alloc_result || contract.alloc_size || contract.nonnull || contract.no_inline || contract.weak || contract.no_instrument || contract.pure || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.init_text;
+    bool annotated=contract.once_data || contract.alloc_result || contract.alloc_size || contract.nonnull || contract.no_inline || contract.weak || contract.no_instrument || contract.pure || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.sched_text || contract.init_text;
     if(match_tok(TOK_SEMI)) {
         if(contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.retain || contract.rootfs_call || annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
         return;
@@ -524,7 +524,7 @@ static void parse_external_declaration(FILE *out)
             parse_attributes(&object_attr,false,NULL,true);
             if(object_attr.once_data || object_attr.alloc_result || object_attr.alloc_size ||
                object_attr.nonnull || object_attr.no_inline || object_attr.weak || object_attr.no_instrument || object_attr.pure || object_attr.warn_unused ||
-               object_attr.cold || object_attr.no_return || object_attr.format || object_attr.init_text)
+               object_attr.cold || object_attr.no_return || object_attr.format || object_attr.sched_text || object_attr.init_text)
                 type_error("attribute requires a function");
             /* All file-scope definitions are emitted, even when their only
              * consumer is a linker-collected table. Keep attributes local
@@ -638,7 +638,7 @@ static void parse_external_declaration(FILE *out)
     if(contract.force_inline && contract.no_inline) type_error("noinline conflicts with always_inline");
     if(contract.force_inline && (declaration || variadic || !inline_hint ||
        g_types[type].kind==TY_STRUCT || contract.no_return || contract.cold ||
-       contract.init_text || find_function(function_name)>=0))
+       contract.sched_text || contract.init_text || find_function(function_name)>=0))
         type_error("unsupported static inline contract: expected a first, fixed scalar or void definition");
     record_function(function_name,count,!declaration,internal,type,parameters,variadic,name->line);
     function_symbol *symbol=&g_functions[find_function(function_name)];
@@ -648,7 +648,11 @@ static void parse_external_declaration(FILE *out)
         if(g_link_symbols) fprintf(out,".extern fn_%s\n",function_name);
         g_local_count=0;g_frame_words=0;g_enum_value_count=saved_parameter_enums;return;
     }
-    if(symbol->contract.init_text) {
+    if(symbol->contract.sched_text) {
+        if(!g_sections || contract.force_inline) type_error("scheduler text requires sectioned out-of-line code");
+        if(!g_sched_code) g_sched_code=compiler_stage();
+        out=g_sched_code;
+    } else if(symbol->contract.init_text) {
         if(!g_sections) type_error("init text requires sectioned output");
         if(!g_init_code) g_init_code=compiler_stage();
         out=g_init_code;
@@ -662,7 +666,7 @@ static void parse_external_declaration(FILE *out)
         g_forcing_inline=true;
         g_inline_caller=(int)(symbol-g_functions);
         out=compiler_stage();
-    } else if(inline_hint && !symbol->contract.init_text) {
+    } else if(inline_hint && !symbol->contract.sched_text && !symbol->contract.init_text) {
         if(!g_inline_code) g_inline_code=compiler_stage();
         out=g_inline_code;
         symbol->deferred=true;

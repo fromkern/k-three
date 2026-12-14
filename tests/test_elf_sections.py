@@ -149,6 +149,58 @@ int main(void){
             self.assertIn('r0 = 42\n',run.stdout)
             self.assertIn('r7 = 2000000\n',run.stdout)
 
+    def test_scheduler_forward_and_backward_relative_branches(self):
+        src=self.path/'edges.s';obj=src.with_suffix('.o')
+        src.write_text('.section .text\n.global _start\n_start: ldi r0,#0\n'
+                       'brz r0, schedule\nfinish: halt\n.section .sched.text\n'
+                       'schedule: li r0,#42\nbrp r0, finish\n')
+        self.run_tool([ASM,'-r',src,'-o',obj])
+        self.assertEqual(sum(r['type']=='REL17' for r in read_object(obj)['relocations']),2)
+        data=self.path/'other.s';other=data.with_suffix('.o')
+        data.write_text('.section .data\n.space 31\n')
+        self.run_tool([ASM,'-r',data,'-o',other])
+        image=self.path/'edges.k3b'
+        self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',1000000,obj,other,'-o',image])
+        run=self.run_tool([VM,'-d',image])
+        self.assertIn('r0 = 42\n',run.stdout)
+
+    def test_scheduler_text_bounds_and_calls(self):
+        objects=[]
+        for i in (20,21):
+            unit=self.path/f'sched{i}.c'
+            unit.write_text(f"""
+int delta{i}=1;
+int bump{i}(int n){{return n+delta{i};}}
+int __attribute__((section(".sched.text"))) work{i}(void){{return bump{i}({i});}}
+int (*ptr{i})(void)=work{i};
+""")
+            obj=unit.with_suffix('.o')
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+            self.assertEqual(read_object(obj)['sections'][-1]['name'],'.sched.text')
+            objects.append(obj)
+        unit=self.path/'read.c'
+        unit.write_text("""
+extern char __sched_text_start[],__sched_text_end[];
+int work20(void);int work21(void);int bump20(int);
+extern int (*ptr20)(void);extern int (*ptr21)(void);
+int main(void){
+ unsigned long lo=(unsigned long)__sched_text_start,hi=(unsigned long)__sched_text_end;
+ if((unsigned long)work20!=lo || (unsigned long)work21>=hi || (unsigned long)bump20>=lo)return -1;
+ if(ptr20!=work20 || ptr21!=work21)return -2;
+ return ptr20()+work21()-1;
+}""")
+        obj=unit.with_suffix('.o')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        for base in (1000000,3**27//2+1000):
+            image=self.path/'schedule.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,*objects,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+
     def test_local_static_string_table(self):
         source=self.path/'table.c'
         source.write_text("""int lookup(int n){

@@ -83,11 +83,11 @@ def validate_object(obj):
                 'invalid relocation symbol')
         if kind=='REL17': require((words[offset]+40)%81 in (18,19,20,21),'REL17 site is not a branch')
     if version==2:
-        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=13,'invalid native sections')
+        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=14,'invalid native sections')
         position=0;seen=set()
         for section in sections:
             fields(section,('name','offset','size'));name=section['name']
-            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data','.data..once','.initcallrootfs.init','.data..init_thread_info','.init.rodata','.init.setup','__param','.modinfo') and name not in seen,'invalid/repeated native section')
+            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data','.data..once','.initcallrootfs.init','.data..init_thread_info','.init.rodata','.init.setup','__param','.modinfo','.sched.text') and name not in seen,'invalid/repeated native section')
             seen.add(name)
             require(integer(section['offset'],position,position) and integer(section['size'],0,len(words)-position),'invalid section word extent')
             position+=section['size']
@@ -130,9 +130,10 @@ def link(objects,base,entry):
     modules=[]
     exports={}
     weak_exports=set()
-    # Private linker sets are a contiguous suffix in each input. Keep
+    # Collected linker sets are a contiguous suffix in each input. Keep
     # original coordinates until final addresses for both sets are known.
-    layouts={'__param':(7,'g___start___param','g___stop___param'),
+    layouts={'.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
+             '__param':(7,'g___start___param','g___stop___param'),
              '.init.setup':(3,'g___setup_start','g___setup_end')}
     payloads={name:[] for name in layouts}
     moves=[]
@@ -144,6 +145,7 @@ def link(objects,base,entry):
         for section in reversed(obj.get('sections',())):
             name=section['name']
             if name not in layouts:continue
+            if name=='.sched.text':require(section is obj['sections'][-1], 'scheduler text must be last')
             size=section['size']
             require(section['offset']+size==end and size and not size%layouts[name][0],
                     'expected complete trailing records in '+name)
@@ -153,7 +155,9 @@ def link(objects,base,entry):
             collected+=size
             end=start
         if spans:
-            require(all(not sym['global'] for sym in obj['symbols'] if sym['offset']>=end),
+            require(all(not sym['global'] for sym in obj['symbols']
+                        for first,last,name,_ in spans
+                        if name!='.sched.text' and first<=sym['offset']<last),
                     'linker set records must be private')
         moves.append(spans)
         pos=base+len(words)
@@ -183,6 +187,10 @@ def link(objects,base,entry):
                     require(name not in exports or name in weak_exports,'duplicate export: '+name)
                     weak_exports.discard(name)
                 exports[name]=address
+                for first,last,section,position in spans:
+                    if first<=symbol['offset']<last:
+                        exports[name]=(section,position+symbol['offset']-first)
+                        break
         modules.append((module_base,local))
         words.extend(obj['words'][:end])
         if stack:
@@ -204,6 +212,10 @@ def link(objects,base,entry):
         for symbol,address in zip(layouts[name][1:],(origins[name],base+len(words))):
             require(symbol not in exports,'duplicate export: '+symbol)
             exports[symbol]=address
+    for name,value in exports.items():
+        if isinstance(value,tuple):
+            section,offset=value
+            exports[name]=origins[section]+offset
     require(words,'cannot link an empty executable')
     require(entry in exports,'entry symbol is not exported: '+entry)
     start=exports[entry]
@@ -231,8 +243,9 @@ def link(objects,base,entry):
             if kind=='WRAP27':target%=R
             require(0<=target<R,'relocated target exceeds architectural namespace')
             site=relocated(relocation['offset'])
-            if spans and relocation['offset']>=spans[-1][0]:
-                require(kind!='REL17','branch inside linker set')
+            if kind=='REL17' and spans:
+                require(not any(first<=relocation['offset']<last and section!='.sched.text'
+                                for first,last,section,_ in spans),'branch inside linker set')
             index=site-base
             if kind=='REL17':
                 require(site+1<R,'branch continuation exceeds architectural namespace')

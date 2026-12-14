@@ -99,6 +99,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 else if(!strcmp(section,"__param")) contract->param=true;
                 else if(!strcmp(section,".modinfo")) contract->modinfo=true;
                 else if(!strcmp(section,".init.rodata")) contract->init_rodata=true;
+                else if(!strcmp(section,".sched.text")) contract->sched_text=true;
                 else if(!strcmp(section,".init.text")) contract->init_text=true;
                 else if(!strcmp(section,".init.data")) contract->init_data=true;
                 else if(!strcmp(section,".data")) contract->explicit_data=true;
@@ -201,6 +202,8 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     if(contract.retain) type_error("used function emission is unsupported");
     if(contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.rootfs_call || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
+    old->sched_text |= contract.sched_text;
+    if(old->init_text && old->sched_text) type_error("conflicting native text sections");
 }
 
 static void check_pointer_contracts(const expression *call,function_contract contract)
