@@ -1,0 +1,43 @@
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -1749,9 +1749,16 @@
+  * one position though, because the next rq_unpin_lock() will shift it
+  * back.
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#define RQCF_REQ_SKIP		(1U << 0)
++#define RQCF_ACT_SKIP		(1U << 1)
++#define RQCF_UPDATED		(1U << 2)
++#else
+ #define RQCF_REQ_SKIP		0x01
+ #define RQCF_ACT_SKIP		0x02
+ #define RQCF_UPDATED		0x04
++#endif
+ 
+ static inline void assert_clock_updated(struct rq *rq)
+ {
+@@ -1791,7 +1798,11 @@
+ static inline void rq_clock_cancel_skipupdate(struct rq *rq)
+ {
+ 	lockdep_assert_rq_held(rq);
++#ifdef __K3_NATIVE_T27__
++	rq->clock_update_flags = k3_flags_word_clear(rq->clock_update_flags, RQCF_REQ_SKIP);
++#else
+ 	rq->clock_update_flags &= ~RQCF_REQ_SKIP;
++#endif
+ }
+ 
+ /*
+@@ -1813,7 +1824,11 @@
+ static inline void rq_clock_stop_loop_update(struct rq *rq)
+ {
+ 	lockdep_assert_rq_held(rq);
++#ifdef __K3_NATIVE_T27__
++	rq->clock_update_flags = k3_flags_word_clear(rq->clock_update_flags, RQCF_ACT_SKIP);
++#else
+ 	rq->clock_update_flags &= ~RQCF_ACT_SKIP;
++#endif
+ }
+ 
+ struct rq_flags {

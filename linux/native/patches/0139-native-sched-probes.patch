@@ -1,0 +1,14 @@
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -51,7 +51,11 @@
+ #include <linux/ioprio.h>
+ #include <linux/kallsyms.h>
+ #include <linux/kcov.h>
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_KPROBES)
++#include <asm-generic/kprobes.h>
++#else
+ #include <linux/kprobes.h>
++#endif
+ #include <linux/llist_api.h>
+ #include <linux/mmu_context.h>
+ #include <linux/mmzone.h>
