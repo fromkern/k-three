@@ -1,0 +1,26 @@
+--- a/include/linux/cleanup.h
++++ b/include/linux/cleanup.h
+@@ -450,6 +450,15 @@
+  * It is needed because the other part - "__guard_ptr(_name)(&scope)" - is too
+  * hard to deduce (even if could be proven true for unconditional locks).
+  */
++#ifdef __K3_NATIVE_T27__
++/* A single pass through the guard owns the cleanup variable. Both
++ * break and continue exit its scope. No jump out of a staged expression. */
++#define __scoped_guard(_name, _label, args...) \
++	for (int _label = 1; _label; _label = 0) \
++		for (CLASS(_name, scope)(args); \
++		     _label && (__guard_ptr(_name)(&scope) || !__is_cond_ptr(_name)); \
++		     _label = 0)
++#else
+ #define __scoped_guard(_name, _label, args...)				\
+ 	for (CLASS(_name, scope)(args);					\
+ 	     __guard_ptr(_name)(&scope) || !__is_cond_ptr(_name);	\
+@@ -458,6 +467,7 @@
+ _label:									\
+ 			break;						\
+ 		} else
++#endif
+ 
+ #define scoped_guard(_name, args...)	\
+ 	__scoped_guard(_name, __UNIQUE_ID(label), args)

@@ -1,0 +1,143 @@
+--- a/include/linux/msi.h
++++ b/include/linux/msi.h
+@@ -110,12 +110,22 @@
+ 		u32 msix_ctrl;
+ 	};
+ 	struct {
++#ifdef __K3_NATIVE_T27__
++		/* Internal descriptor fields, never a PCI register image. */
++		bool is_msix;
++		unsigned int multiple;
++		unsigned int multi_cap;
++		bool can_mask;
++		bool is_64;
++		bool is_virtual;
++#else
+ 		u8	is_msix		: 1;
+ 		u8	multiple	: 3;
+ 		u8	multi_cap	: 3;
+ 		u8	can_mask	: 1;
+ 		u8	is_64		: 1;
+ 		u8	is_virtual	: 1;
++#endif
+ 		unsigned default_irq;
+ 	} msi_attrib;
+ 	union {
+@@ -325,8 +335,20 @@
+ 		return;
+ 	}
+ #endif
++#ifdef __K3_NATIVE_T27__
++	/* Hardware boundary: little-endian PCI message octets. */
++	for (int i = 0; i < 4; i++) {
++		msg->address_lo.octets[i] = msi_addr % 256UL;
++		msi_addr /= 256UL;
++	}
++	for (int i = 0; i < 4; i++) {
++		msg->address_hi.octets[i] = msi_addr % 256UL;
++		msi_addr /= 256UL;
++	}
++#else
+ 	msg->address_hi = upper_32_bits(msi_addr);
+ 	msg->address_lo = lower_32_bits(msi_addr);
++#endif
+ }
+ 
+ int msi_domain_insert_msi_desc(struct device *dev, unsigned int domid,
+--- a/include/linux/of.h
++++ b/include/linux/of.h
+@@ -12,6 +12,9 @@
+  * Derived from PowerPC and Sparc prom.h files by Stephen Rothwell, IBM Corp.
+  */
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/string.h>
++#endif
+ #include <linux/bitops.h>
+ #include <linux/cleanup.h>
+ #include <linux/errno.h>
+--- a/kernel/irq/irqdesc.c
++++ b/kernel/irq/irqdesc.c
+@@ -7,6 +7,12 @@
+  * information is available in Documentation/core-api/genericirq.rst
+  *
+  */
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MODULES
++#error "T27 module export records are not supported"
++#endif
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/irq.h>
+ #include <linux/slab.h>
+ #include <linux/export.h>
+@@ -124,7 +130,7 @@
+ 	desc->irq_data.irq = irq;
+ 	desc->irq_data.chip = &no_irq_chip;
+ 	desc->irq_data.chip_data = NULL;
+-	irq_settings_clr_and_set(desc, ~0, _IRQ_DEFAULT_INIT_FLAGS);
++	irq_settings_clr_and_set(desc, _IRQF_MODIFY_MASK, _IRQ_DEFAULT_INIT_FLAGS);
+ 	irqd_set(&desc->irq_data, IRQD_IRQ_DISABLED);
+ 	irqd_set(&desc->irq_data, IRQD_IRQ_MASKED);
+ 	desc->handle_irq = handle_bad_irq;
+@@ -631,7 +637,7 @@
+ 			      const struct irq_affinity_desc *affinity,
+ 			      struct module *owner)
+ {
+-	u32 i;
++	unsigned int i;
+ 
+ 	for (i = 0; i < cnt; i++) {
+ 		struct irq_desc *desc = irq_to_desc(start + i);
+@@ -801,7 +807,12 @@
+  *
+  * Returns the first irq number or error code
+  */
++#ifdef __K3_NATIVE_T27__
++/* Permanent text, outside the reclaimed init range. */
++noinline int __irq_alloc_descs(int irq, unsigned int from, unsigned int cnt, int node,
++#else
+ int __ref __irq_alloc_descs(int irq, unsigned int from, unsigned int cnt, int node,
++#endif
+ 			    struct module *owner, const struct irq_affinity_desc *affinity)
+ {
+ 	int start;
+--- a/kernel/irq/chip.c
++++ b/kernel/irq/chip.c
+@@ -8,6 +8,12 @@
+  * Documentation/core-api/genericirq.rst
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MODULES
++#error "T27 module export records are not supported"
++#endif
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/irq.h>
+ #include <linux/msi.h>
+ #include <linux/module.h>
+@@ -543,7 +549,11 @@
+ 
+ static inline bool irq_can_handle_actions(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	desc->istate = k3_flags_word_clear(desc->istate, (IRQS_REPLAY | IRQS_WAITING));
++#else
+ 	desc->istate &= ~(IRQS_REPLAY | IRQS_WAITING);
++#endif
+ 
+ 	if (unlikely(!desc->action || irqd_irq_disabled(&desc->irq_data))) {
+ 		desc->istate |= IRQS_PENDING;
+@@ -644,7 +654,11 @@
+ 		if (!irq_can_handle(desc))
+ 			return;
+ 
++#ifdef __K3_NATIVE_T27__
++		desc->istate = k3_flags_word_clear(desc->istate, IRQS_PENDING);
++#else
+ 		desc->istate &= ~IRQS_PENDING;
++#endif
+ 		irqd_set(&desc->irq_data, IRQD_IRQ_INPROGRESS);
+ 	}
+ 
