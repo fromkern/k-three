@@ -496,6 +496,9 @@ int k3_verify_mm_inherit(void)
     requires(traps,{'fn__printk','fn_panic'})
     build_unit('arch/k3/kernel','entry')
     irq=build_unit('arch/k3/kernel','irq')
+    dummy=build_unit('kernel/irq','dummychip')
+    if not {'g_dummy_irq_chip','g_no_irq_chip'}<={item['name'] for item in dummy['symbols'] if item['global']}:raise ValueError('missing IRQ chip definitions')
+    requires(dummy,{'fn__printk','fn_ack_bad_irq','fn____ratelimit'})
     requires(irq,{'fn_k3_install_irq','fn_generic_handle_irq','fn_irq_enter','fn_irq_exit',
                   'fn_irq_set_chip','fn___irq_set_handler','fn_handle_simple_irq'})
     signal=build_unit('arch/k3/kernel','signal')
@@ -647,7 +650,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','printk','irqd','clocksource','devkmsg','irq-settings')
     imports=[]
     body=[]
     linked=[]
