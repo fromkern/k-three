@@ -1,0 +1,45 @@
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -1253,7 +1253,7 @@
+ 	unsigned long flags;
+ 	char *new_log_buf;
+ 	unsigned int free;
+-	u64 seq;
++	prb_seq_t seq;
+ 
+ 	/*
+ 	 * Some archs call setup_log_buf() multiple times - first is very
+@@ -1320,7 +1320,7 @@
+ 	new_log_buf_len = 0;
+ 
+ 	free = __LOG_BUF_LEN;
+-	prb_for_each_record(0, &printk_rb_static, seq, &r) {
++	prb_for_each_record(prb_seq_word(0), &printk_rb_static, seq, &r) {
+ 		text_size = add_to_rb(&printk_rb_dynamic, &r);
+ 		if (text_size > free)
+ 			free = 0;
+@@ -1345,10 +1345,24 @@
+ 			free -= text_size;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	/* The old buffer may still receive messages during migration. */
++	prb_seq_t next = prb_next_seq(&printk_rb_static);
++	if (!prb_seq_eq(seq, next)) {
++		prb_seq_t lost = { next.low - seq.low,
++				   next.high - seq.high - (next.low < seq.low) };
++		char digits[27];
++		unsigned int n = k3_num_to_str54(digits, 26, &lost, 0);
++
++		digits[n] = 0;
++		pr_err("dropped %s messages\n", digits);
++	}
++#else
+ 	if (seq != prb_next_seq(&printk_rb_static)) {
+ 		pr_err("dropped %llu messages\n",
+ 		       prb_next_seq(&printk_rb_static) - seq);
+ 	}
++#endif
+ 
+ 	print_log_buf_usage_stats();
+ 	pr_info("early log buf free: %u(%u%%)\n",
