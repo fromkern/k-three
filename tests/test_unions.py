@@ -60,13 +60,16 @@ int main(void){struct S value={.head=1,.left=20,.right={22,3},.tail=4};
  if(sizeof(value)!=5 || p->right[1]!=3)return -1;
  return p->left+p->right[0];}
 ''')
+    def test_first_promoted_member_static_initializer(self):
+        self.run_source('struct S{union{int a;int b;};};struct S value={.a=42};'
+                        'int main(void){return value.a==42 ? value.b : 0;}')
     def test_invalid_tags_promotions_and_unimplemented_initializers_reject(self):
         for source in [
           'struct S{int a;};union S{int b;};',
           'union S{int a;};struct S{int b;};',
           'struct S{int a;struct{int a;};};',
           'union U{int a;};union U value={.a=42};',
-          'struct S{union{int a;int b;};};struct S value={.a=42};',
+          'struct S{union{int a;int b;};};struct S value={.missing=42};',
           'struct Inner{int a;};struct Outer{struct Inner;};',
           'struct S{int a;};int f(){const struct S s; s.a=1;return 0;}',
         ]:
