@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+#include <linux/cache.h>
+#include <asm/k3_log_header.h>
+
+static int ready __ro_after_init;
+static char label[] __ro_after_init = "kmsg";
+
+int k3_printk_ops(void);
+int k3_printk_ops(void)
+{
+    __k3_u54 seq = { 9, 1 };
+    __k3_u54 stamp = { 1999, 0 };
+    char out[96];
+    const char *expected = "29,7625597484996,1,c,caller=C2;";
+    if (ready || label[0] != 'k')
+        return 1;
+    ready = 1;
+    unsigned int n = k3_log_header(out, sizeof(out), 3, 5, seq, stamp, ready, ",caller=C2");
+    if (n != 31 || out[n])
+        return 2;
+    for (unsigned int i = 0; i < n; i++)
+        if (out[i] != expected[i])
+            return 3;
+    out[4] = 99;
+    if (k3_log_header(out, 4, 3, 5, seq, stamp, 0, "") != 3 ||
+        out[2] != ',' || out[3] || out[4] != 99)
+        return 4;
+    if (k3_log_header(out, 0, 3, 5, seq, stamp, 0, "") || out[0] != '2')
+        return 5;
+    return 0;
+}

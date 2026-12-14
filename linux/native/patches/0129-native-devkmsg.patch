@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/kernel/printk/internal.h
++++ b/kernel/printk/internal.h
+@@ -11,8 +11,10 @@
+ #include <linux/types.h>
+ #ifdef __K3_NATIVE_T27__
+ typedef unsigned int printk_len_t;
++typedef __k3_u54 printk_seq_t;
+ #else
+ typedef u16 printk_len_t;
++typedef u64 printk_seq_t;
+ #endif
+ 
+ #if defined(CONFIG_PRINTK) && defined(CONFIG_SYSCTL)
+@@ -345,11 +347,11 @@
+ struct printk_message {
+ 	struct printk_buffers	*pbufs;
+ 	unsigned int		outbuf_len;
+-	u64			seq;
++	printk_seq_t		seq;
+ 	unsigned long		dropped;
+ };
+ 
+-bool printk_get_next_message(struct printk_message *pmsg, u64 seq,
++bool printk_get_next_message(struct printk_message *pmsg, printk_seq_t seq,
+ 			     bool is_extended, bool may_supress);
+ 
+ #ifdef CONFIG_PRINTK
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -495,7 +495,7 @@
+ 
+ struct latched_seq {
+ 	seqcount_latch_t	latch;
+-	u64			val[2];
++	prb_seq_t		val[2];
+ };
+ 
+ /*
+@@ -505,12 +505,18 @@
+  */
+ static struct latched_seq clear_seq = {
+ 	.latch		= SEQCNT_LATCH_ZERO(clear_seq.latch),
+-	.val[0]		= 0,
+-	.val[1]		= 0,
++	.val[0]		= PRB_ZERO_SEQ,
++	.val[1]		= PRB_ZERO_SEQ,
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++/* The external syslog priority field uses eight levels per facility. */
++#define LOG_LEVEL(v) ((v) % 8U)
++#define LOG_FACILITY(v) (((v) / 8U) % 256U)
++#else
+ #define LOG_LEVEL(v)		((v) & 0x07)
+ #define LOG_FACILITY(v)		((v) >> 3 & 0xff)
++#endif
+ 
+ /* record buffer */
+ #define LOG_ALIGN __alignof__(unsigned long)
+@@ -567,7 +573,7 @@
+ }
+ 
+ /* Must be called under syslog_lock. */
+-static void latched_seq_write(struct latched_seq *ls, u64 val)
++static void latched_seq_write(struct latched_seq *ls, prb_seq_t val)
+ {
+ 	write_seqcount_latch_begin(&ls->latch);
+ 	ls->val[0] = val;
+@@ -577,15 +583,15 @@
+ }
+ 
+ /* Can be called from any context. */
+-static u64 latched_seq_read_nolock(struct latched_seq *ls)
++static prb_seq_t latched_seq_read_nolock(struct latched_seq *ls)
+ {
+ 	unsigned int seq;
+ 	unsigned int idx;
+-	u64 val;
++	prb_seq_t val;
+ 
+ 	do {
+ 		seq = read_seqcount_latch(&ls->latch);
+-		idx = seq & 0x1;
++		idx = seqcount_index(seq);
+ 		val = ls->val[idx];
+ 	} while (read_seqcount_latch_retry(&ls->latch, seq));
+ 
+@@ -769,8 +775,19 @@
+ }
+ 
+ /* /dev/kmsg - userspace message inject/listen interface */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_devkmsg.h>
++typedef k3_atomic54_t devkmsg_seq_t;
++#define devkmsg_seq_read k3_devkmsg_read
++#define devkmsg_seq_set k3_devkmsg_set
++#else
++typedef atomic64_t devkmsg_seq_t;
++#define devkmsg_seq_read atomic64_read
++#define devkmsg_seq_set atomic64_set
++#endif
++
+ struct devkmsg_user {
+-	atomic64_t seq;
++	devkmsg_seq_t seq;
+ 	struct ratelimit_state rs;
+ 	struct mutex lock;
+ 	struct printk_buffers pbufs;
+@@ -865,7 +882,7 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	if (!printk_get_next_message(&pmsg, atomic64_read(&user->seq), true, false)) {
++	if (!printk_get_next_message(&pmsg, devkmsg_seq_read(&user->seq), true, false)) {
+ 		if (file->f_flags & O_NONBLOCK) {
+ 			ret = -EAGAIN;
+ 			goto out;
+@@ -882,7 +899,7 @@
+ 		 * This pairs with __wake_up_klogd:A.
+ 		 */
+ 		ret = wait_event_interruptible(log_wait,
+-				printk_get_next_message(&pmsg, atomic64_read(&user->seq), true,
++				printk_get_next_message(&pmsg, devkmsg_seq_read(&user->seq), true,
+ 							false)); /* LMM(devkmsg_read:A) */
+ 		if (ret)
+ 			goto out;
+@@ -890,12 +907,12 @@
+ 
+ 	if (pmsg.dropped) {
+ 		/* our last seen message is gone, return error and reset */
+-		atomic64_set(&user->seq, pmsg.seq);
++		devkmsg_seq_set(&user->seq, pmsg.seq);
+ 		ret = -EPIPE;
+ 		goto out;
+ 	}
+ 
+-	atomic64_set(&user->seq, pmsg.seq + 1);
++	devkmsg_seq_set(&user->seq, prb_seq_add(pmsg.seq, 1));
+ 
+ 	if (pmsg.outbuf_len > count) {
+ 		ret = -EINVAL;
+@@ -923,15 +940,20 @@
+ static loff_t devkmsg_llseek(struct file *file, loff_t offset, int whence)
+ {
+ 	struct devkmsg_user *user = file->private_data;
+-	loff_t ret = 0;
+-
++	loff_t ret = { 0 };
++
++	#ifdef __K3_NATIVE_T27__
++	if (offset.low || offset.high)
++		return (loff_t){ -ESPIPE, 0 };
++#else
+ 	if (offset)
+ 		return -ESPIPE;
++#endif
+ 
+ 	switch (whence) {
+ 	case SEEK_SET:
+ 		/* the first record */
+-		atomic64_set(&user->seq, prb_first_valid_seq(prb));
++		devkmsg_seq_set(&user->seq, prb_first_valid_seq(prb));
+ 		break;
+ 	case SEEK_DATA:
+ 		/*
+@@ -939,14 +961,18 @@
+ 		 * like issued by 'dmesg -c'. Reading /dev/kmsg itself
+ 		 * changes no global state, and does not clear anything.
+ 		 */
+-		atomic64_set(&user->seq, latched_seq_read_nolock(&clear_seq));
++		devkmsg_seq_set(&user->seq, latched_seq_read_nolock(&clear_seq));
+ 		break;
+ 	case SEEK_END:
+ 		/* after the last record */
+-		atomic64_set(&user->seq, prb_next_seq(prb));
++		devkmsg_seq_set(&user->seq, prb_next_seq(prb));
+ 		break;
+ 	default:
++#ifdef __K3_NATIVE_T27__
++		ret.low = -EINVAL;
++#else
+ 		ret = -EINVAL;
++#endif
+ 	}
+ 	return ret;
+ }
+@@ -959,9 +985,9 @@
+ 
+ 	poll_wait(file, &log_wait, wait);
+ 
+-	if (prb_read_valid_info(prb, atomic64_read(&user->seq), &info, NULL)) {
++	if (prb_read_valid_info(prb, devkmsg_seq_read(&user->seq), &info, NULL)) {
+ 		/* return error when data has vanished underneath us */
+-		if (info.seq != atomic64_read(&user->seq))
++		if (!prb_seq_eq(info.seq, devkmsg_seq_read(&user->seq)))
+ 			ret = EPOLLIN|EPOLLRDNORM|EPOLLERR|EPOLLPRI;
+ 		else
+ 			ret = EPOLLIN|EPOLLRDNORM;
+@@ -995,7 +1021,7 @@
+ 
+ 	mutex_init(&user->lock);
+ 
+-	atomic64_set(&user->seq, prb_first_valid_seq(prb));
++	devkmsg_seq_set(&user->seq, prb_first_valid_seq(prb));
+ 
+ 	file->private_data = user;
+ 	return 0;
+@@ -3045,7 +3071,7 @@
+  * of @pmsg are valid. (See the documentation of struct printk_message
+  * for information about the @pmsg fields.)
+  */
+-bool printk_get_next_message(struct printk_message *pmsg, u64 seq,
++bool printk_get_next_message(struct printk_message *pmsg, printk_seq_t seq,
+ 			     bool is_extended, bool may_suppress)
+ {
+ 	struct printk_buffers *pbufs = pmsg->pbufs;
+@@ -3074,7 +3100,11 @@
+ 		return false;
+ 
+ 	pmsg->seq = r.info->seq;
++#ifdef __K3_NATIVE_T27__
++	pmsg->dropped = k3_devkmsg_lost(r.info->seq, seq);
++#else
+ 	pmsg->dropped = r.info->seq - seq;
++#endif
+ 	force_con = r.info->flags & LOG_FORCE_CON;
+ 
+ 	/*

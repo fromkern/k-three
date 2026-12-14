@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/kernel/printk/internal.h
++++ b/kernel/printk/internal.h
+@@ -9,6 +9,11 @@
+ #endif
+ #include <linux/percpu.h>
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++typedef unsigned int printk_len_t;
++#else
++typedef u16 printk_len_t;
++#endif
+ 
+ #if defined(CONFIG_PRINTK) && defined(CONFIG_SYSCTL)
+ struct ctl_table;
+@@ -105,7 +110,7 @@
+ bool is_printk_legacy_deferred(void);
+ bool is_printk_force_console(void);
+ 
+-u16 printk_parse_prefix(const char *text, int *level,
++printk_len_t printk_parse_prefix(const char *text, int *level,
+ 			enum printk_info_flags *flags);
+ void console_lock_spinning_enable(void);
+ int console_lock_spinning_disable_and_check(int cookie);
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -24,6 +24,7 @@
+ /* Retain all built-in definitions and their native symbol bindings. */
+ #define __DISABLE_EXPORTS
+ #include <asm/k3_task_flags.h>
++#include <asm/k3_log_header.h>
+ #endif
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+@@ -615,7 +616,7 @@
+ #define MAX_LOG_TAKE_PART 4
+ static const char trunc_msg[] = "<truncated>";
+ 
+-static void truncate_msg(u16 *text_len, u16 *trunc_msg_len)
++static void truncate_msg(printk_len_t *text_len, printk_len_t *trunc_msg_len)
+ {
+ 	/*
+ 	 * The message should not take the whole buffer. Otherwise, it might
+@@ -679,22 +680,36 @@
+ static ssize_t info_print_ext_header(char *buf, size_t size,
+ 				     struct printk_info *info)
+ {
++#ifndef __K3_NATIVE_T27__
+ 	u64 ts_usec = info->ts_nsec;
++#endif
+ 	char caller[20];
+ #ifdef CONFIG_PRINTK_CALLER
++#ifdef __K3_NATIVE_T27__
++	unsigned int id = info->caller_id;
++
++	snprintf(caller, sizeof(caller), ",caller=%c%u",
++		 id >= 2147483648U ? 'C' : 'T', id % 2147483648U);
++#else
+ 	u32 id = info->caller_id;
+ 
+ 	snprintf(caller, sizeof(caller), ",caller=%c%u",
+ 		 id & 0x80000000 ? 'C' : 'T', id & ~0x80000000);
++#endif
+ #else
+ 	caller[0] = '\0';
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++	return k3_log_header(buf, size, info->facility, info->level, info->seq,
++			     info->ts_nsec, info->flags & LOG_CONT, caller);
++#else
+ 	do_div(ts_usec, 1000);
+ 
+ 	return scnprintf(buf, size, "%u,%llu,%llu,%c%s;",
+ 			 (info->facility << 3) | info->level, info->seq,
+ 			 ts_usec, info->flags & LOG_CONT ? 'c' : '-', caller);
++#endif
+ }
+ 
+ static ssize_t msg_add_ext_text(char *buf, size_t size,
+@@ -709,7 +724,7 @@
+ 		unsigned char c = text[i];
+ 
+ 		if (c < ' ' || c >= 127 || c == '\\')
+-			p += scnprintf(p, e - p, "\\x%02x", c);
++			p += scnprintf(p, e - p, "\\x%02x", (unsigned int)c);
+ 		else
+ 			append_char(&p, e, c);
+ 	}
+@@ -2186,7 +2201,7 @@
+ 	}
+ }
+ 
+-static inline u32 printk_caller_id(void)
++static inline prb_caller_t printk_caller_id(void)
+ {
+ 	return in_task() ? task_pid_nr(current) :
+ 		0x80000000 + smp_processor_id();
+@@ -2209,10 +2224,10 @@
+  *
+  * Return: The length of the parsed level and control flags.
+  */
+-u16 printk_parse_prefix(const char *text, int *level,
++printk_len_t printk_parse_prefix(const char *text, int *level,
+ 			enum printk_info_flags *flags)
+ {
+-	u16 prefix_len = 0;
++	printk_len_t prefix_len = 0;
+ 	int kern_level;
+ 
+ 	while (*text) {
+@@ -2238,11 +2253,11 @@
+ }
+ 
+ __printf(5, 0)
+-static u16 printk_sprint(char *text, u16 size, int facility,
++static printk_len_t printk_sprint(char *text, printk_len_t size, int facility,
+ 			 enum printk_info_flags *flags, const char *fmt,
+ 			 va_list args)
+ {
+-	u16 text_len;
++	printk_len_t text_len;
+ 
+ 	text_len = vscnprintf(text, size, fmt, args);
+ 
+@@ -2254,7 +2269,7 @@
+ 
+ 	/* Strip log level and control flags. */
+ 	if (facility == 0) {
+-		u16 prefix_len;
++		printk_len_t prefix_len;
+ 
+ 		prefix_len = printk_parse_prefix(text, NULL, NULL);
+ 		if (prefix_len) {
+@@ -2277,13 +2292,13 @@
+ 	enum printk_info_flags flags = 0;
+ 	struct printk_record r;
+ 	unsigned long irqflags;
+-	u16 trunc_msg_len = 0;
++	printk_len_t trunc_msg_len = 0;
+ 	char prefix_buf[8];
+ 	u8 *recursion_ptr;
+-	u16 reserve_size;
++	printk_len_t reserve_size;
+ 	va_list args2;
+-	u32 caller_id;
+-	u16 text_len;
++	prb_caller_t caller_id;
++	printk_len_t text_len;
+ 	int ret = 0;
+ 	u64 ts_nsec;
+ 
+--- a/kernel/printk/index.c
++++ b/kernel/printk/index.c
+@@ -75,7 +75,7 @@
+ 	const struct pi_entry *entry = v;
+ 	int level = LOGLEVEL_DEFAULT;
+ 	enum printk_info_flags flags = 0;
+-	u16 prefix_len = 0;
++	printk_len_t prefix_len = 0;
+ 
+ 	if (v == SEQ_START_TOKEN) {
+ 		seq_puts(s, "# <level/flags> filename:line function \"format\"\n");

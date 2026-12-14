@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+#ifndef K3_LOG_HEADER_H
+#define K3_LOG_HEADER_H
+#include <asm/k3_scale.h>
+#include <asm/k3_div54.h>
+
+/* The /dev/kmsg header uses decimal SYSLOG priority, sequence number
+ * and microseconds. The logging core retains full natural T54 values.
+ * Two 26-digit values, up to 14 priority digits and a caller suffix
+ * fit well within this local buffer. Never write beyond size - 1. */
+static inline unsigned int k3_log_header(char *buf, unsigned long size,
+        unsigned int facility, unsigned int level, __k3_u54 seq,
+        __k3_u54 ns, _Bool cont, const char *caller)
+{
+    char tmp[96];
+    __k3_u54 priority = {facility * 8U + level, 0};
+    unsigned int n = k3_num_to_str54(tmp, 26, &priority, 0);
+    tmp[n++] = ',';
+    n += k3_num_to_str54(tmp + n, 26, &seq, 0);
+    tmp[n++] = ',';
+    k3_u54_div_word(&ns, 1000);
+    n += k3_num_to_str54(tmp + n, 26, &ns, 0);
+    tmp[n++] = ',';
+    tmp[n++] = cont ? 'c' : '-';
+    while (*caller) {
+        if (n >= sizeof(tmp) - 1)
+            __builtin_trap();
+        tmp[n++] = *caller++;
+    }
+    tmp[n++] = ';';
+    if (!size)
+        return 0;
+    if (n >= size)
+        n = size - 1;
+    for (unsigned int i = 0; i < n; i++)
+        buf[i] = tmp[i];
+    buf[n] = 0;
+    return n;
+}
+#endif
