@@ -1006,17 +1006,55 @@ static int find_global(const char *name)
 #include "k3cc_const.inc"
 /* Function label identifiers live in the current lexer window. Token
  * recycling happens only between complete external declarations. */
-typedef struct { const char *name; int id; bool defined; } jump_target;
+typedef struct {
+    const char *name;
+    int id,marker;
+    bool defined,local,expired,used;
+} jump_target;
 static jump_target g_targets[MAX_TOKENS/2];
 static int g_target_count,g_label_definitions;
+
+static int add_jump_target(const char *name,bool local)
+{
+    if(g_target_count==MAX_TOKENS/2) type_error("too many function labels");
+    int i=g_target_count++;
+    g_targets[i]=(jump_target){.name=name,.id=++g_label_counter,.local=local,.marker=g_statement_marker};
+    return i;
+}
+
+/* Local labels shadow function labels only within the declaring block.
+ * Keep their records for unresolved goto diagnostics at function end. */
+static int declare_local_labels(void)
+{
+    int first=g_target_count;
+    while(cur_tok()->type==TOK_IDENT && !strcmp(cur_tok()->text,"__label__")) {
+        advance_tok();
+        do {
+            const char *name=cur_tok()->text;
+            expect_tok(TOK_IDENT,"local label name");
+            for(int i=first;i<g_target_count;i++)
+                if(!strcmp(g_targets[i].name,name)) type_error("duplicate local label declaration");
+            add_jump_target(name,true);
+        } while(match_tok(TOK_COMMA));
+        expect_tok(TOK_SEMI,"';' after local labels");
+    }
+    return g_target_count-first;
+}
+static void expire_local_labels(int first,int count)
+{
+    for(int i=first;i<first+count;i++) g_targets[i].expired=true;
+}
 static int jump_label(const char *name,bool definition)
 {
-    int i=0;
-    while(i<g_target_count && strcmp(g_targets[i].name,name)) i++;
-    if(i==g_target_count) {
-        if(i==MAX_TOKENS/2) type_error("too many function labels");
-        g_targets[g_target_count++]=(jump_target){name,++g_label_counter,false};
+    int i=g_target_count-1;
+    while(i>=0 && (g_targets[i].expired || strcmp(g_targets[i].name,name))) i--;
+    /* A jump across staged fragments would bypass saving or restoring r7. */
+    if(i<0) {
+        if(g_statement_parse_depth) type_error("statement expression requires a local label");
+        i=add_jump_target(name,false);
     }
+    if(g_targets[i].marker!=g_statement_marker) type_error("jump crosses statement expression boundary");
+    if(!definition) g_targets[i].used=true;
     if(definition) {
         if(g_targets[i].defined) type_error("duplicate statement label");
         g_targets[i].defined=true;
@@ -1026,6 +1064,16 @@ static int jump_label(const char *name,bool definition)
 }
 #include "k3cc_decl.inc"
 #include "k3cc_unsigned.inc"
+static void parse_statement_labels(FILE *out)
+{
+    while(cur_tok()->type==TOK_IDENT && g_tokens[g_token_pos+1].type==TOK_COLON) {
+        if(has_cleanup(0))
+            type_error("label in active cleanup scope");
+        int label=jump_label(cur_tok()->text,true);
+        advance_tok();advance_tok();
+        fprintf(out,".L%d:\n",label);
+    }
+}
 #include "k3cc_statement.inc"
 #include "k3cc_asm.inc"
 
@@ -1219,18 +1267,10 @@ static bool parse_switch(FILE *out)
 static void parse_statement(FILE *out,bool block_item)
 {
     bool falls=true;
-    /* Ordinary statements share one fixed frame. Expression temporaries
-     * and cleanup edges need a different transfer protocol. Fail closed. */
-    while(cur_tok()->type==TOK_IDENT && g_tokens[g_token_pos+1].type==TOK_COLON) {
-        if(g_statement_parse_depth || has_cleanup(0))
-            type_error("label in statement expression or active cleanup scope");
-        int label=jump_label(cur_tok()->text,true);
-        advance_tok();advance_tok();
-        fprintf(out,".L%d:\n",label);
-    }
+    parse_statement_labels(out);
     if(match_tok(TOK_GOTO)) {
-        if(g_statement_parse_depth || has_cleanup(0))
-            type_error("goto in statement expression or active cleanup scope");
+        if(has_cleanup(0))
+            type_error("goto in active cleanup scope");
         token *label=cur_tok();
         expect_tok(TOK_IDENT,"label after goto");
         expect_tok(TOK_SEMI,"';' after goto");
@@ -1452,12 +1492,14 @@ static void parse_block(FILE *out)
 
     bool falls=true;
     expect_tok(TOK_LBRACE, "'{' to start block");
+    int first=g_target_count,count=declare_local_labels();
     while (cur_tok()->type != TOK_RBRACE && cur_tok()->type != TOK_EOF) {
         int prior_labels=g_label_definitions;
         parse_statement(out,true);
         falls=(falls || prior_labels!=g_label_definitions) && g_last_statement_falls;
     }
     expect_tok(TOK_RBRACE, "'}' to end block");
+    expire_local_labels(first,count);
     if(falls) emit_cleanups(out,saved_locals);
     diagnose_locals(saved_locals);g_last_statement_falls=falls;
 

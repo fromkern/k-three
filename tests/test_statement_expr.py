@@ -226,8 +226,29 @@ int main(void){
 }
 """)
 
+    def test_local_labels_shadow_and_return_last_expression(self):
+        self.execute("""
+        int main(void) {
+            int n=0;
+            int a=({ __label__ out,again;
+                     again: if(++n<2) goto again;
+                     if(n==2) goto out;
+                     n=0; out: n; });
+            int b=({ __label__ out; int v=({ __label__ out;
+                      goto out; n=0; out: 20; });
+                      goto out; v=0; out: v; });
+            goto out;
+            n=0;
+            out: return a+b+n*10;
+        }""")
+
     def test_invalid_results_scopes_and_limits_preserve_output(self):
         cases=[
+            'int main(void){return ({__label__ x; goto x; 42;});}',
+            'int main(void){return ({__label__ x,x; x: 42;});}',
+            'int main(void){return ({__label__ x; ({goto x;}); x: 42;});}',
+            'int main(void){goto x; return ({__label__ x; x: 42;});}',
+            'int main(void){return ({goto x; x: 42;});}',
             'int main(void){__auto_type a;return 0;}',
             'int main(void){__auto_type a=1,b=2;return 0;}',
             'int main(void){__auto_type a=a;return 0;}',

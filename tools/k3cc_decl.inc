@@ -697,7 +697,7 @@ static void parse_external_declaration(FILE *out)
     g_target_count=0;g_label_definitions=0;
     parse_block(body);
     for(int i=0;i<g_target_count;i++)
-        if(!g_targets[i].defined) type_error("goto to undefined statement label");
+        if(g_targets[i].used && !g_targets[i].defined) type_error("goto to undefined statement label");
     if(g_types[type].kind==TY_STRUCT && g_last_statement_falls)
         type_error("possible fallthrough in aggregate return function");
     if(g_current_noreturn && g_last_statement_falls) type_error("possible fallthrough in noreturn function");

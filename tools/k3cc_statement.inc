@@ -54,7 +54,7 @@ static bool expression_statement_start(void)
 {
     if(auto_declaration() || is_type_start() || (cur_tok()->type==TOK_IDENT && strcmp(cur_tok()->text,"_Static_assert")==0)) return false;
     switch(cur_tok()->type) {
-    case TOK_ASM:case TOK_IF:case TOK_WHILE:case TOK_DO:case TOK_FOR:case TOK_SWITCH:
+    case TOK_GOTO:case TOK_ASM:case TOK_IF:case TOK_WHILE:case TOK_DO:case TOK_FOR:case TOK_SWITCH:
     case TOK_BREAK:case TOK_CONTINUE:case TOK_RETURN:case TOK_STATIC:
     case TOK_TYPEDEF:case TOK_LBRACE:case TOK_SEMI:return false;
     default:return true;
@@ -73,9 +73,11 @@ static int parse_statement_expression(void)
     FILE *body=compiler_stage();
     fprintf(body,"    li r1, #%d\n    add r1, r3, r1\n    store r7, [r1]\n",-marker-1);
     expect_tok(TOK_LBRACE,"'{' in statement expression");
+    int first=g_target_count,count=declare_local_labels();
     int type=2,last=-1;bool lvalue=false;
     while(cur_tok()->type!=TOK_RBRACE && cur_tok()->type!=TOK_EOF) {
         type=2;lvalue=false;
+        parse_statement_labels(body);
         if(expression_statement_start()) {
             int node=parse_comma_node();expect_tok(TOK_SEMI,"';' in statement expression");
             if(cur_tok()->type==TOK_RBRACE) {
@@ -96,6 +98,7 @@ static int parse_statement_expression(void)
         } else parse_statement(body,true);
     }
     expect_tok(TOK_RBRACE,"'}' in statement expression");
+    expire_local_labels(first,count);
     emit_cleanups(body,saved_locals);
     /* r1 may hold the final lvalue address. Do not clobber it or r0. */
     fprintf(body,"    li r2, #%d\n    add r2, r3, r2\n    load r7, [r2]\n",-marker-1);
