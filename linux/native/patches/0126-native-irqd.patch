@@ -1,0 +1,525 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/irq.h
++++ b/include/linux/irq.h
+@@ -22,4 +22,7 @@
+ 
+ #include <asm/irq.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_irqd.h>
++#endif
+ #include <asm/ptrace.h>
+ #include <asm/irq_regs.h>
+@@ -75,4 +78,17 @@
+  */
+ enum {
++#ifdef __K3_NATIVE_T27__
++	IRQ_TYPE_NONE		= 0,
++	IRQ_TYPE_EDGE_RISING	= (1U << 0),
++	IRQ_TYPE_EDGE_FALLING	= (1U << 1),
++	IRQ_TYPE_EDGE_BOTH	= (IRQ_TYPE_EDGE_FALLING | IRQ_TYPE_EDGE_RISING),
++	IRQ_TYPE_LEVEL_HIGH	= (1U << 2),
++	IRQ_TYPE_LEVEL_LOW	= (1U << 3),
++	IRQ_TYPE_LEVEL_MASK	= (IRQ_TYPE_LEVEL_LOW | IRQ_TYPE_LEVEL_HIGH),
++	IRQ_TYPE_SENSE_MASK	= (IRQ_TYPE_EDGE_BOTH | IRQ_TYPE_LEVEL_MASK),
++	IRQ_TYPE_DEFAULT	= IRQ_TYPE_SENSE_MASK,
++
++	IRQ_TYPE_PROBE		= (1U << 4),
++#else
+ 	IRQ_TYPE_NONE		= 0x00000000,
+ 	IRQ_TYPE_EDGE_RISING	= 0x00000001,
+@@ -86,4 +102,5 @@
+ 
+ 	IRQ_TYPE_PROBE		= 0x00000010,
++#endif
+ 
+ 	IRQ_LEVEL		= (1 <<  8),
+@@ -222,5 +239,5 @@
+  */
+ enum {
+-	IRQD_TRIGGER_MASK		= 0xf,
++	IRQD_TRIGGER_MASK		= IRQ_TYPE_SENSE_MASK,
+ 	IRQD_SETAFFINITY_PENDING	= BIT(8),
+ 	IRQD_ACTIVATED			= BIT(9),
+@@ -241,8 +258,18 @@
+ 	IRQD_DEFAULT_TRIGGER_SET	= BIT(25),
+ 	IRQD_CAN_RESERVE		= BIT(26),
++#ifdef __K3_NATIVE_T27__
++	/* IRQD state is private to Linux. Use spare trits 5..7 and 15
++	 * for the last four flags, keeping all 26 in one atomic cell.
++	 */
++	IRQD_HANDLE_ENFORCE_IRQCTX	= BIT(5),
++	IRQD_AFFINITY_ON_ACTIVATE	= BIT(6),
++	IRQD_IRQ_ENABLED_ON_SUSPEND	= BIT(7),
++	IRQD_RESEND_WHEN_IN_PROGRESS    = BIT(15),
++#else
+ 	IRQD_HANDLE_ENFORCE_IRQCTX	= BIT(27),
+ 	IRQD_AFFINITY_ON_ACTIVATE	= BIT(28),
+ 	IRQD_IRQ_ENABLED_ON_SUSPEND	= BIT(29),
+ 	IRQD_RESEND_WHEN_IN_PROGRESS    = BIT(30),
++#endif
+ };
+ 
+@@ -271,5 +298,9 @@
+ static inline void irqd_mark_affinity_was_set(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_AFFINITY_SET);
++#else
+ 	__irqd_to_state(d) |= IRQD_AFFINITY_SET;
++#endif
+ }
+ 
+@@ -279,5 +310,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned int irqd_get_trigger_type(struct irq_data *d)
++#else
+ static inline u32 irqd_get_trigger_type(struct irq_data *d)
++#endif
+ {
+ 	return __irqd_to_state(d) & IRQD_TRIGGER_MASK;
+@@ -288,9 +323,18 @@
+  * from the DT/ACPI setup code.
+  */
++#ifdef __K3_NATIVE_T27__
++static inline void irqd_set_trigger_type(struct irq_data *d, unsigned int type)
++#else
+ static inline void irqd_set_trigger_type(struct irq_data *d, u32 type)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), IRQD_TRIGGER_MASK,
++			    (type & IRQD_TRIGGER_MASK) | IRQD_DEFAULT_TRIGGER_SET);
++#else
+ 	__irqd_to_state(d) &= ~IRQD_TRIGGER_MASK;
+ 	__irqd_to_state(d) |= type & IRQD_TRIGGER_MASK;
+ 	__irqd_to_state(d) |= IRQD_DEFAULT_TRIGGER_SET;
++#endif
+ }
+ 
+@@ -306,5 +350,9 @@
+ static inline void irqd_set_single_target(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_SINGLE_TARGET);
++#else
+ 	__irqd_to_state(d) |= IRQD_SINGLE_TARGET;
++#endif
+ }
+ 
+@@ -316,5 +364,9 @@
+ static inline void irqd_set_handle_enforce_irqctx(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_HANDLE_ENFORCE_IRQCTX);
++#else
+ 	__irqd_to_state(d) |= IRQD_HANDLE_ENFORCE_IRQCTX;
++#endif
+ }
+ 
+@@ -361,10 +413,18 @@
+ static inline void irqd_set_forwarded_to_vcpu(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_FORWARDED_TO_VCPU);
++#else
+ 	__irqd_to_state(d) |= IRQD_FORWARDED_TO_VCPU;
++#endif
+ }
+ 
+ static inline void irqd_clr_forwarded_to_vcpu(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), IRQD_FORWARDED_TO_VCPU, 0);
++#else
+ 	__irqd_to_state(d) &= ~IRQD_FORWARDED_TO_VCPU;
++#endif
+ }
+ 
+@@ -381,10 +441,18 @@
+ static inline void irqd_set_activated(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_ACTIVATED);
++#else
+ 	__irqd_to_state(d) |= IRQD_ACTIVATED;
++#endif
+ }
+ 
+ static inline void irqd_clr_activated(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), IRQD_ACTIVATED, 0);
++#else
+ 	__irqd_to_state(d) &= ~IRQD_ACTIVATED;
++#endif
+ }
+ 
+@@ -401,10 +469,18 @@
+ static inline void irqd_set_can_reserve(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_CAN_RESERVE);
++#else
+ 	__irqd_to_state(d) |= IRQD_CAN_RESERVE;
++#endif
+ }
+ 
+ static inline void irqd_clr_can_reserve(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), IRQD_CAN_RESERVE, 0);
++#else
+ 	__irqd_to_state(d) &= ~IRQD_CAN_RESERVE;
++#endif
+ }
+ 
+@@ -416,5 +492,9 @@
+ static inline void irqd_set_affinity_on_activate(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_AFFINITY_ON_ACTIVATE);
++#else
+ 	__irqd_to_state(d) |= IRQD_AFFINITY_ON_ACTIVATE;
++#endif
+ }
+ 
+@@ -426,5 +506,9 @@
+ static inline void irqd_set_resend_when_in_progress(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_RESEND_WHEN_IN_PROGRESS);
++#else
+ 	__irqd_to_state(d) |= IRQD_RESEND_WHEN_IN_PROGRESS;
++#endif
+ }
+ 
+@@ -856,5 +940,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned int irq_get_trigger_type(unsigned int irq)
++#else
+ static inline u32 irq_get_trigger_type(unsigned int irq)
++#endif
+ {
+ 	struct irq_data *d = irq_get_irq_data(irq);
+@@ -1218,4 +1306,8 @@
+ }
+ 
++#if defined(__K3_NATIVE_T27__) && defined(CONFIG_GENERIC_IRQ_CHIP)
++#error "Generic 32-bit IRQ controller registers require an explicit MMIO codec"
++#endif
++#ifndef __K3_NATIVE_T27__
+ #define IRQ_MSK(n) (u32)((n) < 32 ? ((1 << (n)) - 1) : UINT_MAX)
+ 
+@@ -1237,4 +1329,6 @@
+ 		return readl(gc->reg_base + reg_offset);
+ }
++
++#endif /* generic chip register helpers */
+ 
+ struct irq_matrix;
+@@ -1262,5 +1356,9 @@
+ 
+ /* Contrary to Linux irqs, for hardware irqs the irq number 0 is valid */
++#ifdef __K3_NATIVE_T27__
++#define INVALID_HWIRQ	ULONG_MAX
++#else
+ #define INVALID_HWIRQ	(~0UL)
++#endif
+ irq_hw_number_t ipi_get_hwirq(unsigned int irq, unsigned int cpu);
+ int __ipi_send_single(struct irq_desc *desc, unsigned int cpu);
+--- a/include/linux/interrupt.h
++++ b/include/linux/interrupt.h
+@@ -29,4 +29,14 @@
+  * may be as per machine or firmware initialisation.
+  */
++#ifdef __K3_NATIVE_T27__
++#define IRQF_TRIGGER_NONE	0
++#define IRQF_TRIGGER_RISING	(1U << 0)
++#define IRQF_TRIGGER_FALLING	(1U << 1)
++#define IRQF_TRIGGER_HIGH	(1U << 2)
++#define IRQF_TRIGGER_LOW	(1U << 3)
++#define IRQF_TRIGGER_MASK	(IRQF_TRIGGER_HIGH | IRQF_TRIGGER_LOW | \
++				 IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING)
++#define IRQF_TRIGGER_PROBE	(1U << 4)
++#else
+ #define IRQF_TRIGGER_NONE	0x00000000
+ #define IRQF_TRIGGER_RISING	0x00000001
+@@ -37,4 +47,5 @@
+ 				 IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING)
+ #define IRQF_TRIGGER_PROBE	0x00000010
++#endif
+ 
+ /*
+@@ -72,4 +83,21 @@
+  *                 interrupt.
+  */
++#ifdef __K3_NATIVE_T27__
++#define IRQF_SHARED		(1U << 7)
++#define IRQF_PROBE_SHARED	(1U << 8)
++#define __IRQF_TIMER		(1U << 9)
++#define IRQF_PERCPU		(1U << 10)
++#define IRQF_NOBALANCING	(1U << 11)
++#define IRQF_IRQPOLL		(1U << 12)
++#define IRQF_ONESHOT		(1U << 13)
++#define IRQF_NO_SUSPEND		(1U << 14)
++#define IRQF_FORCE_RESUME	(1U << 15)
++#define IRQF_NO_THREAD		(1U << 16)
++#define IRQF_EARLY_RESUME	(1U << 17)
++#define IRQF_COND_SUSPEND	(1U << 18)
++#define IRQF_NO_AUTOEN		(1U << 19)
++#define IRQF_NO_DEBUG		(1U << 20)
++#define IRQF_COND_ONESHOT	(1U << 21)
++#else
+ #define IRQF_SHARED		0x00000080
+ #define IRQF_PROBE_SHARED	0x00000100
+@@ -87,4 +115,5 @@
+ #define IRQF_NO_DEBUG		0x00100000
+ #define IRQF_COND_ONESHOT	0x00200000
++#endif
+ 
+ #define IRQF_TIMER		(__IRQF_TIMER | IRQF_NO_SUSPEND | IRQF_NO_THREAD)
+--- a/kernel/irq/internals.h
++++ b/kernel/irq/internals.h
+@@ -62,4 +62,17 @@
+  */
+ enum {
++#ifdef __K3_NATIVE_T27__
++	IRQS_AUTODETECT		= (1U << 0),
++	IRQS_SPURIOUS_DISABLED	= (1U << 1),
++	IRQS_POLL_INPROGRESS	= (1U << 3),
++	IRQS_ONESHOT		= (1U << 5),
++	IRQS_REPLAY		= (1U << 6),
++	IRQS_WAITING		= (1U << 7),
++	IRQS_PENDING		= (1U << 9),
++	IRQS_SUSPENDED		= (1U << 11),
++	IRQS_TIMINGS		= (1U << 12),
++	IRQS_NMI		= (1U << 13),
++	IRQS_SYSFS		= (1U << 14),
++#else
+ 	IRQS_AUTODETECT		= 0x00000001,
+ 	IRQS_SPURIOUS_DISABLED	= 0x00000002,
+@@ -73,4 +86,5 @@
+ 	IRQS_NMI		= 0x00002000,
+ 	IRQS_SYSFS		= 0x00004000,
++#endif
+ };
+ 
+@@ -208,30 +222,54 @@
+ static inline void irqd_set_move_pending(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_SETAFFINITY_PENDING);
++#else
+ 	__irqd_to_state(d) |= IRQD_SETAFFINITY_PENDING;
++#endif
+ }
+ 
+ static inline void irqd_clr_move_pending(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), IRQD_SETAFFINITY_PENDING, 0);
++#else
+ 	__irqd_to_state(d) &= ~IRQD_SETAFFINITY_PENDING;
++#endif
+ }
+ 
+ static inline void irqd_set_managed_shutdown(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, IRQD_MANAGED_SHUTDOWN);
++#else
+ 	__irqd_to_state(d) |= IRQD_MANAGED_SHUTDOWN;
++#endif
+ }
+ 
+ static inline void irqd_clr_managed_shutdown(struct irq_data *d)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), IRQD_MANAGED_SHUTDOWN, 0);
++#else
+ 	__irqd_to_state(d) &= ~IRQD_MANAGED_SHUTDOWN;
++#endif
+ }
+ 
+ static inline void irqd_clear(struct irq_data *d, unsigned int mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), mask, 0);
++#else
+ 	__irqd_to_state(d) &= ~mask;
++#endif
+ }
+ 
+ static inline void irqd_set(struct irq_data *d, unsigned int mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&__irqd_to_state(d), 0, mask);
++#else
+ 	__irqd_to_state(d) |= mask;
++#endif
+ }
+ 
+@@ -315,5 +353,9 @@
+ static inline void irq_remove_timings(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->istate, IRQS_TIMINGS, 0);
++#else
+ 	desc->istate &= ~IRQS_TIMINGS;
++#endif
+ 
+ 	irq_timings_free(irq_desc_get_irq(desc));
+@@ -343,5 +385,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
+ 	desc->istate |= IRQS_TIMINGS;
++#else
++	desc->istate |= IRQS_TIMINGS;
++#endif
+ }
+ 
+--- a/kernel/irq/settings.h
++++ b/kernel/irq/settings.h
+@@ -41,6 +41,10 @@
+ irq_settings_clr_and_set(struct irq_desc *desc, u32 clr, u32 set)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, (clr & _IRQF_MODIFY_MASK), (set & _IRQF_MODIFY_MASK));
++#else
+ 	desc->status_use_accessors &= ~(clr & _IRQF_MODIFY_MASK);
+ 	desc->status_use_accessors |= (set & _IRQF_MODIFY_MASK);
++#endif
+ }
+ 
+@@ -57,10 +61,18 @@
+ static inline void irq_settings_set_per_cpu(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, 0, _IRQ_PER_CPU);
++#else
+ 	desc->status_use_accessors |= _IRQ_PER_CPU;
++#endif
+ }
+ 
+ static inline void irq_settings_set_no_balancing(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, 0, _IRQ_NO_BALANCING);
++#else
+ 	desc->status_use_accessors |= _IRQ_NO_BALANCING;
++#endif
+ }
+ 
+@@ -78,6 +90,10 @@
+ irq_settings_set_trigger_mask(struct irq_desc *desc, u32 mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, IRQ_TYPE_SENSE_MASK, mask & IRQ_TYPE_SENSE_MASK);
++#else
+ 	desc->status_use_accessors &= ~IRQ_TYPE_SENSE_MASK;
+ 	desc->status_use_accessors |= mask & IRQ_TYPE_SENSE_MASK;
++#endif
+ }
+ 
+@@ -89,10 +105,18 @@
+ static inline void irq_settings_clr_level(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, _IRQ_LEVEL, 0);
++#else
+ 	desc->status_use_accessors &= ~_IRQ_LEVEL;
++#endif
+ }
+ 
+ static inline void irq_settings_set_level(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, 0, _IRQ_LEVEL);
++#else
+ 	desc->status_use_accessors |= _IRQ_LEVEL;
++#endif
+ }
+ 
+@@ -104,10 +128,18 @@
+ static inline void irq_settings_clr_norequest(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, _IRQ_NOREQUEST, 0);
++#else
+ 	desc->status_use_accessors &= ~_IRQ_NOREQUEST;
++#endif
+ }
+ 
+ static inline void irq_settings_set_norequest(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, 0, _IRQ_NOREQUEST);
++#else
+ 	desc->status_use_accessors |= _IRQ_NOREQUEST;
++#endif
+ }
+ 
+@@ -119,10 +151,18 @@
+ static inline void irq_settings_clr_nothread(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, _IRQ_NOTHREAD, 0);
++#else
+ 	desc->status_use_accessors &= ~_IRQ_NOTHREAD;
++#endif
+ }
+ 
+ static inline void irq_settings_set_nothread(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, 0, _IRQ_NOTHREAD);
++#else
+ 	desc->status_use_accessors |= _IRQ_NOTHREAD;
++#endif
+ }
+ 
+@@ -134,10 +174,18 @@
+ static inline void irq_settings_clr_noprobe(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, _IRQ_NOPROBE, 0);
++#else
+ 	desc->status_use_accessors &= ~_IRQ_NOPROBE;
++#endif
+ }
+ 
+ static inline void irq_settings_set_noprobe(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, 0, _IRQ_NOPROBE);
++#else
+ 	desc->status_use_accessors |= _IRQ_NOPROBE;
++#endif
+ }
+ 
+@@ -164,5 +212,9 @@
+ static inline void irq_settings_clr_disable_unlazy(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, _IRQ_DISABLE_UNLAZY, 0);
++#else
+ 	desc->status_use_accessors &= ~_IRQ_DISABLE_UNLAZY;
++#endif
+ }
+ 
+@@ -174,5 +226,9 @@
+ static inline void irq_settings_set_no_debug(struct irq_desc *desc)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_irq_flags_update(&desc->status_use_accessors, 0, _IRQ_NO_DEBUG);
++#else
+ 	desc->status_use_accessors |= _IRQ_NO_DEBUG;
++#endif
+ }
+ 

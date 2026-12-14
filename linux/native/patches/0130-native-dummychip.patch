@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/pm_runtime.h
++++ b/include/linux/pm_runtime.h
+@@ -316,6 +316,11 @@
+ static inline void pm_runtime_set_autosuspend_delay(struct device *dev,
+ 						int delay) {}
++#ifdef __K3_NATIVE_T27__
++static inline u64 pm_runtime_autosuspend_expiration(
++				struct device *dev) { return (u64){ { 0 } }; }
++#else
+ static inline u64 pm_runtime_autosuspend_expiration(
+ 				struct device *dev) { return 0; }
++#endif
+ static inline void pm_runtime_set_memalloc_noio(struct device *dev,
+ 						bool enable){}
+--- a/kernel/irq/dummychip.c
++++ b/kernel/irq/dummychip.c
+@@ -6,4 +6,10 @@
+  * This file contains the dummy interrupt chip implementation
+  */
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MODULES
++#error "T27 module export records are not supported"
++#endif
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/interrupt.h>
+ #include <linux/irq.h>
+--- a/kernel/irq/settings.h
++++ b/kernel/irq/settings.h
+@@ -39,5 +39,9 @@
+ 
+ static inline void
++#ifdef __K3_NATIVE_T27__
++irq_settings_clr_and_set(struct irq_desc *desc, unsigned int clr, unsigned int set)
++#else
+ irq_settings_clr_and_set(struct irq_desc *desc, u32 clr, u32 set)
++#endif
+ {
+ #ifdef __K3_NATIVE_T27__
+@@ -82,5 +86,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned int irq_settings_get_trigger_mask(struct irq_desc *desc)
++#else
+ static inline u32 irq_settings_get_trigger_mask(struct irq_desc *desc)
++#endif
+ {
+ 	return desc->status_use_accessors & IRQ_TYPE_SENSE_MASK;
+@@ -88,5 +96,9 @@
+ 
+ static inline void
++#ifdef __K3_NATIVE_T27__
++irq_settings_set_trigger_mask(struct irq_desc *desc, unsigned int mask)
++#else
+ irq_settings_set_trigger_mask(struct irq_desc *desc, u32 mask)
++#endif
+ {
+ #ifdef __K3_NATIVE_T27__
+--- a/kernel/irq/debug.h
++++ b/kernel/irq/debug.h
+@@ -16,5 +16,9 @@
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	printk("irq %u, desc: %p, depth: %u, count: %u, unhandled: %u\n",
++#else
+ 	printk("irq %d, desc: %p, depth: %d, count: %d, unhandled: %d\n",
++#endif
+ 		irq, desc, desc->depth, desc->irq_count, desc->irqs_unhandled);
+ 	printk("->handle_irq():  %p, %pS\n",
