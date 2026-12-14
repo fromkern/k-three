@@ -499,6 +499,14 @@ int k3_verify_mm_inherit(void)
     dummy=build_unit('kernel/irq','dummychip')
     if not {'g_dummy_irq_chip','g_no_irq_chip'}<={item['name'] for item in dummy['symbols'] if item['global']}:raise ValueError('missing IRQ chip definitions')
     requires(dummy,{'fn__printk','fn_ack_bad_irq','fn____ratelimit'})
+    chip=build_unit('kernel/irq','chip')
+    desc=build_unit('kernel/irq','irqdesc')
+    requires(chip,{'fn___irq_get_desc_lock','fn___irq_put_desc_unlock','fn_handle_irq_event'})
+    requires(desc,{'fn_irq_modify_status','fn_handle_bad_irq','fn_arch_early_irq_init'})
+    for obj,expected in [(chip,{'fn_irq_set_chip','fn_irq_set_irq_type','fn_irq_modify_status'}),
+                         (desc,{'fn_generic_handle_irq','fn_irq_to_desc','fn_early_irq_init'})]:
+        missing=expected-{item['name'] for item in obj['symbols'] if item['global']}
+        if missing:raise ValueError('missing generic IRQ providers: '+repr(missing))
     requires(irq,{'fn_k3_install_irq','fn_generic_handle_irq','fn_irq_enter','fn_irq_exit',
                   'fn_irq_set_chip','fn___irq_set_handler','fn_handle_simple_irq'})
     signal=build_unit('arch/k3/kernel','signal')
@@ -650,7 +658,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','printk','irqd','clocksource','devkmsg','irq-settings')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync')
     imports=[]
     body=[]
     linked=[]
