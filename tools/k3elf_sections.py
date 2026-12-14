@@ -10,7 +10,8 @@ from k3elf import EH,SH,SYM,RELA,ABI,KINDS,LIMIT,MAX_WORDS,need,align
 FLAGS=0x4b330002
 PROPERTIES={'.text':(1,6),'.rodata':(1,2),'.data':(1,3),'.bss':(8,3),
             '.init.text':(1,6),'.init.data':(1,3),'.data..once':(1,3),'.initcallrootfs.init':(1,3),
-            '.data..init_thread_info':(1,3),'.init.rodata':(1,2),'.init.setup':(1,3)}
+            '.data..init_thread_info':(1,3),'.init.rodata':(1,2),'.init.setup':(1,3),
+            '__param':(1,2),'.modinfo':(1,2)}
 
 def section_for(obj,offset):
     for i,s in enumerate(obj['sections']):

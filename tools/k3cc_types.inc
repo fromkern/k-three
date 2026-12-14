@@ -248,7 +248,8 @@ static void parse_word_layout_attributes(void)
          * Keep layout handling here, including unsupported layout errors. */
         if(g_token_pos+3<g_token_count && g_tokens[g_token_pos+3].type==TOK_IDENT) {
             const char *name=g_tokens[g_token_pos+3].text;
-            if(!strcmp(name,"weak") || !strcmp(name,"__weak__") ||
+            if(!strcmp(name,"unused") || !strcmp(name,"__unused__") ||
+               !strcmp(name,"weak") || !strcmp(name,"__weak__") ||
                !strcmp(name,"no_instrument_function") || !strcmp(name,"__no_instrument_function__") ||
                !strcmp(name,"pure") || !strcmp(name,"__pure__") ||
                !strcmp(name,"alloc_size") || !strcmp(name,"__alloc_size__") ||

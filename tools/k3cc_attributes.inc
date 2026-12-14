@@ -96,6 +96,8 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 char section[MAX_STR];
                 parse_section_name(section);
                 if(!strcmp(section,".init.setup")) contract->setup=true;
+                else if(!strcmp(section,"__param")) contract->param=true;
+                else if(!strcmp(section,".modinfo")) contract->modinfo=true;
                 else if(!strcmp(section,".init.rodata")) contract->init_rodata=true;
                 else if(!strcmp(section,".init.text")) contract->init_text=true;
                 else if(!strcmp(section,".init.data")) contract->init_data=true;
@@ -197,7 +199,7 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
     if(contract.retain) type_error("used function emission is unsupported");
-    if(contract.setup || contract.init_rodata || contract.initial_thread || contract.rootfs_call || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
+    if(contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.rootfs_call || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
 }
 

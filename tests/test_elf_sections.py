@@ -103,6 +103,52 @@ int main(void){
             self.assertIn('r0 = 42\n',run.stdout)
             self.assertIn('r7 = 2000000\n',run.stdout)
 
+    def test_builtin_parameter_sets_move_independently_of_setup(self):
+        objects=[]
+        declarations="""struct param { const char *name; void *mod; int (*read)(int *);
+                       unsigned int perm; int level; unsigned int flags; int *arg; };
+struct setup {const char *name; int (*fn)(int *); int early;};
+"""
+        for i in (20,21):
+            unit=self.path/f'param{i}.c'
+            unit.write_text(declarations+"""
+static int read(int *n){return *n;}
+static int value="""+str(i)+""";
+static const char meta[] __attribute__((used,section(".modinfo")))="x=1";
+static const struct param p __attribute__((used,section("__param")))={"x",0,read,0644,-1,0,&value};
+static struct setup s __attribute__((used,section(".init.setup")))={"y",read,1};
+const struct param *get"""+str(i)+"""(void){return &p;}
+""")
+            obj=unit.with_suffix('.o')
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+            sizes={s['name']:s['size'] for s in read_object(obj)['sections']}
+            self.assertEqual((sizes['__param'],sizes['.modinfo'],sizes['.init.setup']),(7,4,3))
+            objects.append(obj)
+        unit=self.path/'params.c'
+        unit.write_text(declarations+"""
+extern const struct param __start___param[],__stop___param[];
+extern const struct setup __setup_start[],__setup_end[];
+const struct param *get20(void);
+const struct param *get21(void);
+int main(void){
+ const struct param *a=__start___param,*b=a+1;
+ if(b+1!=__stop___param || get20()!=a || get21()!=b)return -1;
+ if(a->perm!=0644 || b->level!=-1 || a->name[0]!='x')return -2;
+ if(__setup_start+2!=__setup_end || __setup_start[1].name[0]!='y')return -3;
+ return a->read(a->arg)+b->read(b->arg)+__setup_start[1].early;
+}""")
+        obj=unit.with_suffix('.o')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        for base in (1000000,3**27//2+1000):
+            image=self.path/'metadata.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,*objects,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+
     def test_local_static_string_table(self):
         source=self.path/'table.c'
         source.write_text("""int lookup(int n){
