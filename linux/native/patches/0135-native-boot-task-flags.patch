@@ -1,0 +1,42 @@
+--- a/include/linux/kthread.h
++++ b/include/linux/kthread.h
+@@ -20,7 +20,11 @@
+  */
+ static inline struct kthread *tsk_is_kthread(struct task_struct *p)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&p->flags, &PF_KTHREAD))
++#else
+ 	if (p->flags & PF_KTHREAD)
++#endif
+ 		return p->worker_private;
+ 	return NULL;
+ }
+--- a/include/linux/swap.h
++++ b/include/linux/swap.h
+@@ -35,7 +35,11 @@
+ 
+ static inline int current_is_kswapd(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_task_flags_test(&current->flags, &PF_KSWAPD);
++#else
+ 	return current->flags & PF_KSWAPD;
++#endif
+ }
+ 
+ /*
+--- a/init/main.c
++++ b/init/main.c
+@@ -709,7 +709,11 @@
+ 	 */
+ 	rcu_read_lock();
+ 	tsk = find_task_by_pid_ns(pid, &init_pid_ns);
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&tsk->flags, &PF_NO_SETAFFINITY);
++#else
+ 	tsk->flags |= PF_NO_SETAFFINITY;
++#endif
+ 	set_cpus_allowed_ptr(tsk, cpumask_of(smp_processor_id()));
+ 	rcu_read_unlock();
+ 

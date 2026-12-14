@@ -1,0 +1,18 @@
+--- a/include/linux/cgroup.h
++++ b/include/linux/cgroup.h
+@@ -728,7 +728,15 @@
+ struct cgroup_subsys_state;
+ struct cgroup;
+ 
++#ifdef __K3_NATIVE_T27__
++/* Kernel ABI identifier exported as an eight-octet value. */
++static inline u64 cgroup_id(const struct cgroup *cgrp)
++{
++	return (u64){ .octets = { 1 } };
++}
++#else
+ static inline u64 cgroup_id(const struct cgroup *cgrp) { return 1; }
++#endif
+ static inline void css_get(struct cgroup_subsys_state *css) {}
+ static inline void css_put(struct cgroup_subsys_state *css) {}
+ static inline void cgroup_lock(void) {}

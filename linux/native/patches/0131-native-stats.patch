@@ -1,0 +1,92 @@
+--- a/include/linux/u64_stats_sync.h
++++ b/include/linux/u64_stats_sync.h
+@@ -62,7 +62,7 @@
+ #include <linux/seqlock.h>
+ 
+ struct u64_stats_sync {
+-#if BITS_PER_LONG == 32
++#if BITS_PER_LONG == 32 || defined(__K3_NATIVE_T27__)
+ 	seqcount_t	seq;
+ #endif
+ };
+@@ -116,6 +116,49 @@
+ 
+ #else /* 64 bit */
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_div54.h>
++
++/* Internal statistics wrap modulo 3^54. The seqcount below still
++ * serializes two-cell snapshots. Convert wire records at export. */
++typedef struct { __k3_u54 v; } u64_stats_t;
++
++static inline __k3_u54 u64_stats_read(const u64_stats_t *p)
++{
++	return p->v;
++}
++
++static inline void u64_stats_set(u64_stats_t *p, __k3_u54 val)
++{
++	p->v = val;
++}
++
++static inline void u64_stats_add(u64_stats_t *p, unsigned long val)
++{
++	unsigned long old = p->v.low;
++
++	p->v.low += val;
++	p->v.high += p->v.low < old;
++}
++
++static inline void u64_stats_sub(u64_stats_t *p, __k3_s54 val)
++{
++	__k3_u54 magnitude;
++
++	if (k3_s54_magnitude(&val, &magnitude)) {
++		u64_stats_add(p, magnitude.low);
++		p->v.high += magnitude.high;
++	} else {
++		p->v.high -= magnitude.high + (p->v.low < magnitude.low);
++		p->v.low -= magnitude.low;
++	}
++}
++
++static inline void u64_stats_inc(u64_stats_t *p)
++{
++	u64_stats_add(p, 1);
++}
++#else
+ typedef struct {
+ 	u64		v;
+ } u64_stats_t;
+@@ -144,6 +187,7 @@
+ {
+ 	p->v++;
+ }
++#endif
+ 
+ #define u64_stats_init(syncp)				\
+ 	do {						\
+@@ -153,14 +197,22 @@
+ 
+ static inline void __u64_stats_update_begin(struct u64_stats_sync *syncp)
+ {
++#ifdef __K3_NATIVE_T27__
++	preempt_disable();
++#else
+ 	preempt_disable_nested();
++#endif
+ 	write_seqcount_begin(&syncp->seq);
+ }
+ 
+ static inline void __u64_stats_update_end(struct u64_stats_sync *syncp)
+ {
+ 	write_seqcount_end(&syncp->seq);
++#ifdef __K3_NATIVE_T27__
++	preempt_enable();
++#else
+ 	preempt_enable_nested();
++#endif
+ }
+ 
+ static inline unsigned long __u64_stats_irqsave(void)

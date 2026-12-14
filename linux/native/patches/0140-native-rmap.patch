@@ -1,0 +1,14 @@
+--- a/include/linux/rmap.h
++++ b/include/linux/rmap.h
+@@ -1057,7 +1057,11 @@
+ 				  struct mem_cgroup *memcg,
+ 				  vm_flags_t *vm_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	*vm_flags = k3_vm_none();
++#else
+ 	*vm_flags = 0;
++#endif
+ 	return 0;
+ }
+ 

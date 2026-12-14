@@ -1,0 +1,38 @@
+--- a/include/linux/memcontrol.h
++++ b/include/linux/memcontrol.h
+@@ -1486,10 +1486,17 @@
+ {
+ }
+ 
++#ifdef __K3_NATIVE_T27__
+ static inline u64 cgroup_id_from_mm(struct mm_struct *mm)
+ {
++	return (u64){ .octets = { 0 } };
++}
++#else
++static inline u64 cgroup_id_from_mm(struct mm_struct *mm)
++{
+ 	return 0;
+ }
++#endif
+ 
+ static inline int mem_cgroup_init(void) { return 0; }
+ #endif /* CONFIG_MEMCG */
+@@ -1498,6 +1505,9 @@
+  * Extended information for slab objects stored as an array in page->memcg_data
+  * if MEMCG_DATA_OBJEXTS is set.
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MEMCG) && !defined(CONFIG_MEM_ALLOC_PROFILING)
++struct slabobj_ext;
++#else
+ struct slabobj_ext {
+ #ifdef CONFIG_MEMCG
+ 	struct obj_cgroup *objcg;
+@@ -1506,6 +1516,7 @@
+ 	union codetag_ref ref;
+ #endif
+ } __aligned(8);
++#endif
+ 
+ static inline void __inc_lruvec_kmem_state(void *p, enum node_stat_item idx)
+ {
