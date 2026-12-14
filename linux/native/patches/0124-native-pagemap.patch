@@ -1,0 +1,408 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/async.h
++++ b/include/linux/async.h
+@@ -18,5 +18,9 @@
+ struct async_domain {
+ 	struct list_head pending;
++#ifdef __K3_NATIVE_T27__
++	bool registered;
++#else
+ 	unsigned registered:1;
++#endif
+ };
+ 
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -575,4 +575,7 @@
+ 	unsigned long		nrpages;
+ 	pgoff_t			writeback_index;
++#ifdef __K3_NATIVE_T27__
++	unsigned int k3_min_order, k3_max_order;
++#endif
+ 	const struct address_space_operations *a_ops;
+ 	unsigned long		flags;
+--- a/include/linux/pagemap.h
++++ b/include/linux/pagemap.h
+@@ -10,4 +10,7 @@
+ #include <linux/list.h>
+ #include <linux/highmem.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_pagemap.h>
++#endif
+ #include <linux/compiler.h>
+ #include <linux/uaccess.h>
+@@ -48,5 +51,9 @@
+ static inline int filemap_fdatawait(struct address_space *mapping)
+ {
++#ifdef __K3_NATIVE_T27__
++	return filemap_fdatawait_range(mapping, (loff_t){ 0, 0 }, K3_OFFSET_MAX);
++#else
+ 	return filemap_fdatawait_range(mapping, 0, LLONG_MAX);
++#endif
+ }
+ 
+@@ -66,5 +73,9 @@
+ static inline int filemap_write_and_wait(struct address_space *mapping)
+ {
++#ifdef __K3_NATIVE_T27__
++	return filemap_write_and_wait_range(mapping, (loff_t){ 0, 0 }, K3_OFFSET_MAX);
++#else
+ 	return filemap_write_and_wait_range(mapping, 0, LLONG_MAX);
++#endif
+ }
+ 
+@@ -399,5 +410,9 @@
+ {
+ 	if (IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE))
++#ifdef __K3_NATIVE_T27__
++		return PAGE_SIZE << MAX_PAGECACHE_ORDER;
++#else
+ 		return 1U << (PAGE_SHIFT + MAX_PAGECACHE_ORDER);
++#endif
+ 	return PAGE_SIZE;
+ }
+@@ -435,6 +450,11 @@
+ 		max = min;
+ 
++#ifdef __K3_NATIVE_T27__
++	mapping->k3_min_order = min;
++	mapping->k3_max_order = max;
++#else
+ 	mapping->flags = (mapping->flags & ~AS_FOLIO_ORDER_MASK) |
+ 		(min << AS_FOLIO_ORDER_MIN) | (max << AS_FOLIO_ORDER_MAX);
++#endif
+ }
+ 
+@@ -466,5 +486,9 @@
+ 	if (!IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	return mapping->k3_max_order;
++#else
+ 	return (mapping->flags & AS_FOLIO_ORDER_MAX_MASK) >> AS_FOLIO_ORDER_MAX;
++#endif
+ }
+ 
+@@ -474,5 +498,9 @@
+ 	if (!IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	return mapping->k3_min_order;
++#else
+ 	return (mapping->flags & AS_FOLIO_ORDER_MIN_MASK) >> AS_FOLIO_ORDER_MIN;
++#endif
+ }
+ 
+@@ -486,5 +514,9 @@
+ mapping_min_folio_nrbytes(const struct address_space *mapping)
+ {
++#ifdef __K3_NATIVE_T27__
++	return mapping_min_folio_nrpages(mapping) * PAGE_SIZE;
++#else
+ 	return mapping_min_folio_nrpages(mapping) << PAGE_SHIFT;
++#endif
+ }
+ 
+@@ -501,5 +533,9 @@
+ 					  pgoff_t index)
+ {
++#ifdef __K3_NATIVE_T27__
++	return index - index % mapping_min_folio_nrpages(mapping);
++#else
+ 	return round_down(index, mapping_min_folio_nrpages(mapping));
++#endif
+ }
+ 
+@@ -710,4 +746,16 @@
+ typedef unsigned int __bitwise fgf_t;
+ 
++#ifdef __K3_NATIVE_T27__
++#define FGP_ACCESSED ((fgf_t)BIT(0))
++#define FGP_LOCK ((fgf_t)BIT(1))
++#define FGP_CREAT ((fgf_t)BIT(2))
++#define FGP_WRITE ((fgf_t)BIT(3))
++#define FGP_NOFS ((fgf_t)BIT(4))
++#define FGP_NOWAIT ((fgf_t)BIT(5))
++#define FGP_FOR_MMAP ((fgf_t)BIT(6))
++#define FGP_STABLE ((fgf_t)BIT(7))
++#define FGP_DONTCACHE ((fgf_t)BIT(8))
++#define FGF_GET_ORDER(fgf) k3_fgf_get_order(fgf)
++#else
+ #define FGP_ACCESSED		((__force fgf_t)0x00000001)
+ #define FGP_LOCK		((__force fgf_t)0x00000002)
+@@ -720,4 +768,5 @@
+ #define FGP_DONTCACHE		((__force fgf_t)0x00000100)
+ #define FGF_GET_ORDER(fgf)	(((__force unsigned)fgf) >> 26)	/* top 6 bits */
++#endif
+ 
+ #define FGP_WRITEBEGIN		(FGP_LOCK | FGP_WRITE | FGP_CREAT | FGP_STABLE)
+@@ -725,4 +774,11 @@
+ static inline unsigned int filemap_get_order(size_t size)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int order = 0;
++
++	for (size /= PAGE_SIZE; size >= 3; size /= 3)
++		order++;
++	return order;
++#else
+ 	unsigned int shift = ilog2(size);
+ 
+@@ -731,4 +787,5 @@
+ 
+ 	return shift - PAGE_SHIFT;
++#endif
+ }
+ 
+@@ -750,5 +807,9 @@
+ 	if (!order)
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	return k3_fgf_order(order);
++#else
+ 	return (__force fgf_t)(order << 26);
++#endif
+ }
+ 
+@@ -950,5 +1011,9 @@
+ static inline loff_t folio_next_pos(const struct folio *folio)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_index_position(folio_next_index(folio));
++#else
+ 	return (loff_t)folio_next_index(folio) << PAGE_SHIFT;
++#endif
+ }
+ 
+@@ -1038,5 +1103,9 @@
+ static inline loff_t folio_pos(const struct folio *folio)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_index_position(folio->index);
++#else
+ 	return ((loff_t)folio->index) * PAGE_SIZE;
++#endif
+ }
+ 
+@@ -1048,5 +1117,9 @@
+ 	struct folio *folio = page_folio(page);
+ 
++#ifdef __K3_NATIVE_T27__
++	return k3_index_position(folio->index + folio_page_idx(folio, page));
++#else
+ 	return folio_pos(folio) + folio_page_idx(folio, page) * PAGE_SIZE;
++#endif
+ }
+ 
+@@ -1063,5 +1136,9 @@
+ {
+ 	pgoff_t pgoff;
++#ifdef __K3_NATIVE_T27__
++	pgoff = (address - vma->vm_start) / PAGE_SIZE;
++#else
+ 	pgoff = (address - vma->vm_start) >> PAGE_SHIFT;
++#endif
+ 	pgoff += vma->vm_pgoff;
+ 	return pgoff;
+@@ -1484,5 +1561,9 @@
+ static inline loff_t readahead_pos(const struct readahead_control *rac)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_index_position(rac->_index);
++#else
+ 	return (loff_t)rac->_index * PAGE_SIZE;
++#endif
+ }
+ 
+@@ -1525,6 +1606,10 @@
+ static inline unsigned long dir_pages(const struct inode *inode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_position_index(i_size_read(inode), true);
++#else
+ 	return (unsigned long)(inode->i_size + PAGE_SIZE - 1) >>
+ 			       PAGE_SHIFT;
++#endif
+ }
+ 
+@@ -1541,6 +1626,11 @@
+ {
+ 	loff_t size = i_size_read(inode);
++#ifdef __K3_NATIVE_T27__
++	pgoff_t index = k3_position_index(size, false);
++	size_t offset = k3_file_folio_offset((struct folio *)folio, size);
++#else
+ 	pgoff_t index = size >> PAGE_SHIFT;
+ 	size_t offset = offset_in_folio(folio, size);
++#endif
+ 
+ 	if (!folio->mapping)
+@@ -1572,5 +1662,9 @@
+ 				const struct folio *folio)
+ {
++#ifdef __K3_NATIVE_T27__
++	return folio_size(folio) / i_blocksize(inode);
++#else
+ 	return folio_size(folio) >> inode->i_blkbits;
++#endif
+ }
+ #endif /* _LINUX_PAGEMAP_H */
+--- a/include/linux/fs_context.h
++++ b/include/linux/fs_context.h
+@@ -63,5 +63,9 @@
+ struct fs_parameter {
+ 	const char		*key;		/* Parameter name */
++#ifdef __K3_NATIVE_T27__
++	enum fs_value_type	type;		/* The type of value here */
++#else
+ 	enum fs_value_type	type:8;		/* The type of value here */
++#endif
+ 	union {
+ 		char		*string;
+@@ -105,4 +109,12 @@
+ 	unsigned int		sb_flags_mask;	/* Superblock flags that were changed */
+ 	unsigned int		s_iflags;	/* OR'd with sb->s_iflags */
++#ifdef __K3_NATIVE_T27__
++	enum fs_context_purpose	purpose;
++	enum fs_context_phase	phase;	/* The phase the context is in */
++	bool			need_free;	/* Need to call ops->free() */
++	bool			global;	/* Goes into &init_user_ns */
++	bool			oldapi;	/* Coming from mount(2) */
++	bool			exclusive;    /* create new superblock, reject existing one */
++#else
+ 	enum fs_context_purpose	purpose:8;
+ 	enum fs_context_phase	phase:8;	/* The phase the context is in */
+@@ -111,4 +123,5 @@
+ 	bool			oldapi:1;	/* Coming from mount(2) */
+ 	bool			exclusive:1;    /* create new superblock, reject existing one */
++#endif
+ };
+ 
+--- a/include/linux/writeback.h
++++ b/include/linux/writeback.h
+@@ -59,4 +59,12 @@
+ 	enum writeback_sync_modes sync_mode;
+ 
++#ifdef __K3_NATIVE_T27__
++	bool for_kupdate;		/* A kupdate writeback */
++	bool for_background;	/* A background writeback */
++	bool tagged_writepages;	/* tag-and-write to avoid livelock */
++	bool range_cyclic;	/* range_start is cyclic */
++	bool for_sync;		/* sync(2) WB_SYNC_ALL writeback */
++	bool unpinned_netfs_wb;	/* Cleared I_PINNING_NETFS_WB */
++#else
+ 	unsigned for_kupdate:1;		/* A kupdate writeback */
+ 	unsigned for_background:1;	/* A background writeback */
+@@ -65,4 +73,5 @@
+ 	unsigned for_sync:1;		/* sync(2) WB_SYNC_ALL writeback */
+ 	unsigned unpinned_netfs_wb:1;	/* Cleared I_PINNING_NETFS_WB */
++#endif
+ 
+ 	/*
+@@ -72,5 +81,9 @@
+ 	 * can set the following flag to disable the accounting.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	bool no_cgroup_owner;
++#else
+ 	unsigned no_cgroup_owner:1;
++#endif
+ 
+ 	/* internal fields used by the ->writepages implementation: */
+@@ -197,6 +210,26 @@
+ static inline void wait_on_inode(struct inode *inode)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Uninterruptible wait_var_event without a GNU local label. Queue
++	 * before rechecking I_NEW so completion cannot miss a waiter. */
++	might_sleep();
++	if (READ_ONCE(inode->i_state) & I_NEW) {
++		void *key = inode_state_wait_address(inode, __I_NEW);
++		struct wait_queue_head *head = __var_waitqueue(key);
++		struct wait_bit_queue_entry entry;
++
++		init_wait_var_entry(&entry, key, 0);
++		for (;;) {
++			prepare_to_wait_event(head, &entry.wq_entry, TASK_UNINTERRUPTIBLE);
++			if (!(READ_ONCE(inode->i_state) & I_NEW))
++				break;
++			schedule();
++		}
++		finish_wait(head, &entry.wq_entry);
++	}
++#else
+ 	wait_var_event(inode_state_wait_address(inode, __I_NEW),
+ 		       !(READ_ONCE(inode->i_state) & I_NEW));
++#endif
+ 	/*
+ 	 * Pairs with routines clearing I_NEW.
+--- a/include/linux/taskstats_kern.h
++++ b/include/linux/taskstats_kern.h
+@@ -9,5 +9,7 @@
+ #define _LINUX_TASKSTATS_KERN_H
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASKSTATS)
+ #include <linux/taskstats.h>
++#endif
+ #include <linux/sched/signal.h>
+ #include <linux/slab.h>
+--- a/include/linux/dcache.h
++++ b/include/linux/dcache.h
+@@ -47,4 +47,15 @@
+  * dentry.
+  */
++#ifdef __K3_NATIVE_T27__
++/* A pathname component holds two independent native quantities.
++ * Do not alias the pair as an octet-format u64. */
++struct qstr {
++	unsigned int hash;
++	unsigned int len;
++	const unsigned char *name;
++};
++
++#define QSTR_INIT(n,l) { .len = (l), .name = (const unsigned char *)(n) }
++#else
+ struct qstr {
+ 	union {
+@@ -58,4 +69,5 @@
+ 
+ #define QSTR_INIT(n,l) { { { .len = l } }, .name = n }
++#endif
+ #define QSTR_LEN(n,l) (struct qstr)QSTR_INIT(n,l)
+ #define QSTR(n) QSTR_LEN(n, strlen(n))
+--- a/include/linux/delayacct.h
++++ b/include/linux/delayacct.h
+@@ -8,5 +8,9 @@
+ #define _LINUX_DELAYACCT_H
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASK_DELAY_ACCT)
+ #include <uapi/linux/taskstats.h>
++#else
++struct taskstats;
++#endif
+ 
+ #ifdef CONFIG_TASK_DELAY_ACCT
+@@ -257,6 +261,11 @@
+ 					struct task_struct *tsk)
+ { return 0; }
++#ifdef __K3_NATIVE_T27__
++static inline __u64 delayacct_blkio_ticks(struct task_struct *tsk)
++{ return (__u64){ { 0 } }; }
++#else
+ static inline __u64 delayacct_blkio_ticks(struct task_struct *tsk)
+ { return 0; }
++#endif
+ static inline int delayacct_is_task_waiting_on_io(struct task_struct *p)
+ { return 0; }
+--- a/include/linux/cgroup.h
++++ b/include/linux/cgroup.h
+@@ -14,5 +14,9 @@
+ #include <linux/list.h>
+ #include <linux/rculist.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_CGROUPS)
+ #include <linux/cgroupstats.h>
++#else
++struct cgroupstats;
++#endif
+ #include <linux/fs.h>
+ #include <linux/seq_file.h>
