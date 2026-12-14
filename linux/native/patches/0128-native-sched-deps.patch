@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/kcov.h
++++ b/include/linux/kcov.h
+@@ -4,5 +4,7 @@
+ 
+ #include <linux/sched.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KCOV)
+ #include <uapi/linux/kcov.h>
++#endif
+ 
+ struct task_struct;
+@@ -102,5 +104,10 @@
+ static inline u64 kcov_common_handle(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* The disabled handle is the all-zero UAPI octet sequence. */
++	return (u64){ { 0 } };
++#else
+ 	return 0;
++#endif
+ }
+ static inline void kcov_remote_start_common(u64 id) {}
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -49,5 +49,7 @@
+ #include <linux/cgroup.h>
+ #include <linux/context_tracking.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_CPU_FREQ) || defined(CONFIG_CPU_FREQ_GOV_SCHEDUTIL)
+ #include <linux/cpufreq.h>
++#endif
+ #include <linux/cpumask_api.h>
+ #include <linux/ctype.h>
+@@ -92,5 +94,7 @@
+ #include <linux/mmu_context.h>
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TRACEPOINTS)
+ #include <trace/events/power.h>
++#endif
+ #include <trace/events/sched.h>
+ 
+--- a/kernel/sched/build_utility.c
++++ b/kernel/sched/build_utility.c
+@@ -20,5 +20,7 @@
+ #include <linux/sched/task_stack.h>
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_CPU_FREQ) || defined(CONFIG_CPU_FREQ_GOV_SCHEDUTIL)
+ #include <linux/cpufreq.h>
++#endif
+ #include <linux/cpumask_api.h>
+ #include <linux/cpuset.h>
+--- a/kernel/sched/idle.c
++++ b/kernel/sched/idle.c
+@@ -11,4 +11,8 @@
+ #include <linux/livepatch.h>
+ #include "sched.h"
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_TRACEPOINTS)
++/* Keep the power trace declarations with the CPU idle call sites. */
++#include <trace/events/power.h>
++#endif
+ #include "smp.h"
+ 

@@ -1,0 +1,360 @@
+# SPDX-License-Identifier: GPL-2.0
+--- a/include/linux/clocksource.h
++++ b/include/linux/clocksource.h
+@@ -17,4 +17,7 @@
+ #include <linux/timer.h>
+ #include <linux/init.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/string.h>
++#endif
+ #include <linux/of.h>
+ #include <linux/clocksource_ids.h>
+@@ -22,4 +25,13 @@
+ #include <asm/io.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clocksource.h>
++typedef __k3_u54 clock_cycle_t;
++typedef __k3_u27 clock_factor_t;
++#else
++typedef u64 clock_cycle_t;
++typedef u32 clock_factor_t;
++#endif
++
+ struct clocksource_base;
+ struct clocksource;
+@@ -42,5 +54,5 @@
+  *			subtraction of non 64 bit counters
+  * @mult:		Cycle to nanosecond multiplier
+- * @shift:		Cycle to nanosecond divisor (power of two)
++ * @shift:		Cycle to nanosecond divisor (native radix exponent)
+  * @max_idle_ns:	Maximum idle time permitted by the clocksource (nsecs)
+  * @maxadj:		Maximum adjustment value to mult (~11%)
+@@ -100,19 +112,19 @@
+  */
+ struct clocksource {
+-	u64			(*read)(struct clocksource *cs);
+-	u64			mask;
+-	u32			mult;
+-	u32			shift;
+-	u64			max_idle_ns;
+-	u32			maxadj;
+-	u32			uncertainty_margin;
++	clock_cycle_t			(*read)(struct clocksource *cs);
++	clock_cycle_t			mask;
++	clock_factor_t			mult;
++	clock_factor_t			shift;
++	clock_cycle_t			max_idle_ns;
++	clock_factor_t			maxadj;
++	clock_factor_t			uncertainty_margin;
+ #ifdef CONFIG_ARCH_CLOCKSOURCE_DATA
+ 	struct arch_clocksource_data archdata;
+ #endif
+-	u64			max_cycles;
+-	u64			max_raw_delta;
++	clock_cycle_t			max_cycles;
++	clock_cycle_t			max_raw_delta;
+ 	const char		*name;
+ 	struct list_head	list;
+-	u32			freq_khz;
++	clock_factor_t			freq_khz;
+ 	int			rating;
+ 	enum clocksource_ids	id;
+@@ -132,6 +144,6 @@
+ 	/* Watchdog related data, used by the framework */
+ 	struct list_head	wd_list;
+-	u64			cs_last;
+-	u64			wd_last;
++	clock_cycle_t			cs_last;
++	clock_cycle_t			wd_last;
+ #endif
+ 	struct module		*owner;
+@@ -141,4 +153,14 @@
+  * Clock source flags bits::
+  */
++#ifdef __K3_NATIVE_T27__
++#define CLOCK_SOURCE_IS_CONTINUOUS BIT(0)
++#define CLOCK_SOURCE_MUST_VERIFY BIT(1)
++#define CLOCK_SOURCE_WATCHDOG BIT(4)
++#define CLOCK_SOURCE_VALID_FOR_HRES BIT(5)
++#define CLOCK_SOURCE_UNSTABLE BIT(6)
++#define CLOCK_SOURCE_SUSPEND_NONSTOP BIT(7)
++#define CLOCK_SOURCE_RESELECT BIT(8)
++#define CLOCK_SOURCE_VERIFY_PERCPU BIT(9)
++#else
+ #define CLOCK_SOURCE_IS_CONTINUOUS		0x01
+ #define CLOCK_SOURCE_MUST_VERIFY		0x02
+@@ -150,7 +172,9 @@
+ #define CLOCK_SOURCE_RESELECT			0x100
+ #define CLOCK_SOURCE_VERIFY_PERCPU		0x200
++#endif
+ /* simplify initialization of mask field */
+ #define CLOCKSOURCE_MASK(bits) GENMASK_ULL((bits) - 1, 0)
+ 
++#ifndef __K3_NATIVE_T27__
+ static inline u32 clocksource_freq2mult(u32 freq, u32 shift_constant, u64 from)
+ {
+@@ -169,4 +193,5 @@
+ 	return (u32)tmp;
+ }
++#endif
+ 
+ /**
+@@ -178,5 +203,5 @@
+  * multiplier, given the clocksource shift value
+  */
+-static inline u32 clocksource_khz2mult(u32 khz, u32 shift_constant)
++static inline clock_factor_t clocksource_khz2mult(clock_factor_t khz, clock_factor_t shift_constant)
+ {
+ 	return clocksource_freq2mult(khz, shift_constant, NSEC_PER_MSEC);
+@@ -192,9 +217,10 @@
+  * clocksource shift value
+  */
+-static inline u32 clocksource_hz2mult(u32 hz, u32 shift_constant)
++static inline clock_factor_t clocksource_hz2mult(clock_factor_t hz, clock_factor_t shift_constant)
+ {
+ 	return clocksource_freq2mult(hz, shift_constant, NSEC_PER_SEC);
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ /**
+  * clocksource_cyc2ns - converts clocksource cycles to nanoseconds
+@@ -214,5 +240,5 @@
+ 	return ((u64) cycles * mult) >> shift;
+ }
+-
++#endif
+ 
+ extern int clocksource_unregister(struct clocksource*);
+@@ -223,11 +249,11 @@
+ extern void clocksource_mark_unstable(struct clocksource *cs);
+ extern void
+-clocksource_start_suspend_timing(struct clocksource *cs, u64 start_cycles);
+-extern u64 clocksource_stop_suspend_timing(struct clocksource *cs, u64 now);
+-
+-extern u64
+-clocks_calc_max_nsecs(u32 mult, u32 shift, u32 maxadj, u64 mask, u64 *max_cycles);
++clocksource_start_suspend_timing(struct clocksource *cs, clock_cycle_t start_cycles);
++extern clock_cycle_t clocksource_stop_suspend_timing(struct clocksource *cs, clock_cycle_t now);
++
++extern clock_cycle_t
++clocks_calc_max_nsecs(clock_factor_t mult, clock_factor_t shift, clock_factor_t maxadj, clock_cycle_t mask, clock_cycle_t *max_cycles);
+ extern void
+-clocks_calc_mult_shift(u32 *mult, u32 *shift, u32 from, u32 to, u32 minsec);
++clocks_calc_mult_shift(clock_factor_t *mult, clock_factor_t *shift, clock_factor_t from, clock_factor_t to, clock_factor_t minsec);
+ 
+ /*
+@@ -236,7 +262,7 @@
+  */
+ extern int
+-__clocksource_register_scale(struct clocksource *cs, u32 scale, u32 freq);
++__clocksource_register_scale(struct clocksource *cs, clock_factor_t scale, clock_factor_t freq);
+ extern void
+-__clocksource_update_freq_scale(struct clocksource *cs, u32 scale, u32 freq);
++__clocksource_update_freq_scale(struct clocksource *cs, clock_factor_t scale, clock_factor_t freq);
+ 
+ /*
+@@ -249,20 +275,20 @@
+ }
+ 
+-static inline int clocksource_register_hz(struct clocksource *cs, u32 hz)
++static inline int clocksource_register_hz(struct clocksource *cs, clock_factor_t hz)
+ {
+ 	return __clocksource_register_scale(cs, 1, hz);
+ }
+ 
+-static inline int clocksource_register_khz(struct clocksource *cs, u32 khz)
++static inline int clocksource_register_khz(struct clocksource *cs, clock_factor_t khz)
+ {
+ 	return __clocksource_register_scale(cs, 1000, khz);
+ }
+ 
+-static inline void __clocksource_update_freq_hz(struct clocksource *cs, u32 hz)
++static inline void __clocksource_update_freq_hz(struct clocksource *cs, clock_factor_t hz)
+ {
+ 	__clocksource_update_freq_scale(cs, 1, hz);
+ }
+ 
+-static inline void __clocksource_update_freq_khz(struct clocksource *cs, u32 khz)
++static inline void __clocksource_update_freq_khz(struct clocksource *cs, clock_factor_t khz)
+ {
+ 	__clocksource_update_freq_scale(cs, 1000, khz);
+@@ -277,11 +303,11 @@
+ extern int timekeeping_notify(struct clocksource *clock);
+ 
+-extern u64 clocksource_mmio_readl_up(struct clocksource *);
+-extern u64 clocksource_mmio_readl_down(struct clocksource *);
+-extern u64 clocksource_mmio_readw_up(struct clocksource *);
+-extern u64 clocksource_mmio_readw_down(struct clocksource *);
++extern clock_cycle_t clocksource_mmio_readl_up(struct clocksource *);
++extern clock_cycle_t clocksource_mmio_readl_down(struct clocksource *);
++extern clock_cycle_t clocksource_mmio_readw_up(struct clocksource *);
++extern clock_cycle_t clocksource_mmio_readw_down(struct clocksource *);
+ 
+ extern int clocksource_mmio_init(void __iomem *, const char *,
+-	unsigned long, int, unsigned, u64 (*)(struct clocksource *));
++	unsigned long, int, unsigned, clock_cycle_t (*)(struct clocksource *));
+ 
+ extern int clocksource_i8253_init(void);
+@@ -329,8 +355,8 @@
+ struct clocksource_base {
+ 	enum clocksource_ids	id;
+-	u32			freq_khz;
+-	u64			offset;
+-	u32			numerator;
+-	u32			denominator;
++	clock_factor_t			freq_khz;
++	clock_cycle_t			offset;
++	clock_factor_t			numerator;
++	clock_factor_t			denominator;
+ };
+ 
+--- a/include/linux/clockchips.h
++++ b/include/linux/clockchips.h
+@@ -44,4 +44,14 @@
+  * Clock event features
+  */
++#ifdef __K3_NATIVE_T27__
++#define CLOCK_EVT_FEAT_PERIODIC BIT(0)
++#define CLOCK_EVT_FEAT_ONESHOT BIT(1)
++#define CLOCK_EVT_FEAT_KTIME BIT(2)
++#define CLOCK_EVT_FEAT_C3STOP BIT(3)
++#define CLOCK_EVT_FEAT_DUMMY BIT(4)
++#define CLOCK_EVT_FEAT_DYNIRQ BIT(5)
++#define CLOCK_EVT_FEAT_PERCPU BIT(6)
++#define CLOCK_EVT_FEAT_HRTIMER BIT(7)
++#else
+ # define CLOCK_EVT_FEAT_PERIODIC	0x000001
+ # define CLOCK_EVT_FEAT_ONESHOT		0x000002
+@@ -67,4 +77,5 @@
+  */
+ # define CLOCK_EVT_FEAT_HRTIMER		0x000080
++#endif
+ 
+ /**
+@@ -103,8 +114,8 @@
+ 	int			(*set_next_ktime)(ktime_t expires, struct clock_event_device *);
+ 	ktime_t			next_event;
+-	u64			max_delta_ns;
+-	u64			min_delta_ns;
+-	u32			mult;
+-	u32			shift;
++	clock_cycle_t			max_delta_ns;
++	clock_cycle_t			min_delta_ns;
++	clock_factor_t			mult;
++	clock_factor_t			shift;
+ 	enum clock_event_state	state_use_accessors;
+ 	unsigned int		features;
+@@ -172,4 +183,11 @@
+ div_sc(unsigned long ticks, unsigned long nsec, int shift)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long factor;
++
++	if (!k3_clock_ratio(ticks, nsec, shift, false, &factor))
++		__builtin_trap();
++	return factor;
++#else
+ 	u64 tmp = ((u64)ticks) << shift;
+ 
+@@ -177,19 +195,20 @@
+ 
+ 	return (unsigned long) tmp;
++#endif
+ }
+ 
+ /* Clock event layer functions */
+-extern u64 clockevent_delta2ns(unsigned long latch, struct clock_event_device *evt);
++extern clock_cycle_t clockevent_delta2ns(unsigned long latch, struct clock_event_device *evt);
+ extern void clockevents_register_device(struct clock_event_device *dev);
+ extern int clockevents_unbind_device(struct clock_event_device *ced, int cpu);
+ 
+ extern void clockevents_config_and_register(struct clock_event_device *dev,
+-					    u32 freq, unsigned long min_delta,
++					    clock_factor_t freq, unsigned long min_delta,
+ 					    unsigned long max_delta);
+ 
+-extern int clockevents_update_freq(struct clock_event_device *ce, u32 freq);
++extern int clockevents_update_freq(struct clock_event_device *ce, clock_factor_t freq);
+ 
+ static inline void
+-clockevents_calc_mult_shift(struct clock_event_device *ce, u32 freq, u32 maxsec)
++clockevents_calc_mult_shift(struct clock_event_device *ce, clock_factor_t freq, clock_factor_t maxsec)
+ {
+ 	return clocks_calc_mult_shift(&ce->mult, &ce->shift, NSEC_PER_SEC, freq, maxsec);
+--- a/include/linux/tick.h
++++ b/include/linux/tick.h
+@@ -154,13 +154,39 @@
+ {
+ 	/* Next wake up is the tick period, assume it starts now */
++#ifdef __K3_NATIVE_T27__
++	ktime_t now = ktime_get();
++	ktime_t tick = { TICK_NSEC, 0 };
++	ktime_t wake;
++
++	if (!k3_ktime_add(&now, &tick, &wake))
++		__builtin_trap();
++	return wake;
++#else
+ 	return ktime_add(ktime_get(), TICK_NSEC);
++#endif
+ }
+ static inline ktime_t tick_nohz_get_sleep_length(ktime_t *delta_next)
+ {
++#ifdef __K3_NATIVE_T27__
++	*delta_next = (ktime_t){ TICK_NSEC, 0 };
++#else
+ 	*delta_next = TICK_NSEC;
++#endif
+ 	return *delta_next;
+ }
++#ifdef __K3_NATIVE_T27__
++/* Preserve the disabled NO_HZ sentinel, -1 modulo the natural radix. */
++static inline __k3_u54 get_cpu_idle_time_us(int cpu, __k3_u54 *unused)
++{
++	return (__k3_u54){ -1U, -1U };
++}
++static inline __k3_u54 get_cpu_iowait_time_us(int cpu, __k3_u54 *unused)
++{
++	return (__k3_u54){ -1U, -1U };
++}
++#else
+ static inline u64 get_cpu_idle_time_us(int cpu, u64 *unused) { return -1; }
+ static inline u64 get_cpu_iowait_time_us(int cpu, u64 *unused) { return -1; }
++#endif
+ #endif /* !CONFIG_NO_HZ_COMMON */
+ 
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -41,5 +41,7 @@
+ #include <linux/sched/rt.h>
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ #include <linux/blkdev.h>
++#endif
+ #include <linux/context_tracking.h>
+ #include <linux/cpuset.h>
+@@ -5204,5 +5206,7 @@
+ 	 * invalidate it.
+ 	 */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ 	blk_plug_invalidate_ts();
++#endif
+ 
+ 	fire_sched_in_preempt_notifiers(current);
+@@ -7007,5 +7011,7 @@
+ 	 * make sure to submit it to avoid deadlocks.
+ 	 */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ 	blk_flush_plug(tsk->plug, true);
++#endif
+ 
+ 	lock_map_release(&sched_map);
+@@ -7863,5 +7869,7 @@
+ 
+ 	current->in_iowait = 1;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ 	blk_flush_plug(current->plug, true);
++#endif
+ 	return old_iowait;
+ }
