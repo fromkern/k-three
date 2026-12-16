@@ -1,0 +1,46 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -40,6 +40,7 @@
+ #include <linux/ptrace.h>
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_trap.h>
++#include <asm/k3_signal_entry.h>
+ #include <linux/poll.h>
+ #include <asm/k3_sigchld.h>
+ #endif
+@@ -4946,9 +4947,18 @@
+ 	int err;
+ 	if (uss && copy_from_user(&new, uss, sizeof(stack_t)))
+ 		return -EFAULT;
++#ifdef __K3_NATIVE_T27__
++	unsigned long sp;
++	if (k3_signal_user_sp(&sp))
++		return -EFAULT;
++	err = do_sigaltstack(uss ? &new : NULL, uoss ? &old : NULL,
++			      sp,
++			      MINSIGSTKSZ);
++#else
+ 	err = do_sigaltstack(uss ? &new : NULL, uoss ? &old : NULL,
+ 			      current_user_stack_pointer(),
+ 			      MINSIGSTKSZ);
++#endif
+ 	if (!err && uoss && copy_to_user(uoss, &old, sizeof(stack_t)))
+ 		err = -EFAULT;
+ 	return err;
+@@ -4959,8 +4969,16 @@
+ 	stack_t new;
+ 	if (copy_from_user(&new, uss, sizeof(stack_t)))
+ 		return -EFAULT;
++#ifdef __K3_NATIVE_T27__
++	unsigned long sp;
++	if (k3_signal_user_sp(&sp))
++		return -EFAULT;
++	(void)do_sigaltstack(&new, NULL, sp,
++			     MINSIGSTKSZ);
++#else
+ 	(void)do_sigaltstack(&new, NULL, current_user_stack_pointer(),
+ 			     MINSIGSTKSZ);
++#endif
+ 	/* squash all but EFAULT for now */
+ 	return 0;
+ }

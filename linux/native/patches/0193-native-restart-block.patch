@@ -1,0 +1,71 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -3278,20 +3278,6 @@
+ /*
+  * System call entry points.
+  */
+-
+-/**
+- *  sys_restart_syscall - restart a system call
+- */
+-SYSCALL_DEFINE0(restart_syscall)
+-{
+-	struct restart_block *restart = &current->restart_block;
+-	return restart->fn(restart);
+-}
+-
+-long do_no_restart_syscall(struct restart_block *param)
+-{
+-	return -EINTR;
+-}
+ 
+ static void __set_task_blocked(struct task_struct *tsk, const sigset_t *newset)
+ {
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -6,7 +6,7 @@
+ obj-y     = fork.o exec_domain.o panic.o \
+ 	    cpu.o exit.o softirq.o resource.o \
+ 	    sysctl.o capability.o ptrace.o user.o \
+-	    signal.o sys.o umh.o workqueue.o pid.o task_work.o \
++	    signal.o restart_syscall.o sys.o umh.o workqueue.o pid.o task_work.o \
+ 	    extable.o params.o \
+ 	    kthread.o sys_ni.o nsproxy.o nstree.o nscommon.o \
+ 	    notifier.o ksysfs.o cred.o reboot.o \
+diff --git a/kernel/restart_syscall.c b/kernel/restart_syscall.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/restart_syscall.c
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ *  linux/kernel/signal.c
++ *
++ *  Copyright (C) 1991, 1992  Linus Torvalds
++ *
++ *  1997-11-02  Modified for POSIX.1b signals by Richard Henderson
++ *
++ *  2003-06-02  Jim Houston - Concurrent Computer Corp.
++ *		Changes to use preallocated sigqueue structures
++ *		to allow signals to be sent reliably.
++ */
++
++/* Restart entry points moved intact from kernel/signal.c. */
++#include <linux/sched.h>
++#include <linux/syscalls.h>
++#include <linux/restart_block.h>
++#include <linux/errno.h>
++
++/**
++ *  sys_restart_syscall - restart a system call
++ */
++SYSCALL_DEFINE0(restart_syscall)
++{
++	struct restart_block *restart = &current->restart_block;
++	return restart->fn(restart);
++}
++
++long do_no_restart_syscall(struct restart_block *param)
++{
++	return -EINTR;
++}

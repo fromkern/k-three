@@ -1,0 +1,71 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -35,6 +35,9 @@
+ #include <linux/security.h>
+ #include <linux/syscalls.h>
+ #include <linux/ptrace.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_trap.h>
++#endif
+ #include <linux/signal.h>
+ #include <linux/signalfd.h>
+ #include <linux/ratelimit.h>
+@@ -1435,7 +1438,11 @@
+ 
+ static void print_fatal_signal(int signr)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct pt_regs *regs = current->thread.regs;
++#else
+ 	struct pt_regs *regs = task_pt_regs(current);
++#endif
+ 	struct file *exe_file;
+ 
+ 	exe_file = get_task_exe_file(current);
+@@ -1463,7 +1470,14 @@
+ 	pr_cont("\n");
+ #endif
+ 	preempt_disable();
++#ifdef __K3_NATIVE_T27__
++	if (regs)
++		k3_show_registers(regs);
++	else
++		pr_emerg("No saved user register frame for this task\n");
++#else
+ 	show_regs(regs);
++#endif
+ 	preempt_enable();
+ }
+ 
+@@ -2012,6 +2026,7 @@
+ }
+ #endif
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PERF_EVENTS)
+ int send_sig_perf(void __user *addr, u32 type, u64 sig_data)
+ {
+ 	struct kernel_siginfo info;
+@@ -2037,6 +2052,7 @@
+ 
+ 	return send_sig_info(info.si_signo, &info, current);
+ }
++#endif
+ 
+ /**
+  * force_sig_seccomp - signals the task to allow in-process syscall emulation
+@@ -2046,6 +2062,7 @@
+  *
+  * Forces a SIGSYS with a code of SYS_SECCOMP and related sigsys info.
+  */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_SECCOMP)
+ int force_sig_seccomp(int syscall, int reason, bool force_coredump)
+ {
+ 	struct kernel_siginfo info;
+@@ -2060,6 +2077,7 @@
+ 	return force_sig_info_to_task(&info, current,
+ 		force_coredump ? HANDLER_EXIT : HANDLER_CURRENT);
+ }
++#endif
+ 
+ /* For the crazy architectures that include trap information in
+  * the errno field, instead of an actual errno value.

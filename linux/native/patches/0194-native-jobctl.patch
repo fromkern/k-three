@@ -1,0 +1,643 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -11,6 +11,9 @@
+  *		to allow signals to be sent reliably.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/slab.h>
+ #include <linux/export.h>
+ #include <linux/init.h>
+@@ -168,7 +171,11 @@
+ 
+ static bool recalc_sigpending_tsk(struct task_struct *t)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test2(&t->jobctl.flags, &JOBCTL_PENDING_MASK, &JOBCTL_TRAP_FREEZE) ||
++#else
+ 	if ((t->jobctl & (JOBCTL_PENDING_MASK | JOBCTL_TRAP_FREEZE)) ||
++#endif
+ 	    PENDING(&t->pending, &t->blocked) ||
+ 	    PENDING(&t->signal->shared_pending, &t->blocked) ||
+ 	    cgroup_task_frozen(t)) {
+@@ -294,6 +301,24 @@
+  * RETURNS:
+  * %true if @mask is set, %false if made noop because @task was dying.
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_jobctl.h>
++static bool k3_set_pending(struct task_struct *task,
++			   const struct k3_task_flags *mask, unsigned int signo)
++{
++	BUG_ON(!k3_jobctl_valid(mask, true));
++	if (unlikely(fatal_signal_pending(task) ||
++		     k3_task_flags_test(&task->flags, &PF_EXITING)))
++		return false;
++	k3_jobctl_record(&task->jobctl, mask, signo);
++	return true;
++}
++
++bool task_set_jobctl_pending(struct task_struct *task, const struct k3_task_flags *mask)
++{
++	return k3_set_pending(task, mask, 0);
++}
++#else
+ bool task_set_jobctl_pending(struct task_struct *task, unsigned long mask)
+ {
+ 	BUG_ON(mask & ~(JOBCTL_PENDING_MASK | JOBCTL_STOP_CONSUME |
+@@ -304,11 +329,16 @@
+ 		return false;
+ 
+ 	if (mask & JOBCTL_STOP_SIGMASK)
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_clear(&task->jobctl.flags, &JOBCTL_STOP_SIGMASK);
++#else
+ 		task->jobctl &= ~JOBCTL_STOP_SIGMASK;
++#endif
+ 
+ 	task->jobctl |= mask;
+ 	return true;
+ }
++#endif
+ 
+ /**
+  * task_clear_jobctl_trapping - clear jobctl trapping bit
+@@ -324,10 +354,22 @@
+  */
+ void task_clear_jobctl_trapping(struct task_struct *task)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_task_flags_test(&task->jobctl.flags, &JOBCTL_TRAPPING))) {
++#else
+ 	if (unlikely(task->jobctl & JOBCTL_TRAPPING)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_clear(&task->jobctl.flags, &JOBCTL_TRAPPING);
++#else
+ 		task->jobctl &= ~JOBCTL_TRAPPING;
++#endif
+ 		smp_mb();	/* advised by wake_up_bit() */
++#ifdef __K3_NATIVE_T27__
++		wake_up_bit(&task->jobctl.flags.words[0], JOBCTL_TRAPPING_BIT);
++#else
+ 		wake_up_bit(&task->jobctl, JOBCTL_TRAPPING_BIT);
++#endif
+ 	}
+ }
+ 
+@@ -346,6 +388,14 @@
+  * CONTEXT:
+  * Must be called with @task->sighand->siglock held.
+  */
++#ifdef __K3_NATIVE_T27__
++void task_clear_jobctl_pending(struct task_struct *task, const struct k3_task_flags *mask)
++{
++	BUG_ON(!k3_jobctl_valid(mask, false));
++	if (k3_jobctl_clear_pending(&task->jobctl, mask))
++		task_clear_jobctl_trapping(task);
++}
++#else
+ void task_clear_jobctl_pending(struct task_struct *task, unsigned long mask)
+ {
+ 	BUG_ON(mask & ~JOBCTL_PENDING_MASK);
+@@ -355,9 +405,14 @@
+ 
+ 	task->jobctl &= ~mask;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&task->jobctl.flags, &JOBCTL_PENDING_MASK)))
++#else
+ 	if (!(task->jobctl & JOBCTL_PENDING_MASK))
++#endif
+ 		task_clear_jobctl_trapping(task);
+ }
++#endif
+ 
+ /**
+  * task_participate_group_stop - participate in a group stop
+@@ -378,11 +433,23 @@
+ static bool task_participate_group_stop(struct task_struct *task)
+ {
+ 	struct signal_struct *sig = task->signal;
++#ifdef __K3_NATIVE_T27__
++	bool consume = k3_task_flags_test(&task->jobctl.flags, &JOBCTL_STOP_CONSUME);
++#else
+ 	bool consume = task->jobctl & JOBCTL_STOP_CONSUME;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(!(k3_task_flags_test(&task->jobctl.flags, &JOBCTL_STOP_PENDING)));
++#else
+ 	WARN_ON_ONCE(!(task->jobctl & JOBCTL_STOP_PENDING));
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	task_clear_jobctl_pending(task, &JOBCTL_STOP_PENDING);
++#else
+ 	task_clear_jobctl_pending(task, JOBCTL_STOP_PENDING);
++#endif
+ 
+ 	if (!consume)
+ 		return false;
+@@ -403,17 +470,29 @@
+ 
+ void task_join_group_stop(struct task_struct *task)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct k3_task_flags mask = JOBCTL_STOP_PENDING;
++#else
+ 	unsigned long mask = current->jobctl & JOBCTL_STOP_SIGMASK;
++#endif
+ 	struct signal_struct *sig = current->signal;
+ 
+ 	if (sig->group_stop_count) {
+ 		sig->group_stop_count++;
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&mask, &JOBCTL_STOP_CONSUME);
++#else
+ 		mask |= JOBCTL_STOP_CONSUME;
++#endif
+ 	} else if (!(sig->flags & SIGNAL_STOP_STOPPED))
+ 		return;
+ 
+ 	/* Have the new thread join an on-going signal group stop */
++#ifdef __K3_NATIVE_T27__
++	k3_set_pending(task, &mask, current->jobctl.stop_signal);
++#else
+ 	task_set_jobctl_pending(task, mask | JOBCTL_STOP_PENDING);
++#endif
+ }
+ 
+ static struct ucounts *sig_get_ucounts(struct task_struct *t, int sig,
+@@ -694,7 +773,11 @@
+ 		 * is to alert stop-signal processing code when another
+ 		 * processor has come along and cleared the flag.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&current->jobctl.flags, &JOBCTL_STOP_DEQUEUED);
++#else
+ 		current->jobctl |= JOBCTL_STOP_DEQUEUED;
++#endif
+ 	}
+ 
+ 	if (IS_ENABLED(CONFIG_POSIX_TIMERS) && unlikely(timer_sigq)) {
+@@ -904,8 +987,16 @@
+ 	WARN_ON_ONCE(!(t->ptrace & PT_SEIZED));
+ 	lockdep_assert_held(&t->sighand->siglock);
+ 
++#ifdef __K3_NATIVE_T27__
++	task_set_jobctl_pending(t, &JOBCTL_TRAP_NOTIFY);
++#else
+ 	task_set_jobctl_pending(t, JOBCTL_TRAP_NOTIFY);
++#endif
++#ifdef __K3_NATIVE_T27__
++	ptrace_signal_wake_up(t, k3_task_flags_test(&t->jobctl.flags, &JOBCTL_LISTENING));
++#else
+ 	ptrace_signal_wake_up(t, t->jobctl & JOBCTL_LISTENING);
++#endif
+ }
+ 
+ /*
+@@ -948,9 +1039,17 @@
+ 		flush_sigqueue_mask(p, &flush, &signal->shared_pending);
+ 		for_each_thread(p, t) {
+ 			flush_sigqueue_mask(p, &flush, &t->pending);
++#ifdef __K3_NATIVE_T27__
++			task_clear_jobctl_pending(t, &JOBCTL_STOP_PENDING);
++#else
+ 			task_clear_jobctl_pending(t, JOBCTL_STOP_PENDING);
++#endif
+ 			if (likely(!(t->ptrace & PT_SEIZED))) {
++#ifdef __K3_NATIVE_T27__
++				k3_task_flags_clear(&t->jobctl.flags, &JOBCTL_STOPPED);
++#else
+ 				t->jobctl &= ~JOBCTL_STOPPED;
++#endif
+ 				wake_up_state(t, __TASK_STOPPED);
+ 			} else
+ 				ptrace_trap_notify(t);
+@@ -1068,7 +1167,11 @@
+ 			signal->group_exit_code = sig;
+ 			signal->group_stop_count = 0;
+ 			__for_each_thread(signal, t) {
++#ifdef __K3_NATIVE_T27__
++				task_clear_jobctl_pending(t, &JOBCTL_PENDING_MASK);
++#else
+ 				task_clear_jobctl_pending(t, JOBCTL_PENDING_MASK);
++#endif
+ 				sigaddset(&t->pending.signal, SIGKILL);
+ 				signal_wake_up(t, 1);
+ 			}
+@@ -1413,10 +1516,18 @@
+ 	int count = 0;
+ 
+ 	p->signal->group_stop_count = 0;
++#ifdef __K3_NATIVE_T27__
++	task_clear_jobctl_pending(p, &JOBCTL_PENDING_MASK);
++#else
+ 	task_clear_jobctl_pending(p, JOBCTL_PENDING_MASK);
++#endif
+ 
+ 	for_other_threads(p, t) {
++#ifdef __K3_NATIVE_T27__
++		task_clear_jobctl_pending(t, &JOBCTL_PENDING_MASK);
++#else
+ 		task_clear_jobctl_pending(t, JOBCTL_PENDING_MASK);
++#endif
+ 		count++;
+ 
+ 		/* Don't bother with already dead threads */
+@@ -2489,7 +2600,11 @@
+ 		return exit_code;
+ 
+ 	set_special_state(TASK_TRACED);
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&current->jobctl.flags, &JOBCTL_TRACED);
++#else
+ 	current->jobctl |= JOBCTL_TRACED;
++#endif
+ 
+ 	/*
+ 	 * We're committing to trapping.  TRACED should be visible before
+@@ -2522,13 +2637,25 @@
+ 	 * could be clear now.  We act as if SIGCONT is received after
+ 	 * TASK_TRACED is entered - ignore it.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (why == CLD_STOPPED && (k3_task_flags_test(&current->jobctl.flags, &JOBCTL_STOP_PENDING)))
++#else
+ 	if (why == CLD_STOPPED && (current->jobctl & JOBCTL_STOP_PENDING))
++#endif
+ 		gstop_done = task_participate_group_stop(current);
+ 
+ 	/* any trap clears pending STOP trap, STOP trap clears NOTIFY */
++#ifdef __K3_NATIVE_T27__
++	task_clear_jobctl_pending(current, &JOBCTL_TRAP_STOP);
++#else
+ 	task_clear_jobctl_pending(current, JOBCTL_TRAP_STOP);
++#endif
+ 	if (info && info->si_code >> 8 == PTRACE_EVENT_STOP)
++#ifdef __K3_NATIVE_T27__
++		task_clear_jobctl_pending(current, &JOBCTL_TRAP_NOTIFY);
++#else
+ 		task_clear_jobctl_pending(current, JOBCTL_TRAP_NOTIFY);
++#endif
+ 
+ 	/* entering a trap, clear TRAPPING */
+ 	task_clear_jobctl_trapping(current);
+@@ -2598,7 +2725,13 @@
+ 	current->exit_code = 0;
+ 
+ 	/* LISTENING can be set only during STOP traps, clear it */
++#ifdef __K3_NATIVE_T27__
++	struct k3_task_flags drop = JOBCTL_LISTENING;
++	k3_task_flags_set(&drop, &JOBCTL_PTRACE_FROZEN);
++	k3_task_flags_clear(&current->jobctl.flags, &drop);
++#else
+ 	current->jobctl &= ~(JOBCTL_LISTENING | JOBCTL_PTRACE_FROZEN);
++#endif
+ 
+ 	/*
+ 	 * Queued signals ignored us while we were stopped for tracing.
+@@ -2664,14 +2797,31 @@
+ {
+ 	struct signal_struct *sig = current->signal;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&current->jobctl.flags, &JOBCTL_STOP_PENDING))) {
++#else
+ 	if (!(current->jobctl & JOBCTL_STOP_PENDING)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		struct k3_task_flags gstop = JOBCTL_STOP_PENDING;
++#else
+ 		unsigned long gstop = JOBCTL_STOP_PENDING | JOBCTL_STOP_CONSUME;
++#endif
+ 		struct task_struct *t;
+ 
+ 		/* signr will be recorded in task->jobctl for retries */
++#ifdef __K3_NATIVE_T27__
++		WARN_ON_ONCE((unsigned int)signr > 65535U);
++		k3_task_flags_set(&gstop, &JOBCTL_STOP_CONSUME);
++#else
+ 		WARN_ON_ONCE(signr & ~JOBCTL_STOP_SIGMASK);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++		if (!likely(k3_task_flags_test(&current->jobctl.flags, &JOBCTL_STOP_DEQUEUED)) ||
++#else
+ 		if (!likely(current->jobctl & JOBCTL_STOP_DEQUEUED) ||
++#endif
+ 		    unlikely(sig->flags & SIGNAL_GROUP_EXIT) ||
+ 		    unlikely(sig->group_exec_task))
+ 			return false;
+@@ -2698,7 +2848,11 @@
+ 			sig->group_exit_code = signr;
+ 
+ 		sig->group_stop_count = 0;
++#ifdef __K3_NATIVE_T27__
++		if (k3_set_pending(current, &gstop, signr))
++#else
+ 		if (task_set_jobctl_pending(current, signr | gstop))
++#endif
+ 			sig->group_stop_count++;
+ 
+ 		for_other_threads(current, t) {
+@@ -2708,7 +2862,11 @@
+ 			 * so this check has no races.
+ 			 */
+ 			if (!task_is_stopped(t) &&
++#ifdef __K3_NATIVE_T27__
++			    k3_set_pending(t, &gstop, signr)) {
++#else
+ 			    task_set_jobctl_pending(t, signr | gstop)) {
++#endif
+ 				sig->group_stop_count++;
+ 				if (likely(!(t->ptrace & PT_SEIZED)))
+ 					signal_wake_up(t, 0);
+@@ -2729,7 +2887,11 @@
+ 		if (task_participate_group_stop(current))
+ 			notify = CLD_STOPPED;
+ 
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&current->jobctl.flags, &JOBCTL_STOPPED);
++#else
+ 		current->jobctl |= JOBCTL_STOPPED;
++#endif
+ 		set_special_state(TASK_STOPPED);
+ 		spin_unlock_irq(&current->sighand->siglock);
+ 
+@@ -2757,7 +2919,11 @@
+ 		 * While ptraced, group stop is handled by STOP trap.
+ 		 * Schedule it and let the caller deal with it.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		task_set_jobctl_pending(current, &JOBCTL_TRAP_STOP);
++#else
+ 		task_set_jobctl_pending(current, JOBCTL_TRAP_STOP);
++#endif
+ 		return false;
+ 	}
+ }
+@@ -2780,7 +2946,11 @@
+ static void do_jobctl_trap(void)
+ {
+ 	struct signal_struct *signal = current->signal;
++#ifdef __K3_NATIVE_T27__
++	int signr = current->jobctl.stop_signal;
++#else
+ 	int signr = current->jobctl & JOBCTL_STOP_SIGMASK;
++#endif
+ 
+ 	if (current->ptrace & PT_SEIZED) {
+ 		if (!signal->group_stop_count &&
+@@ -2813,8 +2983,13 @@
+ 	 * let's make another loop to give it a chance to be handled.
+ 	 * In any case, we'll return back.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->jobctl.flags, &JOBCTL_PENDING_MASK) ||
++	    !k3_task_flags_test(&current->jobctl.flags, &JOBCTL_TRAP_FREEZE)) {
++#else
+ 	if ((current->jobctl & (JOBCTL_PENDING_MASK | JOBCTL_TRAP_FREEZE)) !=
+ 	     JOBCTL_TRAP_FREEZE) {
++#endif
+ 		spin_unlock_irq(&current->sighand->siglock);
+ 		return;
+ 	}
+@@ -2851,7 +3026,11 @@
+ 	 * not cleared by SIGCONT while we were sleeping. See also the
+ 	 * comment in dequeue_signal().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&current->jobctl.flags, &JOBCTL_STOP_DEQUEUED);
++#else
+ 	current->jobctl |= JOBCTL_STOP_DEQUEUED;
++#endif
+ 	signr = ptrace_stop(signr, CLD_TRAPPED, 0, info);
+ 
+ 	/* We're back.  Did the debugger cancel the sig?  */
+@@ -2989,16 +3168,32 @@
+ 			goto fatal;
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_task_flags_test(&current->jobctl.flags, &JOBCTL_STOP_PENDING)) &&
++#else
+ 		if (unlikely(current->jobctl & JOBCTL_STOP_PENDING) &&
++#endif
+ 		    do_signal_stop(0))
+ 			goto relock;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_task_flags_test2(&current->jobctl.flags, &JOBCTL_TRAP_MASK, &JOBCTL_TRAP_FREEZE))) {
++#else
+ 		if (unlikely(current->jobctl &
+ 			     (JOBCTL_TRAP_MASK | JOBCTL_TRAP_FREEZE))) {
++#endif
++#ifdef __K3_NATIVE_T27__
++			if (k3_task_flags_test(&current->jobctl.flags, &JOBCTL_TRAP_MASK)) {
++#else
+ 			if (current->jobctl & JOBCTL_TRAP_MASK) {
++#endif
+ 				do_jobctl_trap();
+ 				spin_unlock_irq(&sighand->siglock);
++#ifdef __K3_NATIVE_T27__
++			} else if (k3_task_flags_test(&current->jobctl.flags, &JOBCTL_TRAP_FREEZE))
++#else
+ 			} else if (current->jobctl & JOBCTL_TRAP_FREEZE)
++#endif
+ 				do_freezer_trap();
+ 
+ 			goto relock;
+@@ -3254,7 +3449,11 @@
+ 			signotset(&unblocked);
+ 			retarget_shared_pending(tsk, &unblocked);
+ 
++#ifdef __K3_NATIVE_T27__
++			if (unlikely(k3_task_flags_test(&tsk->jobctl.flags, &JOBCTL_STOP_PENDING)) &&
++#else
+ 			if (unlikely(tsk->jobctl & JOBCTL_STOP_PENDING) &&
++#endif
+ 			    task_participate_group_stop(tsk))
+ 				group_stop = CLD_STOPPED;
+ 		}
+--- a/kernel/ptrace.c
++++ b/kernel/ptrace.c
+@@ -136,7 +136,11 @@
+ 	 * Clear all pending traps and TRAPPING.  TRAPPING should be
+ 	 * cleared regardless of JOBCTL_STOP_PENDING.  Do it explicitly.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	task_clear_jobctl_pending(child, &JOBCTL_TRAP_MASK);
++#else
+ 	task_clear_jobctl_pending(child, JOBCTL_TRAP_MASK);
++#endif
+ 	task_clear_jobctl_trapping(child);
+ 
+ 	/*
+@@ -146,7 +150,11 @@
+ 	if (!(child->flags & PF_EXITING) &&
+ 	    (child->signal->flags & SIGNAL_STOP_STOPPED ||
+ 	     child->signal->group_stop_count))
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&child->jobctl.flags, &JOBCTL_STOP_PENDING);
++#else
+ 		child->jobctl |= JOBCTL_STOP_PENDING;
++#endif
+ 
+ 	/*
+ 	 * If transition to TASK_STOPPED is pending or in TASK_TRACED, kick
+@@ -154,7 +162,11 @@
+ 	 * is in TASK_TRACED; otherwise, we might unduly disrupt
+ 	 * TASK_KILLABLE sleeps.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&child->jobctl.flags, &JOBCTL_STOP_PENDING) || task_is_traced(child))
++#else
+ 	if (child->jobctl & JOBCTL_STOP_PENDING || task_is_traced(child))
++#endif
+ 		ptrace_signal_wake_up(child, true);
+ 
+ 	spin_unlock(&child->sighand->siglock);
+@@ -186,13 +198,21 @@
+ 	bool ret = false;
+ 
+ 	/* Lockless, nobody but us can set this flag */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&task->jobctl.flags, &JOBCTL_LISTENING))
++#else
+ 	if (task->jobctl & JOBCTL_LISTENING)
++#endif
+ 		return ret;
+ 
+ 	spin_lock_irq(&task->sighand->siglock);
+ 	if (task_is_traced(task) && !looks_like_a_spurious_pid(task) &&
+ 	    !__fatal_signal_pending(task)) {
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&task->jobctl.flags, &JOBCTL_PTRACE_FROZEN);
++#else
+ 		task->jobctl |= JOBCTL_PTRACE_FROZEN;
++#endif
+ 		ret = true;
+ 	}
+ 	spin_unlock_irq(&task->sighand->siglock);
+@@ -210,9 +230,17 @@
+ 	 * not set JOBCTL_PTRACE_FROZEN or enter __TASK_TRACED anew.
+ 	 */
+ 	if (lock_task_sighand(task, &flags)) {
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_clear(&task->jobctl.flags, &JOBCTL_PTRACE_FROZEN);
++#else
+ 		task->jobctl &= ~JOBCTL_PTRACE_FROZEN;
++#endif
+ 		if (__fatal_signal_pending(task)) {
++#ifdef __K3_NATIVE_T27__
++			k3_task_flags_clear(&task->jobctl.flags, &JOBCTL_TRACED);
++#else
+ 			task->jobctl &= ~JOBCTL_TRACED;
++#endif
+ 			wake_up_state(task, __TASK_TRACED);
+ 		}
+ 		unlock_task_sighand(task, &flags);
+@@ -287,6 +315,16 @@
+ }
+ 
+ /* Returns 0 on success, -errno on denial. */
++#ifdef __K3_NATIVE_T27__
++static bool k3_ptrace_trap_stop(struct task_struct *task)
++{
++	struct k3_task_flags trap = JOBCTL_TRAP_STOP;
++
++	k3_task_flags_set(&trap, &JOBCTL_TRAPPING);
++	return task_set_jobctl_pending(task, &trap);
++}
++#endif
++
+ static int __ptrace_may_access(struct task_struct *task, unsigned int mode)
+ {
+ 	const struct cred *cred = current_cred(), *tcred;
+@@ -410,8 +448,16 @@
+ 	 * in and out of STOPPED are protected by siglock.
+ 	 */
+ 	if (task_is_stopped(task) &&
++#ifdef __K3_NATIVE_T27__
++	    k3_ptrace_trap_stop(task)) {
++#else
+ 	    task_set_jobctl_pending(task, JOBCTL_TRAP_STOP | JOBCTL_TRAPPING)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_clear(&task->jobctl.flags, &JOBCTL_STOPPED);
++#else
+ 		task->jobctl &= ~JOBCTL_STOPPED;
++#endif
+ 		signal_wake_up_state(task, __TASK_STOPPED);
+ 	}
+ }
+@@ -482,7 +528,11 @@
+ 	 * __ptrace_unlink() if it wasn't already cleared by the tracee;
+ 	 * and until then nobody can ptrace this task.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	wait_on_bit(&task->jobctl.flags.words[0], JOBCTL_TRAPPING_BIT, TASK_KILLABLE);
++#else
+ 	wait_on_bit(&task->jobctl, JOBCTL_TRAPPING_BIT, TASK_KILLABLE);
++#endif
+ 	proc_ptrace_connector(task, PTRACE_ATTACH);
+ 
+ 	return 0;
+@@ -871,7 +921,11 @@
+ 	 */
+ 	spin_lock_irq(&child->sighand->siglock);
+ 	child->exit_code = data;
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_clear(&child->jobctl.flags, &JOBCTL_TRACED);
++#else
+ 	child->jobctl &= ~JOBCTL_TRACED;
++#endif
+ 	wake_up_state(child, __TASK_TRACED);
+ 	spin_unlock_irq(&child->sighand->siglock);
+ 
+@@ -1264,8 +1318,16 @@
+ 		 * STOP, this INTERRUPT should clear LISTEN and re-trap
+ 		 * tracee into STOP.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (likely(task_set_jobctl_pending(child, &JOBCTL_TRAP_STOP)))
++#else
+ 		if (likely(task_set_jobctl_pending(child, JOBCTL_TRAP_STOP)))
++#endif
++#ifdef __K3_NATIVE_T27__
++			ptrace_signal_wake_up(child, k3_task_flags_test(&child->jobctl.flags, &JOBCTL_LISTENING));
++#else
+ 			ptrace_signal_wake_up(child, child->jobctl & JOBCTL_LISTENING);
++#endif
+ 
+ 		unlock_task_sighand(child, &flags);
+ 		ret = 0;
+@@ -1285,12 +1347,20 @@
+ 
+ 		si = child->last_siginfo;
+ 		if (likely(si && (si->si_code >> 8) == PTRACE_EVENT_STOP)) {
++#ifdef __K3_NATIVE_T27__
++			k3_task_flags_set(&child->jobctl.flags, &JOBCTL_LISTENING);
++#else
+ 			child->jobctl |= JOBCTL_LISTENING;
++#endif
+ 			/*
+ 			 * If NOTIFY is set, it means event happened between
+ 			 * start of this trap and now.  Trigger re-trap.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			if (k3_task_flags_test(&child->jobctl.flags, &JOBCTL_TRAP_NOTIFY))
++#else
+ 			if (child->jobctl & JOBCTL_TRAP_NOTIFY)
++#endif
+ 				ptrace_signal_wake_up(child, true);
+ 			ret = 0;
+ 		}

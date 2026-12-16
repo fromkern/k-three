@@ -1,0 +1,69 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -29,6 +29,9 @@
+ #include <linux/proc_fs.h>
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ #include <linux/tty.h>
++#else
++/* Always provided by kernel/exit.c, including !TTY. */
++extern int is_current_pgrp_orphaned(void);
+ #endif
+ #include <linux/binfmts.h>
+ #include <linux/coredump.h>
+@@ -3582,7 +3585,12 @@
+ 	 */
+ 	cgroup_threadgroup_change_begin(tsk);
+ 
++#ifdef __K3_NATIVE_T27__
++	spin_lock_irq(&tsk->sighand->siglock);
++	{
++#else
+ 	scoped_guard(spinlock_irq, &tsk->sighand->siglock) {
++#endif
+ #ifdef __K3_NATIVE_T27__
+ 		k3_task_flags_set(&tsk->flags, &PF_EXITING);
+ #else
+@@ -3608,6 +3616,9 @@
+ 		}
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	spin_unlock_irq(&tsk->sighand->siglock);
++#endif
+ 	cgroup_threadgroup_change_end(tsk);
+ 
+ 	flush_sigqueue_list(&sigq_list);
+@@ -4539,6 +4550,25 @@
+ 		type = PIDTYPE_TGID;
+ 		break;
+ 	default: {
++#ifdef __K3_NATIVE_T27__
++		struct fd f = fdget(pidfd);
++
++		if (fd_empty(f))
++			return -EBADF;
++		pid = pidfd_to_pid(fd_file(f));
++		if (IS_ERR(pid)) {
++			ret = PTR_ERR(pid);
++		} else if (!access_pidfd_pidns(pid)) {
++			ret = -EINVAL;
++		} else {
++			/* f_flags carries the numeric open(2) UAPI value. */
++			type = (fd_file(f)->f_flags / PIDFD_THREAD) % 2 ?
++				PIDTYPE_PID : PIDTYPE_TGID;
++			ret = do_pidfd_send_signal(pid, sig, type, info, flags);
++		}
++		fdput(f);
++		return ret;
++#else
+ 		CLASS(fd, f)(pidfd);
+ 		if (fd_empty(f))
+ 			return -EBADF;
+@@ -4558,6 +4588,7 @@
+ 			type = PIDTYPE_TGID;
+ 
+ 		return do_pidfd_send_signal(pid, sig, type, info, flags);
++#endif
+ 	}
+ 	}
+ 

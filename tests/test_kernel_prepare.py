@@ -557,6 +557,10 @@ int k3_verify_mm_inherit(void)
     def requires(obj,names):
         refs={r['symbol'] for r in obj['relocations']}-{s['name'] for s in obj['symbols']}
         if not names<=refs:raise ValueError('missing kernel imports: '+repr(names-refs))
+    restart=build_unit('kernel','restart_syscall')
+    requires(restart,{'fn_current_thread_info'})
+    if not {'fn_sys_restart_syscall','fn_do_no_restart_syscall'}<={s['name'] for s in restart['symbols'] if s['global']}:
+        raise ValueError('missing restart block entry points')
     traps=build_unit('arch/k3/kernel','traps')
     requires(traps,{'fn__printk','fn_panic'})
     build_unit('arch/k3/kernel','entry')
@@ -591,6 +595,8 @@ int k3_verify_mm_inherit(void)
             raise ValueError('weak final timestamp data')
         requires(stamp,{'g_init_user_ns'})
         check_version_timestamp(stamp,out)
+        requires(build_unit('kernel','signal'),{'fn_k3_signal_user_sp','fn_schedule_hrtimeout_range'})
+        build_unit('kernel/time','sleep_timeout')
         panic=build_unit('kernel','panic')
         softirq=build_unit('kernel','softirq')
         fs_struct=build_unit('fs','fs_struct')
@@ -696,7 +702,7 @@ struct uts_namespace *k3_uts_import(u64 flags, struct user_namespace *user, stru
 }
 """)
         requires(build_unit('arch/k3/lib','k3-uts-import'),{'fn_copy_utsname'})
-    checks=[out/'arch/k3/kernel/signal.o',out/'arch/k3/kernel/process.o',out/'lib/cmdline.o']
+    checks=[out/'kernel/restart_syscall.o',out/'arch/k3/kernel/signal.o',out/'arch/k3/kernel/process.o',out/'lib/cmdline.o']
     for unit in ('signal','cap','vtime','xarray','dev','work','address','rate','clock','radix','uevent','boot-task','range','debug','mount','namespace','ring','clone','hrtimer','vma','section','signal-time','ioport','ioprio','slab','wakeup','boundary','file','signal-entry'):
         name='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(name+'.c')).write_bytes((ROOT/'tests/linux'/(name+'.c')).read_bytes())

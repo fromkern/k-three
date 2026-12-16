@@ -4,6 +4,8 @@
 #include <asm/ptrace.h>
 #include <asm/signal.h>
 
+int k3_signal_user_sp(unsigned long *sp);
+
 /* The software prefix and saved control registers are separate on T27.
  * The signal layer owns mask publication via set_current_blocked().
  */

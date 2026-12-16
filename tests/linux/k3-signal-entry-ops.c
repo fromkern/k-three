@@ -14,6 +14,8 @@ int k3_signal_entry_ops(void)
     struct sigcontext context;
     sigset_t mask, restored;
 
+    unsigned long sp = 123;
+    if (k3_signal_user_sp(&sp) != -EFAULT || sp != 123) return 21;
     sigfillset(&mask);
     sigemptyset(&restored);
     if (k3_pack_sigcontext(&context, &before, 10, 20, &mask) != -EINVAL) return 1;

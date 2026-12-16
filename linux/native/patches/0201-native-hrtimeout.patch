@@ -1,0 +1,111 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -4200,7 +4200,11 @@
+ static int do_sigtimedwait(const sigset_t *which, kernel_siginfo_t *info,
+ 		    const struct timespec64 *ts)
+ {
++#ifdef __K3_NATIVE_T27__
++	ktime_t *to = NULL, timeout = K3_TIME_MAX_INIT;
++#else
+ 	ktime_t *to = NULL, timeout = KTIME_MAX;
++#endif
+ 	struct task_struct *tsk = current;
+ 	sigset_t mask = *which;
+ 	enum pid_type type;
+@@ -4221,7 +4225,11 @@
+ 
+ 	spin_lock_irq(&tsk->sighand->siglock);
+ 	sig = dequeue_signal(&mask, info, &type);
++#ifdef __K3_NATIVE_T27__
++	if (!sig && (timeout.low || timeout.high)) {
++#else
+ 	if (!sig && timeout) {
++#endif
+ 		/*
+ 		 * None ready, temporarily unblock those we're interested
+ 		 * while we are sleeping in so that we'll be awakened when
+--- a/include/linux/hrtimer.h
++++ b/include/linux/hrtimer.h
+@@ -429,10 +429,10 @@
+ extern long hrtimer_nanosleep(ktime_t rqtp, const enum hrtimer_mode mode,
+ 			      const clockid_t clockid);
+ 
+-extern int schedule_hrtimeout_range(ktime_t *expires, u64 delta,
++extern int schedule_hrtimeout_range(ktime_t *expires, hrtimer_delta_t delta,
+ 				    const enum hrtimer_mode mode);
+ extern int schedule_hrtimeout_range_clock(ktime_t *expires,
+-					  u64 delta,
++					  hrtimer_delta_t delta,
+ 					  const enum hrtimer_mode mode,
+ 					  clockid_t clock_id);
+ extern int schedule_hrtimeout(ktime_t *expires, const enum hrtimer_mode mode);
+--- a/kernel/time/sleep_timeout.c
++++ b/kernel/time/sleep_timeout.c
+@@ -3,6 +3,9 @@
+  *  Kernel internal schedule timeout and sleeping functions
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/delay.h>
+ #include <linux/jiffies.h>
+ #include <linux/timer.h>
+@@ -186,7 +189,7 @@
+  * Details are explained in schedule_hrtimeout_range() function description as
+  * this function is commonly used.
+  */
+-int __sched schedule_hrtimeout_range_clock(ktime_t *expires, u64 delta,
++int __sched schedule_hrtimeout_range_clock(ktime_t *expires, hrtimer_delta_t delta,
+ 					   const enum hrtimer_mode mode, clockid_t clock_id)
+ {
+ 	struct hrtimer_sleeper t;
+@@ -195,7 +198,11 @@
+ 	 * Optimize when a zero timeout value is given. It does not
+ 	 * matter whether this is an absolute or a relative time.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (expires && !expires->low && !expires->high) {
++#else
+ 	if (expires && *expires == 0) {
++#endif
+ 		__set_current_state(TASK_RUNNING);
+ 		return 0;
+ 	}
+@@ -257,7 +264,7 @@
+  * timer expired by a signal (only possible in state TASK_INTERRUPTIBLE) or
+  * by an explicit wakeup, it returns -EINTR.
+  */
+-int __sched schedule_hrtimeout_range(ktime_t *expires, u64 delta,
++int __sched schedule_hrtimeout_range(ktime_t *expires, hrtimer_delta_t delta,
+ 				     const enum hrtimer_mode mode)
+ {
+ 	return schedule_hrtimeout_range_clock(expires, delta, mode,
+@@ -275,7 +282,12 @@
+  */
+ int __sched schedule_hrtimeout(ktime_t *expires, const enum hrtimer_mode mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	const hrtimer_delta_t zero = { 0, 0 };
++	return schedule_hrtimeout_range(expires, zero, mode);
++#else
+ 	return schedule_hrtimeout_range(expires, 0, mode);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(schedule_hrtimeout);
+ 
+@@ -362,7 +374,14 @@
+ void __sched usleep_range_state(unsigned long min, unsigned long max, unsigned int state)
+ {
+ 	ktime_t exp = ktime_add_us(ktime_get(), min);
++#ifdef __K3_NATIVE_T27__
++	hrtimer_delta_t delta = { max - min, 0 };
++	const hrtimer_delta_t scale = { NSEC_PER_USEC, 0 };
++
++	k3_u54_mul_wrap(&delta, &scale, &delta);
++#else
+ 	u64 delta = (u64)(max - min) * NSEC_PER_USEC;
++#endif
+ 
+ 	if (WARN_ON_ONCE(max < min))
+ 		delta = 0;

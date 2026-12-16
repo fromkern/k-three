@@ -1,0 +1,246 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -105,7 +105,11 @@
+ 		return true;
+ 
+ 	/* Only allow kernel generated signals to this kthread */
++#ifdef __K3_NATIVE_T27__
++	if (unlikely((k3_task_flags_test(&t->flags, &PF_KTHREAD)) &&
++#else
+ 	if (unlikely((t->flags & PF_KTHREAD) &&
++#endif
+ 		     (handler == SIG_KTHREAD_KERNEL) && !force))
+ 		return true;
+ 
+@@ -1097,7 +1101,11 @@
+ 	if (sigismember(&p->blocked, sig))
+ 		return false;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&p->flags, &PF_EXITING))
++#else
+ 	if (p->flags & PF_EXITING)
++#endif
+ 		return false;
+ 
+ 	if (sig == SIGKILL)
+@@ -1201,7 +1209,11 @@
+ {
+ 	lockdep_assert_held(&t->sighand->siglock);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&t->flags, &PF_EXITING)))
++#else
+ 	if (!(t->flags & PF_EXITING))
++#endif
+ 		return true;
+ 
+ 	return type != PIDTYPE_PID;
+@@ -1239,7 +1251,11 @@
+ 	/*
+ 	 * Skip useless siginfo allocation for SIGKILL and kernel threads.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((sig == SIGKILL) || (k3_task_flags_test(&t->flags, &PF_KTHREAD)))
++#else
+ 	if ((sig == SIGKILL) || (t->flags & PF_KTHREAD))
++#endif
+ 		goto out_set;
+ 
+ 	/*
+@@ -1492,7 +1508,11 @@
+ 	 */
+ 	if (action->sa.sa_handler == SIG_DFL &&
+ 	    (!t->ptrace || (handler == HANDLER_EXIT)))
++#ifdef __K3_NATIVE_T27__
++		t->signal->flags = k3_flags_word_clear(t->signal->flags, SIGNAL_UNKILLABLE);
++#else
+ 		t->signal->flags &= ~SIGNAL_UNKILLABLE;
++#endif
+ 	ret = send_signal_locked(sig, info, t, PIDTYPE_PID);
+ 	/* This can happen if the signal was already pending and blocked */
+ 	if (!task_sigpending(t))
+@@ -2173,7 +2193,11 @@
+ 	struct task_struct *t = pid_task(tmr->it_pid, tmr->it_pid_type);
+ 
+ 	if (t && tmr->it_pid_type != PIDTYPE_PID &&
++#ifdef __K3_NATIVE_T27__
++	    same_thread_group(t, current) && !(k3_task_flags_test(&current->flags, &PF_EXITING)))
++#else
+ 	    same_thread_group(t, current) && !(current->flags & PF_EXITING))
++#endif
+ 		t = current;
+ 	return t;
+ }
+@@ -2440,14 +2464,30 @@
+ 	info.si_utime = nsec_to_clock_t(utime + tsk->signal->utime);
+ 	info.si_stime = nsec_to_clock_t(stime + tsk->signal->stime);
+ 
++#ifdef __K3_NATIVE_T27__
++	info.si_status = tsk->exit_code % 128;
++#else
+ 	info.si_status = tsk->exit_code & 0x7f;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if ((tsk->exit_code / 128) % 2)
++#else
+ 	if (tsk->exit_code & 0x80)
++#endif
+ 		info.si_code = CLD_DUMPED;
++#ifdef __K3_NATIVE_T27__
++	else if (tsk->exit_code % 128)
++#else
+ 	else if (tsk->exit_code & 0x7f)
++#endif
+ 		info.si_code = CLD_KILLED;
+ 	else {
+ 		info.si_code = CLD_EXITED;
++#ifdef __K3_NATIVE_T27__
++		info.si_status = tsk->exit_code / 256;
++#else
+ 		info.si_status = tsk->exit_code >> 8;
++#endif
+ 	}
+ 
+ 	psig = tsk->parent->sighand;
+@@ -2536,10 +2576,18 @@
+  		info.si_status = SIGCONT;
+  		break;
+  	case CLD_STOPPED:
+- 		info.si_status = tsk->signal->group_exit_code & 0x7f;
++#ifdef __K3_NATIVE_T27__
++		info.si_status = tsk->signal->group_exit_code % 128;
++#else
++		info.si_status = tsk->signal->group_exit_code & 0x7f;
++#endif
+  		break;
+  	case CLD_TRAPPED:
+- 		info.si_status = tsk->exit_code & 0x7f;
++#ifdef __K3_NATIVE_T27__
++		info.si_status = tsk->exit_code % 128;
++#else
++		info.si_status = tsk->exit_code & 0x7f;
++#endif
+  		break;
+  	default:
+  		BUG();
+@@ -2760,7 +2808,11 @@
+ {
+ 	int signr;
+ 
++#ifdef __K3_NATIVE_T27__
++	BUG_ON((unsigned int)exit_code > 65535U || exit_code % 128 != SIGTRAP);
++#else
+ 	BUG_ON((exit_code & (0x7f | ~0xffff)) != SIGTRAP);
++#endif
+ 	if (unlikely(task_work_pending(current)))
+ 		task_work_run();
+ 
+@@ -2957,7 +3009,11 @@
+ 		    !(signal->flags & SIGNAL_STOP_STOPPED))
+ 			signr = SIGTRAP;
+ 		WARN_ON_ONCE(!signr);
++#ifdef __K3_NATIVE_T27__
++		ptrace_do_notify(signr, signr + PTRACE_EVENT_STOP * 256,
++#else
+ 		ptrace_do_notify(signr, signr | (PTRACE_EVENT_STOP << 8),
++#endif
+ 				 CLD_STOPPED, 0);
+ 	} else {
+ 		WARN_ON_ONCE(!signr);
+@@ -3126,7 +3182,11 @@
+ 		else
+ 			why = CLD_STOPPED;
+ 
++#ifdef __K3_NATIVE_T27__
++		signal->flags = k3_flags_word_clear(signal->flags, SIGNAL_CLD_MASK);
++#else
+ 		signal->flags &= ~SIGNAL_CLD_MASK;
++#endif
+ 
+ 		spin_unlock_irq(&sighand->siglock);
+ 
+@@ -3309,7 +3369,11 @@
+ 		/*
+ 		 * Anything else is fatal, maybe with a core dump.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&current->flags, &PF_SIGNALED);
++#else
+ 		current->flags |= PF_SIGNALED;
++#endif
+ 
+ 		if (sig_kernel_coredump(signr)) {
+ 			if (print_fatal_signals)
+@@ -3334,7 +3398,11 @@
+ 		 * cannot call do_exit() on their behalf. Note that ksig won't
+ 		 * be properly initialized, PF_USER_WORKER's shouldn't use it.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_task_flags_test(&current->flags, &PF_USER_WORKER))
++#else
+ 		if (current->flags & PF_USER_WORKER)
++#endif
+ 			goto out;
+ 
+ 		/*
+@@ -3410,7 +3478,11 @@
+ 		return;
+ 
+ 	for_other_threads(tsk, t) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_task_flags_test(&t->flags, &PF_EXITING))
++#else
+ 		if (t->flags & PF_EXITING)
++#endif
+ 			continue;
+ 
+ 		if (!has_pending_signals(&retarget, &t->blocked))
+@@ -3438,7 +3510,11 @@
+ 	cgroup_threadgroup_change_begin(tsk);
+ 
+ 	scoped_guard(spinlock_irq, &tsk->sighand->siglock) {
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&tsk->flags, &PF_EXITING);
++#else
+ 		tsk->flags |= PF_EXITING;
++#endif
+ 
+ 		sigqueue_dequeue_pending(&tsk->pending, &sigq_list);
+ 
+@@ -4364,6 +4440,13 @@
+ 	enum pid_type type;
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* Accept no selector or exactly one native scope flag. */
++	if (flags && flags != PIDFD_SIGNAL_THREAD &&
++	    flags != PIDFD_SIGNAL_THREAD_GROUP &&
++	    flags != PIDFD_SIGNAL_PROCESS_GROUP)
++		return -EINVAL;
++#else
+ 	/* Enforce flags be set to 0 until we add an extension. */
+ 	if (flags & ~PIDFD_SEND_SIGNAL_FLAGS)
+ 		return -EINVAL;
+@@ -4371,6 +4454,7 @@
+ 	/* Ensure that only a single signal scope determining flag is set. */
+ 	if (hweight32(flags & PIDFD_SEND_SIGNAL_FLAGS) > 1)
+ 		return -EINVAL;
++#endif
+ 
+ 	switch (pidfd) {
+ 	case PIDFD_SELF_THREAD:
+@@ -4704,7 +4788,13 @@
+ 		if (unlikely(on_sig_stack(sp)))
+ 			return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++		if ((unsigned int)ss_flags >= 2U * SS_AUTODISARM)
++			return -EINVAL;
++		ss_mode = ss_flags % SS_AUTODISARM;
++#else
+ 		ss_mode = ss_flags & ~SS_FLAG_BITS;
++#endif
+ 		if (unlikely(ss_mode != SS_DISABLE && ss_mode != SS_ONSTACK &&
+ 				ss_mode != 0))
+ 			return -EINVAL;

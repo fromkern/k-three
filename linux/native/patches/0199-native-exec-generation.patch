@@ -1,0 +1,77 @@
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -16,6 +16,7 @@
+ #include <linux/cpumask_types.h>
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_task_flags.h>
++#include <asm/k3_exec_id.h>
+ #endif
+ 
+ #include <linux/cache.h>
+@@ -1341,8 +1342,13 @@
+ 	struct syscall_user_dispatch	syscall_dispatch;
+ 
+ 	/* Thread group tracking: */
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				parent_exec_id;
++	__k3_u54				self_exec_id;
++#else
+ 	u64				parent_exec_id;
+ 	u64				self_exec_id;
++#endif
+ 
+ 	/* Protection against (de-)allocation: mm, files, fs, tty, keyrings, mems_allowed, mempolicy: */
+ 	spinlock_t			alloc_lock;
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1274,7 +1274,11 @@
+ 
+ 	/* An exec changes our domain. We are no longer part of the thread
+ 	   group */
++#ifdef __K3_NATIVE_T27__
++	k3_exec_advance(&me->self_exec_id);
++#else
+ 	WRITE_ONCE(me->self_exec_id, me->self_exec_id + 1);
++#endif
+ 	flush_signal_handlers(me, 0);
+ 
+ 	retval = set_cred_ucounts(bprm->cred);
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -2431,14 +2431,22 @@
+ 	/* CLONE_PARENT re-uses the old parent */
+ 	if (clone_flags & (CLONE_PARENT|CLONE_THREAD)) {
+ 		p->real_parent = current->real_parent;
++#ifdef __K3_NATIVE_T27__
++		k3_exec_inherit(&p->parent_exec_id, &current->parent_exec_id);
++#else
+ 		p->parent_exec_id = current->parent_exec_id;
++#endif
+ 		if (clone_flags & CLONE_THREAD)
+ 			p->exit_signal = -1;
+ 		else
+ 			p->exit_signal = current->group_leader->exit_signal;
+ 	} else {
+ 		p->real_parent = current;
++#ifdef __K3_NATIVE_T27__
++		k3_exec_inherit(&p->parent_exec_id, &current->self_exec_id);
++#else
+ 		p->parent_exec_id = current->self_exec_id;
++#endif
+ 		p->exit_signal = args->exit_signal;
+ 	}
+ 
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -2485,7 +2485,11 @@
+ 		 * This is only possible if parent == real_parent.
+ 		 * Check if it has changed security domain.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_exec_changed(&tsk->parent_exec_id, &tsk->parent->self_exec_id))
++#else
+ 		if (tsk->parent_exec_id != READ_ONCE(tsk->parent->self_exec_id))
++#endif
+ 			sig = SIGCHLD;
+ 	}
+ 

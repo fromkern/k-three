@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * linux/arch/k3/kernel/signal.c
  *
@@ -86,9 +86,9 @@ enum {
     K3_SIG_TRAP_VALID = 31
 };
 
-static int k3_signal_asid(const struct k3_exception_frame *frame)
+static int k3_user_trap_asid(void)
 {
-    if (!user_mode(&frame->regs) || !arch_irqs_disabled() ||
+    if (!arch_irqs_disabled() ||
         !k3t_read(K3_SIG_TRAP_VALID) || k3t_read(K3_SIG_CURRENT_ASID) ||
         k3t_read(K3_SIG_MODE) != 1)
         return 0;
@@ -98,6 +98,23 @@ static int k3_signal_asid(const struct k3_exception_frame *frame)
     if (k3t_write(K3_SIG_SP, k3t_read(K3_SIG_SP)))
         return 0;
     return k3t_read(K3_SIG_ASID);
+}
+
+static int k3_signal_asid(const struct k3_exception_frame *frame)
+{
+    return user_mode(&frame->regs) ? k3_user_trap_asid() : 0;
+}
+
+int k3_signal_user_sp(unsigned long *sp)
+{
+    unsigned long flags = arch_local_irq_save();
+    int err = -EFAULT;
+    if (k3_user_trap_asid() > 0) {
+        *sp = (unsigned long)k3t_read(K3_SIG_SP);
+        err = 0;
+    }
+    arch_local_irq_restore(flags);
+    return err;
 }
 
 int k3_save_user_sigcontext(struct sigcontext __user *dst,

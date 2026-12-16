@@ -1,0 +1,69 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -37,6 +37,8 @@
+ #include <linux/ptrace.h>
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_trap.h>
++#include <linux/poll.h>
++#include <asm/k3_sigchld.h>
+ #endif
+ #include <linux/signal.h>
+ #include <linux/signalfd.h>
+@@ -2461,7 +2463,11 @@
+ 	unsigned long flags;
+ 	struct sighand_struct *psig;
+ 	bool autoreap = false;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 utime, stime;
++#else
+ 	u64 utime, stime;
++#endif
+ 
+ 	WARN_ON_ONCE(sig == -1);
+ 
+@@ -2504,8 +2510,16 @@
+ 	rcu_read_unlock();
+ 
+ 	task_cputime(tsk, &utime, &stime);
++#ifdef __K3_NATIVE_T27__
++	info.si_utime = k3_sigchld_ticks(utime, &tsk->signal->utime);
++#else
+ 	info.si_utime = nsec_to_clock_t(utime + tsk->signal->utime);
++#endif
++#ifdef __K3_NATIVE_T27__
++	info.si_stime = k3_sigchld_ticks(stime, &tsk->signal->stime);
++#else
+ 	info.si_stime = nsec_to_clock_t(stime + tsk->signal->stime);
++#endif
+ 
+ #ifdef __K3_NATIVE_T27__
+ 	info.si_status = tsk->exit_code % 128;
+@@ -2589,7 +2603,11 @@
+ 	unsigned long flags;
+ 	struct task_struct *parent;
+ 	struct sighand_struct *sighand;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 utime, stime;
++#else
+ 	u64 utime, stime;
++#endif
+ 
+ 	if (for_ptracer) {
+ 		parent = tsk->parent;
+@@ -2610,8 +2628,16 @@
+ 	rcu_read_unlock();
+ 
+ 	task_cputime(tsk, &utime, &stime);
++#ifdef __K3_NATIVE_T27__
++	info.si_utime = k3_sigchld_ticks(utime, NULL);
++#else
+ 	info.si_utime = nsec_to_clock_t(utime);
++#endif
++#ifdef __K3_NATIVE_T27__
++	info.si_stime = k3_sigchld_ticks(stime, NULL);
++#else
+ 	info.si_stime = nsec_to_clock_t(stime);
++#endif
+ 
+  	info.si_code = why;
+  	switch (why) {
