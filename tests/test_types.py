@@ -32,6 +32,28 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_trit_projection_at_balanced_limits(self):
+        # Use runtime arguments so that constant folding cannot hide the
+        # conversion at either end of the balanced register range.
+        src=["int check(int x,int c,int u,int s,int v){"
+             "return (char)x==c && (unsigned char)x==u && "
+             "(short)x==s && (unsigned short)x==v;}",
+             "int main(void){"]
+        for power in (9,18,27):
+            half=3**power//2
+            for x in (half,half-1,-half,1-half,0,1,-1):
+                values=[x]
+                for width in (9,18):
+                    radix=3**width
+                    values.extend([(x+radix//2)%radix-radix//2,x%radix])
+                src.append("if(!check("+",".join(map(str,values))+"))return 1;")
+        src.append("return 42;}")
+        self.execute("\n".join(src))
+        asm=(self.path/'unit.s').read_text()
+        self.assertNotIn('__k3_divmod',asm)
+        self.assertIn('shri r5, #18',asm)
+        self.assertIn('shri r5, #9',asm)
+
     def test_register_tail_across_nested_calls_and_overflow(self):
         self.execute("""
 int next;

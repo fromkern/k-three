@@ -725,11 +725,17 @@ static void emit_conversion(FILE *out,int type)
     if(kind==TY_BOOL) {
         emit_truth_value(out);
     } else if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_SHORT || kind==TY_USHORT) {
-        bool narrow_short=kind==TY_SHORT || kind==TY_USHORT;
-        if(narrow_short) g_uses_short_conversion=true;else g_uses_char_conversion=true;
-        g_uses_divmod=true;
-        fprintf(out,"    push r2\n    push r5\n    push r6\n    ldi r2, #%d\n",(kind==TY_UCHAR || kind==TY_USHORT) ? 1 : 0);
-        fprintf(out,"    call %s\n    pop r6\n    pop r5\n    pop r2\n",narrow_short ? "__k3_short_convert" : "__k3_char_convert");
+        /* Discard the high trits by subtracting their exact contribution.
+         * The left shift restores only trits previously shifted out of
+         * position, so even the extreme balanced words do not overflow.
+         * r5 is expression scratch. Keep r1 live for lvalue stores. */
+        int width=(kind==TY_SHORT || kind==TY_USHORT) ? 18 : 9;
+        fprintf(out,"    mov r5, r0\n    shri r5, #%d\n    shli r5, #%d\n    sub r0, r0, r5\n",width,width);
+        if(kind==TY_UCHAR || kind==TY_USHORT) {
+            int done=++g_label_counter;
+            fprintf(out,"    brp r0, .L%d\n    brz r0, .L%d\n",done,done);
+            fprintf(out,"    li r5, #%d\n    add r0, r0, r5\n.L%d:\n",width==9 ? 19683 : 387420489,done);
+        }
     }
 }
 static void emit_unsigned_operation(FILE *out,token_type op)

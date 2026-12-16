@@ -144,7 +144,6 @@ static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
 static bool g_uses_lattice = false;
 static bool g_uses_index_addr;
-static bool g_uses_char_conversion,g_uses_short_conversion;
 enum { UWORD_MUL=1, UWORD_DIV=2, UWORD_SHL=4, UWORD_SHR=8 };
 static unsigned g_unsigned_ops;
 static bool g_parsing_unsigned_runtime;
@@ -508,7 +507,10 @@ static void gen_local_addr(FILE *out, int loc)
 static void gen_index_scratch(FILE *out)
 {
     g_uses_index_addr = true;
-    fprintf(out, "    push r6\n    call __k3_index_addr\n    pop r6\n");
+    /* This private leaf returns through r5. A zero delta already leaves
+     * the requested address in r1. Keep the C link in r6 throughout. */
+    int done=++g_label_counter;
+    fprintf(out, "    li r5, .L%d\n    brnz r0, __k3_index_addr\n.L%d:\n",done,done);
 }
 
 static void gen_index_addr(FILE *out)
@@ -1758,33 +1760,6 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         fprintf(out, "    ret\n\n");
     }
 
-    if (g_uses_char_conversion) {
-        fprintf(out,
-            "\n__k3_char_convert:\n"
-            "    push r1\n    push r2\n    push r3\n    push r4\n    push r5\n    push r6\n"
-            "    push r2\n    li r1, #19683\n    call __k3_divmod\n    mov r0, r1\n    pop r2\n"
-            "    brnz r2, .Lchar_unsigned\n"
-            "    li r1, #9841\n    cmp r3, r0, r1\n    brp r3, .Lchar_high\n"
-            "    neg r1, r1\n    cmp r3, r0, r1\n    brn r3, .Lchar_low\n    jmp .Lchar_done\n"
-            ".Lchar_high:\n    li r1, #19683\n    sub r0, r0, r1\n    jmp .Lchar_done\n"
-            ".Lchar_low:\n    li r1, #19683\n    add r0, r0, r1\n    jmp .Lchar_done\n"
-            ".Lchar_unsigned:\n    brn r0, .Lchar_low\n"
-            ".Lchar_done:\n    pop r6\n    pop r5\n    pop r4\n    pop r3\n    pop r2\n    pop r1\n    ret\n");
-    }
-    if (g_uses_short_conversion) {
-        fprintf(out,
-            "\n__k3_short_convert:\n"
-            "    push r1\n    push r2\n    push r3\n    push r4\n    push r5\n    push r6\n"
-            "    push r2\n    li r1, #387420489\n    call __k3_divmod\n    mov r0, r1\n    pop r2\n"
-            "    brnz r2, .Lshort_unsigned\n"
-            "    li r1, #193710244\n    cmp r3, r0, r1\n    brp r3, .Lshort_high\n"
-            "    neg r1, r1\n    cmp r3, r0, r1\n    brn r3, .Lshort_low\n    jmp .Lshort_done\n"
-            ".Lshort_high:\n    li r1, #387420489\n    sub r0, r0, r1\n    jmp .Lshort_done\n"
-            ".Lshort_low:\n    li r1, #387420489\n    add r0, r0, r1\n    jmp .Lshort_done\n"
-            ".Lshort_unsigned:\n    brn r0, .Lshort_low\n"
-            ".Lshort_done:\n    pop r6\n    pop r5\n    pop r4\n    pop r3\n    pop r2\n    pop r1\n    ret\n");
-    }
-
     /* Address formation is modulo 3^27; this does not change signed integer
      * arithmetic or validate out-of-object indices. Split same-sign overflow
      * into bounded operations so every intermediate fits a native T27 word.
@@ -1799,27 +1774,27 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
             "    cmp r4, r1, r2\n"
             "    brp r4, .Lidx_positive_wrap\n"
             "    add r1, r1, r0\n"
-            "    jmp .Lidx_done\n"
+            "    brnz r0, .Lidx_done\n"
             ".Lidx_positive_wrap:\n"
             "    li r4, #3812798742493\n"
             "    sub r1, r1, r4\n"
             "    addi r1, #-1\n"
             "    sub r1, r1, r2\n"
-            "    jmp .Lidx_done\n"
+            "    brnz r0, .Lidx_done\n"
             ".Lidx_negative:\n"
             "    li r2, #-3812798742493\n"
             "    sub r2, r2, r0\n"
             "    cmp r4, r1, r2\n"
             "    brn r4, .Lidx_negative_wrap\n"
             "    add r1, r1, r0\n"
-            "    jmp .Lidx_done\n"
+            "    brnz r0, .Lidx_done\n"
             ".Lidx_negative_wrap:\n"
             "    li r4, #3812798742493\n"
             "    add r1, r1, r4\n"
             "    addi r1, #1\n"
             "    sub r1, r1, r2\n"
             ".Lidx_done:\n"
-            "    pop r4\n    pop r2\n    ret\n\n");
+            "    pop r4\n    pop r2\n    jmp r5\n\n");
     }
 
     if(g_cold_code) {
