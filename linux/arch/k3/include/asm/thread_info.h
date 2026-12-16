@@ -36,6 +36,8 @@ struct thread_info {
 
 #ifdef __K3_NATIVE_T27__
 #define TIF_NOTIFY_SIGNAL       4
+#define TIF_SYSCALL_TRACE       5
+#define _TIF_SYSCALL_TRACE      (1UL << TIF_SYSCALL_TRACE)
 #define _TIF_NOTIFY_SIGNAL      (1UL << TIF_NOTIFY_SIGNAL)
 #endif
 

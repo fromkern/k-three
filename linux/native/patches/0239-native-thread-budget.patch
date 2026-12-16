@@ -1,0 +1,29 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -810,8 +810,18 @@
+ /*
+  * set_max_threads
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_thread_limits.h>
++#endif
+ static void __init set_max_threads(unsigned int max_threads_suggested)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long threads = k3_stack_budget(memblock_estimated_nr_free_pages());
++
++	if (threads > max_threads_suggested)
++		threads = max_threads_suggested;
++	max_threads = clamp_t(unsigned long, threads, MIN_THREADS, MAX_THREADS);
++#else
+ 	u64 threads;
+ 	unsigned long nr_pages = memblock_estimated_nr_free_pages();
+ 
+@@ -829,6 +839,7 @@
+ 		threads = max_threads_suggested;
+ 
+ 	max_threads = clamp_t(u64, threads, MIN_THREADS, MAX_THREADS);
++#endif
+ }
+ 
+ #ifdef CONFIG_ARCH_WANTS_DYNAMIC_TASK_STRUCT

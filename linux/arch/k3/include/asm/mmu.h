@@ -13,6 +13,11 @@
 
 typedef struct {
     unsigned long end_brk;
+#ifdef __K3_NATIVE_T27__
+    pgd_t root;
+    /* dup_mm copies the parent before mm_init. A copy owns no ASID. */
+    void *owner;
+#endif
 } mm_context_t;
 
 #endif /* _ASM_K3_MMU_H */

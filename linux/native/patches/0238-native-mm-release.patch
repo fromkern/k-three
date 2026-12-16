@@ -1,0 +1,25 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -1500,8 +1500,10 @@
+ {
+ 	uprobe_free_utask(tsk);
+ 
++#ifndef __K3_NATIVE_T27__
+ 	/* Get rid of any cached register state */
+ 	deactivate_mm(tsk, mm);
++#endif
+ 
+ 	/*
+ 	 * Signal userspace if we're not exiting with a core dump
+@@ -1520,6 +1522,11 @@
+ 		}
+ 		tsk->clear_child_tid = NULL;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	/* T27 binds user copies through the mm. Keep that binding through
++	 * the last put_user and futex wake, then detach before vfork_done. */
++	deactivate_mm(tsk, mm);
++#endif
+ 
+ 	/*
+ 	 * All done, finally we can wake up parent and return this mm to him.

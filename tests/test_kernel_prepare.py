@@ -92,7 +92,7 @@ def main():
         raise ValueError('native storage bytes and binary crypto octets are not separated')
     M=(3**27-1)//2;R=3**27;rng=random.Random(270042)
     pairs=[(x,y) for x in [-M,-1,0,1,M] for y in [-M,-1,0,1,M]]+[(rng.randint(-M,M),rng.randint(-M,M)) for _ in range(24)]
-    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_mm_inherit(void);int k3_verify_rq(void);int k3_signal_ops(void);int k3_cap_ops(void);int k3_vtime_ops(void);int k3_xarray_ops(void);int k3_dev_ops(void);int k3_work_ops(void);int k3_address_ops(void);int k3_rate_ops(void);int k3_clock_ops(void);int k3_radix_ops(void);int k3_uevent_ops(void);int k3_boot_task_ops(void);int k3_range_ops(void);int k3_debug_ops(void);int k3_mount_ops(void);int k3_namespace_ops(void);int k3_ring_ops(void);int k3_clone_ops(void);int k3_hrtimer_ops(void);int k3_vma_ops(void);int k3_section_ops(void);int k3_slab_ops(void);int k3_wakeup_ops(void);int k3_boundary_ops(void);int k3_file_ops(void);int k3_signal_entry_ops(void);int k3_offset_ops(void);int k3_exec_ops(void);int k3_nommu_ops(void);int k3_ioport_ops(void);int k3_ioprio_ops(void);int k3_signal_time_ops(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
+    text='#include <linux/math64.h>\n#include <vdso/math64.h>\n#include <linux/time64.h>\n#include <asm/k3_ktime.h>\n#include <asm/k3_time_wire.h>\n#include <asm/k3_log.h>\n#include <linux/err.h>\n#include <linux/cleanup.h>\n#include <linux/errno.h>\ntypedef void *class_k3probe_t;\nDEFINE_CLASS_IS_GUARD(k3probe)\n#include <linux/sched/types.h>\n#include <asm/k3_cputime.h>\n#include <linux/thread_info.h>\n#include <asm/k3_task_flags.h>\n#include <asm/k3_prandom.h>\n#include <asm/k3_rcu.h>\nint k3_verify_task_reports(void);int k3_verify_task_runtime(void);int k3_verify_page_batch(void);int k3_verify_context(void);int k3_verify_mm_inherit(void);int k3_verify_rq(void);int k3_signal_ops(void);int k3_cap_ops(void);int k3_vtime_ops(void);int k3_xarray_ops(void);int k3_dev_ops(void);int k3_work_ops(void);int k3_address_ops(void);int k3_rate_ops(void);int k3_clock_ops(void);int k3_radix_ops(void);int k3_uevent_ops(void);int k3_boot_task_ops(void);int k3_range_ops(void);int k3_debug_ops(void);int k3_mount_ops(void);int k3_namespace_ops(void);int k3_ring_ops(void);int k3_clone_ops(void);int k3_hrtimer_ops(void);int k3_vma_ops(void);int k3_section_ops(void);int k3_slab_ops(void);int k3_wakeup_ops(void);int k3_boundary_ops(void);int k3_file_ops(void);int k3_signal_entry_ops(void);int k3_offset_ops(void);int k3_exec_ops(void);int k3_nommu_ops(void);int k3_ioport_ops(void);int k3_ioprio_ops(void);int k3_signal_time_ops(void);\n#include <linux/random.h>\n#include <uapi/linux/perf_event.h>\n#include <linux/page-flags-layout.h>\n#include <linux/hash.h>\n#include <linux/bitmap.h>\n#include <asm/k3_alloc.h>\n#include <asm/k3_find.h>\n#if defined(__LITTLE_ENDIAN_BITFIELD) || defined(__BIG_ENDIAN_BITFIELD)\n#error Native T27 must not claim binary bitfield endianness\n#endif\n#include <generated/bounds.h>\n#include <linux/align.h>\n#include <linux/pfn.h>\n#include <linux/mm_types_task.h>\n#include <linux/overflow.h>\n#include <linux/limits.h>\n#include <linux/preempt.h>\n#include <linux/swab.h>\n#include <asm/io.h>\n#include <asm/pgtable.h>\n#include <linux/signal_types.h>\n#include <asm/uaccess.h>\n#include <asm/k3_div54.h>\n#include <k3/control.h>\n#include <linux/atomic.h>\n#include <asm/irqflags.h>\n#include <asm/bitops.h>\n#include <generated/asm-offsets.h>\n'
     text+='#include <linux/kstrtox.h>\n#include <linux/math.h>\n#include <linux/minmax.h>\n#include <linux/cpumask.h>\n#include <linux/smp.h>\n'
     text+='#include <linux/ktime.h>\n'
     for name,values in [('old',[x for x,y in pairs]),('delta',[y for x,y in pairs]),('sum',[(x+y+M)%R-M for x,y in pairs])]:
@@ -243,6 +243,8 @@ static int verify_components(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  if(k3_verify_task_reports()!=42)return -80;
  if(k3_verify_task_runtime()!=42)return -134;
  if(k3_verify_page_batch()!=42)return -135;
+ int ctx_result=k3_verify_context();
+ if(ctx_result!=42)return ctx_result;
  if(k3_verify_mm_inherit()!=42)return -136;
  if(k3_verify_rq()!=42)return -137;
  if(k3_signal_ops())return -138;
@@ -299,6 +301,10 @@ static int verify_components(void){int i=0;'''+f'while(i<{len(pairs)})'+'''{
  k3_preempt_bind(&temp_ti);
  set_thread_flag(TIF_NOTIFY_SIGNAL);
  if(read_thread_flags()!=81 || !tif_test_bit(TIF_NOTIFY_SIGNAL))return -163;
+ set_thread_flag(TIF_SYSCALL_TRACE);
+ if(read_thread_flags()!=324)return -170;
+ clear_ti_thread_flag(&temp_ti,TIF_SYSCALL_TRACE);
+ if(read_thread_flags()!=81)return -171;
  clear_thread_flag(TIF_NOTIFY_SIGNAL);
  set_thread_flag(TIF_SIGPENDING);set_thread_flag(TIF_NEED_RESCHED);
  if(!tif_test_bit(bit_number++) || bit_number!=2 || !tif_need_resched())return -96;
@@ -468,8 +474,52 @@ int k3_verify_page_batch(void)
 #include <linux/notifier.h>
 #include <linux/mutex.h>
 #include <asm/k3_mutex_owner.h>
+#include <asm/k3_thread_limits.h>
+#include <asm/mmu_context.h>
+#include <k3/control.h>
 static DEFINE_MUTEX(owner_test);
 static struct mm_struct parent_mm, child_mm;
+int k3_verify_context(void)
+{
+    if(k3_stack_budget(0) || k3_stack_budget(71) || k3_stack_budget(72)!=1 ||
+       k3_stack_budget(144)!=2 || k3_stack_budget(ULONG_MAX)!=105911076180UL)return -36;
+    parent_mm.def_flags=k3_vm_join(k3_vm_bit(0),k3_vm_bit(30));
+    child_mm.def_flags=k3_vm_intersection(&parent_mm.def_flags,k3_vm_bit(30));
+    if(!k3_vm_all(&child_mm.def_flags,k3_vm_bit(30)) ||
+       k3_vm_any(&child_mm.def_flags,k3_vm_bit(0)))return -37;
+
+    /* The earlier user-copy test already owns ASID 1. CREATE must fail
+     * without adopting it. The next attempt must get a fresh space. */
+    unsigned long saved_irq=arch_local_irq_save();
+    if(init_new_context(NULL,&parent_mm)!=-ENOMEM || parent_mm.context.owner ||
+       parent_mm.context.root.asid || !arch_irqs_disabled())return -38;
+    if(init_new_context(NULL,&parent_mm) || parent_mm.context.root.asid!=2 ||
+       init_new_context(NULL,&parent_mm)!=-EINVAL)return -39;
+    child_mm.context=parent_mm.context;
+    if(k3_mm_drop(&child_mm.context) || init_new_context(NULL,&child_mm) ||
+       child_mm.context.root.asid!=3)return -40;
+    int *user=(int *)59049;
+    if(!k3t_map(2,59049,4782969,11) || !k3t_map(3,59049,4783698,11))return -41;
+    int sent=731, received=0;
+    k3_mm_bind(&parent_mm.context);
+    if(raw_copy_to_user(user,&sent,1))return -42;
+    arch_local_irq_enable();
+    k3_mm_bind(&child_mm.context);
+    sent=-819;
+    if(raw_copy_to_user(user,&sent,1) || k3t_read(21)!=0)return -43;
+    deactivate_mm(NULL,&parent_mm);
+    if(raw_copy_from_user(&received,user,1) || received!=-819)return -44;
+    deactivate_mm(NULL,&child_mm);
+    if(access_ok(user,1) || arch_irqs_disabled())return -45;
+    k3_mm_bind(&parent_mm.context);
+    destroy_context(&child_mm);
+    if(raw_copy_from_user(&received,user,1) || received!=731)return -46;
+    destroy_context(&parent_mm);
+    if(access_ok(user,1) || k3_mm_drop(&parent_mm.context) ||
+       k3t_map(2,59049,4782969,11) || arch_irqs_disabled())return -47;
+    arch_local_irq_restore(saved_irq);
+    return 42;
+}
 int k3_verify_mm_inherit(void)
 {
     /* The negative endpoint and the unaligned next owner must survive
@@ -635,6 +685,10 @@ int k3_verify_mm_inherit(void)
         requires(file_unit,{'fn_fput_close','fn_fput_close_sync'})
         if not {'fn_sys_close','fn_filp_close'}<={s['name'] for s in file_unit['symbols'] if s['global']}:
             raise ValueError('missing file close providers')
+        fork=build_unit('kernel','fork')
+        requires(fork,{'fn_k3_mm_create','fn_k3_mm_drop','fn_k3_mm_detach','fn_k3_mm_bind','fn_sched_fork'})
+        if not {'fn_mm_alloc','fn_copy_process','fn_kernel_clone','fn_kernel_thread','fn_user_mode_thread','fn_fork_init'}<={s['name'] for s in fork['symbols'] if s['global']}:
+            raise ValueError('missing upstream process creation providers')
         mutex=build_unit('kernel/locking','mutex')
         requires(mutex,{'fn_k3_flags_word_clear','fn_schedule_preempt_disabled'})
         if not {'fn_mutex_lock','fn_mutex_unlock','fn_mutex_trylock','fn_mutex_is_locked'}<={s['name'] for s in mutex['symbols'] if s['global']}:

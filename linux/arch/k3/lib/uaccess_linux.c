@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include <asm/uaccess.h>
+#include <asm/k3_context.h>
 #include <asm/irqflags.h>
 #include <k3/uaccess.h>
 static unsigned long user_asid;
@@ -8,6 +9,13 @@ void k3_uaccess_set_asid(unsigned long asid)
     if (asid >= 4294967295UL) __builtin_trap();
     unsigned long flags = arch_local_irq_save();
     user_asid = asid;
+    arch_local_irq_restore(flags);
+}
+void k3_uaccess_revoke(unsigned long asid)
+{
+    unsigned long flags = arch_local_irq_save();
+    if (user_asid == asid)
+        user_asid = 0;
     arch_local_irq_restore(flags);
 }
 _Bool access_ok(const void *address, unsigned long count)

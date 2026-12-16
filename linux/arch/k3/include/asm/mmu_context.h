@@ -9,17 +9,27 @@
 #define _ASM_K3_MMU_CONTEXT_H
 
 #ifdef __K3_NATIVE_T27__
-/* Linux task/MM lifecycle is not wired to reference ASID ownership. Do not
- * inherit host NOMMU success stubs for a native context operation. */
-#define init_new_context(...) ({ _Static_assert(0,"native Linux MM context lifecycle is not implemented"); -1; })
-#define K3_MM_CONTEXT_UNSUPPORTED() do { _Static_assert(0,"native Linux MM context lifecycle is not implemented"); } while(0)
-#define destroy_context(...) K3_MM_CONTEXT_UNSUPPORTED()
-#define activate_mm(...) K3_MM_CONTEXT_UNSUPPORTED()
-#define switch_mm(...) K3_MM_CONTEXT_UNSUPPORTED()
-#define deactivate_mm(...) K3_MM_CONTEXT_UNSUPPORTED()
+#include <asm/k3_context.h>
+#include <asm/barrier.h>
 #include <asm/uaccess.h>
 struct mm_struct;
 struct task_struct;
+extern struct mm_struct init_mm;
+
+/* Context lifetime follows mm_count, independent of the calling task.
+ * Pass the embedded context, never a pointer narrowed to an ASID. */
+#define init_new_context(tsk, mm) ((void)(tsk), k3_mm_create(&(mm)->context))
+#define destroy_context(mm) do { if (!k3_mm_drop(&(mm)->context)) __builtin_trap(); } while (0)
+#define deactivate_mm(tsk, mm) do { (void)(tsk); k3_mm_detach(&(mm)->context); } while (0)
+#define activate_mm(prev, next) do { \
+    struct mm_struct *k3_next_mm = (next); \
+    (void)(prev); \
+    if (!k3_next_mm) __builtin_trap(); \
+    if (k3_next_mm == &init_mm) k3_uaccess_set_asid(0); \
+    else k3_mm_bind(&k3_next_mm->context); \
+    mb(); \
+} while (0)
+#define switch_mm(prev, next, tsk) do { (void)(tsk); activate_mm(prev, next); } while (0)
 
 /* On UP NOMMU the supervisor remains in ASID zero. Borrowing active_mm
  * never grants access to its user mappings. Linux owns the lazy mm

@@ -32,6 +32,15 @@ static inline vm_flags_t k3_vm_join(vm_flags_t left, vm_flags_t right)
     return left;
 }
 
+static inline vm_flags_t k3_vm_intersection(const vm_flags_t *src, vm_flags_t mask)
+{
+    vm_flags_t snapshot;
+    k3_task_flags_copy(&snapshot.bits, &src->bits);
+    snapshot.bits.words[0] &= mask.bits.words[0];
+    snapshot.bits.words[1] &= mask.bits.words[1];
+    return snapshot;
+}
+
 static inline void k3_vm_store(vm_flags_t *dst, vm_flags_t value)
 {
     k3_task_flags_copy(&dst->bits, &value.bits);
