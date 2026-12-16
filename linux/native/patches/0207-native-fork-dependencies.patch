@@ -1,0 +1,44 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -120,7 +120,9 @@
+ #endif
+ #include <linux/stackprotector.h>
+ #include <linux/user_events.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IOMMU_MM_DATA)
+ #include <linux/iommu.h>
++#endif
+ #include <linux/rseq.h>
+ #include <uapi/linux/pidfd.h>
+ #include <linux/pidfs.h>
+@@ -712,7 +714,9 @@
+ 	mmu_notifier_subscriptions_destroy(mm);
+ 	check_mm(mm);
+ 	put_user_ns(mm->user_ns);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IOMMU_MM_DATA)
+ 	mm_pasid_drop(mm);
++#endif
+ 	mm_destroy_cid(mm);
+ 	percpu_counter_destroy_many(mm->rss_stat, NR_MM_COUNTERS);
+ 
+@@ -1091,7 +1095,9 @@
+ 	mm_init_cpumask(mm);
+ 	mm_init_aio(mm);
+ 	mm_init_owner(mm, p);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IOMMU_MM_DATA)
+ 	mm_pasid_init(mm);
++#endif
+ 	RCU_INIT_POINTER(mm->exe_file, NULL);
+ 	mmu_notifier_subscriptions_init(mm);
+ 	init_tlb_flush_pending(mm);
+--- a/kernel/kthread.c
++++ b/kernel/kthread.c
+@@ -7,6 +7,9 @@
+  * even if we're invoked from userspace (think modprobe, hotplug cpu,
+  * etc.).
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <uapi/linux/sched/types.h>
+ #include <linux/mm.h>
+ #include <linux/mmu_context.h>

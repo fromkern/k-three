@@ -1,0 +1,40 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -614,6 +614,16 @@
+ 			 "Please make sure 'struct resident_page_types[]' is updated as well");
+ 
+ 	for (i = 0; i < NR_MM_COUNTERS; i++) {
++#ifdef __K3_NATIVE_T27__
++		__k3_s54 x = percpu_counter_sum(&mm->rss_stat[i]);
++
++		if (unlikely(x.low || x.high)) {
++			pr_alert("BUG: Bad rss-counter state mm:%p type:%s val(high,low):(%ld,%ld) Comm:%s Pid:%d\n",
++				 mm, resident_page_types[i], x.high, x.low,
++				 current->comm,
++				 task_pid_nr(current));
++		}
++#else
+ 		long x = percpu_counter_sum(&mm->rss_stat[i]);
+ 
+ 		if (unlikely(x)) {
+@@ -622,6 +632,7 @@
+ 				 current->comm,
+ 				 task_pid_nr(current));
+ 		}
++#endif
+ 	}
+ 
+ 	if (mm_pgtables_bytes(mm))
+@@ -1140,7 +1151,12 @@
+ 	if (mm_alloc_cid(mm, p))
+ 		goto fail_cid;
+ 
++#ifdef __K3_NATIVE_T27__
++	const __k3_s54 zero = { 0, 0 };
++	if (percpu_counter_init_many(mm->rss_stat, zero, GFP_KERNEL_ACCOUNT,
++#else
+ 	if (percpu_counter_init_many(mm->rss_stat, 0, GFP_KERNEL_ACCOUNT,
++#endif
+ 				     NR_MM_COUNTERS))
+ 		goto fail_pcpu;
+ 

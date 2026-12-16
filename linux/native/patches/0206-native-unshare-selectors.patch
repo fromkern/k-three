@@ -1,0 +1,158 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -3354,11 +3354,15 @@
+  */
+ static int check_unshare_flags(unsigned long unshare_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_unshare_valid(unshare_flags))
++#else
+ 	if (unshare_flags & ~(CLONE_THREAD|CLONE_FS|CLONE_NEWNS|CLONE_SIGHAND|
+ 				CLONE_VM|CLONE_FILES|CLONE_SYSVSEM|
+ 				CLONE_NEWUTS|CLONE_NEWIPC|CLONE_NEWNET|
+ 				CLONE_NEWUSER|CLONE_NEWPID|CLONE_NEWCGROUP|
+ 				CLONE_NEWTIME))
++#endif
+ 		return -EINVAL;
+ 	/*
+ 	 * Not implemented, but pretend it works if there is nothing
+@@ -3366,15 +3370,27 @@
+ 	 * signal handlers also need to unshare the signal queues (aka
+ 	 * CLONE_THREAD).
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(unshare_flags, CLONE_THREAD) || k3_clone_has(unshare_flags, CLONE_SIGHAND) || k3_clone_has(unshare_flags, CLONE_VM)) {
++#else
+ 	if (unshare_flags & (CLONE_THREAD | CLONE_SIGHAND | CLONE_VM)) {
++#endif
+ 		if (!thread_group_empty(current))
+ 			return -EINVAL;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(unshare_flags, CLONE_SIGHAND) || k3_clone_has(unshare_flags, CLONE_VM)) {
++#else
+ 	if (unshare_flags & (CLONE_SIGHAND | CLONE_VM)) {
++#endif
+ 		if (refcount_read(&current->sighand->count) > 1)
+ 			return -EINVAL;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(unshare_flags, CLONE_VM)) {
++#else
+ 	if (unshare_flags & CLONE_VM) {
++#endif
+ 		if (!current_is_single_threaded())
+ 			return -EINVAL;
+ 	}
+@@ -3389,11 +3405,19 @@
+ {
+ 	struct fs_struct *fs = current->fs;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_clone_has(unshare_flags, CLONE_FS)) || !fs)
++#else
+ 	if (!(unshare_flags & CLONE_FS) || !fs)
++#endif
+ 		return 0;
+ 
+ 	/* don't need lock here; in the worst case we'll do useless copy */
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_clone_has(unshare_flags, CLONE_NEWNS)) && fs->users == 1)
++#else
+ 	if (!(unshare_flags & CLONE_NEWNS) && fs->users == 1)
++#endif
+ 		return 0;
+ 
+ 	*new_fsp = copy_fs_struct(fs);
+@@ -3410,7 +3434,11 @@
+ {
+ 	struct files_struct *fd = current->files;
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((k3_clone_has(unshare_flags, CLONE_FILES)) &&
++#else
+ 	if ((unshare_flags & CLONE_FILES) &&
++#endif
+ 	    (fd && atomic_read(&fd->count) > 1)) {
+ 		fd = dup_fd(fd, NULL);
+ 		if (IS_ERR(fd))
+@@ -3442,23 +3470,55 @@
+ 	 * If unsharing a user namespace must also unshare the thread group
+ 	 * and unshare the filesystem root and working directories.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(unshare_flags, CLONE_NEWUSER))
++#else
+ 	if (unshare_flags & CLONE_NEWUSER)
++#endif
++#ifdef __K3_NATIVE_T27__
++		unshare_flags = k3_clone_add(k3_clone_add(unshare_flags, CLONE_THREAD), CLONE_FS);
++#else
+ 		unshare_flags |= CLONE_THREAD | CLONE_FS;
++#endif
+ 	/*
+ 	 * If unsharing vm, must also unshare signal handlers.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(unshare_flags, CLONE_VM))
++#else
+ 	if (unshare_flags & CLONE_VM)
++#endif
++#ifdef __K3_NATIVE_T27__
++		unshare_flags = k3_clone_add(unshare_flags, CLONE_SIGHAND);
++#else
+ 		unshare_flags |= CLONE_SIGHAND;
++#endif
+ 	/*
+ 	 * If unsharing a signal handlers, must also unshare the signal queues.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(unshare_flags, CLONE_SIGHAND))
++#else
+ 	if (unshare_flags & CLONE_SIGHAND)
++#endif
++#ifdef __K3_NATIVE_T27__
++		unshare_flags = k3_clone_add(unshare_flags, CLONE_THREAD);
++#else
+ 		unshare_flags |= CLONE_THREAD;
++#endif
+ 	/*
+ 	 * If unsharing namespace, must also unshare filesystem information.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(unshare_flags, CLONE_NEWNS))
++#else
+ 	if (unshare_flags & CLONE_NEWNS)
++#endif
++#ifdef __K3_NATIVE_T27__
++		unshare_flags = k3_clone_add(unshare_flags, CLONE_FS);
++#else
+ 		unshare_flags |= CLONE_FS;
++#endif
+ 
+ 	err = check_unshare_flags(unshare_flags);
+ 	if (err)
+@@ -3468,7 +3528,11 @@
+ 	 * to a new ipc namespace, the semaphore arrays from the old
+ 	 * namespace are unreachable.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(unshare_flags, CLONE_NEWIPC) || k3_clone_has(unshare_flags, CLONE_SYSVSEM))
++#else
+ 	if (unshare_flags & (CLONE_NEWIPC|CLONE_SYSVSEM))
++#endif
+ 		do_sysvsem = 1;
+ 	err = unshare_fs(unshare_flags, &new_fs);
+ 	if (err)
+@@ -3496,7 +3560,11 @@
+ 			 */
+ 			exit_sem(current);
+ 		}
++#ifdef __K3_NATIVE_T27__
++		if (k3_clone_has(unshare_flags, CLONE_NEWIPC)) {
++#else
+ 		if (unshare_flags & CLONE_NEWIPC) {
++#endif
+ 			/* Orphan segments in old ns (see sem above). */
+ 			exit_shm(current);
+ 			shm_init_task(current);

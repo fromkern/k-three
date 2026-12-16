@@ -1,0 +1,196 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -21,7 +21,7 @@
+ #include <linux/sched/stat.h>
+ #include <linux/sched/task.h>
+ #ifdef __K3_NATIVE_T27__
+-#include <asm/k3_clone.h>
++#include <asm/k3_clone_args.h>
+ #endif
+ #include <linux/sched/task_stack.h>
+ #include <linux/sched/cputime.h>
+@@ -2759,7 +2759,11 @@
+ {
+ 	struct task_struct *task;
+ 	struct kernel_clone_args args = {
++#ifdef __K3_NATIVE_T27__
++		.flags		= k3_clone_encode(CLONE_VM),
++#else
+ 		.flags		= CLONE_VM,
++#endif
+ 		.fn		= &idle_dummy,
+ 		.fn_arg		= NULL,
+ 		.kthread	= 1,
+@@ -2783,8 +2787,13 @@
+  */
+ struct task_struct *create_io_thread(int (*fn)(void *), void *arg, int node)
+ {
++#ifdef __K3_NATIVE_T27__
++	__u64 flags = k3_clone_encode(CLONE_FS + CLONE_FILES + CLONE_SIGHAND +
++				      CLONE_THREAD + CLONE_IO + CLONE_VM + CLONE_UNTRACED);
++#else
+ 	unsigned long flags = CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|
+ 			      CLONE_IO|CLONE_VM|CLONE_UNTRACED;
++#endif
+ 	struct kernel_clone_args args = {
+ 		.flags		= flags,
+ 		.fn		= fn,
+@@ -2938,8 +2947,13 @@
+ 		    unsigned long flags)
+ {
+ 	struct kernel_clone_args args = {
++#ifdef __K3_NATIVE_T27__
++		.flags		= k3_thread_flags(flags),
++		.exit_signal	= flags % 256,
++#else
+ 		.flags		= ((flags | CLONE_VM | CLONE_UNTRACED) & ~CSIGNAL),
+ 		.exit_signal	= (flags & CSIGNAL),
++#endif
+ 		.fn		= fn,
+ 		.fn_arg		= arg,
+ 		.name		= name,
+@@ -2955,8 +2969,13 @@
+ pid_t user_mode_thread(int (*fn)(void *), void *arg, unsigned long flags)
+ {
+ 	struct kernel_clone_args args = {
++#ifdef __K3_NATIVE_T27__
++		.flags		= k3_thread_flags(flags),
++		.exit_signal	= flags % 256,
++#else
+ 		.flags		= ((flags | CLONE_VM | CLONE_UNTRACED) & ~CSIGNAL),
+ 		.exit_signal	= (flags & CSIGNAL),
++#endif
+ 		.fn		= fn,
+ 		.fn_arg		= arg,
+ 	};
+@@ -2984,7 +3003,11 @@
+ SYSCALL_DEFINE0(vfork)
+ {
+ 	struct kernel_clone_args args = {
++#ifdef __K3_NATIVE_T27__
++		.flags		= k3_clone_encode(CLONE_VFORK + CLONE_VM),
++#else
+ 		.flags		= CLONE_VFORK | CLONE_VM,
++#endif
+ 		.exit_signal	= SIGCHLD,
+ 	};
+ 
+@@ -3017,11 +3040,19 @@
+ #endif
+ {
+ 	struct kernel_clone_args args = {
++#ifdef __K3_NATIVE_T27__
++		.flags		= k3_clone_encode(clone_flags % 4294967296UL - clone_flags % 256),
++#else
+ 		.flags		= (lower_32_bits(clone_flags) & ~CSIGNAL),
++#endif
+ 		.pidfd		= parent_tidptr,
+ 		.child_tid	= child_tidptr,
+ 		.parent_tid	= parent_tidptr,
++#ifdef __K3_NATIVE_T27__
++		.exit_signal	= clone_flags % 256,
++#else
+ 		.exit_signal	= (lower_32_bits(clone_flags) & CSIGNAL),
++#endif
+ 		.stack		= newsp,
+ 		.tls		= tls,
+ 	};
+@@ -3055,6 +3086,43 @@
+ 	if (err)
+ 		return err;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long count, tids, sig, pidfd, child, parent, stack, size, tls, cgroup = 0;
++	int unused;
++
++	if (!k3_wire_any(args.flags.octets, 8, 0, 64, &unused) ||
++	    !k3_clone_decode(&args.set_tid_size, &count) || count > MAX_PID_NS_LEVEL ||
++	    !k3_clone_decode(&args.set_tid, &tids) || !!tids != !!count ||
++	    !k3_clone_decode(&args.exit_signal, &sig) || sig > CSIGNAL || !valid_signal(sig) ||
++	    !k3_clone_decode(&args.pidfd, &pidfd) ||
++	    !k3_clone_decode(&args.child_tid, &child) ||
++	    !k3_clone_decode(&args.parent_tid, &parent) ||
++	    !k3_clone_decode(&args.stack, &stack) ||
++	    !k3_clone_decode(&args.stack_size, &size) ||
++	    !k3_clone_decode(&args.tls, &tls))
++		return -EINVAL;
++
++	if (k3_clone_requested(&args.flags, K3_CLONE_INTO_CGROUP) &&
++	    (usize < CLONE_ARGS_SIZE_VER2 || !k3_clone_decode(&args.cgroup, &cgroup) ||
++	     cgroup > INT_MAX))
++		return -EINVAL;
++
++	*kargs = (struct kernel_clone_args){
++		.flags = args.flags,
++		.pidfd = (int __user *)pidfd,
++		.child_tid = (int __user *)child,
++		.parent_tid = (int __user *)parent,
++		.exit_signal = sig,
++		.stack = stack,
++		.stack_size = size,
++		.tls = tls,
++		.set_tid_size = count,
++		.cgroup = cgroup,
++	};
++
++	if (tids && copy_from_user(kset_tid, (pid_t __user *)tids, count * sizeof(pid_t)))
++		return -EFAULT;
++#else
+ 	if (unlikely(args.set_tid_size > MAX_PID_NS_LEVEL))
+ 		return -EINVAL;
+ 
+@@ -3093,6 +3161,7 @@
+ 		copy_from_user(kset_tid, u64_to_user_ptr(args.set_tid),
+ 			(kargs->set_tid_size * sizeof(pid_t))))
+ 		return -EFAULT;
++#endif
+ 
+ 	kargs->set_tid = kset_tid;
+ 
+@@ -3129,6 +3198,10 @@
+ 
+ static bool clone3_args_valid(struct kernel_clone_args *kargs)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_clone3_valid(&kargs->flags, kargs->exit_signal))
++		return false;
++#else
+ 	/* Verify that no unknown flags are passed along. */
+ 	if (kargs->flags &
+ 	    ~(CLONE_LEGACY_FLAGS | CLONE_CLEAR_SIGHAND | CLONE_INTO_CGROUP))
+@@ -3148,6 +3221,7 @@
+ 	if ((kargs->flags & (CLONE_THREAD | CLONE_PARENT)) &&
+ 	    kargs->exit_signal)
+ 		return false;
++#endif
+ 
+ 	if (!clone3_stack_valid(kargs))
+ 		return false;
+--- a/init/main.c
++++ b/init/main.c
+@@ -737,7 +737,11 @@
+ 	rcu_read_unlock();
+ 
+ 	numa_default_policy();
++#ifdef __K3_NATIVE_T27__
++	pid = kernel_thread(kthreadd, NULL, NULL, CLONE_FS + CLONE_FILES);
++#else
+ 	pid = kernel_thread(kthreadd, NULL, NULL, CLONE_FS | CLONE_FILES);
++#endif
+ 	rcu_read_lock();
+ 	kthreadd_task = find_task_by_pid_ns(pid, &init_pid_ns);
+ 	rcu_read_unlock();
+--- a/kernel/kthread.c
++++ b/kernel/kthread.c
+@@ -461,7 +461,11 @@
+ #endif
+ 	/* We want our own signal handler (we take no signals by default). */
+ 	pid = kernel_thread(kthread, create, create->full_name,
++#ifdef __K3_NATIVE_T27__
++			    CLONE_FS + CLONE_FILES + SIGCHLD);
++#else
+ 			    CLONE_FS | CLONE_FILES | SIGCHLD);
++#endif
+ 	if (pid < 0) {
+ 		/* Release the structure when caller killed by a fatal signal. */
+ 		struct completion *done = xchg(&create->done, NULL);

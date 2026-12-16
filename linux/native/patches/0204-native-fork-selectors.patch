@@ -1,0 +1,404 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -20,6 +20,9 @@
+ #include <linux/sched/numa_balancing.h>
+ #include <linux/sched/stat.h>
+ #include <linux/sched/task.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone.h>
++#endif
+ #include <linux/sched/task_stack.h>
+ #include <linux/sched/cputime.h>
+ #include <linux/sched/ext.h>
+@@ -1595,7 +1598,11 @@
+ 	if (!oldmm)
+ 		return 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_VM)) {
++#else
+ 	if (clone_flags & CLONE_VM) {
++#endif
+ 		mmget(oldmm);
+ 		mm = oldmm;
+ 	} else {
+@@ -1613,7 +1620,11 @@
+ static int copy_fs(u64 clone_flags, struct task_struct *tsk)
+ {
+ 	struct fs_struct *fs = current->fs;
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_FS)) {
++#else
+ 	if (clone_flags & CLONE_FS) {
++#endif
+ 		/* tsk->fs is already what we want */
+ 		read_seqlock_excl(&fs->seq);
+ 		/* "users" and "in_exec" locked for check_unsafe_exec() */
+@@ -1648,7 +1659,11 @@
+ 		return 0;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_FILES)) {
++#else
+ 	if (clone_flags & CLONE_FILES) {
++#endif
+ 		atomic_inc(&oldf->count);
+ 		tsk->files = oldf;
+ 		return 0;
+@@ -1666,7 +1681,11 @@
+ {
+ 	struct sighand_struct *sig;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_SIGHAND)) {
++#else
+ 	if (clone_flags & CLONE_SIGHAND) {
++#endif
+ 		refcount_inc(&current->sighand->count);
+ 		return 0;
+ 	}
+@@ -1681,7 +1700,11 @@
+ 	spin_unlock_irq(&current->sighand->siglock);
+ 
+ 	/* Reset all signal handler not set to SIG_IGN to SIG_DFL. */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_CLEAR_SIGHAND))
++#else
+ 	if (clone_flags & CLONE_CLEAR_SIGHAND)
++#endif
+ 		flush_signal_handlers(tsk, 0);
+ 
+ 	return 0;
+@@ -1715,7 +1738,11 @@
+ {
+ 	struct signal_struct *sig;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_THREAD))
++#else
+ 	if (clone_flags & CLONE_THREAD)
++#endif
+ 		return 0;
+ 
+ 	sig = kmem_cache_zalloc(signal_cachep, GFP_KERNEL);
+@@ -1951,7 +1978,11 @@
+ 		return;
+ 
+ 	/* Skip if spawning a thread or using vfork */
++#ifdef __K3_NATIVE_T27__
++	if (!k3_clone_requested(&clone_flags, K3_CLONE_VM) || k3_clone_requested(&clone_flags, K3_CLONE_THREAD) || k3_clone_requested(&clone_flags, K3_CLONE_VFORK))
++#else
+ 	if ((clone_flags & (CLONE_VM | CLONE_THREAD | CLONE_VFORK)) != CLONE_VM)
++#endif
+ 		return;
+ 
+ 	/* We need to synchronize with __set_oom_adj */
+@@ -1978,7 +2009,11 @@
+ 	 * Allocate a default futex hash for any sibling that will
+ 	 * share the parent's mm.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	return k3_clone_requested(&clone_flags, K3_CLONE_VM);
++#else
+ 	return clone_flags & CLONE_VM;
++#endif
+ }
+ 
+ /*
+@@ -2006,17 +2041,29 @@
+ 	 * Don't allow sharing the root directory with processes in a different
+ 	 * namespace
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_NEWNS) && k3_clone_requested(&clone_flags, K3_CLONE_FS))
++#else
+ 	if ((clone_flags & (CLONE_NEWNS|CLONE_FS)) == (CLONE_NEWNS|CLONE_FS))
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_NEWUSER) && k3_clone_requested(&clone_flags, K3_CLONE_FS))
++#else
+ 	if ((clone_flags & (CLONE_NEWUSER|CLONE_FS)) == (CLONE_NEWUSER|CLONE_FS))
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
+ 	/*
+ 	 * Thread groups must share signals as well, and detached threads
+ 	 * can only be started up within the thread group.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_clone_requested(&clone_flags, K3_CLONE_THREAD)) && !(k3_clone_requested(&clone_flags, K3_CLONE_SIGHAND)))
++#else
+ 	if ((clone_flags & CLONE_THREAD) && !(clone_flags & CLONE_SIGHAND))
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
+ 	/*
+@@ -2024,7 +2071,11 @@
+ 	 * thread groups also imply shared VM. Blocking this case allows
+ 	 * for various simplifications in other code.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_clone_requested(&clone_flags, K3_CLONE_SIGHAND)) && !(k3_clone_requested(&clone_flags, K3_CLONE_VM)))
++#else
+ 	if ((clone_flags & CLONE_SIGHAND) && !(clone_flags & CLONE_VM))
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
+ 	/*
+@@ -2033,7 +2084,11 @@
+ 	 * multi-rooted process trees, prevent global and container-inits
+ 	 * from creating siblings.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_clone_requested(&clone_flags, K3_CLONE_PARENT)) &&
++#else
+ 	if ((clone_flags & CLONE_PARENT) &&
++#endif
+ 				current->signal->flags & SIGNAL_UNKILLABLE)
+ 		return ERR_PTR(-EINVAL);
+ 
+@@ -2041,18 +2096,34 @@
+ 	 * If the new process will be in a different pid or user namespace
+ 	 * do not allow it to share a thread group with the forking task.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_THREAD)) {
++#else
+ 	if (clone_flags & CLONE_THREAD) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		if ((k3_clone_requested(&clone_flags, K3_CLONE_NEWUSER) || k3_clone_requested(&clone_flags, K3_CLONE_NEWPID)) ||
++#else
+ 		if ((clone_flags & (CLONE_NEWUSER | CLONE_NEWPID)) ||
++#endif
+ 		    (task_active_pid_ns(current) != nsp->pid_ns_for_children))
+ 			return ERR_PTR(-EINVAL);
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_PIDFD)) {
++#else
+ 	if (clone_flags & CLONE_PIDFD) {
++#endif
+ 		/*
+ 		 * - CLONE_DETACHED is blocked so that we can potentially
+ 		 *   reuse it later for CLONE_PIDFD.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_clone_requested(&clone_flags, K3_CLONE_DETACHED))
++#else
+ 		if (clone_flags & CLONE_DETACHED)
++#endif
+ 			return ERR_PTR(-EINVAL);
+ 	}
+ 
+@@ -2066,7 +2137,11 @@
+ 	INIT_HLIST_NODE(&delayed.node);
+ 
+ 	spin_lock_irq(&current->sighand->siglock);
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_clone_requested(&clone_flags, K3_CLONE_THREAD)))
++#else
+ 	if (!(clone_flags & CLONE_THREAD))
++#endif
+ 		hlist_add_head(&delayed.node, &current->signal->multiprocess);
+ 	recalc_sigpending();
+ 	spin_unlock_irq(&current->sighand->siglock);
+@@ -2111,11 +2186,19 @@
+ 	if (args->name)
+ 		strscpy_pad(p->comm, args->name, sizeof(p->comm));
+ 
++#ifdef __K3_NATIVE_T27__
++	p->set_child_tid = (k3_clone_requested(&clone_flags, K3_CLONE_CHILD_SETTID)) ? args->child_tid : NULL;
++#else
+ 	p->set_child_tid = (clone_flags & CLONE_CHILD_SETTID) ? args->child_tid : NULL;
++#endif
+ 	/*
+ 	 * Clear TID on mm_release()?
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	p->clear_child_tid = (k3_clone_requested(&clone_flags, K3_CLONE_CHILD_CLEARTID)) ? args->child_tid : NULL;
++#else
+ 	p->clear_child_tid = (clone_flags & CLONE_CHILD_CLEARTID) ? args->child_tid : NULL;
++#endif
+ 
+ 	ftrace_graph_init_task(p);
+ 
+@@ -2302,8 +2385,16 @@
+ 	 * descriptor table (so that the pidfd doesn't leak into the child
+ 	 * if the fd table isn't shared).
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_PIDFD)) {
++#else
+ 	if (clone_flags & CLONE_PIDFD) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		int flags = (k3_clone_requested(&clone_flags, K3_CLONE_THREAD)) ? PIDFD_THREAD : 0;
++#else
+ 		int flags = (clone_flags & CLONE_THREAD) ? PIDFD_THREAD : 0;
++#endif
+ 
+ 		/*
+ 		 * Note that no task has been attached to @pid yet indicate
+@@ -2332,7 +2423,11 @@
+ 	/*
+ 	 * sigaltstack should be cleared when sharing the same VM
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_VM) && !k3_clone_requested(&clone_flags, K3_CLONE_VFORK))
++#else
+ 	if ((clone_flags & (CLONE_VM|CLONE_VFORK)) == CLONE_VM)
++#endif
+ 		sas_ss_reset(p);
+ 
+ 	/*
+@@ -2348,7 +2443,11 @@
+ 
+ 	/* ok, now we should be set up.. */
+ 	p->pid = pid_nr(pid);
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_THREAD)) {
++#else
+ 	if (clone_flags & CLONE_THREAD) {
++#endif
+ 		p->group_leader = current->group_leader;
+ 		p->tgid = current->tgid;
+ 	} else {
+@@ -2429,14 +2528,22 @@
+ 	write_lock_irq(&tasklist_lock);
+ 
+ 	/* CLONE_PARENT re-uses the old parent */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_PARENT) || k3_clone_requested(&clone_flags, K3_CLONE_THREAD)) {
++#else
+ 	if (clone_flags & (CLONE_PARENT|CLONE_THREAD)) {
++#endif
+ 		p->real_parent = current->real_parent;
+ #ifdef __K3_NATIVE_T27__
+ 		k3_exec_inherit(&p->parent_exec_id, &current->parent_exec_id);
+ #else
+ 		p->parent_exec_id = current->parent_exec_id;
+ #endif
++#ifdef __K3_NATIVE_T27__
++		if (k3_clone_requested(&clone_flags, K3_CLONE_THREAD))
++#else
+ 		if (clone_flags & CLONE_THREAD)
++#endif
+ 			p->exit_signal = -1;
+ 		else
+ 			p->exit_signal = current->group_leader->exit_signal;
+@@ -2488,7 +2595,11 @@
+ 
+ 	init_task_pid_links(p);
+ 	if (likely(p->pid)) {
++#ifdef __K3_NATIVE_T27__
++		ptrace_init_task(p, (k3_clone_requested(&clone_flags, K3_CLONE_PTRACE)) || trace);
++#else
+ 		ptrace_init_task(p, (clone_flags & CLONE_PTRACE) || trace);
++#endif
+ 
+ 		init_task_pid(p, PIDTYPE_PID, pid);
+ 		if (thread_group_leader(p)) {
+@@ -2560,7 +2671,11 @@
+ bad_fork_cancel_cgroup:
+ 	cgroup_cancel_fork(p, args);
+ bad_fork_put_pidfd:
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_PIDFD)) {
++#else
+ 	if (clone_flags & CLONE_PIDFD) {
++#endif
+ 		fput(pidfile);
+ 		put_unused_fd(pidfd);
+ 	}
+@@ -2580,7 +2695,11 @@
+ 		mmput(p->mm);
+ 	}
+ bad_fork_cleanup_signal:
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_clone_requested(&clone_flags, K3_CLONE_THREAD)))
++#else
+ 	if (!(clone_flags & CLONE_THREAD))
++#endif
+ 		free_signal_struct(p->signal);
+ bad_fork_cleanup_sighand:
+ 	__cleanup_sighand(p->sighand);
+@@ -2711,8 +2830,16 @@
+ 	 * here has the advantage that we don't need to have a separate helper
+ 	 * to check for legacy clone().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_clone_requested(&clone_flags, K3_CLONE_PIDFD)) &&
++#else
+ 	if ((clone_flags & CLONE_PIDFD) &&
++#endif
++#ifdef __K3_NATIVE_T27__
++	    (k3_clone_requested(&clone_flags, K3_CLONE_PARENT_SETTID)) &&
++#else
+ 	    (clone_flags & CLONE_PARENT_SETTID) &&
++#endif
+ 	    (args->pidfd == args->parent_tid))
+ 		return -EINVAL;
+ 
+@@ -2722,8 +2849,16 @@
+ 	 * requested, no event is reported; otherwise, report if the event
+ 	 * for the type of forking is enabled.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_clone_requested(&clone_flags, K3_CLONE_UNTRACED))) {
++#else
+ 	if (!(clone_flags & CLONE_UNTRACED)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		if (k3_clone_requested(&clone_flags, K3_CLONE_VFORK))
++#else
+ 		if (clone_flags & CLONE_VFORK)
++#endif
+ 			trace = PTRACE_EVENT_VFORK;
+ 		else if (args->exit_signal != SIGCHLD)
+ 			trace = PTRACE_EVENT_CLONE;
+@@ -2749,16 +2884,28 @@
+ 	pid = get_task_pid(p, PIDTYPE_PID);
+ 	nr = pid_vnr(pid);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_PARENT_SETTID))
++#else
+ 	if (clone_flags & CLONE_PARENT_SETTID)
++#endif
+ 		put_user(nr, args->parent_tid);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_VFORK)) {
++#else
+ 	if (clone_flags & CLONE_VFORK) {
++#endif
+ 		p->vfork_done = &vfork;
+ 		init_completion(&vfork);
+ 		get_task_struct(p);
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (IS_ENABLED(CONFIG_LRU_GEN_WALKS_MMU) && !(k3_clone_requested(&clone_flags, K3_CLONE_VM))) {
++#else
+ 	if (IS_ENABLED(CONFIG_LRU_GEN_WALKS_MMU) && !(clone_flags & CLONE_VM)) {
++#endif
+ 		/* lock the task to synchronize with memcg migration */
+ 		task_lock(p);
+ 		lru_gen_add_mm(p->mm);
+@@ -2771,7 +2918,11 @@
+ 	if (unlikely(trace))
+ 		ptrace_event_pid(trace, pid);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&clone_flags, K3_CLONE_VFORK)) {
++#else
+ 	if (clone_flags & CLONE_VFORK) {
++#endif
+ 		if (!wait_for_vfork_done(p, &vfork))
+ 			ptrace_event_pid(PTRACE_EVENT_VFORK_DONE, pid);
+ 	}
