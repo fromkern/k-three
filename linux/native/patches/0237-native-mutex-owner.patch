@@ -1,0 +1,371 @@
+--- a/include/linux/mutex_types.h
++++ b/include/linux/mutex_types.h
+@@ -7,6 +7,9 @@
+ #include <linux/osq_lock.h>
+ #include <linux/spinlock_types.h>
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_atomic54.h>
++#endif
+ 
+ #ifndef CONFIG_PREEMPT_RT
+ 
+@@ -39,7 +42,11 @@
+  *   locks and tasks (and only those tasks)
+  */
+ struct mutex {
++#ifdef __K3_NATIVE_T27__
++	k3_atomic54_t		owner;
++#else
+ 	atomic_long_t		owner;
++#endif
+ 	raw_spinlock_t		wait_lock;
+ #ifdef CONFIG_MUTEX_SPIN_ON_OWNER
+ 	struct optimistic_spin_queue osq; /* Spinner MCS lock */
+--- a/include/linux/mutex.h
++++ b/include/linux/mutex.h
+@@ -76,8 +76,13 @@
+ #define mutex_init_with_key(mutex, key) __mutex_init((mutex), #mutex, (key))
+ 
+ #ifndef CONFIG_PREEMPT_RT
++#ifdef __K3_NATIVE_T27__
++#define __MUTEX_OWNER_INIT { .value = { 0, 0 } }
++#else
++#define __MUTEX_OWNER_INIT ATOMIC_LONG_INIT(0)
++#endif
+ #define __MUTEX_INITIALIZER(lockname) \
+-		{ .owner = ATOMIC_LONG_INIT(0) \
++		{ .owner = __MUTEX_OWNER_INIT \
+ 		, .wait_lock = __RAW_SPIN_LOCK_UNLOCKED(lockname.wait_lock) \
+ 		, .wait_list = LIST_HEAD_INIT(lockname.wait_list) \
+ 		__DEBUG_MUTEX_INITIALIZER(lockname) \
+--- a/kernel/locking/mutex.h
++++ b/kernel/locking/mutex.h
+@@ -20,6 +20,13 @@
+ #endif
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_mutex_owner.h>
++#define MUTEX_FLAG_WAITERS 1UL
++#define MUTEX_FLAG_HANDOFF 3UL
++#define MUTEX_FLAG_PICKUP  9UL
++#define MUTEX_FLAGS (MUTEX_FLAG_WAITERS | MUTEX_FLAG_HANDOFF | MUTEX_FLAG_PICKUP)
++#else
+ /*
+  * @owner: contains: 'struct task_struct *' to the current lock owner,
+  * NULL means not owned. Since task_struct pointers are aligned at
+@@ -34,6 +41,7 @@
+ #define MUTEX_FLAG_PICKUP	0x04
+ 
+ #define MUTEX_FLAGS		0x07
++#endif
+ 
+ /*
+  * Internal helper function; C doesn't allow us to hide it :/
+@@ -44,7 +52,12 @@
+ {
+ 	if (!lock)
+ 		return NULL;
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 state = k3_atomic54_read(&lock->owner);
++	return (struct task_struct *)state.low;
++#else
+ 	return (struct task_struct *)(atomic_long_read(&lock->owner) & ~MUTEX_FLAGS);
++#endif
+ }
+ 
+ #ifdef CONFIG_DEBUG_MUTEXES
+--- a/kernel/locking/ww_mutex.h
++++ b/kernel/locking/ww_mutex.h
+@@ -67,7 +67,12 @@
+ static inline bool
+ __ww_mutex_has_waiters(struct mutex *lock)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 state = k3_atomic54_read(&lock->owner);
++	return state.high & MUTEX_FLAG_WAITERS;
++#else
+ 	return atomic_long_read(&lock->owner) & MUTEX_FLAG_WAITERS;
++#endif
+ }
+ 
+ static inline void lock_wait_lock(struct mutex *lock, unsigned long *flags)
+--- a/kernel/locking/mutex.c
++++ b/kernel/locking/mutex.c
+@@ -18,6 +18,9 @@
+  *
+  * Also see Documentation/locking/mutex-design.rst.
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mutex.h>
+ #include <linux/ww_mutex.h>
+ #include <linux/sched/signal.h>
+@@ -46,7 +49,11 @@
+ void
+ __mutex_init(struct mutex *lock, const char *name, struct lock_class_key *key)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_atomic54_set(&lock->owner, k3_mutex_pair(0, 0));
++#else
+ 	atomic_long_set(&lock->owner, 0);
++#endif
+ 	raw_spin_lock_init(&lock->wait_lock);
+ 	INIT_LIST_HEAD(&lock->wait_list);
+ #ifdef CONFIG_MUTEX_SPIN_ON_OWNER
+@@ -57,10 +64,17 @@
+ }
+ EXPORT_SYMBOL(__mutex_init);
+ 
++#ifdef __K3_NATIVE_T27__
++static inline struct task_struct *__owner_task(__k3_s54 owner)
++{
++	return (struct task_struct *)owner.low;
++}
++#else
+ static inline struct task_struct *__owner_task(unsigned long owner)
+ {
+ 	return (struct task_struct *)(owner & ~MUTEX_FLAGS);
+ }
++#endif
+ 
+ bool mutex_is_locked(struct mutex *lock)
+ {
+@@ -68,15 +82,26 @@
+ }
+ EXPORT_SYMBOL(mutex_is_locked);
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned long __owner_flags(__k3_s54 owner)
++{
++	return owner.high;
++}
++#else
+ static inline unsigned long __owner_flags(unsigned long owner)
+ {
+ 	return owner & MUTEX_FLAGS;
+ }
++#endif
+ 
+ /* Do not use the return value as a pointer directly. */
+ unsigned long mutex_get_owner(struct mutex *lock)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 owner = k3_atomic54_read(&lock->owner);
++#else
+ 	unsigned long owner = atomic_long_read(&lock->owner);
++#endif
+ 
+ 	return (unsigned long)__owner_task(owner);
+ }
+@@ -86,18 +111,35 @@
+  */
+ static inline struct task_struct *__mutex_trylock_common(struct mutex *lock, bool handoff)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 owner;
++	unsigned long curr = (unsigned long)current;
++#else
+ 	unsigned long owner, curr = (unsigned long)current;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	owner = k3_atomic54_read(&lock->owner);
++#else
+ 	owner = atomic_long_read(&lock->owner);
++#endif
+ 	for (;;) { /* must loop, can race against a flag */
+ 		unsigned long flags = __owner_flags(owner);
++#ifdef __K3_NATIVE_T27__
++		unsigned long task = owner.low;
++#else
+ 		unsigned long task = owner & ~MUTEX_FLAGS;
++#endif
+ 
+ 		if (task) {
+ 			if (flags & MUTEX_FLAG_PICKUP) {
+ 				if (task != curr)
+ 					break;
++#ifdef __K3_NATIVE_T27__
++				flags = k3_flags_word_clear(flags, MUTEX_FLAG_PICKUP);
++#else
+ 				flags &= ~MUTEX_FLAG_PICKUP;
++#endif
+ 			} else if (handoff) {
+ 				if (flags & MUTEX_FLAG_HANDOFF)
+ 					break;
+@@ -110,7 +152,11 @@
+ 			task = curr;
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_mutex_acquire(&lock->owner, &owner, k3_mutex_pair(task, flags))) {
++#else
+ 		if (atomic_long_try_cmpxchg_acquire(&lock->owner, &owner, task | flags)) {
++#endif
+ 			if (task == curr)
+ 				return NULL;
+ 			break;
+@@ -150,11 +196,19 @@
+ static __always_inline bool __mutex_trylock_fast(struct mutex *lock)
+ {
+ 	unsigned long curr = (unsigned long)current;
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 zero = { 0 };
++#else
+ 	unsigned long zero = 0UL;
++#endif
+ 
+ 	MUTEX_WARN_ON(lock->magic != lock);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_mutex_acquire(&lock->owner, &zero, k3_mutex_pair(curr, 0)))
++#else
+ 	if (atomic_long_try_cmpxchg_acquire(&lock->owner, &zero, curr))
++#endif
+ 		return true;
+ 
+ 	return false;
+@@ -164,18 +218,31 @@
+ {
+ 	unsigned long curr = (unsigned long)current;
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 old = k3_mutex_pair(curr, 0);
++	return k3_mutex_release(&lock->owner, &old, k3_mutex_pair(0, 0));
++#else
+ 	return atomic_long_try_cmpxchg_release(&lock->owner, &curr, 0UL);
++#endif
+ }
+ #endif
+ 
+ static inline void __mutex_set_flag(struct mutex *lock, unsigned long flag)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_mutex_flags(&lock->owner, flag, true);
++#else
+ 	atomic_long_or(flag, &lock->owner);
++#endif
+ }
+ 
+ static inline void __mutex_clear_flag(struct mutex *lock, unsigned long flag)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_mutex_flags(&lock->owner, flag, false);
++#else
+ 	atomic_long_andnot(flag, &lock->owner);
++#endif
+ }
+ 
+ static inline bool __mutex_waiter_is_first(struct mutex *lock, struct mutex_waiter *waiter)
+@@ -218,9 +285,22 @@
+  */
+ static void __mutex_handoff(struct mutex *lock, struct task_struct *task)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 owner = k3_atomic54_read(&lock->owner);
++#else
+ 	unsigned long owner = atomic_long_read(&lock->owner);
++#endif
+ 
+ 	for (;;) {
++#ifdef __K3_NATIVE_T27__
++		unsigned long flags = __owner_flags(owner) & MUTEX_FLAG_WAITERS;
++		MUTEX_WARN_ON(__owner_task(owner) != current);
++		MUTEX_WARN_ON(__owner_flags(owner) & MUTEX_FLAG_PICKUP);
++		if (task)
++			flags |= MUTEX_FLAG_PICKUP;
++		if (k3_mutex_release(&lock->owner, &owner,
++				      k3_mutex_pair((unsigned long)task, flags)))
++#else
+ 		unsigned long new;
+ 
+ 		MUTEX_WARN_ON(__owner_task(owner) != current);
+@@ -232,6 +312,7 @@
+ 			new |= MUTEX_FLAG_PICKUP;
+ 
+ 		if (atomic_long_try_cmpxchg_release(&lock->owner, &owner, new))
++#endif
+ 			break;
+ 	}
+ }
+@@ -317,7 +398,11 @@
+ 	 * other thread may already own a lock that we also
+ 	 * need.
+ 	 */
+-	if (!waiter && (atomic_long_read(&lock->owner) & MUTEX_FLAG_WAITERS))
++#ifdef __K3_NATIVE_T27__
++	if (!waiter && (__owner_flags(k3_atomic54_read(&lock->owner)) & MUTEX_FLAG_WAITERS))
++#else
++	if (!waiter && (__owner_flags(atomic_long_read(&lock->owner)) & MUTEX_FLAG_WAITERS))
++#endif
+ 		return false;
+ 
+ 	/*
+@@ -558,7 +643,13 @@
+ /*
+  * Lock a mutex (possibly interruptible), slowpath:
+  */
++#ifdef __K3_NATIVE_T27__
++/* Every caller lives in .sched.text. The forced inline body has no
++ * standalone section on K3, and inherits its caller's section. */
++static __always_inline int
++#else
+ static __always_inline int __sched
++#endif
+ __mutex_lock_common(struct mutex *lock, unsigned int state, unsigned int subclass,
+ 		    struct lockdep_map *nest_lock, unsigned long ip,
+ 		    struct ww_acquire_ctx *ww_ctx, const bool use_ww_ctx)
+@@ -916,7 +1007,11 @@
+ {
+ 	struct task_struct *next = NULL;
+ 	DEFINE_WAKE_Q(wake_q);
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 owner;
++#else
+ 	unsigned long owner;
++#endif
+ 	unsigned long flags;
+ 
+ 	mutex_release(&lock->dep_map, ip);
+@@ -928,16 +1023,24 @@
+ 	 * Except when HANDOFF, in that case we must not clear the owner field,
+ 	 * but instead set it to the top waiter.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	owner = k3_atomic54_read(&lock->owner);
++#else
+ 	owner = atomic_long_read(&lock->owner);
++#endif
+ 	for (;;) {
+ 		MUTEX_WARN_ON(__owner_task(owner) != current);
+-		MUTEX_WARN_ON(owner & MUTEX_FLAG_PICKUP);
+-
+-		if (owner & MUTEX_FLAG_HANDOFF)
++		MUTEX_WARN_ON(__owner_flags(owner) & MUTEX_FLAG_PICKUP);
++
++		if (__owner_flags(owner) & MUTEX_FLAG_HANDOFF)
+ 			break;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_mutex_release(&lock->owner, &owner, k3_mutex_pair(0, __owner_flags(owner)))) {
++#else
+ 		if (atomic_long_try_cmpxchg_release(&lock->owner, &owner, __owner_flags(owner))) {
+-			if (owner & MUTEX_FLAG_WAITERS)
++#endif
++			if (__owner_flags(owner) & MUTEX_FLAG_WAITERS)
+ 				break;
+ 
+ 			return;
+@@ -959,7 +1062,7 @@
+ 		wake_q_add(&wake_q, next);
+ 	}
+ 
+-	if (owner & MUTEX_FLAG_HANDOFF)
++	if (__owner_flags(owner) & MUTEX_FLAG_HANDOFF)
+ 		__mutex_handoff(lock, next);
+ 
+ 	raw_spin_unlock_irqrestore_wake(&lock->wait_lock, flags, &wake_q);

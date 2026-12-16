@@ -466,9 +466,26 @@ int k3_verify_page_batch(void)
 #include <linux/sched/coredump.h>
 #include <linux/seqlock.h>
 #include <linux/notifier.h>
+#include <linux/mutex.h>
+#include <asm/k3_mutex_owner.h>
+static DEFINE_MUTEX(owner_test);
 static struct mm_struct parent_mm, child_mm;
 int k3_verify_mm_inherit(void)
 {
+    /* The negative endpoint and the unaligned next owner must survive
+     * contention, CAS failure, handoff and pickup without pointer tags. */
+    __k3_s54 lock_state = { 0 }, empty = { 0 };
+    __k3_s54 mine = k3_mutex_pair((unsigned long)LONG_MIN, 0);
+    if(!k3_mutex_acquire(&owner_test.owner,&lock_state,mine))return -30;
+    k3_mutex_flags(&owner_test.owner,1,true);
+    k3_mutex_flags(&owner_test.owner,3,true);
+    if(k3_mutex_acquire(&owner_test.owner,&lock_state,mine))return -31;
+    if(lock_state.low!=LONG_MIN || lock_state.high!=4)return -32;
+    if(!k3_mutex_release(&owner_test.owner,&lock_state,k3_mutex_pair(5,10)))return -33;
+    k3_mutex_flags(&owner_test.owner,9,false);
+    lock_state=k3_atomic54_read(&owner_test.owner);
+    if(lock_state.low!=5 || lock_state.high!=1)return -34;
+    if(!k3_mutex_release(&owner_test.owner,&lock_state,empty))return -35;
     _Static_assert(sizeof(struct folio)==4*sizeof(struct page),"four page overlay");
     _Static_assert(sizeof(struct ptdesc)==sizeof(struct page),"descriptor size");
     if(k3_srcu_bank(0)!=0 || k3_srcu_bank(1)!=1 || k3_srcu_bank(2)!=1 || k3_srcu_bank(3)!=0)return -26;
@@ -618,6 +635,10 @@ int k3_verify_mm_inherit(void)
         requires(file_unit,{'fn_fput_close','fn_fput_close_sync'})
         if not {'fn_sys_close','fn_filp_close'}<={s['name'] for s in file_unit['symbols'] if s['global']}:
             raise ValueError('missing file close providers')
+        mutex=build_unit('kernel/locking','mutex')
+        requires(mutex,{'fn_k3_flags_word_clear','fn_schedule_preempt_disabled'})
+        if not {'fn_mutex_lock','fn_mutex_unlock','fn_mutex_trylock','fn_mutex_is_locked'}<={s['name'] for s in mutex['symbols'] if s['global']}:
+            raise ValueError('missing upstream mutex providers')
         lifetime=build_unit('fs','file_table')
         requires(lifetime,{'fn___file_ref_put','fn_k3_u54_muldiv','fn_k3_task_flags_test','fn_k3_s54_combine'})
         if not {'fn_fput','fn_fput_close','fn_fput_close_sync','fn_files_init','fn_files_maxfiles_init'}<={s['name'] for s in lifetime['symbols'] if s['global']}:
