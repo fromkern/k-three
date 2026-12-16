@@ -116,7 +116,9 @@ def initial_stack(obj):
     sections=obj.get('sections',())
     for section in sections:
         if section['name']!='.data..init_thread_info':continue
-        require(section is sections[-1] and section['size']==4,
+        # Pooled literals move out before the stack is extended in place.
+        tail=sections[sections.index(section)+1:]
+        require(all(s['name']==LITERALS for s in tail) and section['size']==4,
                 'invalid initial thread layout')
         require(any(s['name']=='g_init_thread_info' and s['global'] and
                     s['offset']==section['offset'] for s in obj['symbols'])
@@ -127,10 +129,30 @@ def initial_stack(obj):
 
 TEXT_SETS=('.softirqentry.text','.sched.text')
 
+LITERALS='.k3.literals'
+
+def collect_literals(obj,start,end,pool,interned):
+    """Use symbol extents, including embedded zero cells and the terminator."""
+    labels=sorted((s['offset'],s['name']) for s in obj['symbols'] if start<=s['offset']<end)
+    require(labels and labels[0][0]==start,'unlabelled literal storage')
+    require(not any(start<=r['offset']<end for r in obj['relocations']),'relocation in literal storage')
+    offsets={}
+    for i,(first,label) in enumerate(labels):
+        last=labels[i+1][0] if i+1<len(labels) else end
+        require(re.fullmatch(r'__str_[0-9]+',label) and first<last and obj['words'][last-1]==0,
+                'invalid literal record')
+        record=tuple(obj['words'][first:last])
+        if record not in interned:
+            interned[record]=len(pool)
+            pool.extend(record)
+        offsets[first]=interned[record]
+    return offsets
+
 def linker_sets():
     # Collected linker sets are a contiguous suffix in each input. Keep
     # original coordinates until final addresses for all sets are known.
-    layouts={'.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
+    layouts={LITERALS:(1,None,None),
+             '.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
              '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
              '__param':(7,'g___start___param','g___stop___param'),
              '.init.setup':(3,'g___setup_start','g___setup_end')}
@@ -148,7 +170,10 @@ def active_sets(payloads):
         if payloads.get(name) or (has_initcalls and name in INITCALLS):
             yield name,layout
 
-def link(objects,base,entry):
+def link(objects,base,entry,*,footprint=None):
+    # A diagnostic consumer can inspect capacity even if relocation fails.
+    # Only return a map or an image after every reference is resolved.
+    if footprint is not None: footprint.clear()
     require(integer(base,0,R-1),'invalid image base')
     require(1<=len(objects)<=1024,'expected 1..1024 input objects')
     words=[]
@@ -158,6 +183,7 @@ def link(objects,base,entry):
     layouts=linker_sets()
     payloads={name:[] for name in layouts}
     moves=[]
+    literals={}
     collected=0
     for obj in objects:
         stack=initial_stack(obj)
@@ -173,9 +199,14 @@ def link(objects,base,entry):
             require(section['offset']+size==end and size and not size%layouts[name][0],
                     'expected complete trailing records in '+name)
             start=section['offset']
-            spans.append((start,end,name,len(payloads[name])))
-            payloads[name].extend(obj['words'][start:end])
-            collected+=size
+            before=len(payloads[name])
+            if name==LITERALS:
+                position=collect_literals(obj,start,end,payloads[name],literals)
+            else:
+                position=before
+                payloads[name].extend(obj['words'][start:end])
+            spans.append((start,end,name,position))
+            collected+=len(payloads[name])-before
             end=start
         if spans:
             require(all(not sym['global'] for sym in obj['symbols']
@@ -240,6 +271,9 @@ def link(objects,base,entry):
         if isinstance(value,tuple):
             section,offset=value
             exports[name]=origins[section]+offset
+    if footprint is not None:
+        footprint.update(placed_cells=len(words),literal_cells=len(payloads[LITERALS]),
+                         distinct_literals=len(literals),capacity_cells=WORDS)
     require(words,'cannot link an empty executable')
     require(entry in exports,'entry symbol is not exported: '+entry)
     start=exports[entry]
@@ -248,6 +282,9 @@ def link(objects,base,entry):
         def relocated(offset):
             for first,last,section,position in spans:
                 if first<=offset<last or offset==last==len(obj['words']):
+                    if section==LITERALS:
+                        require(offset in position,'literal reference must use a record symbol and addend')
+                        return origins[section]+position[offset]
                     return origins[section]+position+offset-first
             return module_base+offset
         if spans:

@@ -1553,7 +1553,7 @@ static void emit_literal_pool(FILE *out)
             /* Tokens used only for diagnostics, function attributes or
              * array initialization need no standalone addressable copy. */
             if(g_section_literal[i] || (g_sections && !g_addressed_literal[i])) continue;
-            if(g_sections && !emitted) emit_data_section(out,0);
+            if(g_sections && !emitted) fprintf(out,".section .k3.literals\n");
             emitted=true;
             fprintf(out, "__str_%d:\n", i);
             for(int c=0;c<g_string_lengths[i];c++)
@@ -1830,7 +1830,6 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         compiler_copy_stage(out,g_init_code);
         g_init_code=NULL;
     }
-    if(g_sections) emit_literal_pool(out);
     /* Data section for global variables (emitted after all code so that the
      * instruction stream is never interrupted by data words). */
     if (g_global_count > 0) {
@@ -1890,6 +1889,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         fprintf(out, "\n");
     }
 
+    if(g_sections) emit_literal_pool(out);
     if(g_softirq_code) {
         fprintf(out,".section .softirqentry.text\n");
         compiler_copy_stage(out,g_softirq_code);

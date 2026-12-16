@@ -1278,7 +1278,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                 strcmp(name,".ref.text") && strcmp(name,".init.text") && strcmp(name,".init.data") && strcmp(name,".data..once") &&
                 !k3_initcall_index(name) && strcmp(name,".data..init_thread_info") &&
                 strcmp(name,".init.rodata") && strcmp(name,".init.setup") &&
-                strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".k3.linux.notes") && strcmp(name,".softirqentry.text") && strcmp(name,".sched.text")) {
+                strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".k3.literals") && strcmp(name,".k3.linux.notes") && strcmp(name,".softirqentry.text") && strcmp(name,".sched.text")) {
                 report(as,lineno,"unsupported native section");continue;
             }
             /* Pass two needs the full section map for forward branches. */

@@ -236,7 +236,55 @@ int f(int n){return "actual"[n]+key[n];}
         native=read_object(obj)
         literals=[s for s in native['symbols'] if s['name'].startswith('__str_')]
         self.assertEqual(len(literals),2)
-        self.assertEqual(next(s['size'] for s in native['sections'] if s['name']=='.rodata'),16)
+        self.assertEqual(next(s['size'] for s in native['sections'] if s['name']=='.k3.literals'),16)
+
+    def test_private_literal_records_pool_across_units(self):
+        objects=[]
+        for i in (1,2):
+            src=self.path/f'lit{i}.c'
+            src.write_text(r'const char *s%d="A\0B"; char data%d[]="A\0B";' % (i,i))
+            obj=src.with_suffix('.o')
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj])
+            objects.append(obj)
+        src=self.path/'entry.c'
+        src.write_text(r"""
+extern const char *s1,*s2;
+extern char data1[],data2[];
+const char *other="A\0C";
+int main(void){
+ if(s1!=s2 || s1==other || s1[1] || s2[2]!='B' || other[2]!='C')return -1;
+ data1[2]='X';
+ if(data2[2]!='B' || s1[2]!='B')return -2;
+ return 42;
+}""")
+        obj=src.with_suffix('.o')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj])
+        objects.append(obj)
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        inputs=[read_object(x) for x in [start,*objects]]
+        for base in (1000000,3**27//2+1000):
+            words,_,_=link(inputs,base,'_start')
+            self.assertEqual(len(words),sum(len(o['words']) for o in inputs)-4)
+            image=self.path/'lit.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,*objects,'-o',image])
+            self.assertIn('r0 = 42\n',self.run_tool([VM,'--stack','2000000','-d',image]).stdout)
+        footprint={}
+        with self.assertRaisesRegex(ValueError,'undefined symbol'):
+            link([inputs[0],inputs[1],inputs[3]],1000000,'_start',footprint=footprint)
+        self.assertEqual(footprint['literal_cells'],8)
+        self.assertEqual(footprint['distinct_literals'],2)
+        self.assertLess(footprint['placed_cells'],footprint['capacity_cells'])
+        unit=inputs[1]
+        first=next(s['offset'] for s in unit['sections'] if s['name']=='.k3.literals')
+        unit['relocations'].append(dict(offset=first,type='ABS27',symbol='g_s1',addend=0))
+        with self.assertRaisesRegex(ValueError,'relocation in literal'):
+            link(inputs,1000000,'_start')
+        unit['relocations'].pop()
+        unit['words'][first+3]=1
+        with self.assertRaisesRegex(ValueError,'invalid literal record'):
+            link(inputs,1000000,'_start')
 
     def test_local_init_storage(self):
         source=self.path/'early.c';obj=source.with_suffix('.o')

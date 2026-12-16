@@ -93,15 +93,16 @@ def audit(work, build):
     conflicts = {key: strong for key, values in exports.items()
                  if len(strong := [t for t in values if key not in inputs.get(t, {}).get('weak', [])]) > 1}
     error = None
+    footprint = {}
     try:
-        _, _, layout = link(list(inputs.values()), 3**13, 'start')
+        _, _, layout = link(list(inputs.values()), 3**13, 'start', footprint=footprint)
     except ValueError as exc:
         error = str(exc)
         layout = None
     summary = dict(scope='selected upstream boot dependencies', kbuild_exit=status,
                    objects=list(inputs), missing_objects=missing, section_cells=sections,
                    unresolved=unresolved, duplicate_strong=conflicts, exports=exports,
-                   link_error=error, layout=layout)
+                   link_error=error, layout=layout, pre_relocation_footprint=footprint)
     path = work / ('boot-link.json' if build else 'boot-link-inspect.json')
     path.write_text(json.dumps(summary, indent=2, sort_keys=True)+'\n')
     print(f'{len(inputs)} objects, {len(missing)} missing, {len(unresolved)} unresolved, '

@@ -11,7 +11,7 @@ FLAGS=0x4b330002
 PROPERTIES={'.text':(1,6),'.rodata':(1,2),'.data':(1,3),'.bss':(8,3),
             '.ref.text':(1,6),'.init.text':(1,6),'.init.data':(1,3),'.data..once':(1,3),
             '.data..init_thread_info':(1,3),'.init.rodata':(1,2),'.init.setup':(1,3),
-            '__param':(1,2),'.k3.linux.notes':(1,2),'.modinfo':(1,2),'.softirqentry.text':(1,6),'.sched.text':(1,6)}
+            '__param':(1,2),'.k3.linux.notes':(1,2),'.modinfo':(1,2),'.k3.literals':(1,2),'.softirqentry.text':(1,6),'.sched.text':(1,6)}
 
 INITCALL_LEVELS=('early','0','1','1s','2','2s','3','3s','4','4s','5','5s','rootfs','6','6s','7','7s')
 INITCALLS=tuple('.initcall'+level+'.init' for level in INITCALL_LEVELS)
