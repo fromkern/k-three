@@ -100,6 +100,20 @@ int main(void){
         self.assertNotIn('fn___k3u_mul:',assembly)
         assembly=self.execute('unsigned multiply(unsigned a,unsigned b){return a*b;}int main(){return multiply(6U,7U);}')
         self.assertIn('fn___k3u_mul:',assembly)
+    def test_private_helper_closure_for_single_operations(self):
+        for expr,needed in [('a*b','add sub three mul'),
+                            ('a/b','add sub compare three top divmod'),
+                            ('a%b','add sub compare three top divmod'),
+                            ('a<<b','three shl'),('a>>b','shr')]:
+            with self.subTest(expr=expr):
+                source='unsigned op(unsigned a,unsigned b){return '+expr+';}'
+                source+='int main(void){return op(7U,2U)+'+str(42-{
+                    'a*b':14,'a/b':3,'a%b':1,'a<<b':63,'a>>b':0}[expr])+';}'
+                assembly=self.execute(source)
+                actual={line.strip()[len('fn___k3u_'):-1] for line in assembly.splitlines()
+                        if line.startswith('fn___k3u_') and line.endswith(':')}
+                self.assertEqual(actual,set(needed.split()))
+
     def test_separately_linked_unsigned_units_keep_private_runtimes(self):
         sources={
           'main':'unsigned step(unsigned);unsigned half(unsigned);int main(void){return step(10U)+half(24U);}',

@@ -145,7 +145,9 @@ static bool g_uses_divmod = false;
 static bool g_uses_lattice = false;
 static bool g_uses_index_addr;
 static bool g_uses_char_conversion,g_uses_short_conversion;
-static bool g_uses_unsigned_runtime,g_parsing_unsigned_runtime;
+enum { UWORD_MUL=1, UWORD_DIV=2, UWORD_SHL=4, UWORD_SHR=8 };
+static unsigned g_unsigned_ops;
+static bool g_parsing_unsigned_runtime;
 static bool g_no_startup;
 static bool g_gnu_void_arithmetic,g_wrap_signed,g_wrap_pointers,g_verbose_asm;
 static bool g_link_symbols,g_sections;
@@ -1604,7 +1606,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         }
     }
     emit_reachable_inlines(out);
-    if(g_uses_unsigned_runtime) append_unsigned_runtime(out);
+    if(g_unsigned_ops) append_unsigned_runtime(out);
     if(g_uses_lattice) fputs(
         "__k3_lattice:\n"
         "    push r6\n"

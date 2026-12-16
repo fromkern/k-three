@@ -1,15 +1,17 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 /* Native 27-trit unsigned arithmetic, represented by encoded balanced words.
  * This source is compiled by k3cc, not the host C compiler. The wrapper also
- * lets k3cc embed these definitions as separate bounded source strings. */
+ * lets k3cc embed these definitions as separate bounded source strings.
+ * The first argument lists operations that transitively need each helper.
+ * It is consumed by the compiler and omitted in standalone native C. */
 #if !defined(K3_UWORD_SOURCE) && !defined(__K3_NATIVE_T27__)
 #error This runtime requires the native T27 profile
 #endif
 #ifndef K3_UWORD_SOURCE
-#define K3_UWORD_SOURCE(...) __VA_ARGS__
+#define K3_UWORD_SOURCE(users, ...) __VA_ARGS__
 #endif
 
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_MUL | UWORD_DIV,
 static int __k3u_add(int a,int b){
  if(b>=0){
   if(a<=3812798742493-b)return a+b;
@@ -19,10 +21,10 @@ static int __k3u_add(int a,int b){
  return (a+3812798742493)+(b+3812798742493)+1;
 }
 )
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_MUL | UWORD_DIV,
 static int __k3u_sub(int a,int b){return __k3u_add(a,-b);}
 )
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_DIV,
 static int __k3u_compare(int a,int b){
  if(a<0 && b>=0)return 1;
  if(a>=0 && b<0)return -1;
@@ -31,13 +33,13 @@ static int __k3u_compare(int a,int b){
  return 0;
 }
 )
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_MUL | UWORD_DIV | UWORD_SHL,
 static int __k3u_three(int value){
  int top=value>>26;
  return (value-(top<<26))<<1;
 }
 )
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_MUL,
 static int __k3u_mul(int a,int b){
  int result=0;
  while(b!=0){
@@ -50,14 +52,14 @@ static int __k3u_mul(int a,int b){
  return result;
 }
 )
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_SHL,
 static int __k3u_shl(int value,int count){
  if(count<0 || count>=27)return 0;
  while(count>0){value=__k3u_three(value);count--;}
  return value;
 }
 )
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_SHR,
 static int __k3u_shr(int value,int count){
  if(count<0 || count>=27)return 0;
  while(count>0){
@@ -69,14 +71,14 @@ static int __k3u_shr(int value,int count){
  return value;
 }
 )
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_DIV,
 static int __k3u_top(int value){
  if(value>=0){if(value<2541865828329)return 0;return 1;}
  if(value< -2541865828329)return 1;
  return 2;
 }
 )
-K3_UWORD_SOURCE(
+K3_UWORD_SOURCE(UWORD_DIV,
 static int __k3u_divmod(int a,int b,int remainder){
  if(b==0)return 0;
  int digits[27];int i=0;

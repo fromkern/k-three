@@ -734,8 +734,13 @@ static void emit_unsigned_operation(FILE *out,token_type op)
         if(op==TOK_MINUS) fprintf(out,"    neg r1, r1\n");
         gen_index_addr(out);fprintf(out,"    mov r0, r1\n");return;
     }
-    g_uses_unsigned_runtime=true;
-    const char *name=op==TOK_STAR ? "mul" : op==TOK_SHL ? "shl" : op==TOK_SHR ? "shr" : "divmod";
+    const char *name;
+    switch(op) {
+    case TOK_STAR: g_unsigned_ops|=UWORD_MUL;name="mul";break;
+    case TOK_SHL: g_unsigned_ops|=UWORD_SHL;name="shl";break;
+    case TOK_SHR: g_unsigned_ops|=UWORD_SHR;name="shr";break;
+    default: g_unsigned_ops|=UWORD_DIV;name="divmod";break;
+    }
     if(op==TOK_SLASH || op==TOK_PERCENT) fprintf(out,"    ldi r2, #%d\n",op==TOK_PERCENT ? 1 : 0);
     fprintf(out,"    push r6\n    push r3\n    call fn___k3u_%s\n    pop r3\n    pop r6\n",name);
 }
