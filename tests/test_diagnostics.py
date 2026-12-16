@@ -124,6 +124,16 @@ class Diagnostics(unittest.TestCase):
         self.compile('__attribute__((cold)) int data;',[],False)
         self.compile('__attribute__((unknown)) int f(void);',[],False)
 
+    def test_noreturn_infinite_loop_exits(self):
+        decl='__attribute__((noreturn)) void stop(int n){'
+        for body in ('while(1){}','do {continue;} while(1);',
+                     'for(;;){while(n){break;}}','while(1){switch(n){case 1:break;}}'):
+            self.compile(decl+body+'}',[])
+        for body in ('while(n){}','while(0){}','for(;n;){}',
+                     'for(;;){if(n)break;}','do {break;}while(1);',
+                     'while(1){if(n)goto out;}out:n++;'):
+            self.assertIn('noreturn',self.compile(decl+body+'}',[],False))
+
     def test_switch_return_paths(self):
         self.compile('int f(int x){switch(x){case 1:return 7;default:return x;}}',
                      ['-Werror=return-type'])
