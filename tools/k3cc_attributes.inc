@@ -104,7 +104,10 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 else if(!strcmp(section,".init.data")) contract->init_data=true;
                 else if(!strcmp(section,".data")) contract->explicit_data=true;
                 else if(!strcmp(section,".data..once")) contract->once_data=true;
-                else if(!strcmp(section,".initcallrootfs.init")) contract->rootfs_call=true;
+                else if(k3_initcall_index(section)) {
+                    if(contract->initcall) type_error("multiple initcall sections");
+                    contract->initcall=k3_initcall_index(section);
+                }
                 else if(!strcmp(section,".data..init_thread_info")) contract->initial_thread=true;
                 else type_error("unsupported native section");
                 expect_tok(TOK_RPAREN,"')' after section");
@@ -200,7 +203,7 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
     if(contract.retain) type_error("used function emission is unsupported");
-    if(contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.rootfs_call || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
+    if(contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.initcall || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->init_text |= contract.init_text;
     old->sched_text |= contract.sched_text;
     if(old->init_text && old->sched_text) type_error("conflicting native text sections");

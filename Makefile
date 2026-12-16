@@ -331,7 +331,7 @@ $(TEST_LINUX_DEBUG): $(DEBUG_LINUX_OBJS)
 
 $(DEBUG_TOOLS): $(wildcard core/*.h)
 
-$(BUILD)/k3asm_debug: tools/k3asm.c core/image.c core/ternary.c core/packed.c core/memory.c | $(BUILD)
+$(BUILD)/k3asm_debug: tools/k3asm.c tools/k3cc_initcalls.inc core/image.c core/ternary.c core/packed.c core/memory.c | $(BUILD)
 	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@
 
 $(BUILD)/k3vm_debug: tools/k3vm.c core/vm.c core/control.c core/memory.c core/isa.c core/ternary.c core/packed.c core/syscall.c core/image.c core/io.c core/disasm.c | $(BUILD)

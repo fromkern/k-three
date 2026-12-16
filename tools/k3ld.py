@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from k3elf_sections import INITCALLS, INITCALL_LEVELS, PROPERTIES
 
 ROOT=Path(__file__).resolve().parents[1]
 R=3**27
@@ -83,11 +85,11 @@ def validate_object(obj):
                 'invalid relocation symbol')
         if kind=='REL17': require((words[offset]+40)%81 in (18,19,20,21),'REL17 site is not a branch')
     if version==2:
-        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=14,'invalid native sections')
+        sections=obj['sections'];require(type(sections) is list and 1<=len(sections)<=len(PROPERTIES),'invalid native sections')
         position=0;seen=set()
         for section in sections:
             fields(section,('name','offset','size'));name=section['name']
-            require(type(name) is str and name in ('.text','.rodata','.data','.bss','.init.text','.init.data','.data..once','.initcallrootfs.init','.data..init_thread_info','.init.rodata','.init.setup','__param','.modinfo','.sched.text') and name not in seen,'invalid/repeated native section')
+            require(type(name) is str and name in PROPERTIES and name not in seen,'invalid/repeated native section')
             seen.add(name)
             require(integer(section['offset'],position,position) and integer(section['size'],0,len(words)-position),'invalid section word extent')
             position+=section['size']
@@ -135,6 +137,11 @@ def link(objects,base,entry):
     layouts={'.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
              '__param':(7,'g___start___param','g___stop___param'),
              '.init.setup':(3,'g___setup_start','g___setup_end')}
+    layouts['.con_initcall.init']=(1,'g___con_initcall_start','g___con_initcall_end')
+    for name,level in zip(INITCALLS,INITCALL_LEVELS):
+        begin='g___initcall_start' if level=='early' else (
+            'g___initcall'+level+'_start' if level.isdigit() else None)
+        layouts[name]=(1,begin,'g___initcall_end' if name==INITCALLS[-1] else None)
     payloads={name:[] for name in layouts}
     moves=[]
     collected=0
@@ -203,13 +210,16 @@ def link(objects,base,entry):
                 require(name not in exports,'duplicate export: '+name)
                 exports[name]=value
     origins={}
+    has_initcalls=any(payloads[name] for name in INITCALLS)
     for name,records in payloads.items():
-        if not records:continue
+        # Empty levels share the next boundary, as in the kernel script.
+        if not records and not (has_initcalls and name in INITCALLS):continue
         require(len(words)+len(records)<=WORDS and base+len(words)+len(records)<R,
                 'linker set exceeds image capacity')
         origins[name]=base+len(words)
         words.extend(records)
         for symbol,address in zip(layouts[name][1:],(origins[name],base+len(words))):
+            if symbol is None:continue
             require(symbol not in exports,'duplicate export: '+symbol)
             exports[symbol]=address
     for name,value in exports.items():

@@ -34,6 +34,8 @@
 #include <string.h>
 
 #include "image.h"
+#include "k3cc_initcalls.inc"
+#define K3_SECTION_LIMIT (13+K3_INITCALL_COUNT)
 #include "isa.h"
 #include "ternary.h"
 
@@ -90,8 +92,8 @@ typedef struct assembler {
     relocation_t *relocations;
     size_t nrelocations, relocation_capacity;
     uint64_t alignment;
-    char section_names[14][32];
-    int64_t section_offsets[14];
+    char section_names[K3_SECTION_LIMIT][32];
+    int64_t section_offsets[K3_SECTION_LIMIT];
     int nsections;
     equ_t equs[K3_MAX_EQUS];
     int nequs;
@@ -1274,7 +1276,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             const char *name=in.ops[0];
             if (strcmp(name,".text") && strcmp(name,".rodata") && strcmp(name,".data") && strcmp(name,".bss") &&
                 strcmp(name,".init.text") && strcmp(name,".init.data") && strcmp(name,".data..once") &&
-                strcmp(name,".initcallrootfs.init") && strcmp(name,".data..init_thread_info") &&
+                !k3_initcall_index(name) && strcmp(name,".data..init_thread_info") &&
                 strcmp(name,".init.rodata") && strcmp(name,".init.setup") &&
                 strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".sched.text")) {
                 report(as,lineno,"unsupported native section");continue;
@@ -1284,7 +1286,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                 if(as->nsections && strcmp(name,as->section_names[as->nsections-1])==0) continue;
                 bool duplicate=false;
                 for(int i=0;i<as->nsections;i++) if(strcmp(name,as->section_names[i])==0) duplicate=true;
-                if(duplicate || as->nsections==14 || (!as->nsections && pc!=(int64_t)g_load_base)) {
+                if(duplicate || as->nsections==K3_SECTION_LIMIT || (!as->nsections && pc!=(int64_t)g_load_base)) {
                     report(as,lineno,"sections must be contiguous, unique and cover the whole object");continue;
                 }
                 safe_strcpy(as->section_names[as->nsections],name,sizeof(as->section_names[0]));

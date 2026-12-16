@@ -303,6 +303,41 @@ int check(void){
         self.run_tool(cc)
         self.run_tool(command,False)
 
+    def test_ordered_initcall_levels_and_empty_level_bounds(self):
+        unit=self.path/'levels.c'
+        header='typedef int (*callback)(void);\n'
+        records=''
+        names=['7','rootfs','4s','early','4','6','5s','5']
+        for i,name in enumerate(names):
+            records+=f'static int f{i}(void){{return {i};}}\n'
+            records+=f'static callback c{i} __attribute__((used,section(".initcall{name}.init")))=f{i};\n'
+        unit.write_text(header+records+"""
+static int console(void){return 42;}
+static callback con __attribute__((used,section(".con_initcall.init")))=console;
+extern callback __initcall_start[],__initcall0_start[],__initcall4_start[],__initcall5_start[];
+extern callback __initcall6_start[],__initcall7_start[],__initcall_end[];
+extern callback __con_initcall_start[],__con_initcall_end[];
+int main(void){
+ callback *p=__initcall_start;
+ if(__initcall_end-p!=8 || __initcall0_start!=p+1 || __initcall4_start!=p+1 ||
+    __initcall5_start!=p+3 || __initcall6_start!=p+6 || __initcall7_start!=p+7)return -1;
+ int expect[8]={3,4,2,7,6,1,5,0};
+ for(int i=0;i<8;i++)if(p[i]()!=expect[i])return -2;
+ if(__con_initcall_end-__con_initcall_start!=1)return -3;
+ return __con_initcall_start[0]();
+}""")
+        obj=unit.with_suffix('.o')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        for base in (1000000,3**27//2+1000):
+            image=self.path/'levels.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+
     def test_rootfs_initcall_retains_private_function_relocation(self):
         source=self.path/'root.c';obj=source.with_suffix('.o')
         cc=[ROOT/'tools/k3-linux-cc','--k3-object-format=elf-sections','-c',source,'-o',obj]

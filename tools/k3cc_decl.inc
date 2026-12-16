@@ -249,7 +249,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
         function_contract attr={0};
         int cleanup=0;
         parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL,false);
-        if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.rootfs_call || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
+        if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.initcall || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
            attr.sched_text || attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -440,7 +440,7 @@ static void parse_static_local(FILE *out)
         if(cur_tok()->type!=TOK_ASSIGN) type_error("missing static array initializer");
         type=complete_static_array(type,g_token_pos+1);
     }
-    if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.retain || attr.rootfs_call || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
+    if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.retain || attr.initcall || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
        attr.no_return || attr.init_data || attr.explicit_data || attr.sched_text || attr.init_text || attr.format)
         type_error("unsupported static local attribute");
     if(attr.once_data && (g_types[type].qualifiers&T_CONST))
@@ -488,7 +488,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     bool annotated=contract.once_data || contract.alloc_result || contract.alloc_size || contract.nonnull || contract.no_inline || contract.weak || contract.no_instrument || contract.pure || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.sched_text || contract.init_text;
     if(match_tok(TOK_SEMI)) {
-        if(contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.retain || contract.rootfs_call || annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
+        if(contract.maybe_unused || contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.retain || contract.initcall || annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
         return;
     }
     token *name=NULL;
@@ -503,7 +503,7 @@ static void parse_external_declaration(FILE *out)
              * single declaration, interleaved with pointer objects. */
             if(g_types[type].kind==TY_FUNCTION) {
                 if(contract.initial_thread || contract.param || contract.modinfo || contract.setup || contract.init_rodata ||
-                   contract.rootfs_call || contract.once_data || contract.init_data ||
+                   contract.initcall || contract.once_data || contract.init_data ||
                    contract.explicit_data || contract.retain || contract.maybe_unused)
                     type_error("unsupported placement on a function typedef declaration");
                 if(find_global(name->text)>=0 || find_enum_value(name->text)>=0 ||
@@ -533,7 +533,7 @@ static void parse_external_declaration(FILE *out)
             if(object_attr.param || object_attr.modinfo) {
                 if(!g_sections || external || !internal || !object_attr.retain ||
                    object_attr.param==object_attr.modinfo || object_attr.setup ||
-                   object_attr.init_rodata || object_attr.initial_thread || object_attr.rootfs_call ||
+                   object_attr.init_rodata || object_attr.initial_thread || object_attr.initcall ||
                    object_attr.init_data || object_attr.explicit_data || cur_tok()->type!=TOK_ASSIGN)
                     type_error("invalid built-in parameter section placement");
                 if(object_attr.param && (g_types[type].kind!=TY_STRUCT || type_words(type)!=7))
@@ -545,7 +545,7 @@ static void parse_external_declaration(FILE *out)
             }
             if(object_attr.setup || object_attr.init_rodata) {
                 if(!g_sections || external || object_attr.setup==object_attr.init_rodata ||
-                   object_attr.initial_thread || object_attr.once_data || object_attr.rootfs_call ||
+                   object_attr.initial_thread || object_attr.once_data || object_attr.initcall ||
                    object_attr.init_data || object_attr.explicit_data || cur_tok()->type!=TOK_ASSIGN)
                     type_error("invalid init section placement");
                 if(object_attr.setup && (!internal || !object_attr.retain ||
@@ -557,29 +557,29 @@ static void parse_external_declaration(FILE *out)
                     type_error("init rodata must be const");
             }
             if(object_attr.initial_thread && (!g_sections || internal || external ||
-               object_attr.rootfs_call || object_attr.init_data || object_attr.explicit_data ||
+               object_attr.initcall || object_attr.init_data || object_attr.explicit_data ||
                g_types[type].kind!=TY_STRUCT || g_types[type].qualifiers&T_CONST ||
                cur_tok()->type!=TOK_ASSIGN))
                 type_error("initial thread section requires an exported initialized record");
-            if(object_attr.rootfs_call && (!g_sections || !internal || external ||
+            if(object_attr.initcall && (!g_sections || !internal || external ||
                object_attr.init_data || object_attr.explicit_data || !type_is_pointer(type) ||
                g_types[g_types[type].base].kind!=TY_FUNCTION || cur_tok()->type!=TOK_ASSIGN))
-                type_error("rootfs initcall requires a static initialized function pointer and sectioned output");
-            if(object_attr.rootfs_call) {
+                type_error("initcall requires a static initialized function pointer and sectioned output");
+            if(object_attr.initcall) {
                 native_signature *sig=&g_signatures[g_types[g_types[type].base].base];
                 if(sig->count || sig->variadic || sig->result!=1)
-                    type_error("rootfs initcall requires int (*)(void)");
+                    type_error("initcall requires int (*)(void)");
             }
             parse_global_variable(out,name->text,type,internal,external,object_attr.init_data,object_attr.explicit_data);
             int object=find_global(name->text);
-            if(object_attr.rootfs_call && !g_global_references[object][0])
-                type_error("rootfs initcall requires a symbolic function address");
+            if(object_attr.initcall && !g_global_references[object][0])
+                type_error("initcall requires a symbolic function address");
             g_param[object] |= object_attr.param;
             g_modinfo[object] |= object_attr.modinfo;
             g_setup[object] |= object_attr.setup;
             g_init_rodata[object] |= object_attr.init_rodata;
             g_initial_thread[object] |= object_attr.initial_thread;
-            g_rootfs_call[object] |= object_attr.rootfs_call;
+            if(object_attr.initcall) g_initcall[object]=object_attr.initcall;
             g_global_line[object]=name->line;
             g_global_used[object] |= object_attr.maybe_unused || object_attr.retain;
             if(!match_tok(TOK_COMMA)) break;
