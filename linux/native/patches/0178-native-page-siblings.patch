@@ -1,0 +1,71 @@
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -692,6 +692,27 @@
+ 	return true;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* A parent has three children. Keep the pair-only API unavailable so
++ * callers must validate both siblings before removing either free block.
++ * Return sibling PFNs in ascending order, never crossing a parent. */
++static inline bool k3_buddy_pfns(unsigned long pfn, unsigned int order,
++				 unsigned long *first, unsigned long *second)
++{
++	unsigned long span, base, slot;
++
++	if (order >= 21 || pfn >= K3_TOTAL_PAGES)
++		return false;
++	span = 1UL << order;
++	if (pfn % span)
++		return false;
++	slot = pfn / span % 3;
++	base = pfn - slot * span;
++	*first = slot == 0 ? base + span : base;
++	*second = slot == 2 ? base + span : base + 2 * span;
++	return true;
++}
++#else
+ /*
+  * Locate the struct page for both the matching buddy in our
+  * pair (buddy1) and the combined O(n+1) page they form (page).
+@@ -743,6 +764,7 @@
+ 		return buddy;
+ 	return NULL;
+ }
++#endif
+ 
+ extern struct page *__pageblock_pfn_to_page(unsigned long start_pfn,
+ 				unsigned long end_pfn, struct zone *zone);
+@@ -1490,12 +1512,31 @@
+ 	char *endptr;
+ 	int order;
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 parsed = memparse(size_str, &endptr);
++	if (parsed.high)
++		return -EINVAL;
++	size = parsed.low;
++#else
+ 	size = memparse(size_str, &endptr);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	unsigned long units = size;
++	if (!units)
++		return -EINVAL;
++	while (units % 3 == 0)
++		units /= 3;
++	if (units != 1)
++		return -EINVAL;
++	order = get_order(size);
++	if (!(BIT(order) & valid_orders))
++#else
+ 	if (!is_power_of_2(size))
+ 		return -EINVAL;
+ 	order = get_order(size);
+ 	if (BIT(order) & ~valid_orders)
++#endif
+ 		return -EINVAL;
+ 
+ 	return order;

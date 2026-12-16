@@ -1,0 +1,121 @@
+--- a/include/linux/percpu-defs.h
++++ b/include/linux/percpu-defs.h
+@@ -29,8 +29,15 @@
+ 
+ #else
+ 
++#ifdef __K3_NATIVE_T27__
++/* UP T27 cache alignment is one addressable cell. Retain the
++ * alignment attribute on the object in the regular data section. */
++#define PER_CPU_SHARED_ALIGNED_SECTION ""
++#define PER_CPU_ALIGNED_SECTION ""
++#else
+ #define PER_CPU_SHARED_ALIGNED_SECTION ""
+ #define PER_CPU_ALIGNED_SECTION "..shared_aligned"
++#endif
+ 
+ #endif
+ 
+--- a/kernel/softirq.c
++++ b/kernel/softirq.c
+@@ -9,6 +9,9 @@
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/kernel_stat.h>
+ #include <linux/interrupt.h>
+@@ -386,7 +389,11 @@
+ 	/*
+ 	 * Were softirqs turned off above:
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (softirq_count() == (cnt % HARDIRQ_OFFSET) / SOFTIRQ_OFFSET * SOFTIRQ_OFFSET)
++#else
+ 	if (softirq_count() == (cnt & SOFTIRQ_MASK))
++#endif
+ 		lockdep_softirqs_off(ip);
+ 	raw_local_irq_restore(flags);
+ 
+@@ -407,7 +414,11 @@
+ 	if (preempt_count() == cnt)
+ 		trace_preempt_on(CALLER_ADDR0, get_lock_parent_ip());
+ 
++#ifdef __K3_NATIVE_T27__
++	if (softirq_count() == (cnt % HARDIRQ_OFFSET) / SOFTIRQ_OFFSET * SOFTIRQ_OFFSET)
++#else
+ 	if (softirq_count() == (cnt & SOFTIRQ_MASK))
++#endif
+ 		lockdep_softirqs_on(_RET_IP_);
+ 
+ 	__preempt_count_sub(cnt);
+@@ -454,7 +465,9 @@
+ #ifdef CONFIG_TRACE_IRQFLAGS
+ 	local_irq_enable();
+ #endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PREEMPTION)
+ 	preempt_check_resched();
++#endif
+ }
+ EXPORT_SYMBOL(__local_bh_enable_ip);
+ 
+@@ -509,7 +522,11 @@
+ 
+ asmlinkage __visible void do_softirq(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int pending;
++#else
+ 	__u32 pending;
++#endif
+ 	unsigned long flags;
+ 
+ 	if (in_interrupt())
+@@ -579,11 +596,19 @@
+ static void handle_softirqs(bool ksirqd)
+ {
+ 	unsigned long end = jiffies + MAX_SOFTIRQ_TIME;
++#ifdef __K3_NATIVE_T27__
++	struct k3_task_flags old_flags;
++#else
+ 	unsigned long old_flags = current->flags;
++#endif
+ 	int max_restart = MAX_SOFTIRQ_RESTART;
+ 	struct softirq_action *h;
+ 	bool in_hardirq;
++#ifdef __K3_NATIVE_T27__
++	unsigned int pending;
++#else
+ 	__u32 pending;
++#endif
+ 	int softirq_bit;
+ 
+ 	/*
+@@ -591,7 +616,12 @@
+ 	 * softirq. A softirq handled, such as network RX, might set PF_MEMALLOC
+ 	 * again if the socket is related to swapping.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_copy(&old_flags, &current->flags);
++	k3_task_flags_clear(&current->flags, &PF_MEMALLOC);
++#else
+ 	current->flags &= ~PF_MEMALLOC;
++#endif
+ 
+ 	pending = local_softirq_pending();
+ 
+@@ -648,7 +678,11 @@
+ 	account_softirq_exit(current);
+ 	lockdep_softirq_end(in_hardirq);
+ 	softirq_handle_end();
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_restore(&current->flags, &old_flags, &PF_MEMALLOC);
++#else
+ 	current_restore_flags(old_flags, PF_MEMALLOC);
++#endif
+ }
+ 
+ asmlinkage __visible void __softirq_entry __do_softirq(void)

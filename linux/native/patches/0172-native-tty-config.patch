@@ -1,0 +1,56 @@
+--- a/kernel/panic.c
++++ b/kernel/panic.c
+@@ -21,7 +21,9 @@
+ #include <linux/kmsg_dump.h>
+ #include <linux/kallsyms.h>
+ #include <linux/notifier.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_VT)
+ #include <linux/vt_kern.h>
++#endif
+ #include <linux/module.h>
+ #include <linux/random.h>
+ #include <linux/ftrace.h>
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -24,7 +24,9 @@
+ #include <linux/fs.h>
+ #include <linux/mm.h>
+ #include <linux/proc_fs.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ #include <linux/tty.h>
++#endif
+ #include <linux/binfmts.h>
+ #include <linux/coredump.h>
+ #include <linux/security.h>
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -87,7 +87,9 @@
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASKSTATS)
+ #include <linux/taskstats_kern.h>
+ #endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ #include <linux/tty.h>
++#endif
+ #include <linux/fs_struct.h>
+ #include <linux/magic.h>
+ #include <linux/perf_event.h>
+@@ -1741,7 +1743,9 @@
+ 
+ 	posix_cpu_timers_init_group(sig);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_AUDIT)
+ 	tty_audit_fork(sig);
++#endif
+ 	sched_autogroup_fork(sig);
+ 
+ #ifdef CONFIG_CGROUPS
+@@ -2481,7 +2485,9 @@
+ 				p->signal->flags |= SIGNAL_UNKILLABLE;
+ 			}
+ 			p->signal->shared_pending.signal = delayed.signal;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ 			p->signal->tty = tty_kref_get(current->signal->tty);
++#endif
+ 			/*
+ 			 * Inherit has_child_subreaper flag under the same
+ 			 * tasklist_lock with adding child to the process tree

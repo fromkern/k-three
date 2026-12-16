@@ -1,0 +1,120 @@
+--- a/include/linux/scatterlist.h
++++ b/include/linux/scatterlist.h
+@@ -10,6 +10,10 @@
+ 
+ struct scatterlist {
+ 	unsigned long	page_link;
++#ifdef __K3_NATIVE_T27__
++	/* No pointer residue is reserved, even for a chain link. */
++	unsigned int	k3_link_flags;
++#endif
+ 	unsigned int	offset;
+ 	unsigned int	length;
+ 	dma_addr_t	dma_address;
+@@ -65,7 +69,11 @@
+  */
+ 
+ #define SG_CHAIN	0x01UL
++#ifdef __K3_NATIVE_T27__
++#define SG_END		(1UL << 1)
++#else
+ #define SG_END		0x02UL
++#endif
+ 
+ /*
+  * We overload the LSB of the page pointer to indicate whether it's
+@@ -76,12 +84,20 @@
+ 
+ static inline unsigned int __sg_flags(struct scatterlist *sg)
+ {
++#ifdef __K3_NATIVE_T27__
++	return sg->k3_link_flags;
++#else
+ 	return sg->page_link & SG_PAGE_LINK_MASK;
++#endif
+ }
+ 
+ static inline struct scatterlist *sg_chain_ptr(struct scatterlist *sg)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (struct scatterlist *)sg->page_link;
++#else
+ 	return (struct scatterlist *)(sg->page_link & ~SG_PAGE_LINK_MASK);
++#endif
+ }
+ 
+ static inline bool sg_is_chain(struct scatterlist *sg)
+@@ -128,6 +144,9 @@
+  **/
+ static inline void sg_assign_page(struct scatterlist *sg, struct page *page)
+ {
++#ifdef __K3_NATIVE_T27__
++	sg->page_link = (unsigned long)page;
++#else
+ 	unsigned long page_link = sg->page_link & (SG_CHAIN | SG_END);
+ 
+ 	/*
+@@ -135,10 +154,13 @@
+ 	 * must be aligned at a 32-bit boundary as a minimum.
+ 	 */
+ 	BUG_ON((unsigned long)page & SG_PAGE_LINK_MASK);
++#endif
+ #ifdef CONFIG_DEBUG_SG
+ 	BUG_ON(sg_is_chain(sg));
+ #endif
++#ifndef __K3_NATIVE_T27__
+ 	sg->page_link = page_link | (unsigned long) page;
++#endif
+ }
+ 
+ /**
+@@ -193,7 +215,11 @@
+ #ifdef CONFIG_DEBUG_SG
+ 	BUG_ON(sg_is_chain(sg));
+ #endif
++#ifdef __K3_NATIVE_T27__
++	return (struct page *)sg->page_link;
++#else
+ 	return (struct page *)((sg)->page_link & ~SG_PAGE_LINK_MASK);
++#endif
+ }
+ 
+ /**
+@@ -245,7 +271,12 @@
+ 	 * Set lowest bit to indicate a link pointer, and make sure to clear
+ 	 * the termination bit if it happens to be set.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	chain_sg->page_link = (unsigned long)sgl;
++	chain_sg->k3_link_flags = SG_CHAIN;
++#else
+ 	chain_sg->page_link = ((unsigned long) sgl | SG_CHAIN) & ~SG_END;
++#endif
+ }
+ 
+ /**
+@@ -278,8 +309,12 @@
+ 	/*
+ 	 * Set termination bit, clear potential chain bit
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	sg->k3_link_flags = SG_END;
++#else
+ 	sg->page_link |= SG_END;
+ 	sg->page_link &= ~SG_CHAIN;
++#endif
+ }
+ 
+ /**
+@@ -292,7 +327,11 @@
+  **/
+ static inline void sg_unmark_end(struct scatterlist *sg)
+ {
++#ifdef __K3_NATIVE_T27__
++	sg->k3_link_flags &= SG_CHAIN;
++#else
+ 	sg->page_link &= ~SG_END;
++#endif
+ }
+ 
+ /*

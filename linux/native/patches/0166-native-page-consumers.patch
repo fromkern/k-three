@@ -1,0 +1,82 @@
+--- a/include/linux/hugetlb.h
++++ b/include/linux/hugetlb.h
+@@ -1177,10 +1177,19 @@
+ 	return PAGE_SIZE;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* The !HUGETLB_PAGE fallback uses normal pages. A scalar AND
++ * mask cannot express alignment of all balanced T27 addresses. */
++static inline unsigned long k3_huge_page_down(unsigned long address)
++{
++	return K3_PAGE_DOWN(address);
++}
++#else
+ static inline unsigned long huge_page_mask(struct hstate *h)
+ {
+ 	return PAGE_MASK;
+ }
++#endif
+ 
+ static inline unsigned long vma_kernel_pagesize(struct vm_area_struct *vma)
+ {
+@@ -1199,7 +1208,11 @@
+ 
+ static inline unsigned int huge_page_shift(struct hstate *h)
+ {
++#ifdef __K3_NATIVE_T27__
++	return K3_PAGE_TRITS;
++#else
+ 	return PAGE_SHIFT;
++#endif
+ }
+ 
+ static inline bool hstate_is_gigantic(struct hstate *h)
+@@ -1363,7 +1376,11 @@
+ 
+ static inline bool __vma_shareable_lock(struct vm_area_struct *vma)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_vm_any(&vma->vm_flags, VM_MAYSHARE) && vma->vm_private_data;
++#else
+ 	return (vma->vm_flags & VM_MAYSHARE) && vma->vm_private_data;
++#endif
+ }
+ 
+ bool __vma_private_lock(struct vm_area_struct *vma);
+--- a/include/linux/scatterlist.h
++++ b/include/linux/scatterlist.h
+@@ -612,8 +612,17 @@
+ static inline dma_addr_t
+ sg_page_iter_dma_address(struct sg_dma_page_iter *dma_iter)
+ {
++#ifdef __K3_NATIVE_T27__
++	dma_addr_t base = sg_dma_address(dma_iter->base.sg);
++	unsigned long index = dma_iter->base.sg_pgoffset;
++
++	if (index > (ULONG_MAX - base) / PAGE_SIZE)
++		__builtin_trap();
++	return base + index * PAGE_SIZE;
++#else
+ 	return sg_dma_address(dma_iter->base.sg) +
+ 	       (dma_iter->base.sg_pgoffset << PAGE_SHIFT);
++#endif
+ }
+ 
+ /**
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -2331,7 +2331,13 @@
+ 	}
+ 
+ 	p->nr_dirtied = 0;
++#ifdef __K3_NATIVE_T27__
++	/* Initial Linux dirtying budget of 128 Ki native storage units.
++	 * Round down to whole pages, as on power-of-two targets. */
++	p->nr_dirtied_pause = (128UL * 1024UL) / PAGE_SIZE;
++#else
+ 	p->nr_dirtied_pause = 128 >> (PAGE_SHIFT - 10);
++#endif
+ 	p->dirty_paused_when = 0;
+ 
+ 	p->pdeath_signal = 0;

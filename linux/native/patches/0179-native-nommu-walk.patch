@@ -1,0 +1,49 @@
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -12,7 +12,11 @@
+ #include <linux/mm.h>
+ #include <linux/mm_inline.h>
+ #include <linux/pagemap.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ #include <linux/pagewalk.h>
++#else
++struct mm_walk_ops;
++#endif
+ #include <linux/rmap.h>
+ #include <linux/seqlock.h>
+ #include <linux/swap.h>
+@@ -21,7 +25,9 @@
+ #include <linux/tracepoint-defs.h>
+ 
+ /* Internal core VMA manipulation functions. */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ #include "vma.h"
++#endif
+ 
+ struct folio_batch;
+ 
+@@ -1656,9 +1662,14 @@
+ 	 * Soft-dirty is kind of special: its tracking is enabled when the
+ 	 * vma flags not set.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	return !k3_vm_any(&vma->vm_flags, VM_SOFTDIRTY);
++#else
+ 	return !(vma->vm_flags & VM_SOFTDIRTY);
+-}
+-
++#endif
++}
++
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ static inline bool pmd_needs_soft_dirty_wp(struct vm_area_struct *vma, pmd_t pmd)
+ {
+ 	return vma_soft_dirty_enabled(vma) && !pmd_soft_dirty(pmd);
+@@ -1668,6 +1679,7 @@
+ {
+ 	return vma_soft_dirty_enabled(vma) && !pte_soft_dirty(pte);
+ }
++#endif
+ 
+ void __meminit __init_single_page(struct page *page, unsigned long pfn,
+ 				unsigned long zone, int nid);

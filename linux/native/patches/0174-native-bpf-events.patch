@@ -1,0 +1,44 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -112,7 +112,9 @@
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IO_URING)
+ #include <linux/io_uring.h>
+ #endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BPF_SYSCALL)
+ #include <linux/bpf.h>
++#endif
+ #include <linux/stackprotector.h>
+ #include <linux/user_events.h>
+ #include <linux/iommu.h>
+@@ -527,7 +529,9 @@
+ 	if (tsk->flags & PF_KTHREAD)
+ #endif
+ 		free_kthread_struct(tsk);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BPF_SYSCALL)
+ 	bpf_task_storage_free(tsk);
++#endif
+ 	free_task_struct(tsk);
+ }
+ EXPORT_SYMBOL(free_task);
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -45,7 +45,9 @@
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
+ #endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PROC_EVENTS)
+ #include <linux/cn_proc.h>
++#endif
+ #include <linux/compiler.h>
+ #include <linux/posix-timers.h>
+ #include <linux/cgroup.h>
+@@ -3117,7 +3119,9 @@
+ 		if (sig_kernel_coredump(signr)) {
+ 			if (print_fatal_signals)
+ 				print_fatal_signal(signr);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PROC_EVENTS)
+ 			proc_coredump_connector(current);
++#endif
+ 			/*
+ 			 * If it was able to dump core, this kills all
+ 			 * other threads in the group and synchronizes with

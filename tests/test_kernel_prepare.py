@@ -562,6 +562,27 @@ int k3_verify_mm_inherit(void)
             raise ValueError('weak final timestamp data')
         requires(stamp,{'g_init_user_ns'})
         check_version_timestamp(stamp,out)
+        panic=build_unit('kernel','panic')
+        softirq=build_unit('kernel','softirq')
+        fs_struct=build_unit('fs','fs_struct')
+        pid_unit=build_unit('kernel','pid')
+        pool=build_unit('mm','mempool')
+        requires(softirq,{'g_irq_stat'})
+        requires(pid_unit,{'fn_fdget','fn_fput','fn_pidfd_pid','fn_ptrace_may_access'})
+        requires(pool,{'fn_k3_flags_word_clear','fn_prepare_to_wait','fn_io_schedule_timeout'})
+        for obj,names in [(panic,{'fn_panic'}),
+                          (pid_unit,{'g_init_struct_pid','g_init_pid_ns','fn_pid_idr_init','fn_pidfd_get_pid'}),
+                          (pool,{'fn_mempool_init_node','fn_mempool_alloc_noprof'}),
+                          (softirq,{'fn_raise_softirq_irqoff','fn___do_softirq'}),
+                          (fs_struct,{'g_init_fs','fn_copy_fs_struct','fn_chroot_fs_refs'})]:
+            if not names<={s['name'] for s in obj['symbols'] if s['global']}:
+                raise ValueError('missing native providers '+repr(names))
+        for obj in (panic,softirq):
+            requires(obj,{'fn__printk'})
+        irq_text=next(sec for sec in softirq['sections'] if sec['name']=='.softirqentry.text')
+        soft_entry=next(s for s in softirq['symbols'] if s['name']=='fn___do_softirq')
+        if not irq_text['offset']<=soft_entry['offset']<irq_text['offset']+irq_text['size']:
+            raise ValueError('softirq entry outside its dedicated text section')
         mounts=build_unit('init','do_mounts')
         requires(mounts,{'fn_ramfs_init_fs_context','fn_ktime_get_raw',
                          'fn_k3_ktime_add_safe','fn_k3_s54_compare'})

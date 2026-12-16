@@ -1,0 +1,48 @@
+--- a/mm/mempool.c
++++ b/mm/mempool.c
+@@ -10,6 +10,9 @@
+  *  debugging by David Rientjes, Copyright (C) 2015
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mm.h>
+ #include <linux/slab.h>
+ #include <linux/highmem.h>
+@@ -17,6 +20,9 @@
+ #include <linux/kmemleak.h>
+ #include <linux/export.h>
+ #include <linux/mempool.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
+ #include <linux/writeback.h>
+ #include "slab.h"
+ 
+@@ -419,7 +425,11 @@
+ 	gfp_mask |= __GFP_NORETRY;	/* don't loop in __alloc_pages */
+ 	gfp_mask |= __GFP_NOWARN;	/* failures are OK */
+ 
++#ifdef __K3_NATIVE_T27__
++	gfp_temp = k3_flags_word_clear(gfp_mask, __GFP_DIRECT_RECLAIM | __GFP_IO);
++#else
+ 	gfp_temp = gfp_mask & ~(__GFP_DIRECT_RECLAIM|__GFP_IO);
++#endif
+ 
+ repeat_alloc:
+ 
+--- a/include/linux/dax.h
++++ b/include/linux/dax.h
+@@ -182,7 +182,11 @@
+ static inline dax_entry_t dax_lock_folio(struct folio *folio)
+ {
+ 	if (IS_DAX(folio->mapping->host))
++#ifdef __K3_NATIVE_T27__
++		return ULONG_MAX;
++#else
+ 		return ~0UL;
++#endif
+ 	return 0;
+ }
+ 

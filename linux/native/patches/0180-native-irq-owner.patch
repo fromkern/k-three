@@ -1,0 +1,12 @@
+--- a/kernel/softirq.c
++++ b/kernel/softirq.c
+@@ -55,7 +55,8 @@
+    - Tasklets: serialized wrt itself.
+  */
+ 
+-#ifndef __ARCH_IRQ_STAT
++/* arch/k3/lib/preempt.c owns the UP cell, also used before softirq_init. */
++#if !defined(__ARCH_IRQ_STAT) && !defined(__K3_NATIVE_T27__)
+ DEFINE_PER_CPU_ALIGNED(irq_cpustat_t, irq_stat);
+ EXPORT_PER_CPU_SYMBOL(irq_stat);
+ #endif

@@ -1,0 +1,58 @@
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -51,6 +51,9 @@
+ #include <net/sock.h>
+ #endif
+ #include <uapi/linux/pidfd.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/file.h>
++#endif
+ 
+ struct pid init_struct_pid = {
+ 	.count		= REFCOUNT_INIT(1),
+@@ -556,7 +559,11 @@
+ 
+ struct pid *pidfd_get_pid(unsigned int fd, unsigned int *flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct fd f = fdget(fd);
++#else
+ 	CLASS(fd, f)(fd);
++#endif
+ 	struct pid *pid;
+ 
+ 	if (fd_empty(f))
+@@ -567,6 +574,9 @@
+ 		get_pid(pid);
+ 		*flags = fd_file(f)->f_flags;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	fdput(f);
++#endif
+ 	return pid;
+ }
+ 
+@@ -910,6 +920,16 @@
+ 	if (flags)
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	struct fd f = fdget(pidfd);
++	if (fd_empty(f))
++		return -EBADF;
++
++	pid = pidfd_pid(fd_file(f));
++	int result = IS_ERR(pid) ? PTR_ERR(pid) : pidfd_getfd(pid, fd);
++	fdput(f);
++	return result;
++#else
+ 	CLASS(fd, f)(pidfd);
+ 	if (fd_empty(f))
+ 		return -EBADF;
+@@ -919,4 +939,5 @@
+ 		return PTR_ERR(pid);
+ 
+ 	return pidfd_getfd(pid, fd);
+-}
++#endif
++}

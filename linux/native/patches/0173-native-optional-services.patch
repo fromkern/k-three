@@ -1,0 +1,82 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -109,7 +109,9 @@
+ #include <linux/kasan.h>
+ #include <linux/randomize_kstack.h>
+ #include <linux/scs.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IO_URING)
+ #include <linux/io_uring.h>
++#endif
+ #include <linux/bpf.h>
+ #include <linux/stackprotector.h>
+ #include <linux/user_events.h>
+@@ -756,7 +758,9 @@
+ 
+ 	unwind_task_free(tsk);
+ 	sched_ext_free(tsk);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IO_URING)
+ 	io_uring_free(tsk);
++#endif
+ 	cgroup_free(tsk);
+ 	task_numa_free(tsk, true);
+ 	security_task_free(tsk);
+--- a/kernel/panic.c
++++ b/kernel/panic.c
+@@ -29,7 +29,9 @@
+ #include <linux/ftrace.h>
+ #include <linux/reboot.h>
+ #include <linux/delay.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KEXEC_CORE)
+ #include <linux/kexec.h>
++#endif
+ #include <linux/panic_notifier.h>
+ #include <linux/sched.h>
+ #include <linux/string_helpers.h>
+@@ -522,8 +524,10 @@
+ 	 *
+ 	 * Bypass the panic_cpu check and call __crash_kexec directly.
+ 	 */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KEXEC_CORE)
+ 	if (!_crash_kexec_post_notifiers)
+ 		__crash_kexec(NULL);
++#endif
+ 
+ 	panic_other_cpus_shutdown(_crash_kexec_post_notifiers);
+ 
+@@ -548,8 +552,10 @@
+ 	 *
+ 	 * Bypass the panic_cpu check and call __crash_kexec directly.
+ 	 */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KEXEC_CORE)
+ 	if (_crash_kexec_post_notifiers)
+ 		__crash_kexec(NULL);
++#endif
+ 
+ 	console_unblank();
+ 
+--- a/kernel/softirq.c
++++ b/kernel/softirq.c
+@@ -791,7 +791,11 @@
+ /*
+  * This function must run with irqs disabled!
+  */
++#ifdef __K3_NATIVE_T27__
++void raise_softirq_irqoff(unsigned int nr)
++#else
+ inline void raise_softirq_irqoff(unsigned int nr)
++#endif
+ {
+ 	__raise_softirq_irqoff(nr);
+ 
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -42,7 +42,9 @@
+ #include <linux/nsproxy.h>
+ #include <linux/user_namespace.h>
+ #include <linux/uprobes.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/cn_proc.h>
+ #include <linux/compiler.h>
+ #include <linux/posix-timers.h>

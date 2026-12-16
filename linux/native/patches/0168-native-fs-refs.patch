@@ -1,0 +1,22 @@
+--- a/fs/fs_struct.c
++++ b/fs/fs_struct.c
+@@ -1,4 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/sched/signal.h>
+ #include <linux/sched/task.h>
+@@ -7,7 +10,11 @@
+ #include <linux/slab.h>
+ #include <linux/fs_struct.h>
+ #include <linux/init_task.h>
++#ifdef __K3_NATIVE_T27__
++extern void chroot_fs_refs(const struct path *, const struct path *);
++#else
+ #include "internal.h"
++#endif
+ 
+ /*
+  * Replace the fs->{rootmnt,root} with {mnt,dentry}. Put the old values.

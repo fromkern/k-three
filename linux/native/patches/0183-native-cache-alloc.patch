@@ -1,0 +1,63 @@
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -809,9 +809,15 @@
+ 
+ 	idr_init(&init_pid_ns.idr);
+ 
++#ifdef __K3_NATIVE_T27__
++	init_pid_ns.pid_cachep = __kmem_cache_create("pid",
++			sizeof(struct pid) + sizeof(struct upid),
++			__alignof__(struct pid),
++#else
+ 	init_pid_ns.pid_cachep = kmem_cache_create("pid",
+ 			struct_size_t(struct pid, numbers, 1),
+ 			__alignof__(struct pid),
++#endif
+ 			SLAB_HWCACHE_ALIGN | SLAB_PANIC | SLAB_ACCOUNT,
+ 			NULL);
+ }
+--- a/include/linux/mempool.h
++++ b/include/linux/mempool.h
+@@ -12,8 +12,16 @@
+ 
+ struct kmem_cache;
+ 
++#ifdef __K3_NATIVE_T27__
++typedef void * mempool_alloc_t(gfp_t gfp_mask, void *pool_data);
++#else
+ typedef void * (mempool_alloc_t)(gfp_t gfp_mask, void *pool_data);
++#endif
++#ifdef __K3_NATIVE_T27__
++typedef void mempool_free_t(void *element, void *pool_data);
++#else
+ typedef void (mempool_free_t)(void *element, void *pool_data);
++#endif
+ 
+ typedef struct mempool {
+ 	spinlock_t lock;
+--- a/include/linux/dax.h
++++ b/include/linux/dax.h
+@@ -69,7 +69,11 @@
+ 					    const struct inode *inode,
+ 					    struct dax_device *dax_dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_vm_any(&vm_flags, VM_SYNC))
++#else
+ 	if (!(vm_flags & VM_SYNC))
++#endif
+ 		return true;
+ 	if (!IS_DAX(inode))
+ 		return false;
+@@ -115,7 +119,11 @@
+ 					    const struct inode *inode,
+ 					    struct dax_device *dax_dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	return !k3_vm_any(&vm_flags, VM_SYNC);
++#else
+ 	return !(vm_flags & VM_SYNC);
++#endif
+ }
+ static inline size_t dax_recovery_write(struct dax_device *dax_dev,
+ 		pgoff_t pgoff, void *addr, size_t bytes, struct iov_iter *i)

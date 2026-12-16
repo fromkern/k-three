@@ -1,0 +1,57 @@
+--- a/include/linux/scatterlist.h
++++ b/include/linux/scatterlist.h
+@@ -489,15 +489,28 @@
+ 	     struct scatterlist **out, int *out_mapped_nents,
+ 	     gfp_t gfp_mask);
+ 
++#ifdef __K3_NATIVE_T27__
++typedef struct scatterlist *(*sg_alloc_fn)(unsigned int, gfp_t);
++typedef void (*sg_free_fn)(struct scatterlist *, unsigned int);
++#else
+ typedef struct scatterlist *(sg_alloc_fn)(unsigned int, gfp_t);
+ typedef void (sg_free_fn)(struct scatterlist *, unsigned int);
++#endif
+ 
+ void __sg_free_table(struct sg_table *, unsigned int, unsigned int,
++#ifdef __K3_NATIVE_T27__
++		     sg_free_fn, unsigned int);
++#else
+ 		     sg_free_fn *, unsigned int);
++#endif
+ void sg_free_table(struct sg_table *);
+ void sg_free_append_table(struct sg_append_table *sgt);
+ int __sg_alloc_table(struct sg_table *, unsigned int, unsigned int,
++#ifdef __K3_NATIVE_T27__
++		     struct scatterlist *, unsigned int, gfp_t, sg_alloc_fn);
++#else
+ 		     struct scatterlist *, unsigned int, gfp_t, sg_alloc_fn *);
++#endif
+ int sg_alloc_table(struct sg_table *, unsigned int, gfp_t);
+ int sg_alloc_append_table_from_pages(struct sg_append_table *sgt,
+ 				     struct page **pages, unsigned int n_pages,
+--- a/lib/scatterlist.c
++++ b/lib/scatterlist.c
+@@ -171,7 +171,11 @@
+  *
+  **/
+ void __sg_free_table(struct sg_table *table, unsigned int max_ents,
++#ifdef __K3_NATIVE_T27__
++		     unsigned int nents_first_chunk, sg_free_fn free_fn,
++#else
+ 		     unsigned int nents_first_chunk, sg_free_fn *free_fn,
++#endif
+ 		     unsigned int num_ents)
+ {
+ 	struct scatterlist *sgl, *next;
+@@ -263,7 +267,11 @@
+ int __sg_alloc_table(struct sg_table *table, unsigned int nents,
+ 		     unsigned int max_ents, struct scatterlist *first_chunk,
+ 		     unsigned int nents_first_chunk, gfp_t gfp_mask,
++#ifdef __K3_NATIVE_T27__
++		     sg_alloc_fn alloc_fn)
++#else
+ 		     sg_alloc_fn *alloc_fn)
++#endif
+ {
+ 	struct scatterlist *sg, *prv;
+ 	unsigned int left;

@@ -1,0 +1,129 @@
+--- a/kernel/softirq.c
++++ b/kernel/softirq.c
+@@ -658,7 +658,7 @@
+ 			preempt_count_set(prev_count);
+ 		}
+ 		h++;
+-		pending >>= softirq_bit;
++		pending = pending >> softirq_bit;
+ 	}
+ 
+ 	if (!IS_ENABLED(CONFIG_PREEMPT_RT) && ksirqd)
+--- a/kernel/panic.c
++++ b/kernel/panic.c
+@@ -969,6 +969,7 @@
+ EXPORT_SYMBOL(__warn_printk);
+ #endif
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_DEBUG_FS)
+ /* Support resetting WARN*_ONCE state */
+ 
+ static int clear_warn_once_set(void *data, u64 val)
+@@ -990,6 +991,7 @@
+ }
+ 
+ device_initcall(register_warn_debugfs);
++#endif
+ #endif
+ 
+ #ifdef CONFIG_STACKPROTECTOR
+--- a/kernel/cred.c
++++ b/kernel/cred.c
+@@ -19,7 +19,9 @@
+ #include <linux/init_task.h>
+ #include <linux/security.h>
+ #include <linux/binfmts.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PROC_EVENTS)
+ #include <linux/cn_proc.h>
++#endif
+ #include <linux/uidgid.h>
+ 
+ #if 0
+@@ -442,6 +444,7 @@
+ 	if (new->user != old->user || new->user_ns != old->user_ns)
+ 		dec_rlimit_ucounts(old->ucounts, UCOUNT_RLIMIT_NPROC, 1);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PROC_EVENTS)
+ 	/* send notifications */
+ 	if (!uid_eq(new->uid,   old->uid)  ||
+ 	    !uid_eq(new->euid,  old->euid) ||
+@@ -455,6 +458,7 @@
+ 	    !gid_eq(new->fsgid, old->fsgid))
+ 		proc_id_connector(task, PROC_EVENT_GID);
+ 
++#endif
+ 	/* release the old obj and subj refs both */
+ 	put_cred_many(old, 2);
+ 	return 0;
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -79,7 +79,9 @@
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASKSTATS)
+ #include <linux/tsacct_kern.h>
+ #endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PROC_EVENTS)
+ #include <linux/cn_proc.h>
++#endif
+ #include <linux/freezer.h>
+ #include <linux/delayacct.h>
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASKSTATS)
+@@ -2514,7 +2516,9 @@
+ 	if (pidfile)
+ 		fd_install(pidfd, pidfile);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PROC_EVENTS)
+ 	proc_fork_connector(p);
++#endif
+ 	sched_post_fork(p);
+ 	cgroup_post_fork(p, args);
+ 	perf_event_fork(p);
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -27,6 +27,9 @@
+  *
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mm.h>
+ #include <linux/export.h>
+ #include <linux/slab.h>
+@@ -659,7 +662,13 @@
+ 	int fd;
+ 	struct pid *p;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* Disjoint numeric UAPI values, not native trit masks. */
++	if (flags && flags != PIDFD_NONBLOCK && flags != PIDFD_THREAD &&
++	    flags != PIDFD_NONBLOCK + PIDFD_THREAD)
++#else
+ 	if (flags & ~(PIDFD_NONBLOCK | PIDFD_THREAD))
++#endif
+ 		return -EINVAL;
+ 
+ 	if (pid <= 0)
+@@ -818,7 +827,11 @@
+ 
+ 	if (!ptrace_may_access(task, PTRACE_MODE_ATTACH_REALCREDS))
+ 		file = ERR_PTR(-EPERM);
++#ifdef __K3_NATIVE_T27__
++	else if (k3_task_flags_test(&task->flags, &PF_EXITING))
++#else
+ 	else if (task->flags & PF_EXITING)
++#endif
+ 		file = ERR_PTR(-ESRCH);
+ 	else
+ 		file = fget_task(task, fd);
+@@ -838,7 +851,11 @@
+ 		 * the task is currently exiting and has freed its files
+ 		 * struct, so we fix it up.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_task_flags_test(&task->flags, &PF_EXITING))
++#else
+ 		if (task->flags & PF_EXITING)
++#endif
+ 			file = ERR_PTR(-ESRCH);
+ 		else
+ 			file = ERR_PTR(-EBADF);

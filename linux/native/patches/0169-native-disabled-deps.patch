@@ -1,0 +1,220 @@
+--- a/include/linux/audit.h
++++ b/include/linux/audit.h
+@@ -77,6 +77,12 @@
+ 	u32				op;
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++typedef __k3_s54 audit_ntp_value_t;
++#else
++typedef long long audit_ntp_value_t;
++#endif
++
+ enum audit_ntp_type {
+ 	AUDIT_NTP_OFFSET,
+ 	AUDIT_NTP_FREQ,
+@@ -90,7 +96,7 @@
+ 
+ #ifdef CONFIG_AUDITSYSCALL
+ struct audit_ntp_val {
+-	long long oldval, newval;
++	audit_ntp_value_t oldval, newval;
+ };
+ 
+ struct audit_ntp_data {
+@@ -564,13 +570,13 @@
+ }
+ 
+ static inline void audit_ntp_set_old(struct audit_ntp_data *ad,
+-				     enum audit_ntp_type type, long long val)
++				     enum audit_ntp_type type, audit_ntp_value_t val)
+ {
+ 	ad->vals[type].oldval = val;
+ }
+ 
+ static inline void audit_ntp_set_new(struct audit_ntp_data *ad,
+-				     enum audit_ntp_type type, long long val)
++				     enum audit_ntp_type type, audit_ntp_value_t val)
+ {
+ 	ad->vals[type].newval = val;
+ }
+@@ -707,11 +713,11 @@
+ { }
+ 
+ static inline void audit_ntp_set_old(struct audit_ntp_data *ad,
+-				     enum audit_ntp_type type, long long val)
++				     enum audit_ntp_type type, audit_ntp_value_t val)
+ { }
+ 
+ static inline void audit_ntp_set_new(struct audit_ntp_data *ad,
+-				     enum audit_ntp_type type, long long val)
++				     enum audit_ntp_type type, audit_ntp_value_t val)
+ { }
+ 
+ static inline void audit_ntp_log(const struct audit_ntp_data *ad)
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -57,7 +57,9 @@
+ #include <linux/syscall_user_dispatch.h>
+ #include <linux/jiffies.h>
+ #include <linux/futex.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/kthread.h>
+ #include <linux/task_io_accounting_ops.h>
+ #include <linux/rcupdate.h>
+@@ -70,13 +72,19 @@
+ #include <linux/profile.h>
+ #include <linux/rmap.h>
+ #include <linux/ksm.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BSD_PROCESS_ACCT)
+ #include <linux/acct.h>
++#endif
+ #include <linux/userfaultfd_k.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASKSTATS)
+ #include <linux/tsacct_kern.h>
++#endif
+ #include <linux/cn_proc.h>
+ #include <linux/freezer.h>
+ #include <linux/delayacct.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASKSTATS)
+ #include <linux/taskstats_kern.h>
++#endif
+ #include <linux/tty.h>
+ #include <linux/fs_struct.h>
+ #include <linux/magic.h>
+@@ -717,7 +725,9 @@
+ 
+ static inline void free_signal_struct(struct signal_struct *sig)
+ {
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASKSTATS)
+ 	taskstats_tgid_free(sig);
++#endif
+ 	sched_autogroup_exit(sig);
+ 	/*
+ 	 * __mmdrop is not safe to call from softirq context on x86 due to
+@@ -2170,7 +2180,9 @@
+ #endif
+ 
+ 	task_io_accounting_init(&p->ioac);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASK_XACCT)
+ 	acct_clear_integrals(p);
++#endif
+ 
+ 	posix_cputimers_init(&p->posix_cputimers);
+ 	tick_dep_init_task(p);
+--- a/kernel/panic.c
++++ b/kernel/panic.c
+@@ -9,10 +9,15 @@
+  * This function is used through-out the kernel (including mm and fs)
+  * to indicate a major problem.
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/debug_locks.h>
+ #include <linux/sched/debug.h>
+ #include <linux/interrupt.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KGDB)
+ #include <linux/kgdb.h>
++#endif
+ #include <linux/kmsg_dump.h>
+ #include <linux/kallsyms.h>
+ #include <linux/notifier.h>
+@@ -503,7 +508,9 @@
+ 	 * the other CPUs or else we won't be able to debug processes left
+ 	 * running on them.
+ 	 */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KGDB)
+ 	kgdb_panic(buf);
++#endif
+ 
+ 	/*
+ 	 * If we have crashed and we have a crash kernel loaded let it handle
+@@ -572,7 +579,7 @@
+ 		for (i = 0; i < panic_timeout * 1000; i += PANIC_TIMER_STEP) {
+ 			touch_nmi_watchdog();
+ 			if (i >= i_next) {
+-				i += panic_blink(state ^= 1);
++				i += panic_blink(state = !state);
+ 				i_next = i + 3600 / PANIC_BLINK_SPD;
+ 			}
+ 			mdelay(PANIC_TIMER_STEP);
+@@ -617,7 +624,7 @@
+ 	for (i = 0; ; i += PANIC_TIMER_STEP) {
+ 		touch_softlockup_watchdog();
+ 		if (i >= i_next) {
+-			i += panic_blink(state ^= 1);
++			i += panic_blink(state = !state);
+ 			i_next = i + 3600 / PANIC_BLINK_SPD;
+ 		}
+ 		mdelay(PANIC_TIMER_STEP);
+@@ -854,7 +861,11 @@
+ 
+ static void print_oops_end_marker(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	pr_warn("---[ end trace %016lx ]---\n", 0UL);
++#else
+ 	pr_warn("---[ end trace %016llx ]---\n", 0ULL);
++#endif
+ }
+ 
+ /*
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -44,7 +44,9 @@
+ #include <linux/idr.h>
+ #include <linux/pidfs.h>
+ #include <linux/seqlock.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <net/sock.h>
++#endif
+ #include <uapi/linux/pidfd.h>
+ 
+ struct pid init_struct_pid = {
+--- a/kernel/cred.c
++++ b/kernel/cred.c
+@@ -13,7 +13,9 @@
+ #include <linux/sched.h>
+ #include <linux/sched/coredump.h>
+ #include <linux/key.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KEYS)
+ #include <linux/keyctl.h>
++#endif
+ #include <linux/init_task.h>
+ #include <linux/security.h>
+ #include <linux/binfmts.h>
+--- a/fs/file.c
++++ b/fs/file.c
+@@ -21,7 +21,9 @@
+ #include <linux/rcupdate.h>
+ #include <linux/close_range.h>
+ #include <linux/file_ref.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <net/sock.h>
++#endif
+ #include <linux/init_task.h>
+ 
+ #include "internal.h"
+@@ -1381,7 +1383,9 @@
+ 	}
+ 
+ 	fd_install(new_fd, get_file(file));
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ 	__receive_sock(file);
++#endif
+ 	return new_fd;
+ }
+ EXPORT_SYMBOL_GPL(receive_fd);
+@@ -1396,7 +1400,9 @@
+ 	error = replace_fd(new_fd, file, o_flags);
+ 	if (error)
+ 		return error;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ 	__receive_sock(file);
++#endif
+ 	return new_fd;
+ }
+ 

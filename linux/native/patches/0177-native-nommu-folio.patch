@@ -1,0 +1,76 @@
+--- a/include/linux/page-flags.h
++++ b/include/linux/page-flags.h
+@@ -721,14 +721,27 @@
+ 
+ static __always_inline bool folio_test_anon(const struct folio *folio)
+ {
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_MMU) || defined(CONFIG_KSM)
++#error "K3 needs a synchronized rmap and KSM mapping representation"
++#endif
++	/* NOMMU has no rmap or KSM tag writers. Reserve the architecture
++	 * flag for anonymous identity, leaving all mapping addresses valid. */
++	return test_bit(PG_arch_1, const_folio_flags(folio, 0));
++#else
+ 	return ((unsigned long)folio->mapping & FOLIO_MAPPING_ANON) != 0;
++#endif
+ }
+ 
+ static __always_inline bool PageAnonNotKsm(const struct page *page)
+ {
++#ifdef __K3_NATIVE_T27__
++	return folio_test_anon(page_folio(page));
++#else
+ 	unsigned long flags = (unsigned long)page_folio(page)->mapping;
+ 
+ 	return (flags & FOLIO_MAPPING_FLAGS) == FOLIO_MAPPING_ANON;
++#endif
+ }
+ 
+ static __always_inline bool PageAnon(const struct page *page)
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -148,9 +148,13 @@
+ 
+ static inline void *folio_raw_mapping(const struct folio *folio)
+ {
++#ifdef __K3_NATIVE_T27__
++	return folio->mapping;
++#else
+ 	unsigned long mapping = (unsigned long)folio->mapping;
+ 
+ 	return (void *)(mapping & ~FOLIO_MAPPING_FLAGS);
++#endif
+ }
+ 
+ /*
+--- a/mm/util.c
++++ b/mm/util.c
+@@ -683,11 +683,15 @@
+  */
+ struct anon_vma *folio_anon_vma(const struct folio *folio)
+ {
++#ifdef __K3_NATIVE_T27__
++	return folio_test_anon(folio) ? (struct anon_vma *)folio->mapping : NULL;
++#else
+ 	unsigned long mapping = (unsigned long)folio->mapping;
+ 
+ 	if ((mapping & FOLIO_MAPPING_FLAGS) != FOLIO_MAPPING_ANON)
+ 		return NULL;
+ 	return (void *)(mapping - FOLIO_MAPPING_ANON);
++#endif
+ }
+ 
+ /**
+@@ -714,7 +718,11 @@
+ 		return swap_address_space(folio->swap);
+ 
+ 	mapping = folio->mapping;
++#ifdef __K3_NATIVE_T27__
++	if (folio_test_anon(folio))
++#else
+ 	if ((unsigned long)mapping & FOLIO_MAPPING_FLAGS)
++#endif
+ 		return NULL;
+ 
+ 	return mapping;
