@@ -1,0 +1,18 @@
+--- a/include/linux/userfaultfd_k.h
++++ b/include/linux/userfaultfd_k.h
+@@ -337,11 +337,15 @@
+ 	return false;
+ }
+ 
++/* NOMMU K3 has no huge PMD value. Keep pmd_t opaque and reject
++ * accidental calls to this MMU-only operation. */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ static inline bool userfaultfd_huge_pmd_wp(struct vm_area_struct *vma,
+ 					   pmd_t pmd)
+ {
+ 	return false;
+ }
++#endif
+ 
+ 
+ static inline bool userfaultfd_armed(struct vm_area_struct *vma)
