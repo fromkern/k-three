@@ -387,6 +387,22 @@ int main(void){
  if(c.next!=7 || a.next!=5 || b.prev!=0)return -1;
  return a.atomic.n+a.next+b.flags+b.next+c.prev+1;}''')
 
+    def test_braced_record_arrays_and_flexible_relocations(self):
+        self.execute("""struct Id {int nr; int *ns;};
+struct P {int n; struct Id numbers[];};
+int space=17;
+struct P init={.n=2,.numbers={{.nr=1,.ns=&space},{.nr=4,.ns=&space},}};
+struct Id other[]={{3,&space},{5,&space}};
+int guard=9;
+int main(void){
+ if(sizeof(init)!=1 || sizeof(other)!=4 || guard!=9)return -1;
+ return *init.numbers[1].ns+init.numbers[1].nr+*other[0].ns+other[1].nr-init.numbers[0].nr;}""")
+        c=self.path/'bad.c'
+        c.write_text('struct Pair {int x,y;}; struct Pair a[]={1,2};')
+        bad=self.run_tool([CC,str(c),'-o',str(self.path/'bad.s')])
+        self.assertNotEqual(bad.returncode,0)
+        self.assertIn('braces around each element',bad.stderr)
+
     def test_static_flexible_tail_is_per_definition(self):
         self.execute('''struct A {int n;int values[];};
 struct A a={.n=2,.values={10,12}};

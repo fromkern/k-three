@@ -301,14 +301,13 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after variable declaration");
 }
-/* Infer a scalar table's extent before allocating static storage. Do not
+/* Infer a table's extent before allocating static storage. Do not
  * evaluate expressions here. The typed initializer parser runs exactly once.
  * Aggregate brace elision and sparse designators need a subobject cursor. */
 static int complete_static_array(int type,size_t i)
 {
     int element=g_types[type].base;
-    if(aggregate_type(element))
-        type_error("incomplete static array requires a scalar initializer list");
+    bool aggregate=aggregate_type(element);
     bool braces=g_tokens[i].type==TOK_LBRACE;
     if(braces) i++;
     if(g_tokens[i].type==TOK_STR &&
@@ -334,6 +333,8 @@ static int complete_static_array(int type,size_t i)
         if(!depth && t==TOK_COMMA) { first=true;continue; }
         if(first) {
             if(t==TOK_LBRACKET) type_error("inferred array designators are unsupported");
+            if(aggregate && t!=TOK_LBRACE)
+                type_error("inferred aggregate array requires braces around each element");
             if(++count>K3_MAX_WORDS) type_error("static table exceeds array capacity");
             first=false;
         }
