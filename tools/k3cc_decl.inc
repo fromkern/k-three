@@ -248,7 +248,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
         function_contract attr={0};
         int cleanup=0;
         parse_attributes(&attr,false,allow_cleanup ? &cleanup : NULL,false);
-        if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.initcall || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
+        if(attr.param || attr.linux_notes || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.initcall || attr.retain || attr.once_data || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused || attr.no_return || attr.init_data || attr.explicit_data ||
            attr.sched_text || attr.ref_text || attr.init_text || attr.format) type_error("unsupported local object attribute");
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
@@ -443,7 +443,7 @@ static void parse_static_local(FILE *out)
         if(cur_tok()->type!=TOK_ASSIGN) type_error("missing static array initializer");
         type=complete_static_array(type,g_token_pos+1);
     }
-    if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.retain || attr.initcall || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
+    if(attr.param || attr.linux_notes || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.retain || attr.initcall || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
        attr.no_return || attr.explicit_data || attr.sched_text || attr.ref_text || attr.init_text || attr.format)
         type_error("unsupported static local attribute");
     if(attr.once_data && attr.init_data) type_error("conflicting static local sections");
@@ -492,7 +492,7 @@ static void parse_external_declaration(FILE *out)
     function_attributes(&contract,false);
     bool annotated=contract.once_data || contract.alloc_result || contract.alloc_size || contract.nonnull || contract.no_inline || contract.weak || contract.no_instrument || contract.pure || contract.warn_unused || contract.cold || contract.no_return || contract.format || contract.sched_text || contract.ref_text || contract.init_text;
     if(match_tok(TOK_SEMI)) {
-        if(contract.maybe_unused || contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.retain || contract.initcall || annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
+        if(contract.maybe_unused || contract.param || contract.linux_notes || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.retain || contract.initcall || annotated || contract.init_data || contract.explicit_data) type_error("attribute requires a declarator");
         return;
     }
     token *name=NULL;
@@ -506,7 +506,7 @@ static void parse_external_declaration(FILE *out)
             /* A function typedef may declare multiple prototypes in a
              * single declaration, interleaved with pointer objects. */
             if(g_types[type].kind==TY_FUNCTION) {
-                if(contract.initial_thread || contract.param || contract.modinfo || contract.setup || contract.init_rodata ||
+                if(contract.initial_thread || contract.param || contract.linux_notes || contract.modinfo || contract.setup || contract.init_rodata ||
                    contract.initcall || contract.once_data || contract.init_data ||
                    contract.explicit_data || contract.retain || contract.maybe_unused)
                     type_error("unsupported placement on a function typedef declaration");
@@ -534,6 +534,16 @@ static void parse_external_declaration(FILE *out)
              * consumer is a linker-collected table. Keep attributes local
              * to this declarator, never the next one after a comma. */
             if(object_attr.retain && external) type_error("used requires a definition");
+            if(object_attr.linux_notes) {
+                if(!g_sections || !internal || !object_attr.retain || external ||
+                   object_attr.param || object_attr.modinfo || object_attr.setup ||
+                   object_attr.init_rodata || object_attr.initial_thread || object_attr.initcall ||
+                   object_attr.init_data || object_attr.explicit_data || cur_tok()->type!=TOK_ASSIGN ||
+                   g_types[type].kind!=TY_STRUCT || !(g_types[type].qualifiers&T_CONST))
+                    type_error("Linux notes require a private retained constant record");
+                for(size_t i=0;i<g_global_count;i++)
+                    if(g_linux_notes[i]) type_error("duplicate Linux notes");
+            }
             if(object_attr.param || object_attr.modinfo) {
                 if(!g_sections || external || !internal || !object_attr.retain ||
                    object_attr.param==object_attr.modinfo || object_attr.setup ||
@@ -587,6 +597,7 @@ static void parse_external_declaration(FILE *out)
             if(object_attr.initcall && !g_global_references[object][0])
                 type_error("initcall requires a symbolic function address");
             g_param[object] |= object_attr.param;
+            g_linux_notes[object] |= object_attr.linux_notes;
             g_modinfo[object] |= object_attr.modinfo;
             g_setup[object] |= object_attr.setup;
             g_init_rodata[object] |= object_attr.init_rodata;

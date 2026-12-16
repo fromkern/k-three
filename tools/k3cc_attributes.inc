@@ -97,6 +97,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 parse_section_name(section);
                 if(!strcmp(section,".init.setup")) contract->setup=true;
                 else if(!strcmp(section,"__param")) contract->param=true;
+                else if(!strcmp(section,".k3.linux.notes")) contract->linux_notes=true;
                 else if(!strcmp(section,".modinfo")) contract->modinfo=true;
                 else if(!strcmp(section,".init.rodata")) contract->init_rodata=true;
                 else if(!strcmp(section,".sched.text")) contract->sched_text=true;
@@ -204,7 +205,7 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
     if(contract.retain) type_error("used function emission is unsupported");
-    if(contract.param || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.initcall || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
+    if(contract.param || contract.linux_notes || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.initcall || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->ref_text |= contract.ref_text;
     old->init_text |= contract.init_text;
     old->sched_text |= contract.sched_text;

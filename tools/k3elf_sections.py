@@ -11,7 +11,7 @@ FLAGS=0x4b330002
 PROPERTIES={'.text':(1,6),'.rodata':(1,2),'.data':(1,3),'.bss':(8,3),
             '.ref.text':(1,6),'.init.text':(1,6),'.init.data':(1,3),'.data..once':(1,3),
             '.data..init_thread_info':(1,3),'.init.rodata':(1,2),'.init.setup':(1,3),
-            '__param':(1,2),'.modinfo':(1,2),'.sched.text':(1,6)}
+            '__param':(1,2),'.k3.linux.notes':(1,2),'.modinfo':(1,2),'.sched.text':(1,6)}
 
 INITCALL_LEVELS=('early','0','1','1s','2','2s','3','3s','4','4s','5','5s','rootfs','6','6s','7','7s')
 INITCALLS=tuple('.initcall'+level+'.init' for level in INITCALL_LEVELS)
@@ -22,6 +22,22 @@ def section_for(obj,offset):
         if s['offset']<=offset<s['offset']+s['size']:return i
     need(offset==len(obj['words']),'symbol outside native sections')
     return len(obj['sections'])-1
+
+def linux_notes(obj):
+    """Project the native build record onto the ELF octet boundary."""
+    for section in obj['sections']:
+        if section['name']!='.k3.linux.notes':continue
+        start=section['offset'];end=start+section['size']
+        need(not any(start<=r['offset']<end for r in obj['relocations']),
+             'relocation in Linux notes')
+        cells=obj['words'][start:end]
+        need(len(cells)>=4 and cells[:2]==[0x100,0x101] and cells[2] in (0,1)
+             and cells[-1]==0 and all(0<c<=255 for c in cells[3:-1]),'invalid Linux build notes')
+        def record(kind,desc):
+            return (struct.pack('<III',6,len(desc),kind)+b'Linux\0\0\0'+desc+
+                    b'\0'*(-len(desc)%4))
+        return record(cells[0],bytes(cells[3:]))+record(cells[1],struct.pack('<I',cells[2]))
+    return b''
 
 def encode(obj):
     from k3ld import validate_object
@@ -49,10 +65,15 @@ def encode(obj):
     desc+=b''.join(struct.pack('<QQ',s['offset'],s['size']) for s in secs)
     note=struct.pack('<III',3,len(desc),2)+b'K3\0\0'+desc;note+=b'\0'*(-len(note)%4)
     names=['']+[s['name'] for s in secs]+['.strtab','.symtab']+['.rela'+s['name'] for s in secs]+['.note.k3.abi','.shstrtab']
+    linux=linux_notes(obj)
+    if linux:
+        names.insert(noteindex,'.note.Linux')
+        shstrindex+=1
     namebytes=bytearray(b'\0');nameoffsets=[0]
     for name in names[1:]:nameoffsets.append(len(namebytes));namebytes.extend(name.encode('ascii')+b'\0')
     contents=[b'']+[b'' if s['name']=='.bss' else b''.join(struct.pack('<q',w) for w in obj['words'][s['offset']:s['offset']+s['size']]) for s in secs]
     contents += [bytes(strings),b''.join(syms)]+[b''.join(r) for r in rels]+[note,bytes(namebytes)]
+    if linux:contents.insert(noteindex,linux)
     payload=bytearray(b'\0'*EH.size);headers=[b'\0'*SH.size]
     for i in range(1,len(names)):
         payload.extend(b'\0'*(align(len(payload))-len(payload)));offset=len(payload);payload.extend(contents[i])
@@ -61,7 +82,7 @@ def encode(obj):
             typ,flags=PROPERTIES[secs[i-1]['name']];size=secs[i-1]['size']*8;boundary=8
         elif i==symindex:typ=2;link=strindex;info=locals_count;entsize=SYM.size;boundary=8
         elif symindex<i<noteindex:typ=4;link=symindex;info=i-symindex;entsize=RELA.size;boundary=8
-        elif i==noteindex:typ=7;boundary=4
+        elif noteindex<=i<shstrindex:typ=7;boundary=4
         headers.append(SH.pack(nameoffsets[i],typ,flags,0,offset,size,link,info,boundary,entsize))
     payload.extend(b'\0'*(align(len(payload))-len(payload)));table=len(payload);payload.extend(b''.join(headers))
     ident=b'\x7fELF\x02\x01\x01'+b'\0'*9
@@ -71,7 +92,7 @@ def encode(obj):
 def decode(data):
     need(EH.size<=len(data)<=LIMIT,'invalid sectioned file size')
     h=EH.unpack_from(data);shoff=h[6];count=h[12];n=(count-5)//2
-    need(count==2*n+5 and 1<=n<=len(PROPERTIES) and h[11]==SH.size,'invalid sectioned table count')
+    need(count in (2*n+5,2*n+6) and 1<=n<=len(PROPERTIES) and h[11]==SH.size,'invalid sectioned table count')
     need(EH.size<=shoff and shoff+count*SH.size==len(data),'invalid sectioned table extent')
     headers=[SH.unpack_from(data,shoff+i*SH.size) for i in range(count)]
     def content(i):

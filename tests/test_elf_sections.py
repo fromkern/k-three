@@ -265,6 +265,30 @@ int early(void){
                 self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
                 result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertEqual(images[0],images[1])
+    def test_linux_build_note_octets_and_integrity(self):
+        import struct
+        src=self.path/'metadata.c';obj=src.with_suffix('.o')
+        command=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj]
+        template="""
+static const struct {unsigned int s,t,lto; char salt[6];}
+ notes __attribute__((used,section(".k3.linux.notes")))={256,257,%d,"salt!"};
+int main(void){return 42;}
+"""
+        for lto in (0,1):
+            src.write_text(template%lto)
+            self.run_tool(command)
+            native=read_object(obj)
+            cells=next(x for x in native['sections'] if x['name']=='.k3.linux.notes')
+            self.assertEqual(cells['size'],9)
+            raw=obj.read_bytes()
+            expected=(struct.pack('<III8s8s',6,6,256,b'Linux',b'salt!')+
+                      struct.pack('<III8sI',6,4,257,b'Linux',lto))
+            self.assertEqual(raw.count(expected),1)
+            self.assertIn('.note.Linux',self.run_tool(['readelf','-n',obj]).stdout)
+            obj.write_bytes(raw.replace(expected,expected[:-1]+b'X'))
+            with self.assertRaises(ValueError):read_object(obj)
+        src.write_text(template%2)
+        self.run_tool(command,False)
     def test_weak_timestamp_record_and_banner_override(self):
         def unit(name,code):
             src=self.path/(name+'.c');obj=src.with_suffix('.o')

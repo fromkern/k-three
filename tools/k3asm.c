@@ -35,7 +35,7 @@
 
 #include "image.h"
 #include "k3cc_initcalls.inc"
-#define K3_SECTION_LIMIT (14+K3_INITCALL_COUNT)
+#define K3_SECTION_LIMIT (15+K3_INITCALL_COUNT)
 #include "isa.h"
 #include "ternary.h"
 
@@ -1278,7 +1278,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                 strcmp(name,".ref.text") && strcmp(name,".init.text") && strcmp(name,".init.data") && strcmp(name,".data..once") &&
                 !k3_initcall_index(name) && strcmp(name,".data..init_thread_info") &&
                 strcmp(name,".init.rodata") && strcmp(name,".init.setup") &&
-                strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".sched.text")) {
+                strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".k3.linux.notes") && strcmp(name,".sched.text")) {
                 report(as,lineno,"unsupported native section");continue;
             }
             /* Pass two needs the full section map for forward branches. */
