@@ -26,7 +26,9 @@ KBUILD_CFLAGS += -fno-builtin -ffreestanding
 
 # Kernel entry point and core object directories
 # scripts/head-object-list.txt orders head.o first in vmlinux.a.
-core-y += arch/k3/kernel/ arch/k3/fs/
+# arch/k3/fs/procfs.c is a host VM adapter built by the repository Makefile.
+# Linux procfs is selected by CONFIG_PROC_FS under fs/proc/.
+core-y += arch/k3/kernel/
 libs-y += arch/k3/lib/
 
 # Linker script
