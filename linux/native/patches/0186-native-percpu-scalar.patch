@@ -1,0 +1,56 @@
+--- a/include/linux/percpu-defs.h
++++ b/include/linux/percpu-defs.h
+@@ -324,6 +324,45 @@
+ static __always_inline void __this_cpu_preempt_check(const char *op) { }
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++/* Scalar UP operations address one full T27 cell. Reject aggregates
++ * at compile time rather than emitting unreachable binary size cases. */
++#define k3_verify_pcpu_word(v) \
++	_Static_assert(sizeof(v) == 1, "per-CPU scalar requires one T27 cell")
++#define __pcpu_size_call_return(stem, variable)				\
++({									\
++	TYPEOF_UNQUAL(variable) pscr_ret__;				\
++	__verify_pcpu_ptr(&(variable));					\
++	k3_verify_pcpu_word(variable); \
++	pscr_ret__ = stem##1(variable); \
++	pscr_ret__;							\
++})
++
++#define __pcpu_size_call_return2(stem, variable, ...)			\
++({									\
++	TYPEOF_UNQUAL(variable) pscr2_ret__;				\
++	__verify_pcpu_ptr(&(variable));					\
++	k3_verify_pcpu_word(variable); \
++	pscr2_ret__ = stem##1(variable, __VA_ARGS__); \
++	pscr2_ret__;							\
++})
++
++#define __pcpu_size_call_return2bool(stem, variable, ...)		\
++({									\
++	bool pscr2_ret__;						\
++	__verify_pcpu_ptr(&(variable));					\
++	k3_verify_pcpu_word(variable); \
++	pscr2_ret__ = stem##1(variable, __VA_ARGS__); \
++	pscr2_ret__;							\
++})
++
++#define __pcpu_size_call(stem, variable, ...)				\
++do {									\
++	__verify_pcpu_ptr(&(variable));					\
++	k3_verify_pcpu_word(variable); \
++	stem##1(variable, __VA_ARGS__); \
++} while (0)
++#else
+ #define __pcpu_size_call_return(stem, variable)				\
+ ({									\
+ 	TYPEOF_UNQUAL(variable) pscr_ret__;				\
+@@ -381,6 +420,7 @@
+ 			__bad_size_call_parameter();break;		\
+ 	}								\
+ } while (0)
++#endif
+ 
+ /*
+  * this_cpu operations (C) 2008-2013 Christoph Lameter <cl@gentwo.org>

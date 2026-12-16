@@ -24,26 +24,39 @@ def check_version_timestamp(obj, out):
         not banner.endswith(b' '+generated('utsversion.h','UTS_VERSION')+b'\n')):
         raise ValueError('kernel banner does not match the generated release and timestamp')
 
+def check_references(obj,owner,section,public,*expected):
+    """Check symbol placement and ordered references within one function."""
+    sec=next(s for s in obj['sections'] if s['name']==section)
+    sym=next(s for s in obj['symbols'] if s['name']==owner)
+    start=sym['offset']
+    end=sec['offset']+sec['size']
+    if bool(sym['global'])!=public or not sec['offset']<=start<end:
+        raise ValueError('invalid Linux entry placement: '+owner)
+    end=min([s['offset'] for s in obj['symbols']
+             if s['name'].startswith('fn_') and s['offset']>start]+[end])
+    refs=iter(r['symbol'] for r in sorted(obj['relocations'],key=lambda r:r['offset'])
+              if start<=r['offset']<end)
+    for name in expected:
+        if name not in refs:
+            raise ValueError(f'missing or out-of-order {owner} relocation: '+name)
+
 def check_kernel_entry(obj):
-    """Verify the production entry definition and ordered early calls, not execution."""
-    sections={sec['name']:sec for sec in obj['sections']}
-    symbols={sym['name']:sym for sym in obj['symbols']}
-    for name,section,public in [('fn_start_kernel','.init.text',True),
-                                ('fn_rest_init','.ref.text',False)]:
-        sym=symbols[name]
-        start=sections[section]['offset']
-        if bool(sym['global'])!=public or not start<=sym['offset']<start+sections[section]['size']:
-            raise ValueError('invalid Linux entry placement: '+name)
-    start=symbols['fn_start_kernel']['offset']
-    end=min([sym['offset'] for name,sym in symbols.items()
-             if name.startswith('fn_') and sym['offset']>start]+
-            [sections['.init.text']['offset']+sections['.init.text']['size']])
-    calls=iter(r['symbol'] for r in sorted(obj['relocations'],key=lambda r:r['offset'])
-               if start<=r['offset']<end)
-    for name in ('fn_setup_arch','fn_parse_args','fn_sched_init','fn_early_irq_init',
-                 'fn_init_IRQ','fn_time_init','fn_console_init'):
-        if name not in calls:
-            raise ValueError('missing or out-of-order start_kernel relocation: '+name)
+    check_references(obj,'fn_start_kernel','.init.text',True,
+                     'fn_setup_arch','fn_parse_args','fn_sched_init','fn_early_irq_init',
+                     'fn_init_IRQ','fn_time_init','fn_console_init')
+    check_references(obj,'fn_rest_init','.ref.text',False)
+
+def check_arch_entry(boot,setup,irq):
+    # These checks cannot establish runtime reachability or UART delivery.
+    check_references(boot,'fn_k3_boot_start','.init.text',True,
+                     'fn_arch_local_irq_disable','g_init_thread_info','g_init_task',
+                     'fn_k3_boot_bind_task','fn_start_kernel')
+    check_references(setup,'fn_setup_arch','.init.text',True,
+                     'g_k3_boot_console','fn_k3_boot_write','fn_register_console')
+    check_references(setup,'fn_k3_boot_write','.text',False,'fn_writeb')
+    check_references(setup,'g_k3_boot_console','.bss',False)
+    check_references(irq,'fn_init_IRQ','.init.text',True,
+                     'fn_irq_set_chip','fn___irq_set_handler','fn_k3_install_irq')
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--workdir',type=Path,required=True);a=p.parse_args()
@@ -363,6 +376,20 @@ int main(void){
         '_Static_assert((CSD_FLAG_LOCK&CSD_FLAG_TYPE_MASK)==0,"distinct flag fields");\n'
         '_Static_assert(sizeof(struct __call_single_node)==2,"native shared layout");\n')
     run([*base,'arch/k3/lib/k3-call-irq-constants.o'],'call-irq-constants-kbuild')
+    # Aggregate operations need a separate multi-cell protocol.
+    bad=source/'arch/k3/lib/k3-bad-pcpu.c'
+    bad.write_text("""#include <linux/percpu.h>
+struct pair { unsigned long words[2]; };
+static DEFINE_PER_CPU(struct pair, value);
+struct pair read_pair(void) { return raw_cpu_read(value); }
+""")
+    try:
+        run([*base,'arch/k3/lib/k3-bad-pcpu.o'],'reject-pcpu-aggregate')
+    except ValueError as exc:
+        if 'static assertion failed: per-CPU scalar requires one T27 cell' not in str(exc):
+            raise
+    else:
+        raise ValueError('multi-cell per-CPU access accepted by scalar path')
     # Execute the actual stateless reporting bodies, isolated from unrelated
     # task_struct dependencies. This
     # component proof is explicitly not a full sched.h/type-layout build.
@@ -552,6 +579,8 @@ int k3_verify_mm_inherit(void)
         if not required<=set(members) or 'init/version-timestamp.o' in members:
             raise ValueError('wrong archive members for the preliminary kernel link')
         check_kernel_entry(build_unit('init','main'))
+        check_arch_entry(build_unit('arch/k3/kernel','sched'),
+                         build_unit('arch/k3/kernel','setup'),irq)
         version=build_unit('init','version')
         if not {'g_init_uts_ns','g_linux_banner'}<=set(version.get('weak',())):
             raise ValueError('missing preliminary weak UTS data')
@@ -570,7 +599,14 @@ int k3_verify_mm_inherit(void)
         requires(softirq,{'g_irq_stat'})
         requires(pid_unit,{'fn_fdget','fn_fput','fn_pidfd_pid','fn_ptrace_may_access'})
         requires(pool,{'fn_k3_flags_word_clear','fn_prepare_to_wait','fn_io_schedule_timeout'})
+        strings=build_unit('lib','string')
+        rate=build_unit('lib','ratelimit')
+        regs=build_unit('lib','irq_regs')
+        requires(strings,{'g__ctype'})
+        requires(rate,{'fn_k3_flags_word_clear','fn__printk_deferred'})
         for obj,names in [(panic,{'fn_panic'}),
+                          (strings,{'fn_sized_strscpy','fn_strcmp','fn_memcmp'}),
+                          (rate,{'fn____ratelimit'}),(regs,{'g___irq_regs'}),
                           (pid_unit,{'g_init_struct_pid','g_init_pid_ns','fn_pid_idr_init','fn_pidfd_get_pid'}),
                           (pool,{'fn_mempool_init_node','fn_mempool_alloc_noprof'}),
                           (softirq,{'fn_raise_softirq_irqoff','fn___do_softirq'}),
@@ -590,6 +626,9 @@ int k3_verify_mm_inherit(void)
         if not expected<={s['name'] for s in mounts['symbols'] if s['global']}:
             raise ValueError('missing root namespace providers')
         log=build_unit('kernel/printk','printk')
+        for obj in (chip,desc,softirq,log):
+            if any(r['symbol']=='fn___bad_size_call_parameter' for r in obj['relocations']):
+                raise ValueError('unresolved per-CPU size dispatch in native scalar operations')
         nbcon=build_unit('kernel/printk','nbcon')
         for obj,expected in [(log,{'fn__printk','fn_vprintk_store','fn_console_init'}),
                              (nbcon,{'fn_nbcon_seq_read','fn_nbcon_seq_force'})]:
@@ -750,10 +789,11 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell')
     imports=[]
     body=[]
-    linked=[]
+    build_unit('lib','ctype')
+    linked=[out/'lib/ctype.o']
     for i,unit in enumerate(units,171):
         stem='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(stem+'.c')).write_bytes((ROOT/'tests/linux'/(stem+'.c')).read_bytes())

@@ -1,0 +1,73 @@
+--- a/include/linux/ctype.h
++++ b/include/linux/ctype.h
+@@ -9,6 +9,24 @@
+  * library is required to.
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++/* One flag trit per class. The upstream table covers 256 character
++ * values only. A wider native character has no entry in that table. */
++#define _U  1U
++#define _L  3U
++#define _D  9U
++#define _C  27U
++#define _P  81U
++#define _S  243U
++#define _X  729U
++#define _SP 2187U
++extern const unsigned char _ctype[];
++static inline unsigned int k3_char_mask(unsigned char c)
++{
++	return c < 256 ? _ctype[c] : 0;
++}
++#define __ismask(x) k3_char_mask((unsigned char)(x))
++#else
+ #define _U	0x01	/* upper */
+ #define _L	0x02	/* lower */
+ #define _D	0x04	/* digit */
+@@ -21,6 +39,7 @@
+ extern const unsigned char _ctype[];
+ 
+ #define __ismask(x) (_ctype[(int)(unsigned char)(x)])
++#endif
+ 
+ #define isalnum(c)	((__ismask(c)&(_U|_L|_D)) != 0)
+ #define isalpha(c)	((__ismask(c)&(_U|_L)) != 0)
+@@ -35,7 +54,11 @@
+ #define isxdigit(c)	((__ismask(c)&(_D|_X)) != 0)
+ 
+ #define isascii(c) (((unsigned char)(c))<=0x7f)
++#ifdef __K3_NATIVE_T27__
++#define toascii(c) ((unsigned char)(c) % 128U)
++#else
+ #define toascii(c) (((unsigned char)(c))&0x7f)
++#endif
+ 
+ #if __has_builtin(__builtin_isdigit)
+ #define  isdigit(c) __builtin_isdigit(c)
+@@ -69,7 +92,13 @@
+  */
+ static inline char _tolower(const char c)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Set the ASCII case bit without applying a ternary flag operator. */
++	unsigned char code = c;
++	return (char)(code / 32U % 2U ? code : code + 32U);
++#else
+ 	return c | 0x20;
++#endif
+ }
+ 
+ /* Fast check for octal digit */
+--- a/lib/ctype.c
++++ b/lib/ctype.c
+@@ -5,6 +5,9 @@
+  *  Copyright (C) 1991, 1992  Linus Torvalds
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/ctype.h>
+ #include <linux/compiler.h>
+ #include <linux/export.h>

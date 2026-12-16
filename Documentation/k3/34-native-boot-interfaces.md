@@ -1,0 +1,48 @@
+<!-- SPDX-License-Identifier: EUPL-1.2 -->
+# Native boot interfaces
+
+These contracts apply to the Linux 6.18.67 UP NOMMU overlay and the T27
+toolchain. They describe internal kernel interfaces. No syscall, userspace
+startup or stable binary layout for Trinitas has been verified.
+
+## Reset, logging and interrupts
+
+The reset symbol is `start` in head.o. Its relocations select the top of
+the 6561-cell initial stack, `kernel_trap_entry` and `fn_k3_boot_start`.
+The first four stack cells hold thread_info. The C entry disables IRQs,
+checks the stack and binds init_task before calling `fn_start_kernel`.
+The tests check symbol locations and reference order in separate objects.
+A linked address and guest trace are still required to prove entry.
+
+The setup object references a resident console descriptor and write callback
+before `fn_register_console`. The callback calls `fn_writeb` at supervisor
+MMIO cell 6000. Writes are counted, include embedded zeroes and map
+characters above 255 to `?` at the UART boundary. Linux printk output has
+not yet been observed on that path.
+
+On one executor, preempt.o owns `g_irq_stat`. softirq.o imports that cell.
+The saved register pointer `g___irq_regs` has its own provider in
+lib/irq_regs.o. Per-CPU scalar operations require one full T27 cell and
+retain the generic raw versus IRQ-protected access rules. The compiled
+IRQ setup references chip assignment and handler selection before vector
+installation. Timer delivery and scheduler startup remain unverified.
+
+## Addresses and data
+
+- A base page spans 729 cells. Round down using unsigned division followed
+  by multiplication. Scatterlist links store the complete pointer separately
+  from chain and end flags. DMA iteration checks the address before adding
+  the page displacement. The guest tests include the maximum T27 address.
+- An order-N page block contains 3^N pages. `k3_buddy_pfns` returns the two
+  other aligned PFNs in ascending order. The allocator still needs to
+  validate and merge both siblings under the zone lock.
+- Character classification uses the upstream 256-entry table with one
+  trit per class. Wider native values do not index that table. The guest
+  checks ASCII classes, high cells and per-CPU exchange operations.
+- The native object format collects `.softirqentry.text` and `.sched.text`
+  into distinct ranges. REL17 displacements use final cell addresses.
+  `.k3.literals` contains private, immutable, terminated records. The linker
+  merges equal records using symbol boundaries, including embedded zeroes.
+  Named arrays keep separate storage. The audit field
+  `pre_relocation_footprint` measures placement even on unresolved imports.
+  Only a successful link produces a final map.

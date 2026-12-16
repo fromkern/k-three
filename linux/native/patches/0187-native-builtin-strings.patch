@@ -1,0 +1,72 @@
+--- a/lib/string.c
++++ b/lib/string.c
+@@ -15,6 +15,9 @@
+  */
+ 
+ #define __NO_FORTIFY
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/bits.h>
+ #include <linux/bug.h>
+ #include <linux/ctype.h>
+@@ -27,8 +30,12 @@
+ 
+ #include <asm/page.h>
+ #include <asm/rwonce.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
+ #include <linux/unaligned.h>
++#endif
++#ifndef __K3_NATIVE_T27__
+ #include <asm/word-at-a-time.h>
++#endif
+ 
+ #ifndef __HAVE_ARCH_STRNCASECMP
+ /**
+@@ -104,21 +111,26 @@
+ EXPORT_SYMBOL(strncpy);
+ #endif
+ 
++#ifndef __K3_NATIVE_T27__
+ #ifdef __BIG_ENDIAN
+ # define ALLBUTLAST_BYTE_MASK (~255ul)
+ #else
+ # define ALLBUTLAST_BYTE_MASK (~0ul >> 8)
+ #endif
++#endif
+ 
+ ssize_t sized_strscpy(char *dest, const char *src, size_t count)
+ {
++#ifndef __K3_NATIVE_T27__
+ 	const struct word_at_a_time constants = WORD_AT_A_TIME_CONSTANTS;
+ 	size_t max = count;
++#endif
+ 	long res = 0;
+ 
+ 	if (count == 0 || WARN_ON_ONCE(count > INT_MAX))
+ 		return -E2BIG;
+ 
++#ifndef __K3_NATIVE_T27__
+ #ifndef CONFIG_DCACHE_WORD_ACCESS
+ #ifdef CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS
+ 	/*
+@@ -170,6 +182,7 @@
+ 		res += sizeof(unsigned long);
+ 		max -= sizeof(unsigned long);
+ 	}
++#endif
+ 
+ 	while (count > 1) {
+ 		char c;
+--- a/lib/ratelimit.c
++++ b/lib/ratelimit.c
+@@ -8,6 +8,9 @@
+  * parameter. Now every user can use their own standalone ratelimit_state.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/ratelimit.h>
+ #include <linux/jiffies.h>
+ #include <linux/export.h>

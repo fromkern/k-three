@@ -1,0 +1,68 @@
+--- a/lib/irq_regs.c
++++ b/lib/irq_regs.c
+@@ -4,6 +4,9 @@
+  * Copyright (C) 2006 Red Hat, Inc. All Rights Reserved.
+  * Written by David Howells (dhowells@redhat.com)
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/percpu.h>
+ #include <asm/irq_regs.h>
+--- a/lib/string.c
++++ b/lib/string.c
+@@ -218,8 +218,14 @@
+  * not recommended for usage. Instead, its definition is provided in case
+  * the compiler lowers other libcalls to stpcpy.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Same non-overlap precondition. K3CC makes no alias optimizations. */
++char *stpcpy(char *dest, const char *src);
++char *stpcpy(char *dest, const char *src)
++#else
+ char *stpcpy(char *__restrict__ dest, const char *__restrict__ src);
+ char *stpcpy(char *__restrict__ dest, const char *__restrict__ src)
++#endif
+ {
+ 	while ((*dest++ = *src++) != '\0')
+ 		/* nothing */;
+@@ -275,7 +281,11 @@
+ 	count -= dsize;
+ 	if (len >= count)
+ 		len = count-1;
++#ifdef __K3_NATIVE_T27__
++	memcpy(dest, src, len);
++#else
+ 	__builtin_memcpy(dest, src, len);
++#endif
+ 	dest[len] = 0;
+ 	return res;
+ }
+@@ -555,7 +565,7 @@
+ EXPORT_SYMBOL(memset);
+ #endif
+ 
+-#ifndef __HAVE_ARCH_MEMSET16
++#if !defined(__K3_NATIVE_T27__) && !defined(__HAVE_ARCH_MEMSET16)
+ /**
+  * memset16() - Fill a memory area with a uint16_t
+  * @s: Pointer to the start of the area.
+@@ -577,7 +587,7 @@
+ EXPORT_SYMBOL(memset16);
+ #endif
+ 
+-#ifndef __HAVE_ARCH_MEMSET32
++#if !defined(__K3_NATIVE_T27__) && !defined(__HAVE_ARCH_MEMSET32)
+ /**
+  * memset32() - Fill a memory area with a uint32_t
+  * @s: Pointer to the start of the area.
+@@ -599,7 +609,7 @@
+ EXPORT_SYMBOL(memset32);
+ #endif
+ 
+-#ifndef __HAVE_ARCH_MEMSET64
++#if !defined(__K3_NATIVE_T27__) && !defined(__HAVE_ARCH_MEMSET64)
+ /**
+  * memset64() - Fill a memory area with a uint64_t
+  * @s: Pointer to the start of the area.
