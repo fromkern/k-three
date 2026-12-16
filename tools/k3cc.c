@@ -1594,6 +1594,9 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
     for(size_t i=0;i<g_global_count;i++)
         if(g_global_weak[i] && g_global_external[i])
             type_error("weak data requires a definition in this translation unit");
+    for(size_t i=0;i<g_global_count;i++)
+        if(g_global_internal[i] && g_global_external[i])
+            type_error("incomplete static array requires a definition in this translation unit");
     /* Standalone assembly cannot import an unresolved array extent. */
     if(!g_link_symbols) for(size_t i=0;i<g_global_count;i++) {
         native_type type=g_types[g_global_types[i]];

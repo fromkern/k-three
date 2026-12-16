@@ -23,6 +23,25 @@ class Sections(unittest.TestCase):
         source.write_text('''const int readonly=1;int value=41;int *pointer=&value;int zero[9];
 int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return zero[2];}''')
         self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]);return obj
+    def test_forward_static_table_keeps_local_linkage(self):
+        src=self.path/'table.c'
+        obj=src.with_suffix('.o')
+        cmd=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj]
+        prefix='struct step {int id;};static struct step steps[];'
+        src.write_text(prefix+'struct step *get(int i){return steps+i;}'
+                       'static struct step steps[]={[0]={1},[8]={42}};'
+                       '_Static_assert(sizeof(steps)==9,"completed");')
+        self.run_tool(cmd)
+        native=read_object(obj)
+        self.assertEqual([s['global'] for s in native['symbols'] if s['name']=='g_steps'],[False])
+        self.assertIn('g_steps',{r['symbol'] for r in native['relocations']})
+        original=obj.read_bytes()
+        for suffix in ('','int steps[1];','static int steps[]={1};',
+                       'struct step steps[]={{1}};', 'extern struct step steps[];'):
+            src.write_text(prefix+suffix)
+            self.run_tool(cmd,good=False)
+            self.assertEqual(obj.read_bytes(),original)
+
     def test_sparse_descriptor_array_relocations(self):
         src=self.path/'sparse.c'
         obj=src.with_suffix('.o')

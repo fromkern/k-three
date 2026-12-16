@@ -397,6 +397,10 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
             type_error("section specified after object definition");
         if(init_data) g_init_data[index]=true;
         if(explicit_data) g_explicit_data[index]=true;
+        if(g_global_internal[index] && external && !internal)
+            internal=true; /* An extern declaration inherits prior internal linkage. */
+        if(g_global_internal[index]!=internal)
+            type_error("conflicting linkage for global object");
         native_type prior=g_types[g_global_types[index]];
         bool compatible_arrays=prior.kind==TY_ARRAY && g_types[type].kind==TY_ARRAY &&
             prior.base==g_types[type].base && (!prior.count || unbounded);
@@ -419,7 +423,7 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
     g_global_struct_idx[index]=g_types[type].kind==TY_STRUCT ? g_types[type].base : -1;
     g_global_internal[index]=internal;
     if(external) {
-        if(g_link_symbols) fprintf(out,".extern g_%s\n",name);
+        if(g_link_symbols && !internal) fprintf(out,".extern g_%s\n",name);
         g_global_external[index]=true;
         return;
     }
@@ -616,7 +620,10 @@ static void parse_external_declaration(FILE *out)
              * Defer storage, but keep ordinary redeclaration type checks. */
             if(object_attr.weak && (!g_sections || !g_link_symbols || internal || object_attr.initial_thread))
                 type_error("weak data requires external linkage and sectioned output");
-            bool pending=object_attr.weak && cur_tok()->type!=TOK_ASSIGN;
+            /* GNU C permits a private table declaration before the
+             * initializer that determines its bound. Never import it. */
+            bool private_array=internal && g_types[type].kind==TY_ARRAY && !g_types[type].count;
+            bool pending=(object_attr.weak || private_array) && cur_tok()->type!=TOK_ASSIGN;
             parse_global_variable(out,name->text,type,internal,external || pending,
                                   object_attr.init_data,object_attr.explicit_data);
             int object=find_global(name->text);
