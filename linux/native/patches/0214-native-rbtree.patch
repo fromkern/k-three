@@ -1,0 +1,168 @@
+--- a/include/linux/rbtree_types.h
++++ b/include/linux/rbtree_types.h
+@@ -2,8 +2,21 @@
+ #ifndef _LINUX_RBTREE_TYPES_H
+ #define _LINUX_RBTREE_TYPES_H
+ 
++#ifdef __K3_NATIVE_T27__
++/* No address digit is spare on T27. Writers serialize updates to this
++ * pair. Lockless lookups observe only the separately published links. */
++struct k3_rb_link {
++	struct rb_node *up;
++	unsigned long color;
++};
++#endif
++
+ struct rb_node {
++#ifdef __K3_NATIVE_T27__
++	struct k3_rb_link __rb_parent_color;
++#else
+ 	unsigned long  __rb_parent_color;
++#endif
+ 	struct rb_node *rb_right;
+ 	struct rb_node *rb_left;
+ } __attribute__((aligned(sizeof(long))));
+--- a/include/linux/rbtree.h
++++ b/include/linux/rbtree.h
+@@ -23,17 +23,26 @@
+ #include <linux/stddef.h>
+ #include <linux/rcupdate.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#define rb_parent(r) ((r)->__rb_parent_color.up)
++#else
+ #define rb_parent(r)   ((struct rb_node *)((r)->__rb_parent_color & ~3))
++#endif
+ 
+ #define	rb_entry(ptr, type, member) container_of(ptr, type, member)
+ 
+ #define RB_EMPTY_ROOT(root)  (READ_ONCE((root)->rb_node) == NULL)
+ 
+ /* 'empty' nodes are nodes that are known not to be inserted in an rbtree */
++#ifdef __K3_NATIVE_T27__
++#define RB_EMPTY_NODE(node) (rb_parent(node) == (node))
++#define RB_CLEAR_NODE(node) (rb_parent(node) = (node))
++#else
+ #define RB_EMPTY_NODE(node)  \
+ 	((node)->__rb_parent_color == (unsigned long)(node))
+ #define RB_CLEAR_NODE(node)  \
+ 	((node)->__rb_parent_color = (unsigned long)(node))
++#endif
+ 
+ 
+ extern void rb_insert_color(struct rb_node *, struct rb_root *);
+@@ -59,7 +68,12 @@
+ static inline void rb_link_node(struct rb_node *node, struct rb_node *parent,
+ 				struct rb_node **rb_link)
+ {
++#ifdef __K3_NATIVE_T27__
++	node->__rb_parent_color.up = parent;
++	node->__rb_parent_color.color = 0;
++#else
+ 	node->__rb_parent_color = (unsigned long)parent;
++#endif
+ 	node->rb_left = node->rb_right = NULL;
+ 
+ 	*rb_link = node;
+@@ -68,7 +82,12 @@
+ static inline void rb_link_node_rcu(struct rb_node *node, struct rb_node *parent,
+ 				    struct rb_node **rb_link)
+ {
++#ifdef __K3_NATIVE_T27__
++	node->__rb_parent_color.up = parent;
++	node->__rb_parent_color.color = 0;
++#else
+ 	node->__rb_parent_color = (unsigned long)parent;
++#endif
+ 	node->rb_left = node->rb_right = NULL;
+ 
+ 	rcu_assign_pointer(*rb_link, node);
+--- a/include/linux/rbtree_augmented.h
++++ b/include/linux/rbtree_augmented.h
+@@ -192,9 +192,17 @@
+ #define	RB_RED		0
+ #define	RB_BLACK	1
+ 
++#ifdef __K3_NATIVE_T27__
++#define __rb_parent(pc) ((pc).up)
++#else
+ #define __rb_parent(pc)    ((struct rb_node *)(pc & ~3))
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define __rb_color(pc) ((pc).color)
++#else
+ #define __rb_color(pc)     ((pc) & 1)
++#endif
+ #define __rb_is_black(pc)  __rb_color(pc)
+ #define __rb_is_red(pc)    (!__rb_color(pc))
+ #define rb_color(rb)       __rb_color((rb)->__rb_parent_color)
+@@ -203,13 +211,22 @@
+ 
+ static inline void rb_set_parent(struct rb_node *rb, struct rb_node *p)
+ {
++#ifdef __K3_NATIVE_T27__
++	rb->__rb_parent_color.up = p;
++#else
+ 	rb->__rb_parent_color = rb_color(rb) + (unsigned long)p;
++#endif
+ }
+ 
+ static inline void rb_set_parent_color(struct rb_node *rb,
+ 				       struct rb_node *p, int color)
+ {
++#ifdef __K3_NATIVE_T27__
++	rb->__rb_parent_color.up = p;
++	rb->__rb_parent_color.color = color;
++#else
+ 	rb->__rb_parent_color = (unsigned long)p + color;
++#endif
+ }
+ 
+ static inline void
+@@ -248,7 +265,11 @@
+ 	struct rb_node *child = node->rb_right;
+ 	struct rb_node *tmp = node->rb_left;
+ 	struct rb_node *parent, *rebalance;
++#ifdef __K3_NATIVE_T27__
++	struct k3_rb_link pc;
++#else
+ 	unsigned long pc;
++#endif
+ 
+ 	if (!tmp) {
+ 		/*
+--- a/lib/rbtree.c
++++ b/lib/rbtree.c
+@@ -9,6 +9,9 @@
+   linux/lib/rbtree.c
+ */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/rbtree_augmented.h>
+ #include <linux/export.h>
+ 
+@@ -58,12 +61,20 @@
+ 
+ static inline void rb_set_black(struct rb_node *rb)
+ {
++#ifdef __K3_NATIVE_T27__
++	rb->__rb_parent_color.color = RB_BLACK;
++#else
+ 	rb->__rb_parent_color += RB_BLACK;
++#endif
+ }
+ 
+ static inline struct rb_node *rb_red_parent(struct rb_node *red)
+ {
++#ifdef __K3_NATIVE_T27__
++	return rb_parent(red);
++#else
+ 	return (struct rb_node *)red->__rb_parent_color;
++#endif
+ }
+ 
+ /*

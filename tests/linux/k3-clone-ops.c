@@ -2,6 +2,53 @@
 #include <linux/string.h>
 #include <linux/sched/task.h>
 #include <asm/k3_clone_args.h>
+#include <linux/nstree.h>
+#include <linux/rbtree_augmented.h>
+
+static struct ns_common nodes[9];
+
+static int check_namespace_tree(void)
+{
+    struct rb_node probe;
+    struct rb_node *high = (struct rb_node *)ULONG_MAX;
+    rb_set_parent_color(&probe, high, RB_BLACK);
+    if (rb_parent(&probe) != high || !rb_is_black(&probe)) return 10;
+    rb_set_parent(&probe, (struct rb_node *)1UL);
+    if (rb_parent(&probe) != (struct rb_node *)1UL || !rb_is_black(&probe)) return 11;
+
+    __k3_u54 last = { ULONG_MAX, 1 };
+    __k3_u54 next = k3_next_namespace_id(&last);
+    if (next.high != 2 || next.low) return 12;
+
+    /* Ordered insertions force rotations. Erase internal and leaf nodes,
+     * checking the ordered RCU list as well as the tree. */
+    for (int i = 0; i < 9; ++i) {
+        struct ns_common *n = &nodes[i];
+        n->ns_type = CLONE_NEWNS;
+        RB_CLEAR_NODE(&n->ns_tree_node);
+        INIT_LIST_HEAD(&n->ns_list_node);
+        __ns_tree_add(n, &mnt_ns_tree);
+        if (i && k3_namespace_order(nodes[i-1].ns_id, n->ns_id) >= 0) return 13;
+    }
+    int err = 0;
+    rcu_read_lock();
+    for (int i = 0; i < 9; ++i) {
+        struct ns_common *n = &nodes[i];
+        if (ns_tree_lookup_rcu(n->ns_id, CLONE_NEWNS) != n) err = 14;
+        if (i && __ns_tree_adjoined_rcu(n, &mnt_ns_tree, true) != &nodes[i-1]) err = 15;
+    }
+    rcu_read_unlock();
+    for (int i = 0; i < 9; ++i) {
+        struct ns_common *n = &nodes[(i * 5 + 3) % 9];
+        __ns_tree_remove(n, &mnt_ns_tree);
+        rcu_read_lock();
+        if (ns_tree_lookup_rcu(n->ns_id, CLONE_NEWNS) || !RB_EMPTY_NODE(&n->ns_tree_node))
+            err = 16;
+        rcu_read_unlock();
+    }
+    return err;
+}
+
 int k3_clone_ops(void);
 int k3_clone_ops(void)
 {
@@ -44,5 +91,10 @@ int k3_clone_ops(void)
         k3_unshare_valid(CLONE_IO) || k3_unshare_valid(CLONE_PIDFD) ||
         k3_unshare_valid(CLONE_SETTLS) || k3_unshare_valid(SIGCHLD))
         return 9;
-    return 0;
+    wire = k3_clone_encode(CLONE_NEWUSER);
+    if (k3_clone_new_nsproxy(&wire) || !k3_setns_valid(CLONE_NEWUSER)) return 17;
+    wire = k3_clone_encode(CLONE_NEWNS + CLONE_NEWNET);
+    if (!k3_clone_new_nsproxy(&wire) || !k3_setns_valid(CLONE_NEWNS + CLONE_NEWNET) ||
+        k3_setns_valid(CLONE_NEWNS + CLONE_FS) || k3_setns_valid(0)) return 18;
+    return check_namespace_tree();
 }

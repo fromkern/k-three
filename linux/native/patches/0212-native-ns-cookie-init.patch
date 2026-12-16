@@ -1,0 +1,52 @@
+--- a/kernel/nscommon.c
++++ b/kernel/nscommon.c
+@@ -59,7 +59,12 @@
+ 	refcount_set(&ns->__ns_ref, 1);
+ 	ns->stashed = NULL;
+ 	ns->ops = ops;
++#ifdef __K3_NATIVE_T27__
++	const k3_ns_id_t empty_id = { 0 };
++	ns->ns_id = empty_id;
++#else
+ 	ns->ns_id = 0;
++#endif
+ 	ns->ns_type = ns_type;
+ 	RB_CLEAR_NODE(&ns->ns_tree_node);
+ 	INIT_LIST_HEAD(&ns->ns_list_node);
+--- a/include/linux/ns_common.h
++++ b/include/linux/ns_common.h
+@@ -37,6 +37,13 @@
+ extern const struct proc_ns_operations timens_operations;
+ extern const struct proc_ns_operations timens_for_children_operations;
+ 
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u54 k3_ns_id_t;
++#define K3_NS_ID_INIT { 0 }
++#else
++#define K3_NS_ID_INIT 0
++#endif
++
+ struct ns_common {
+ #ifdef __K3_NATIVE_T27__
+ 	unsigned int ns_type;
+@@ -49,7 +56,11 @@
+ 	refcount_t __ns_ref; /* do not use directly */
+ 	union {
+ 		struct {
++#ifdef __K3_NATIVE_T27__
++			k3_ns_id_t ns_id;
++#else
+ 			u64 ns_id;
++#endif
+ 			struct rb_node ns_tree_node;
+ 			struct list_head ns_list_node;
+ 		};
+@@ -130,7 +141,7 @@
+ #define NS_COMMON_INIT(nsname, refs)							\
+ {											\
+ 	.ns_type		= ns_common_type(&nsname),				\
+-	.ns_id			= 0,							\
++	.ns_id			= K3_NS_ID_INIT,							\
+ 	.inum			= ns_init_inum(&nsname),				\
+ 	.ops			= to_ns_operations(&nsname),				\
+ 	.stashed		= NULL,							\

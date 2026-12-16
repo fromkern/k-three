@@ -1,0 +1,448 @@
+--- a/kernel/nsproxy.c
++++ b/kernel/nsproxy.c
+@@ -9,6 +9,9 @@
+  *             Pavel Emelianov <xemul@openvz.org>
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/slab.h>
+ #include <linux/export.h>
+ #include <linux/nsproxy.h>
+@@ -16,7 +19,12 @@
+ #include <linux/mnt_namespace.h>
+ #include <linux/utsname.h>
+ #include <linux/pid_namespace.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clone_args.h>
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <net/net_namespace.h>
++#endif
+ #include <linux/ipc_namespace.h>
+ #include <linux/time_namespace.h>
+ #include <linux/fs_struct.h>
+@@ -107,7 +115,16 @@
+ 		goto out_cgroup;
+ 	}
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_NET)
++	/* Mirror !NET_NS copy_net_ns without including the network stack. */
++	if (k3_clone_requested(&flags, K3_CLONE_NEWNET)) {
++		err = -EINVAL;
++		goto out_net;
++	}
++	new_nsp->net_ns = tsk->nsproxy->net_ns;
++#else
+ 	new_nsp->net_ns = copy_net_ns(flags, user_ns, tsk->nsproxy->net_ns);
++#endif
+ 	if (IS_ERR(new_nsp->net_ns)) {
+ 		err = PTR_ERR(new_nsp->net_ns);
+ 		goto out_net;
+@@ -124,7 +141,9 @@
+ 	return new_nsp;
+ 
+ out_time:
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ 	put_net(new_nsp->net_ns);
++#endif
+ out_net:
+ 	put_cgroup_ns(new_nsp->cgroup_ns);
+ out_cgroup:
+@@ -150,10 +169,15 @@
+ 	struct user_namespace *user_ns = task_cred_xxx(tsk, user_ns);
+ 	struct nsproxy *new_ns;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (likely(!k3_clone_new_nsproxy(&flags))) {
++		if (k3_clone_requested(&flags, K3_CLONE_VM) ||
++#else
+ 	if (likely(!(flags & (CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC |
+ 			      CLONE_NEWPID | CLONE_NEWNET |
+ 			      CLONE_NEWCGROUP | CLONE_NEWTIME)))) {
+ 		if ((flags & CLONE_VM) ||
++#endif
+ 		    likely(old_ns->time_ns_for_children == old_ns->time_ns)) {
+ 			get_nsproxy(old_ns);
+ 			return 0;
+@@ -168,15 +192,24 @@
+ 	 * means share undolist with parent, so we must forbid using
+ 	 * it along with CLONE_NEWIPC.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_requested(&flags, K3_CLONE_NEWIPC) &&
++	    k3_clone_requested(&flags, K3_CLONE_SYSVSEM))
++#else
+ 	if ((flags & (CLONE_NEWIPC | CLONE_SYSVSEM)) ==
+ 		(CLONE_NEWIPC | CLONE_SYSVSEM))
++#endif
+ 		return -EINVAL;
+ 
+ 	new_ns = create_new_namespaces(flags, tsk, user_ns, tsk->fs);
+ 	if (IS_ERR(new_ns))
+ 		return  PTR_ERR(new_ns);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_clone_requested(&flags, K3_CLONE_VM))
++#else
+ 	if ((flags & CLONE_VM) == 0)
++#endif
+ 		timens_on_fork(new_ns, tsk);
+ 
+ 	tsk->nsproxy = new_ns;
+@@ -192,7 +225,9 @@
+ 	put_time_ns(ns->time_ns);
+ 	put_time_ns(ns->time_ns_for_children);
+ 	put_cgroup_ns(ns->cgroup_ns);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ 	put_net(ns->net_ns);
++#endif
+ 	kmem_cache_free(nsproxy_cachep, ns);
+ }
+ 
+@@ -206,16 +241,25 @@
+ 	struct user_namespace *user_ns;
+ 	int err = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	u64 selectors = k3_clone_encode(unshare_flags);
++	if (!k3_clone_new_nsproxy(&selectors))
++#else
+ 	if (!(unshare_flags & (CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC |
+ 			       CLONE_NEWNET | CLONE_NEWPID | CLONE_NEWCGROUP |
+ 			       CLONE_NEWTIME)))
++#endif
+ 		return 0;
+ 
+ 	user_ns = new_cred ? new_cred->user_ns : current_user_ns();
+ 	if (!ns_capable(user_ns, CAP_SYS_ADMIN))
+ 		return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	*new_nsp = create_new_namespaces(selectors, current, user_ns,
++#else
+ 	*new_nsp = create_new_namespaces(unshare_flags, current, user_ns,
++#endif
+ 					 new_fs ? new_fs : current->fs);
+ 	if (IS_ERR(*new_nsp)) {
+ 		err = PTR_ERR(*new_nsp);
+@@ -254,7 +298,11 @@
+ 	if (tsk->nsproxy->time_ns_for_children == tsk->nsproxy->time_ns)
+ 		return 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	new = create_new_namespaces(k3_clone_encode(0), tsk, current_user_ns(), tsk->fs);
++#else
+ 	new = create_new_namespaces(0, tsk, current_user_ns(), tsk->fs);
++#endif
+ 	if (IS_ERR(new))
+ 		return PTR_ERR(new);
+ 
+@@ -265,37 +313,69 @@
+ 
+ static int check_setns_flags(unsigned long flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_setns_valid(flags))
++#else
+ 	if (!flags || (flags & ~(CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC |
+ 				 CLONE_NEWNET | CLONE_NEWTIME | CLONE_NEWUSER |
+ 				 CLONE_NEWPID | CLONE_NEWCGROUP)))
++#endif
+ 		return -EINVAL;
+ 
+ #ifndef CONFIG_USER_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWUSER))
++#else
+ 	if (flags & CLONE_NEWUSER)
++#endif
+ 		return -EINVAL;
+ #endif
+ #ifndef CONFIG_PID_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWPID))
++#else
+ 	if (flags & CLONE_NEWPID)
++#endif
+ 		return -EINVAL;
+ #endif
+ #ifndef CONFIG_UTS_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWUTS))
++#else
+ 	if (flags & CLONE_NEWUTS)
++#endif
+ 		return -EINVAL;
+ #endif
+ #ifndef CONFIG_IPC_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWIPC))
++#else
+ 	if (flags & CLONE_NEWIPC)
++#endif
+ 		return -EINVAL;
+ #endif
+ #ifndef CONFIG_CGROUPS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWCGROUP))
++#else
+ 	if (flags & CLONE_NEWCGROUP)
++#endif
+ 		return -EINVAL;
+ #endif
+ #ifndef CONFIG_NET_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWNET))
++#else
+ 	if (flags & CLONE_NEWNET)
++#endif
+ 		return -EINVAL;
+ #endif
+ #ifndef CONFIG_TIME_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWTIME))
++#else
+ 	if (flags & CLONE_NEWTIME)
++#endif
+ 		return -EINVAL;
+ #endif
+ 
+@@ -306,13 +386,21 @@
+ {
+ 	unsigned flags = nsset->flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWUSER))
++#else
+ 	if (flags & CLONE_NEWUSER)
++#endif
+ 		put_cred(nsset_cred(nsset));
+ 	/*
+ 	 * We only created a temporary copy if we attached to more than just
+ 	 * the mount namespace.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (nsset->fs && (k3_clone_has(flags, CLONE_NEWNS)) && (flags != CLONE_NEWNS))
++#else
+ 	if (nsset->fs && (flags & CLONE_NEWNS) && (flags & ~CLONE_NEWNS))
++#endif
+ 		free_fs_struct(nsset->fs);
+ 	if (nsset->nsproxy)
+ 		free_nsproxy(nsset->nsproxy);
+@@ -323,11 +411,19 @@
+ 	struct task_struct *me = current;
+ 
+ 	nsset->flags = flags;
++#ifdef __K3_NATIVE_T27__
++	nsset->nsproxy = create_new_namespaces(k3_clone_encode(0), me, current_user_ns(), me->fs);
++#else
+ 	nsset->nsproxy = create_new_namespaces(0, me, current_user_ns(), me->fs);
++#endif
+ 	if (IS_ERR(nsset->nsproxy))
+ 		return PTR_ERR(nsset->nsproxy);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWUSER))
++#else
+ 	if (flags & CLONE_NEWUSER)
++#endif
+ 		nsset->cred = prepare_creds();
+ 	else
+ 		nsset->cred = current_cred();
+@@ -337,7 +433,11 @@
+ 	/* Only create a temporary copy of fs_struct if we really need to. */
+ 	if (flags == CLONE_NEWNS) {
+ 		nsset->fs = me->fs;
++#ifdef __K3_NATIVE_T27__
++	} else if (k3_clone_has(flags, CLONE_NEWNS)) {
++#else
+ 	} else if (flags & CLONE_NEWNS) {
++#endif
+ 		nsset->fs = copy_fs_struct(me->fs);
+ 		if (!nsset->fs)
+ 			goto out;
+@@ -395,7 +495,11 @@
+ 	}
+ 
+ #ifdef CONFIG_PID_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWPID)) {
++#else
+ 	if (flags & CLONE_NEWPID) {
++#endif
+ 		pid_ns = task_active_pid_ns(tsk);
+ 		if (unlikely(!pid_ns)) {
+ 			rcu_read_unlock();
+@@ -407,7 +511,11 @@
+ #endif
+ 
+ #ifdef CONFIG_USER_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWUSER))
++#else
+ 	if (flags & CLONE_NEWUSER)
++#endif
+ 		user_ns = get_user_ns(__task_cred(tsk)->user_ns);
+ #endif
+ 	rcu_read_unlock();
+@@ -419,21 +527,33 @@
+ 	 * if a namespace is requested that isn't supported.
+ 	 */
+ #ifdef CONFIG_USER_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWUSER)) {
++#else
+ 	if (flags & CLONE_NEWUSER) {
++#endif
+ 		ret = validate_ns(nsset, &user_ns->ns);
+ 		if (ret)
+ 			goto out;
+ 	}
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWNS)) {
++#else
+ 	if (flags & CLONE_NEWNS) {
++#endif
+ 		ret = validate_ns(nsset, from_mnt_ns(nsp->mnt_ns));
+ 		if (ret)
+ 			goto out;
+ 	}
+ 
+ #ifdef CONFIG_UTS_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWUTS)) {
++#else
+ 	if (flags & CLONE_NEWUTS) {
++#endif
+ 		ret = validate_ns(nsset, &nsp->uts_ns->ns);
+ 		if (ret)
+ 			goto out;
+@@ -441,7 +561,11 @@
+ #endif
+ 
+ #ifdef CONFIG_IPC_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWIPC)) {
++#else
+ 	if (flags & CLONE_NEWIPC) {
++#endif
+ 		ret = validate_ns(nsset, &nsp->ipc_ns->ns);
+ 		if (ret)
+ 			goto out;
+@@ -449,7 +573,11 @@
+ #endif
+ 
+ #ifdef CONFIG_PID_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWPID)) {
++#else
+ 	if (flags & CLONE_NEWPID) {
++#endif
+ 		ret = validate_ns(nsset, &pid_ns->ns);
+ 		if (ret)
+ 			goto out;
+@@ -457,7 +585,11 @@
+ #endif
+ 
+ #ifdef CONFIG_CGROUPS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWCGROUP)) {
++#else
+ 	if (flags & CLONE_NEWCGROUP) {
++#endif
+ 		ret = validate_ns(nsset, &nsp->cgroup_ns->ns);
+ 		if (ret)
+ 			goto out;
+@@ -465,7 +597,11 @@
+ #endif
+ 
+ #ifdef CONFIG_NET_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWNET)) {
++#else
+ 	if (flags & CLONE_NEWNET) {
++#endif
+ 		ret = validate_ns(nsset, &nsp->net_ns->ns);
+ 		if (ret)
+ 			goto out;
+@@ -473,7 +609,11 @@
+ #endif
+ 
+ #ifdef CONFIG_TIME_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWTIME)) {
++#else
+ 	if (flags & CLONE_NEWTIME) {
++#endif
+ 		ret = validate_ns(nsset, &nsp->time_ns->ns);
+ 		if (ret)
+ 			goto out;
+@@ -505,7 +645,11 @@
+ 	struct task_struct *me = current;
+ 
+ #ifdef CONFIG_USER_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWUSER)) {
++#else
+ 	if (flags & CLONE_NEWUSER) {
++#endif
+ 		/* transfer ownership */
+ 		commit_creds(nsset_cred(nsset));
+ 		nsset->cred = NULL;
+@@ -513,18 +657,30 @@
+ #endif
+ 
+ 	/* We only need to commit if we have used a temporary fs_struct. */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_clone_has(flags, CLONE_NEWNS)) && (flags != CLONE_NEWNS)) {
++#else
+ 	if ((flags & CLONE_NEWNS) && (flags & ~CLONE_NEWNS)) {
++#endif
+ 		set_fs_root(me->fs, &nsset->fs->root);
+ 		set_fs_pwd(me->fs, &nsset->fs->pwd);
+ 	}
+ 
+ #ifdef CONFIG_IPC_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWIPC))
++#else
+ 	if (flags & CLONE_NEWIPC)
++#endif
+ 		exit_sem(me);
+ #endif
+ 
+ #ifdef CONFIG_TIME_NS
++#ifdef __K3_NATIVE_T27__
++	if (k3_clone_has(flags, CLONE_NEWTIME))
++#else
+ 	if (flags & CLONE_NEWTIME)
++#endif
+ 		timens_commit(me, nsset->nsproxy->time_ns);
+ #endif
+ 
+@@ -535,7 +691,11 @@
+ 
+ SYSCALL_DEFINE2(setns, int, fd, int, flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct fd f = fdget(fd);
++#else
+ 	CLASS(fd, f)(fd);
++#endif
+ 	struct ns_common *ns = NULL;
+ 	struct nsset nsset = {};
+ 	int err = 0;
+@@ -570,6 +730,9 @@
+ 	}
+ 	put_nsset(&nsset);
+ out:
++#ifdef __K3_NATIVE_T27__
++	fdput(f);
++#endif
+ 	return err;
+ }
+ 

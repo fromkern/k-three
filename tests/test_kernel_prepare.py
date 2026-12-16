@@ -702,7 +702,12 @@ struct uts_namespace *k3_uts_import(u64 flags, struct user_namespace *user, stru
 }
 """)
         requires(build_unit('arch/k3/lib','k3-uts-import'),{'fn_copy_utsname'})
-    checks=[out/'kernel/restart_syscall.o',out/'arch/k3/kernel/signal.o',out/'arch/k3/kernel/process.o',out/'lib/cmdline.o']
+    requires(build_unit('kernel','nstree'),{'fn_rb_insert_color','fn_rb_erase','fn_rb_prev'})
+    build_unit('lib','rbtree')
+    if 'CONFIG_LOG_BUF_SHIFT=12' in (out/'.config').read_text().splitlines():
+        requires(build_unit('kernel','nsproxy'),{'fn_fdget','fn_fput','fn_copy_mnt_ns','fn_bitmap_from_arr64'})
+        build_unit('kernel','nscommon')
+    checks=[out/'kernel/nstree.o',out/'lib/rbtree.o',out/'kernel/restart_syscall.o',out/'arch/k3/kernel/signal.o',out/'arch/k3/kernel/process.o',out/'lib/cmdline.o']
     for unit in ('signal','cap','vtime','xarray','dev','work','address','rate','clock','radix','uevent','boot-task','range','debug','mount','namespace','ring','clone','hrtimer','vma','section','signal-time','ioport','ioprio','slab','wakeup','boundary','file','signal-entry'):
         name='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(name+'.c')).write_bytes((ROOT/'tests/linux'/(name+'.c')).read_bytes())
