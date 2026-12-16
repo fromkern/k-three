@@ -1,0 +1,193 @@
+--- a/include/uapi/asm-generic/hugetlb_encode.h
++++ b/include/uapi/asm-generic/hugetlb_encode.h
+@@ -20,6 +20,21 @@
+ #define HUGETLB_FLAG_ENCODE_SHIFT	26
+ #define HUGETLB_FLAG_ENCODE_MASK	0x3f
+ 
++#ifdef __K3_NATIVE_T27__
++#define HUGETLB_FLAG_ENCODE_16KB	(14U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_64KB	(16U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_512KB	(19U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_1MB		(20U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_2MB		(21U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_8MB		(23U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_16MB	(24U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_32MB	(25U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_256MB	(28U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_512MB	(29U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_1GB		(30U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_2GB		(31U * 67108864U)
++#define HUGETLB_FLAG_ENCODE_16GB	(34U * 67108864U)
++#else
+ #define HUGETLB_FLAG_ENCODE_16KB	(14U << HUGETLB_FLAG_ENCODE_SHIFT)
+ #define HUGETLB_FLAG_ENCODE_64KB	(16U << HUGETLB_FLAG_ENCODE_SHIFT)
+ #define HUGETLB_FLAG_ENCODE_512KB	(19U << HUGETLB_FLAG_ENCODE_SHIFT)
+@@ -33,5 +48,6 @@
+ #define HUGETLB_FLAG_ENCODE_1GB		(30U << HUGETLB_FLAG_ENCODE_SHIFT)
+ #define HUGETLB_FLAG_ENCODE_2GB		(31U << HUGETLB_FLAG_ENCODE_SHIFT)
+ #define HUGETLB_FLAG_ENCODE_16GB	(34U << HUGETLB_FLAG_ENCODE_SHIFT)
++#endif
+ 
+ #endif /* _ASM_GENERIC_HUGETLB_ENCODE_H_ */
+--- a/include/linux/mman.h
++++ b/include/linux/mman.h
+@@ -8,6 +8,12 @@
+ 
+ #include <linux/atomic.h>
+ #include <uapi/linux/mman.h>
++#ifdef __K3_NATIVE_T27__
++#include <uapi/asm-generic/mman.h>
++#ifdef CONFIG_ARCH_HAS_PKEYS
++#error Implement K3 protection keys before enabling them
++#endif
++#endif
+ 
+ /*
+  * Arrange for legacy / undefined architecture specific flags to be
+@@ -39,6 +45,29 @@
+  * MAP_EXECUTABLE and MAP_DENYWRITE are completely ignored throughout the
+  * kernel.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Linux mmap UAPI uses numeric octet flags. Huge page selectors
++ * 21 and 30 overlap, and their union also covers MAP_UNINITIALIZED. */
++static_assert(MAP_HUGE_2MB == 21U * 67108864U &&
++	      MAP_HUGE_1GB == 30U * 67108864U);
++static_assert(!MAP_UNINITIALIZED || MAP_UNINITIALIZED == 67108864U);
++#define LEGACY_MAP_MASK (MAP_SHARED \
++		+ MAP_PRIVATE \
++		+ MAP_FIXED \
++		+ MAP_ANONYMOUS \
++		+ MAP_DENYWRITE \
++		+ MAP_EXECUTABLE \
++		+ MAP_GROWSDOWN \
++		+ MAP_LOCKED \
++		+ MAP_NORESERVE \
++		+ MAP_POPULATE \
++		+ MAP_NONBLOCK \
++		+ MAP_STACK \
++		+ MAP_HUGETLB \
++		+ MAP_32BIT \
++		+ MAP_ABOVE4G \
++		+ 31U * 67108864U)
++#else
+ #define LEGACY_MAP_MASK (MAP_SHARED \
+ 		| MAP_PRIVATE \
+ 		| MAP_FIXED \
+@@ -57,6 +86,7 @@
+ 		| MAP_ABOVE4G \
+ 		| MAP_HUGE_2MB \
+ 		| MAP_HUGE_1GB)
++#endif
+ 
+ extern int sysctl_overcommit_memory;
+ extern struct percpu_counter vm_committed_as;
+@@ -75,7 +105,13 @@
+ 
+ static inline void vm_acct_memory(long pages)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 delta = { pages, 0 };
++
++	percpu_counter_add_batch(&vm_committed_as, delta, vm_committed_as_batch);
++#else
+ 	percpu_counter_add_batch(&vm_committed_as, pages, vm_committed_as_batch);
++#endif
+ }
+ 
+ static inline void vm_unacct_memory(long pages)
+@@ -105,7 +141,14 @@
+  */
+ static inline bool arch_validate_prot(unsigned long prot, unsigned long addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* The external ABI uses four consecutive low protection bits. */
++	static_assert(PROT_READ == 1 && PROT_WRITE == 2 &&
++		      PROT_EXEC == 4 && PROT_SEM == 8);
++	return prot < 16;
++#else
+ 	return (prot & ~(PROT_READ | PROT_WRITE | PROT_EXEC | PROT_SEM)) == 0;
++#endif
+ }
+ #define arch_validate_prot arch_validate_prot
+ #endif
+@@ -140,10 +183,22 @@
+ static inline vm_flags_t
+ calc_vm_prot_bits(unsigned long prot, unsigned long pkey)
+ {
++#ifdef __K3_NATIVE_T27__
++	vm_flags_t result = VM_NONE;
++
++	if (prot / PROT_READ % 2)
++		result = k3_vm_join(result, VM_READ);
++	if (prot / PROT_WRITE % 2)
++		result = k3_vm_join(result, VM_WRITE);
++	if (prot / PROT_EXEC % 2)
++		result = k3_vm_join(result, VM_EXEC);
++	return result;
++#else
+ 	return _calc_vm_trans(prot, PROT_READ,  VM_READ ) |
+ 	       _calc_vm_trans(prot, PROT_WRITE, VM_WRITE) |
+ 	       _calc_vm_trans(prot, PROT_EXEC,  VM_EXEC) |
+ 	       arch_calc_vm_prot_bits(prot, pkey);
++#endif
+ }
+ 
+ /*
+@@ -152,6 +207,21 @@
+ static inline vm_flags_t
+ calc_vm_flag_bits(struct file *file, unsigned long flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	vm_flags_t result = VM_NONE;
++
++	if (flags / MAP_GROWSDOWN % 2)
++		result = k3_vm_join(result, VM_GROWSDOWN);
++	if (flags / MAP_LOCKED % 2)
++		result = k3_vm_join(result, VM_LOCKED);
++	if (flags / MAP_SYNC % 2)
++		result = k3_vm_join(result, VM_SYNC);
++#ifdef CONFIG_TRANSPARENT_HUGEPAGE
++	if (flags / MAP_STACK % 2)
++		result = k3_vm_join(result, VM_NOHUGEPAGE);
++#endif
++	return result;
++#else
+ 	return _calc_vm_trans(flags, MAP_GROWSDOWN,  VM_GROWSDOWN ) |
+ 	       _calc_vm_trans(flags, MAP_LOCKED,     VM_LOCKED    ) |
+ 	       _calc_vm_trans(flags, MAP_SYNC,	     VM_SYNC      ) |
+@@ -159,6 +229,7 @@
+ 	       _calc_vm_trans(flags, MAP_STACK,	     VM_NOHUGEPAGE) |
+ #endif
+ 	       arch_calc_vm_flag_bits(file, flags);
++#endif
+ }
+ 
+ unsigned long vm_commit_limit(void);
+@@ -198,6 +269,19 @@
+  *
+  * Return: false if proposed change is OK, true if not ok and should be denied.
+  */
++#ifdef __K3_NATIVE_T27__
++static inline bool k3_mdwe_denied(vm_flags_t old, vm_flags_t new)
++{
++	return k3_vm_any(&new, VM_EXEC) &&
++	       (k3_vm_any(&new, VM_WRITE) || !k3_vm_any(&old, VM_EXEC));
++}
++
++static inline bool map_deny_write_exec(vm_flags_t old, vm_flags_t new)
++{
++	return mm_flags_test(MMF_HAS_MDWE, current->mm) &&
++	       k3_mdwe_denied(old, new);
++}
++#else
+ static inline bool map_deny_write_exec(unsigned long old, unsigned long new)
+ {
+ 	/* If MDWE is disabled, we have nothing to deny. */
+@@ -218,5 +302,6 @@
+ 
+ 	return false;
+ }
++#endif
+ 
+ #endif /* _LINUX_MMAN_H */

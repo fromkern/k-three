@@ -1,0 +1,22 @@
+--- a/include/linux/mm_inline.h
++++ b/include/linux/mm_inline.h
+@@ -608,11 +608,19 @@
+ 
+ static inline bool vma_has_recency(const struct vm_area_struct *vma)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_vm_any(&vma->vm_flags, k3_vm_join(VM_SEQ_READ, VM_RAND_READ)))
++		return false;
++
++	if (vma->vm_file && k3_fmode_has(&vma->vm_file->f_mode, FMODE_NOREUSE))
++		return false;
++#else
+ 	if (vma->vm_flags & (VM_SEQ_READ | VM_RAND_READ))
+ 		return false;
+ 
+ 	if (vma->vm_file && (vma->vm_file->f_mode & FMODE_NOREUSE))
+ 		return false;
++#endif
+ 
+ 	return true;
+ }
