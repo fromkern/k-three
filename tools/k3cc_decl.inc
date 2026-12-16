@@ -303,7 +303,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
 }
 /* Infer a table's extent before allocating static storage. Do not
  * evaluate expressions here. The typed initializer parser runs exactly once.
- * Only braced aggregate elements have unambiguous subobject boundaries. */
+ * Require braces for aggregate elements. Pointer elements occupy one slot. */
 static int complete_static_array(int type,size_t i)
 {
     int element=g_types[type].base;
@@ -333,19 +333,20 @@ static int complete_static_array(int type,size_t i)
         if(!depth && t==TOK_COMMA) { first=true;continue; }
         if(first) {
             if(t==TOK_LBRACKET) {
-                /* For a record table, [index] resets the next element,
+                /* For a record or pointer table, [index] resets the next element,
                  * while the inferred extent remains the high-water mark.
                  * Leave expressions and scalar brace elision to sized arrays. */
-                if(!aggregate || i+4>=g_token_count || g_tokens[i+2].type!=TOK_RBRACKET ||
+                if((!aggregate && g_types[element].kind!=TY_POINTER) ||
+                   i+4>=g_token_count || g_tokens[i+2].type!=TOK_RBRACKET ||
                    g_tokens[i+3].type!=TOK_ASSIGN)
                     type_error("inferred array designators are unsupported");
                 token *index=&g_tokens[i+1];
                 int id=index->type==TOK_IDENT ? find_enum_value(index->text) : -1;
                 if(index->type!=TOK_NUM && id<0)
-                    type_error("inferred record index must be a literal or enumerator");
+                    type_error("inferred table index must be a literal or enumerator");
                 int64_t value=id<0 ? index->val : g_enum_values[id].value;
                 if(value<0 || value>=K3_MAX_WORDS)
-                    type_error("inferred record index exceeds array capacity");
+                    type_error("inferred table index exceeds array capacity");
                 next=(int)value;
                 i+=4;t=g_tokens[i].type;
             }

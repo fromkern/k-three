@@ -47,6 +47,15 @@ int main(void){
         asm=(self.path/'unit.s').read_text()
         self.assertIn('    li r1, #41',asm)
         self.assertNotIn('    ldi r0, #1\n    push r0\n    pop r0\n    push r6',asm)
+    def test_enum_indexed_static_pointer_table(self):
+        self.execute("""
+enum slots { LOWER=1, UPPER=4 };
+static const char * const labels[] = { [UPPER]="Z", [LOWER]="A", "B" };
+int main(void){
+ if(sizeof(labels)!=5 || labels[0] || labels[3])return 1;
+ if(labels[LOWER][0]!='A' || labels[2][0]!='B')return 2;
+ return labels[UPPER][0]-48;
+}""")
     def test_four_trit_local_and_literal_boundaries(self):
         code="""
 int main(void){
