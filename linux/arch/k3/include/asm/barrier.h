@@ -28,6 +28,7 @@
 
 #if defined(__K3_NATIVE_T27__) && !defined(__ASSEMBLY__)
 #include <asm/rwonce.h>
+#define smp_store_mb(var, value) do { WRITE_ONCE(var, value); smp_mb(); } while (0)
 #define smp_mb__before_atomic() smp_mb()
 #define smp_mb__after_atomic() smp_mb()
 #define smp_acquire__after_ctrl_dep() smp_rmb()
