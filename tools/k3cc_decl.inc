@@ -244,7 +244,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
             if(cur_tok()->type!=TOK_SEMI) type_error("__auto_type requires one declarator");
         } else {
             type=parse_declarator_head(base,&name,false);
-            type=parse_array_declarator(type);
+            type=parse_array_declarator_mode(type,true);
         }
         function_contract attr={0};
         int cleanup=0;
@@ -254,6 +254,10 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
         if(find_alias(name->text)>=0) type_error("typedef shadowing is unsupported");
         if((find_local(name->text)>=0 && (size_t)find_local(name->text)>=g_scope_local_start) || find_enum_value(name->text)>=0) type_error("variable already declared in this scope");
         if(g_local_count==MAX_VARS) type_error("too many local variables");
+        if(!inferred && g_types[type].kind==TY_ARRAY && !g_types[type].count) {
+            if(cur_tok()->type!=TOK_ASSIGN) type_error("missing local array initializer");
+            type=complete_static_array(type,g_token_pos+1);
+        }
         int words=type_words(type);
         if((size_t)words>K3_MAX_WORDS-g_frame_words) type_error("local frame exceeds compiler capacity");
         int index=(int)g_local_count++;

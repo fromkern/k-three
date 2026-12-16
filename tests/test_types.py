@@ -32,6 +32,19 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_inferred_local_array_bounds(self):
+        self.execute("""
+int main(void){
+ const char *names[]={"BOOT_IMAGE=", "kexec", (void *)0};
+ int values[]={11,(2+3),23,};
+ char key[]="abc";
+ if(sizeof(names)!=3 || names[2] || names[1][0]!='k')return -1;
+ return values[0]+values[1]+values[2]+sizeof(key)-1;
+}""")
+        for decl in ('int a[];', 'int a[]={};', 'int a[]={[2]=1};'):
+            src=self.path/'invalid.c'
+            src.write_text('int main(void){'+decl+'return 0;}')
+            self.assertNotEqual(self.run_tool([CC,str(src),'-o',str(self.path/'bad.s')]).returncode,0)
     def test_statement_fragments_retire_between_functions(self):
         source='static inline __attribute__((always_inline)) int inc(int i){return ({i+1;});}\n'
         for i in range(36):
