@@ -714,12 +714,16 @@ static void emit_division(FILE *out,bool remainder)
     fprintf(out,"    push r6\n    push r3\n    call __k3_divmod\n    pop r3\n    pop r6\n");
     if(remainder) fprintf(out,"    mov r0, r1\n");
 }
+static void emit_truth_value(FILE *out)
+{
+    int done=++g_label_counter;
+    fprintf(out,"    brz r0, .L%d\n    ldi r0, #1\n.L%d:\n",done,done);
+}
 static void emit_conversion(FILE *out,int type)
 {
     enum type_kind kind=g_types[type].kind;
     if(kind==TY_BOOL) {
-        int zero=++g_label_counter,done=++g_label_counter;
-        fprintf(out,"    brz r0, .L%d\n    ldi r0, #1\n    jmp .L%d\n.L%d:\n    ldi r0, #0\n.L%d:\n",zero,done,zero,done);
+        emit_truth_value(out);
     } else if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_SHORT || kind==TY_USHORT) {
         bool narrow_short=kind==TY_SHORT || kind==TY_USHORT;
         if(narrow_short) g_uses_short_conversion=true;else g_uses_char_conversion=true;
@@ -819,12 +823,13 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
             fprintf(out,"    brn r0, .L%d\n    brp r1, .L%d\n    brz r1, .L%d\n    ldi r2, #-1\n    jmp .L%d\n",negative,done,done,done);
             fprintf(out,".L%d:\n    brn r1, .L%d\n    ldi r2, #1\n.L%d:\n",negative,done,done);
         }
-        int yes=++g_label_counter,done=++g_label_counter;
+        int yes=++g_label_counter;
+        fprintf(out,"    ldi r0, #1\n");
         if(op==TOK_EQ || op==TOK_LE || op==TOK_GE) fprintf(out,"    brz r2, .L%d\n",yes);
         if(op==TOK_NEQ) fprintf(out,"    brnz r2, .L%d\n",yes);
         if(op==TOK_LT || op==TOK_LE) fprintf(out,"    brn r2, .L%d\n",yes);
         if(op==TOK_GT || op==TOK_GE) fprintf(out,"    brp r2, .L%d\n",yes);
-        fprintf(out,"    ldi r0, #0\n    jmp .L%d\n.L%d:\n    ldi r0, #1\n.L%d:\n",done,yes,done);
+        fprintf(out,"    ldi r0, #0\n.L%d:\n",yes);
     }
 }
 static void emit_address(FILE *out,int n)
@@ -1103,7 +1108,7 @@ static void emit_value(FILE *out,int n)
             break;
         }
         int no=++g_label_counter,done=++g_label_counter;
-        emit_value(out,e->left);emit_cond_jump(out,"brnz",no);
+        emit_value(out,e->left);emit_cond_jump(out,"brz",no);
         if(!e->omitted_middle) emit_value(out,e->right);
         fprintf(out,"    jmp .L%d\n.L%d:\n",done,no);emit_value(out,e->third);fprintf(out,".L%d:\n",done);break;
     }
@@ -1112,12 +1117,21 @@ static void emit_value(FILE *out,int n)
         emit_value(out,e->left);
         if(e->op==TOK_COMMA) { emit_value(out,e->right);break; }
         if(e->op==TOK_ANDAND || e->op==TOK_OROR) {
-            int shortcut=++g_label_counter,done=++g_label_counter;
-            const char *inverse=e->op==TOK_ANDAND ? "brnz" : "brz";
-            emit_cond_jump(out,inverse,shortcut);emit_value(out,e->right);emit_cond_jump(out,inverse,shortcut);
-            fprintf(out,"    ldi r0, #%d\n    jmp .L%d\n.L%d:\n    ldi r0, #%d\n.L%d:\n",e->op==TOK_ANDAND ? 1 : 0,done,shortcut,e->op==TOK_ANDAND ? 0 : 1,done);
+            int shortcut=++g_label_counter;
+            emit_cond_jump(out,e->op==TOK_ANDAND ? "brz" : "brnz",shortcut);
+            emit_value(out,e->right);
+            fprintf(out,".L%d:\n",shortcut);
+            emit_truth_value(out);
         } else {
-            if(g_nodes[e->right].kind==EX_NUMBER)
+            expression *rhs=&g_nodes[e->right];
+            enum type_kind kind=g_types[rhs->type].kind;
+            if(rhs->kind==EX_VARIABLE && (kind==TY_WORD || kind==TY_UNSIGNED_WORD ||
+                                           kind==TY_POINTER || kind==TY_ENUM)) {
+                /* A simple variable address uses r1 alone. Preserve the
+                 * left result and perform exactly one (possibly volatile) load. */
+                emit_address(out,e->right);
+                fprintf(out,"    load r1, [r1]\n");
+            } else if(rhs->kind==EX_NUMBER)
                 emit_integer_load(out,1,g_nodes[e->right].value);
             else {
                 fprintf(out,"    push r0\n");emit_value(out,e->right);fprintf(out,"    mov r1, r0\n    pop r0\n");

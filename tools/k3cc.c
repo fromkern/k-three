@@ -1122,15 +1122,12 @@ static void emit_function_return(FILE *out)
     fprintf(out, "    mov r7, r3\n    ret\n");
 }
 
-/* Emit "if (r0 cond) goto .L<label>".  Conditional branches carry a 17-trit
- * displacement; the long-range case is still expressed as an inverted short
- * branch over an absolute JMP (which uses a full 27-trit address). */
+/* Local control flow stays inside a linked image, even when sections
+ * move. REL17 spans the entire image in either direction. */
+_Static_assert(K3_IMAGE_MAX_WORDS <= 64570081, "local REL17 branch reach");
 static void emit_cond_jump(FILE *out, const char *cond, int label)
 {
-    int skip = ++g_label_counter;
-    fprintf(out, "    %s r0, .L%d\n", cond, skip);
-    fprintf(out, "    jmp .L%d\n", label);
-    fprintf(out, ".L%d:\n", skip);
+    fprintf(out, "    %s r0, .L%d\n", cond, label);
 }
 
 /* Scan a switch body for top-level `case`/`default` labels and assign each a
@@ -1317,9 +1314,8 @@ static void parse_statement(FILE *out,bool block_item)
         bool unlikely=parse_condition(out,NULL);
         expect_tok(TOK_RPAREN, "')' after if condition");
 
-        /* Keep the predicted path first, with the same long-branch
-         * trampoline for either direction. Parse both arms in source order. */
-        emit_cond_jump(out,unlikely ? "brz" : "brnz",lbl_else);
+        /* Keep the predicted path first. Parse both arms in source order. */
+        emit_cond_jump(out,unlikely ? "brnz" : "brz",lbl_else);
         FILE *then_code=unlikely ? compiler_stage() : out;
         parse_statement(then_code,false);
         bool then_falls=g_last_statement_falls;
@@ -1359,7 +1355,7 @@ static void parse_statement(FILE *out,bool block_item)
         falls=falls || !forever;
         expect_tok(TOK_RPAREN, "')' after do-while condition");
         expect_tok(TOK_SEMI, "';' after do-while");
-        emit_cond_jump(out, "brz", lbl_body); /* repeat while r0 != 0 */
+        emit_cond_jump(out, "brnz", lbl_body); /* repeat while r0 != 0 */
         fprintf(out, ".L%d:\n", lbl_end);
     } else if (match_tok(TOK_WHILE)) {
         int lbl_loop = ++g_label_counter;
@@ -1371,7 +1367,7 @@ static void parse_statement(FILE *out,bool block_item)
         parse_condition(out,&forever);
         expect_tok(TOK_RPAREN, "')' after while condition");
 
-        emit_cond_jump(out, "brnz", lbl_end);
+        emit_cond_jump(out, "brz", lbl_end);
         loop_push(lbl_end, lbl_loop);
         parse_statement(out,false);
         falls=!forever || g_has_break[g_loop_depth-1];
@@ -1423,7 +1419,7 @@ static void parse_statement(FILE *out,bool block_item)
         size_t step_end = g_token_pos;
         expect_tok(TOK_RPAREN, "')' after for step");
 
-        emit_cond_jump(out, "brnz", lbl_end);
+        emit_cond_jump(out, "brz", lbl_end);
         int lbl_cont = ++g_label_counter;
         loop_push(lbl_end, lbl_cont);
         parse_statement(out,false);

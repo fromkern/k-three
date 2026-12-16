@@ -56,6 +56,20 @@ int main(void){
  if(labels[LOWER][0]!='A' || labels[2][0]!='B')return 2;
  return labels[UPPER][0]-48;
 }""")
+    def test_short_circuit_nonunit_values_and_direct_conditions(self):
+        self.execute("""
+volatile int calls;
+int bump(void){++calls;return -7;}
+int main(void){
+ volatile int v=4;
+ if((v || bump())!=1 || calls) return 1;
+ if((0 && bump())!=0 || calls) return 2;
+ if((v && bump())!=1 || calls!=1) return 3;
+ if((0 || bump())!=1 || calls!=2) return 4;
+ if((-1<v)+(v>3)+(v<=4)+(v>=4)+(4==v)+(v!=0)!=6)return 5;
+ do {v--;} while(v);
+ return v ? 0 : 42;
+}""",base=3812798743493)
     def test_four_trit_local_and_literal_boundaries(self):
         code="""
 int main(void){
