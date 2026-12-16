@@ -38,7 +38,13 @@ static bool aggregate_type(int type)
 static int initializer_children(int type)
 {
     if(g_types[type].kind==TY_ARRAY) return g_types[type].count;
-    if(g_types[type].kind==TY_STRUCT) return g_structs[g_types[type].base].field_count;
+    if(g_types[type].kind==TY_STRUCT) {
+        struct_def *record=&g_structs[g_types[type].base];
+        /* A nested union occupies one initializer position. Only the
+         * first alternative is supported, including .startup.single.
+         * The next positional value must advance to the enclosing field. */
+        return record->is_union && record->field_count ? 1 : record->field_count;
+    }
     type_error("initializer designator requires an aggregate");return 0;
 }
 static int initializer_child(int type,int index,int *offset)
@@ -50,7 +56,7 @@ static int initializer_child(int type,int index,int *offset)
     }
     struct_def *record=&g_structs[g_types[type].base];
     field_def *field=&record->fields[index];
-    if(record->is_union || !field->initializer_span)
+    if(!field->initializer_span)
         type_error("unsupported union initializer alternative");
     *offset=field->offset;return field->type;
 }

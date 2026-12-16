@@ -25,6 +25,18 @@ class NativeUnions(unittest.TestCase):
                 result=subprocess.run([VM,'--stack','2000000','-d',str(image)],capture_output=True,text=True,timeout=30)
                 self.assertEqual(result.returncode,0,(result.stdout,result.stderr))
                 self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
+    def test_nested_first_choice_advances_past_union(self):
+        prefix="""struct step {union {int (*single)(int); int pad[3];} startup; int next;};
+int inc(int value){return value+1;}
+"""
+        self.run_source(prefix+"""
+static struct step table[]={[0]={.startup.single=inc,41},[2]={.startup.single=0,.next=7}};
+int main(void){
+ if(sizeof(table)!=12 || table[1].startup.single || table[2].startup.single || table[2].next!=7)return -1;
+ return table[0].startup.single(table[0].next);
+}""")
+        self.run_source(prefix+'struct step bad={.startup.pad[1]=1};int main(void){return 0;}',False)
+
     def test_designators_surrounding_anonymous_union(self):
         self.run_source("""struct Request{int tag;union{int one;int two[2];};int flags;};
 struct Request initial={.tag=10,.flags=11};
