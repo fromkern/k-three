@@ -1,0 +1,10 @@
+--- a/include/linux/ratelimit.h
++++ b/include/linux/ratelimit.h
+@@ -5,6 +5,7 @@
+ #include <linux/ratelimit_types.h>
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_task_flags.h>
++#include <linux/string.h>
+ #endif
+ #include <linux/sched.h>
+ #include <linux/spinlock.h>
