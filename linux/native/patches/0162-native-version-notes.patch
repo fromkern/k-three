@@ -1,0 +1,33 @@
+--- a/init/version.c
++++ b/init/version.c
+@@ -7,6 +7,9 @@
+  *  May be freely distributed as part of Linux.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <generated/compile.h>
+ #include <linux/build-salt.h>
+ #include <linux/elfnote-lto.h>
+@@ -40,8 +43,20 @@
+ 	" (" LINUX_COMPILE_BY "@" LINUX_COMPILE_HOST ")"
+ 	" (" LINUX_COMPILER ") %s\n";
+ 
++#ifdef __K3_NATIVE_T27__
++/* Keep the T27 record in cells. The ELF writer serializes the two
++ * Linux note descriptors with external octet lengths and padding. */
++static const struct {
++	unsigned int salt_type, lto_type, lto;
++	char salt[sizeof(CONFIG_BUILD_SALT)];
++} k3_build_notes __used __section(".k3.linux.notes") = {
++	LINUX_ELFNOTE_BUILD_SALT, LINUX_ELFNOTE_LTO_INFO,
++	IS_ENABLED(CONFIG_LTO), CONFIG_BUILD_SALT,
++};
++#else
+ BUILD_SALT;
+ BUILD_LTO_INFO;
++#endif
+ 
+ /*
+  * init_uts_ns and linux_banner contain the build version and timestamp,
