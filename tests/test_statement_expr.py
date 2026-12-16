@@ -118,6 +118,19 @@ class StatementExpressions(unittest.TestCase):
             if(i!=1 || result!=20 || a[0].y!=22 || p->x!=20)return -1;
             return result+(struct pair){.y=p->y}.y;
         }""")
+    def test_empty_cookie_statement_result(self):
+        self.execute("""
+        struct cookie {};
+        struct lock {int guard;struct cookie pin;int end;};
+        int hits;
+        struct lock l;
+        struct lock *touch(void){hits++;return &l;}
+        int main(void){
+            l.guard=17;l.end=23;
+            touch()->pin=({struct cookie c={};hits++;c;});
+            (void)touch()->pin;
+            return hits==3 ? l.guard+l.end+2 : -1;
+        }""")
     def test_empty_record_assignment_preserves_both_effects(self):
         self.execute("""
         struct empty {};

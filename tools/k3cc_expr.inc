@@ -1005,7 +1005,12 @@ static void emit_value(FILE *out,int n)
         }
         break;
     case EX_ADDRESS:emit_address(out,e->left);fprintf(out,"    mov r0, r1\n");break;
-    case EX_CAST:emit_value(out,e->left);emit_conversion(out,e->type);break;
+    case EX_CAST:
+        if(g_types[e->type].kind==TY_VOID &&
+           g_types[g_nodes[e->left].type].kind==TY_STRUCT && !type_words(g_nodes[e->left].type))
+            emit_address(out,e->left);
+        else { emit_value(out,e->left);emit_conversion(out,e->type); }
+        break;
     case EX_CALL:emit_call_value(out,e);break;
     case EX_INDIRECT_CALL: {
         native_signature *signature=&g_signatures[g_types[g_types[value_type(e->left)].base].base];

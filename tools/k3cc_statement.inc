@@ -82,7 +82,12 @@ static int parse_statement_expression(void)
             int node=parse_comma_node();expect_tok(TOK_SEMI,"';' in statement expression");
             if(cur_tok()->type==TOK_RBRACE) {
                 last=node;type=g_nodes[node].type;lvalue=is_lvalue(node) && !has_cleanup(saved_locals);
-                if(g_types[type].kind==TY_STRUCT) {
+                if(g_types[type].kind==TY_STRUCT && !type_words(type)) {
+                    /* GNU empty records have no payload to preserve. Evaluate
+                     * the expression for side effects before scope cleanup. */
+                    emit_address(body,node);
+                    lvalue=false;
+                } else if(g_types[type].kind==TY_STRUCT) {
                     /* Capture the value before exiting the inner scope.
                      * Keep the copy live while evaluating sibling arguments. */
                     size_t offset=reserve_call_record(type);
