@@ -732,7 +732,7 @@ static void emit_unsigned_operation(FILE *out,token_type op)
 {
     if(op==TOK_PLUS || op==TOK_MINUS) {
         if(op==TOK_MINUS) fprintf(out,"    neg r1, r1\n");
-        gen_index_addr(out);fprintf(out,"    mov r0, r1\n");return;
+        gen_index_scratch(out);fprintf(out,"    mov r0, r1\n");return;
     }
     const char *name;
     switch(op) {
@@ -801,7 +801,7 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
             if(g_wrap_pointers) { fprintf(out,"    push r1\n    li r1, #%d\n",size);emit_unsigned_operation(out,TOK_STAR);fprintf(out,"    pop r1\n"); }
             else fprintf(out,"    li r2, #%d\n    mul r0, r0, r2\n",size);
         }
-        gen_index_addr(out);fprintf(out,"    mov r0, r1\n");
+        gen_index_scratch(out);fprintf(out,"    mov r0, r1\n");
         if(ap && bp && size!=1) { fprintf(out,"    li r1, #%d\n",size);emit_division(out,false); }
     } else if(op==TOK_PLUS) fprintf(out,"    add r0, r0, r1\n");
     else if(op==TOK_MINUS) fprintf(out,"    sub r0, r0, r1\n");
@@ -831,7 +831,10 @@ static void emit_address(FILE *out,int n)
 {
     expression *e=&g_nodes[n];
     if(e->kind==EX_VARIABLE) {
-        if(e->local) fprintf(out,"    li r1, #%lld\n    add r1, r3, r1\n",(long long)e->value);
+        if(e->local) {
+            emit_integer_load(out,1,e->value);
+            fprintf(out,"    add r1, r3, r1\n");
+        }
         else fprintf(out,"    li r1, g_%s\n",g_globals[e->reference]);
         if(e->record_parameter) fprintf(out,"    load r1, [r1]\n");
     } else if((e->kind==EX_CALL || e->kind==EX_INDIRECT_CALL || e->kind==EX_ASSIGN) && g_types[e->type].kind==TY_STRUCT) {
@@ -846,7 +849,7 @@ static void emit_address(FILE *out,int n)
     else if(e->kind==EX_DEREFERENCE) { emit_value(out,e->left);fprintf(out,"    mov r1, r0\n"); }
     else if(e->kind==EX_MEMBER) {
         emit_address(out,e->left);
-        if(e->value) { fprintf(out,"    li r0, #%lld\n",(long long)e->value);gen_index_addr(out); }
+        if(e->value) { emit_integer_load(out,0,e->value);gen_index_scratch(out); }
     } else type_error("expression has no lvalue address");
 }
 /* Arguments were evaluated left-to-right onto the stack. For a larger
@@ -944,6 +947,11 @@ static void emit_call_value(FILE *out,expression *e)
         fprintf(out,"    li r0, #%d\n",constant_query(e->arguments[0]));return;
     }
     bool aggregate=emit_result_slot(out,e);
+    /* Only the final scalar can remain live in r0. Earlier operands
+     * retain their snapshots across arbitrary nested calls. The fifth
+     * argument and variadics still use the normal overflow area. */
+    bool tail_register=e->argc>0 && e->argc<=4 &&
+        g_types[value_type(e->arguments[e->argc-1])].kind!=TY_STRUCT;
     for(int i=0;i<e->argc;i++) {
         int arg=e->arguments[i],type=value_type(arg);
         if(g_types[type].kind==TY_STRUCT) {
@@ -953,10 +961,11 @@ static void emit_call_value(FILE *out,expression *e)
         emit_value(out,arg);
         int f=find_function(e->name);
         if(f>=0) emit_conversion(out,i<g_functions[f].arity ? g_functions[f].parameter_types[i] : integer_promotion_type(value_type(e->arguments[i])));
-        fprintf(out,"    push r0\n");
+        if(!tail_register || i+1!=e->argc) fprintf(out,"    push r0\n");
     }
     if(strcmp(e->name,"print")==0 || strcmp(e->name,"putc")==0 || strcmp(e->name,"puts")==0) {
-        fprintf(out,"    pop r0\n    trap #%d\n",strcmp(e->name,"print")==0 ? 3 : strcmp(e->name,"puts")==0 ? 4 : 1);
+        if(!tail_register) fprintf(out,"    pop r0\n");
+        fprintf(out,"    trap #%d\n",strcmp(e->name,"print")==0 ? 3 : strcmp(e->name,"puts")==0 ? 4 : 1);
         if(strcmp(e->name,"print")==0) fprintf(out,"    ldi r0, #10\n    trap #1\n");
         return;
     }
@@ -973,7 +982,9 @@ static void emit_call_value(FILE *out,expression *e)
     static const int registers[5]={0,1,2,4,5};
     if(e->argc>5) emit_stack_arguments(out,e->argc);
     else {
-        for(int i=e->argc-1;i>=0;i--) fprintf(out,"    pop r%d\n",registers[i]);
+        if(tail_register && e->argc>1)
+            fprintf(out,"    mov r%d, r0\n",registers[e->argc-1]);
+        for(int i=e->argc-1-tail_register;i>=0;i--) fprintf(out,"    pop r%d\n",registers[i]);
         if(e->argc==5) fprintf(out,"    push r5\n");
     }
     fprintf(out,"    push r6\n    push r3\n");
@@ -1060,7 +1071,7 @@ static void emit_value(FILE *out,int n)
         if(e->postfix) fprintf(out,"    push r0\n");
         if(type_is_pointer(e->type) || type_is_unsigned_word(e->type) || g_wrap_signed) {
             int step=(type_is_pointer(e->type) ? pointer_stride(e->type) : 1)*(e->op==TOK_INC ? 1 : -1);
-            fprintf(out,"    mov r1, r0\n    li r0, #%d\n",step);gen_index_addr(out);fprintf(out,"    mov r0, r1\n");
+            fprintf(out,"    mov r1, r0\n    li r0, #%d\n",step);gen_index_scratch(out);fprintf(out,"    mov r0, r1\n");
         } else fprintf(out,"    addi r0, #%d\n",e->op==TOK_INC ? 1 : -1);
         emit_conversion(out,e->type);
         if(e->postfix) fprintf(out,"    mov r2, r0\n    pop r0\n    pop r1\n    store r2, [r1]\n");
@@ -1106,7 +1117,11 @@ static void emit_value(FILE *out,int n)
             emit_cond_jump(out,inverse,shortcut);emit_value(out,e->right);emit_cond_jump(out,inverse,shortcut);
             fprintf(out,"    ldi r0, #%d\n    jmp .L%d\n.L%d:\n    ldi r0, #%d\n.L%d:\n",e->op==TOK_ANDAND ? 1 : 0,done,shortcut,e->op==TOK_ANDAND ? 0 : 1,done);
         } else {
-            fprintf(out,"    push r0\n");emit_value(out,e->right);fprintf(out,"    mov r1, r0\n    pop r0\n");
+            if(g_nodes[e->right].kind==EX_NUMBER)
+                emit_integer_load(out,1,g_nodes[e->right].value);
+            else {
+                fprintf(out,"    push r0\n");emit_value(out,e->right);fprintf(out,"    mov r1, r0\n    pop r0\n");
+            }
             emit_binary_value(out,e->op,value_type(e->left),value_type(e->right));
         }
         break;

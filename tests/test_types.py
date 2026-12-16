@@ -32,6 +32,21 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_register_tail_across_nested_calls_and_overflow(self):
+        self.execute("""
+int next;
+int step(void){ return ++next; }
+int sum4(int a,int b,int c,int d){return 1000*a+100*b+10*c+d;}
+int sum5(int a,int b,int c,int d,int e){return a+b+c+d+e;}
+int check(int n){return n+41;}
+int main(void){
+ if(sum4(step(),step(),step(),step())!=1234) return 1;
+ if(sum5(1,2,3,4,sum4(0,0,0,5))!=15) return 2;
+ return check(1);
+}""")
+        asm=(self.path/'unit.s').read_text()
+        self.assertIn('    li r1, #41',asm)
+        self.assertNotIn('    ldi r0, #1\n    push r0\n    pop r0\n    push r6',asm)
     def test_four_trit_local_and_literal_boundaries(self):
         code="""
 int main(void){

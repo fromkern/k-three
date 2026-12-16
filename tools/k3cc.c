@@ -502,15 +502,20 @@ static void gen_local_addr(FILE *out, int loc)
     fprintf(out, "    add r1, r3, r1\n");
 }
 
-/* Add the word index in r0 to the encoded address in r1. Preserve every
- * register except r1, including CALL's r5 scratch and the caller's link.
- * A signed ADD alone incorrectly traps at the valid T27 representation cut. */
-static void gen_index_addr(FILE *out)
+/* Preserve full T27 address wrap at the signed representation cut.
+ * CALL uses r5 as scratch. Ordinary expression evaluation keeps no live
+ * value there, but va_copy uses it to transfer a cursor cell. */
+static void gen_index_scratch(FILE *out)
 {
     g_uses_index_addr = true;
-    fprintf(out, "    push r5\n    push r6\n");
-    fprintf(out, "    call __k3_index_addr\n");
-    fprintf(out, "    pop r6\n    pop r5\n");
+    fprintf(out, "    push r6\n    call __k3_index_addr\n    pop r6\n");
+}
+
+static void gen_index_addr(FILE *out)
+{
+    fprintf(out, "    push r5\n");
+    gen_index_scratch(out);
+    fprintf(out, "    pop r5\n");
 }
 
 /* Decode one backslash escape from a character or string literal. */
