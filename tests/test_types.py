@@ -427,6 +427,20 @@ static char text[]="a" "b";
 int main(void){if(sizeof(names)!=3||sizeof(data)!=3||sizeof(text)!=3)return -1;
 return names[1][1]-text[1]+data[2]+32;}''')
 
+    def test_designated_static_record_extents(self):
+        self.execute("""enum { LAST=6 };
+int x=17;
+static const struct { int n; int *ref; } table[]={
+ [LAST]={.n=4,.ref=&x}, [1]={3,&x}, {18,&x}, [4]={0,0},
+};
+int main(void){
+ if(sizeof(table)!=14 || table[0].n || table[3].ref || table[5].n)return -1;
+ return table[LAST].n+table[1].n+table[2].n+*table[6].ref;}""")
+        for entry in ('[6561]={1}', '[1]=1', '[2+1]={3}'):
+            src=self.path/'bad.c'
+            src.write_text('struct A {int n;}; struct A table[]={'+entry+'};')
+            self.assertNotEqual(self.run_tool([CC,str(src),'-o',str(self.path/'bad.s')]).returncode,0)
+
     def test_grouped_static_record_literals(self):
         self.execute("""typedef struct {unsigned long bits[2];int *ns;} Set;
 struct Cred {Set active;Set limit;};
