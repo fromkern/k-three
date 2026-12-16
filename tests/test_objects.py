@@ -547,6 +547,16 @@ data: .word 0
         with self.assertRaisesRegex(ValueError,'namespace'): ld.link(objects,R-1,'_start')
         big=ld.read_object(target); big['words']=[0]*ld.WORDS
         with self.assertRaisesRegex(ValueError,'capacity'): ld.link([big,big],0,'answer')
+    def test_oversize_diagnostics_count_later_aligned_objects(self):
+        obj=ld.read_object(self.assemble('small','.global answer\nanswer: halt\n'))
+        big=dict(obj,words=[0]*ld.WORDS)
+        aligned=dict(obj,alignment=27)
+        info={'placed_cells':0}
+        with self.assertRaisesRegex(ValueError,'capacity'):
+            ld.link([big,obj,aligned],0,'answer',footprint=info)
+        self.assertEqual(info['required_cells'],ld.WORDS+28)
+        self.assertEqual(info['capacity_cells'],ld.WORDS)
+        self.assertNotIn('placed_cells',info)
     def test_large_image_capacity_and_full_width_placement(self):
         # Keep every format/tool at the same declared bound, without weakening
         # the over-capacity rejection test above.

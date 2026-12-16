@@ -196,19 +196,16 @@ def active_sets(payloads):
         if payloads.get(name) or (has_initcalls and name in INITCALLS):
             yield name,layout
 
-def link(objects,base,entry,*,footprint=None):
-    # A diagnostic consumer can inspect capacity even if relocation fails.
-    # Only return a map or an image after every reference is resolved.
-    if footprint is not None: footprint.clear()
-    require(integer(base,0,R-1),'invalid image base')
-    require(1<=len(objects)<=1024,'expected 1..1024 input objects')
-    words=[]
-    modules=[]
-    exports={}
-    weak_exports=set()
+def plan_sections(objects,base,footprint):
+    """Place aligned inputs and shared sets before allocating image storage.
+
+    For a diagnostic request keep counting after the first capacity error.
+    An oversized plan is never materialized or passed to relocation.
+    """
+    placed=0
+    plan=[]
     layouts=linker_sets()
     payloads={name:[] for name in layouts}
-    moves=[]
     literals={}
     runtimes={}
     collected=0
@@ -242,8 +239,7 @@ def link(objects,base,entry,*,footprint=None):
                         for first,last,name,_ in spans
                         if name not in TEXT_SETS and first<=sym['offset']<last),
                     'linker set records must be private')
-        moves.append(spans)
-        pos=base+len(words)
+        pos=base+placed
         padding=(-pos)%obj['alignment']
         if stack:
             if obj['alignment']<=THREAD_WORDS:
@@ -251,8 +247,35 @@ def link(objects,base,entry,*,footprint=None):
             require((pos+padding)%obj['alignment']==0 and
                     (pos+padding+stack['offset'])%THREAD_WORDS==0,
                     'incompatible initial stack and object alignment')
-        require(len(words)+padding+end+collected<=WORDS,'linked image exceeds tool word capacity')
-        require(base+len(words)+padding+end+collected<=R,'linked image exceeds architectural namespace')
+        placed+=padding+end
+        if stack:
+            placed+=THREAD_WORDS-stack['size']
+        if footprint is None:
+            require(placed+collected<=WORDS,'linked image exceeds tool word capacity')
+        require(base+placed+collected<=R,'linked image exceeds architectural namespace')
+        plan.append((stack,end,spans,padding))
+    total=placed+collected
+    if footprint is not None:
+        footprint.update(required_cells=total,capacity_cells=WORDS,
+                         literal_cells=len(payloads[LITERALS]),distinct_literals=len(literals),
+                         runtime_cells=len(payloads[UWORD]),distinct_runtimes=len(runtimes))
+    require(total<=WORDS,'linked image exceeds tool word capacity')
+    return plan,payloads
+
+def link(objects,base,entry,*,footprint=None):
+    # A diagnostic consumer can inspect capacity even if relocation fails.
+    # Only return a map or an image after every reference is resolved.
+    if footprint is not None: footprint.clear()
+    require(integer(base,0,R-1),'invalid image base')
+    require(1<=len(objects)<=1024,'expected 1..1024 input objects')
+    words=[]
+    modules=[]
+    exports={}
+    weak_exports=set()
+    plan,payloads=plan_sections(objects,base,footprint)
+    moves=[]
+    for obj,(stack,end,spans,padding) in zip(objects,plan):
+        moves.append(spans)
         words.extend([0]*padding)
         module_base=base+len(words)
         local={}
@@ -301,9 +324,7 @@ def link(objects,base,entry,*,footprint=None):
             section,offset=value
             exports[name]=origins[section]+offset
     if footprint is not None:
-        footprint.update(placed_cells=len(words),literal_cells=len(payloads[LITERALS]),
-                         distinct_literals=len(literals),runtime_cells=len(payloads[UWORD]),
-                         distinct_runtimes=len(runtimes),capacity_cells=WORDS)
+        footprint['placed_cells']=len(words)
     require(words,'cannot link an empty executable')
     require(entry in exports,'entry symbol is not exported: '+entry)
     start=exports[entry]
