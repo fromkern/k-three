@@ -1,0 +1,412 @@
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -5,6 +5,9 @@
+  *  Copyright (C) 1991, 1992  Linus Torvalds
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mm.h>
+ #include <linux/slab.h>
+ #include <linux/sched/autogroup.h>
+@@ -18,11 +21,17 @@
+ #include <linux/capability.h>
+ #include <linux/completion.h>
+ #include <linux/personality.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY) || defined(CONFIG_AUDIT)
+ #include <linux/tty.h>
++#else
++int is_current_pgrp_orphaned(void);
++#endif
+ #include <linux/iocontext.h>
+ #include <linux/key.h>
+ #include <linux/cpu.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BSD_PROCESS_ACCT)
+ #include <linux/acct.h>
++#endif
+ #include <linux/tsacct_kern.h>
+ #include <linux/file.h>
+ #include <linux/freezer.h>
+@@ -48,7 +57,9 @@
+ #include <linux/audit.h> /* for audit_free() */
+ #include <linux/resource.h>
+ #include <linux/task_io_accounting_ops.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ #include <linux/blkdev.h>
++#endif
+ #include <linux/task_work.h>
+ #include <linux/fs_struct.h>
+ #include <linux/init_task.h>
+@@ -62,10 +73,16 @@
+ #include <linux/kmsan.h>
+ #include <linux/random.h>
+ #include <linux/rcuwait.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/io_uring.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KPROBES)
+ #include <linux/kprobes.h>
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_RETHOOK)
+ #include <linux/rethook.h>
++#endif
+ #include <linux/sysfs.h>
+ #include <linux/user_events.h>
+ #include <linux/unwind_deferred.h>
+@@ -73,6 +90,9 @@
+ #include <linux/pidfs.h>
+ 
+ #include <uapi/linux/wait.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_wait.h>
++#endif
+ 
+ #include <asm/unistd.h>
+ #include <asm/mmu_context.h>
+@@ -162,7 +182,11 @@
+ 	bool group_dead = thread_group_leader(tsk);
+ 	struct sighand_struct *sighand;
+ 	struct tty_struct *tty;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 utime, stime;
++#else
+ 	u64 utime, stime;
++#endif
+ 
+ 	sighand = rcu_dereference_check(tsk->sighand,
+ 					lockdep_tasklist_lock_is_held());
+@@ -197,9 +221,17 @@
+ 	 */
+ 	task_cputime(tsk, &utime, &stime);
+ 	write_seqlock(&sig->stats_lock);
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 guest = task_gtime(tsk);
++	if (!k3_u54_add(&sig->utime, &utime, &sig->utime) ||
++	    !k3_u54_add(&sig->stime, &stime, &sig->stime) ||
++	    !k3_u54_add(&sig->gtime, &guest, &sig->gtime))
++		__builtin_trap();
++#else
+ 	sig->utime += utime;
+ 	sig->stime += stime;
+ 	sig->gtime += task_gtime(tsk);
++#endif
+ 	sig->min_flt += tsk->min_flt;
+ 	sig->maj_flt += tsk->maj_flt;
+ 	sig->nvcsw += tsk->nvcsw;
+@@ -207,7 +239,13 @@
+ 	sig->inblock += task_io_get_inblock(tsk);
+ 	sig->oublock += task_io_get_oublock(tsk);
+ 	task_io_accounting_add(&sig->ioac, &tsk->ioac);
++#ifdef __K3_NATIVE_T27__
++	if (!k3_u54_add(&sig->sum_sched_runtime, &tsk->se.sum_exec_runtime,
++			&sig->sum_sched_runtime))
++		__builtin_trap();
++#else
+ 	sig->sum_sched_runtime += tsk->se.sum_exec_runtime;
++#endif
+ 	sig->nr_threads--;
+ 	__unhash_process(post, tsk, group_dead);
+ 	write_sequnlock(&sig->stats_lock);
+@@ -221,16 +259,22 @@
+ 	spin_unlock(&sighand->siglock);
+ 
+ 	__cleanup_sighand(sighand);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ 	if (group_dead)
+ 		tty_kref_put(tty);
++#endif
+ }
+ 
+ static void delayed_put_task_struct(struct rcu_head *rhp)
+ {
+ 	struct task_struct *tsk = container_of(rhp, struct task_struct, rcu);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KPROBES)
+ 	kprobe_flush_task(tsk);
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_RETHOOK)
+ 	rethook_flush_task(tsk);
++#endif
+ 	perf_event_delayed_put(tsk);
+ 	trace_sched_process_free(tsk);
+ 	put_task_struct(tsk);
+@@ -437,7 +481,11 @@
+ 	struct core_thread self;
+ 
+ 	self.task = tsk;
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&self.task->flags, &PF_SIGNALED))
++#else
+ 	if (self.task->flags & PF_SIGNALED)
++#endif
+ 		self.next = xchg(&core_state->dumper.next, &self);
+ 	else
+ 		self.task = NULL;
+@@ -535,7 +583,11 @@
+ 	for_each_process(g) {
+ 		if (atomic_read(&mm->mm_users) <= 1)
+ 			break;
++#ifdef __K3_NATIVE_T27__
++		if (k3_task_flags_test(&g->flags, &PF_KTHREAD))
++#else
+ 		if (g->flags & PF_KTHREAD)
++#endif
+ 			continue;
+ 		if (try_to_set_owner(g, mm))
+ 			goto ret;
+@@ -599,7 +651,11 @@
+ 	struct task_struct *t;
+ 
+ 	for_each_thread(p, t) {
++#ifdef __K3_NATIVE_T27__
++		if (!(k3_task_flags_test(&t->flags, &PF_EXITING)))
++#else
+ 		if (!(t->flags & PF_EXITING))
++#endif
+ 			return t;
+ 	}
+ 	return NULL;
+@@ -896,7 +952,11 @@
+ 	 * will increment ->nr_threads for each thread in the
+ 	 * group without PF_POSTCOREDUMP set.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&tsk->flags, &PF_POSTCOREDUMP);
++#else
+ 	tsk->flags |= PF_POSTCOREDUMP;
++#endif
+ 	core_state = signal->core_state;
+ 	spin_unlock_irq(&sighand->siglock);
+ 
+@@ -939,7 +999,11 @@
+ 		 */
+ 		if (unlikely(is_global_init(tsk)))
+ 			panic("Attempted to kill init! exitcode=0x%08x\n",
++#ifdef __K3_NATIVE_T27__
++				(unsigned int)(tsk->signal->group_exit_code ?: (int)code));
++#else
+ 				tsk->signal->group_exit_code ?: (int)code);
++#endif
+ 
+ #ifdef CONFIG_POSIX_TIMERS
+ 		hrtimer_cancel(&tsk->signal->real_timer);
+@@ -948,9 +1012,13 @@
+ 		if (tsk->mm)
+ 			setmax_mm_hiwater_rss(&tsk->signal->maxrss, tsk->mm);
+ 	}
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BSD_PROCESS_ACCT)
+ 	acct_collect(code, group_dead);
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_AUDIT)
+ 	if (group_dead)
+ 		tty_audit_exit();
++#endif
+ 	audit_free(tsk);
+ 
+ 	tsk->exit_code = code;
+@@ -969,14 +1037,18 @@
+ 
+ 	exit_mm();
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BSD_PROCESS_ACCT)
+ 	if (group_dead)
+ 		acct_process();
++#endif
+ 
+ 	exit_sem(tsk);
+ 	exit_shm(tsk);
+ 	/* Hang the tty up before the last close of it can clear the session. */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ 	if (group_dead)
+ 		disassociate_ctty(1);
++#endif
+ 	exit_files(tsk);
+ 	exit_fs(tsk);
+ 	exit_nsproxy_namespaces(tsk);
+@@ -1070,13 +1142,21 @@
+ 	 */
+ 	limit = READ_ONCE(oops_limit);
+ 	if (atomic_inc_return(&oops_count) >= limit && limit)
++#ifdef __K3_NATIVE_T27__
++		panic("Oopsed too often (kernel.oops_limit is %u)", limit);
++#else
+ 		panic("Oopsed too often (kernel.oops_limit is %d)", limit);
++#endif
+ 
+ 	/*
+ 	 * We're taking recursive faults here in make_task_dead. Safest is to just
+ 	 * leave this task alone and wait for reboot.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_task_flags_test(&tsk->flags, &PF_EXITING))) {
++#else
+ 	if (unlikely(tsk->flags & PF_EXITING)) {
++#endif
+ 		pr_alert("Fixing recursive fault but reboot is needed!\n");
+ 		futex_exit_recursive(tsk);
+ 		tsk->exit_state = EXIT_DEAD;
+@@ -1090,7 +1170,11 @@
+ 
+ SYSCALL_DEFINE1(exit, int, error_code)
+ {
++#ifdef __K3_NATIVE_T27__
++	do_exit(k3_wait_exit_code(error_code));
++#else
+ 	do_exit((error_code&0xff)<<8);
++#endif
+ }
+ 
+ /*
+@@ -1134,7 +1218,11 @@
+  */
+ SYSCALL_DEFINE1(exit_group, int, error_code)
+ {
++#ifdef __K3_NATIVE_T27__
++	do_group_exit(k3_wait_exit_code(error_code));
++#else
+ 	do_group_exit((error_code & 0xff) << 8);
++#endif
+ 	/* NOTREACHED */
+ 	return 0;
+ }
+@@ -1166,7 +1254,11 @@
+ 	 * using a signal other than SIGCHLD, or a non-leader thread which
+ 	 * we can only see if it is traced by us.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((p->exit_signal != SIGCHLD) != !!(wo->wo_flags & __WCLONE))
++#else
+ 	if ((p->exit_signal != SIGCHLD) ^ !!(wo->wo_flags & __WCLONE))
++#endif
+ 		return 0;
+ 
+ 	return 1;
+@@ -1219,7 +1311,11 @@
+ 		struct signal_struct *sig = p->signal;
+ 		struct signal_struct *psig = current->signal;
+ 		unsigned long maxrss;
++#ifdef __K3_NATIVE_T27__
++		__k3_u54 tgutime, tgstime;
++#else
+ 		u64 tgutime, tgstime;
++#endif
+ 
+ 		/*
+ 		 * The resource counters for the group leader are in its
+@@ -1241,9 +1337,21 @@
+ 		 */
+ 		thread_group_cputime_adjusted(p, &tgutime, &tgstime);
+ 		write_seqlock_irq(&psig->stats_lock);
++#ifdef __K3_NATIVE_T27__
++		__k3_u54 guest = task_gtime(p);
++		if (!k3_u54_add(&tgutime, &sig->cutime, &tgutime) ||
++		    !k3_u54_add(&tgstime, &sig->cstime, &tgstime) ||
++		    !k3_u54_add(&guest, &sig->gtime, &guest) ||
++		    !k3_u54_add(&guest, &sig->cgtime, &guest) ||
++		    !k3_u54_add(&psig->cutime, &tgutime, &psig->cutime) ||
++		    !k3_u54_add(&psig->cstime, &tgstime, &psig->cstime) ||
++		    !k3_u54_add(&psig->cgtime, &guest, &psig->cgtime))
++			__builtin_trap();
++#else
+ 		psig->cutime += tgutime + sig->cutime;
+ 		psig->cstime += tgstime + sig->cstime;
+ 		psig->cgtime += task_gtime(p) + sig->gtime + sig->cgtime;
++#endif
+ 		psig->cmin_flt +=
+ 			p->min_flt + sig->min_flt + sig->cmin_flt;
+ 		psig->cmaj_flt +=
+@@ -1290,12 +1398,28 @@
+ out_info:
+ 	infop = wo->wo_info;
+ 	if (infop) {
++#ifdef __K3_NATIVE_T27__
++		if ((status % 128) == 0) {
++#else
+ 		if ((status & 0x7f) == 0) {
++#endif
+ 			infop->cause = CLD_EXITED;
++#ifdef __K3_NATIVE_T27__
++			infop->status = status / 256;
++#else
+ 			infop->status = status >> 8;
++#endif
+ 		} else {
++#ifdef __K3_NATIVE_T27__
++			infop->cause = ((status / 128) % 2) ? CLD_DUMPED : CLD_KILLED;
++#else
+ 			infop->cause = (status & 0x80) ? CLD_DUMPED : CLD_KILLED;
++#endif
++#ifdef __K3_NATIVE_T27__
++			infop->status = status % 128;
++#else
+ 			infop->status = status & 0x7f;
++#endif
+ 		}
+ 		infop->pid = pid;
+ 		infop->uid = uid;
+@@ -1307,7 +1431,11 @@
+ static int *task_stopped_code(struct task_struct *p, bool ptrace)
+ {
+ 	if (ptrace) {
++#ifdef __K3_NATIVE_T27__
++		if (task_is_traced(p) && !k3_task_flags_test(&p->jobctl.flags, &JOBCTL_LISTENING))
++#else
+ 		if (task_is_traced(p) && !(p->jobctl & JOBCTL_LISTENING))
++#endif
+ 			return &p->exit_code;
+ 	} else {
+ 		if (p->signal->flags & SIGNAL_STOP_STOPPED)
+@@ -1388,7 +1516,11 @@
+ 	put_task_struct(p);
+ 
+ 	if (likely(!(wo->wo_flags & WNOWAIT)))
++#ifdef __K3_NATIVE_T27__
++		wo->wo_stat = exit_code * 256 + 127;
++#else
+ 		wo->wo_stat = (exit_code << 8) | 0x7f;
++#endif
+ 
+ 	infop = wo->wo_info;
+ 	if (infop) {
+@@ -1425,7 +1557,11 @@
+ 		return 0;
+ 	}
+ 	if (!unlikely(wo->wo_flags & WNOWAIT))
++#ifdef __K3_NATIVE_T27__
++		p->signal->flags = k3_flags_word_clear(p->signal->flags, SIGNAL_STOP_CONTINUED);
++#else
+ 		p->signal->flags &= ~SIGNAL_STOP_CONTINUED;
++#endif
+ 	uid = from_kuid_munged(current_user_ns(), task_uid(p));
+ 	spin_unlock_irq(&p->sighand->siglock);
+ 
+@@ -1748,8 +1884,13 @@
+ 	struct pid *pid = NULL;
+ 	enum pid_type type;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_wait_options_valid(options, WNOHANG|WNOWAIT|WEXITED|WSTOPPED|WCONTINUED|
++			__WNOTHREAD|__WCLONE|__WALL))
++#else
+ 	if (options & ~(WNOHANG|WNOWAIT|WEXITED|WSTOPPED|WCONTINUED|
+ 			__WNOTHREAD|__WCLONE|__WALL))
++#endif
+ 		return -EINVAL;
+ 	if (!(options & (WEXITED|WSTOPPED|WCONTINUED)))
+ 		return -EINVAL;
+@@ -1859,8 +2000,13 @@
+ 	enum pid_type type;
+ 	long ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_wait_options_valid(options, WNOHANG|WUNTRACED|WCONTINUED|
++			__WNOTHREAD|__WCLONE|__WALL))
++#else
+ 	if (options & ~(WNOHANG|WUNTRACED|WCONTINUED|
+ 			__WNOTHREAD|__WCLONE|__WALL))
++#endif
+ 		return -EINVAL;
+ 
+ 	/* -INT_MIN is not defined */

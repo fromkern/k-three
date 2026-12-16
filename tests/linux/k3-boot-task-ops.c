@@ -7,6 +7,9 @@
 #include <asm/k3_sigchld.h>
 #include <linux/syscalls.h>
 #include <linux/errno.h>
+#include <linux/mm_types.h>
+#include <asm/mmu_context.h>
+#include <asm/k3_wait.h>
 
 static long retry(struct restart_block *block)
 {
@@ -17,6 +20,7 @@ static long retry(struct restart_block *block)
 }
 
 static struct task_struct subject;
+static struct mm_struct borrowed;
 static union thread_union storage;
 
 int k3_boot_task_ops(void);
@@ -82,6 +86,21 @@ int k3_boot_task_ops(void)
     if (k3_sigchld_ticks(ns, &extra) != 1 || k3_sigchld_ticks(extra, NULL) != 1)
         result = 12;
 
+    int allowed = WNOHANG | WUNTRACED | WCONTINUED | __WNOTHREAD | __WALL | __WCLONE;
+    if (!k3_wait_options_valid(allowed, allowed) || WSTOPPED != WUNTRACED ||
+        k3_wait_options_valid(WEXITED, allowed) || k3_wait_options_valid(WNOWAIT, allowed) ||
+        k3_wait_options_valid(-1, allowed) || k3_wait_options_valid(__WALL * 2, allowed) ||
+        k3_wait_options_valid(__WCLONE * 3, allowed))
+        result = 13;
+    if (k3_wait_exit_code(-1) != 65280 || k3_wait_exit_code(257) != 256 ||
+        k3_wait_exit_code(-256) || k3_wait_exit_code(-3812798742493) != 8960)
+        result = 14;
+    k3_uaccess_set_asid(1);
+    if (!access_ok(&subject, 1))
+        result = 15;
+    enter_lazy_tlb(&borrowed, &subject);
+    if (access_ok(&subject, 1) || !arch_irqs_disabled())
+        result = 16;
     k3_preempt_bind(saved);
     arch_local_irq_restore(irq);
     return result;

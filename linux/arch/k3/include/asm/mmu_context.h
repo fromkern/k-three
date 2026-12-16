@@ -17,7 +17,19 @@
 #define activate_mm(...) K3_MM_CONTEXT_UNSUPPORTED()
 #define switch_mm(...) K3_MM_CONTEXT_UNSUPPORTED()
 #define deactivate_mm(...) K3_MM_CONTEXT_UNSUPPORTED()
-#define enter_lazy_tlb(...) K3_MM_CONTEXT_UNSUPPORTED()
+#include <asm/uaccess.h>
+struct mm_struct;
+struct task_struct;
+
+/* On UP NOMMU the supervisor remains in ASID zero. Borrowing active_mm
+ * never grants access to its user mappings. Linux owns the lazy mm
+ * reference and the saved trap ASID must survive until return or teardown. */
+static inline void enter_lazy_tlb(struct mm_struct *mm, struct task_struct *task)
+{
+    if (!mm || !task)
+        __builtin_trap();
+    k3_uaccess_set_asid(0);
+}
 #else
 #include <linux/mm_types.h>
 #include <asm-generic/mm_hooks.h>

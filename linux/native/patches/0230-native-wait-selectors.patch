@@ -1,0 +1,29 @@
+--- a/include/uapi/linux/wait.h
++++ b/include/uapi/linux/wait.h
+@@ -2,6 +2,18 @@
+ #ifndef _UAPI_LINUX_WAIT_H
+ #define _UAPI_LINUX_WAIT_H
+ 
++#ifdef __K3_NATIVE_T27__
++/* One independent Boolean trit per native T27 selector. */
++#define WNOHANG	1
++#define WUNTRACED	3
++#define WEXITED	9
++#define WCONTINUED	27
++#define WNOWAIT	81
++#define __WNOTHREAD	243
++#define __WALL	729
++#define __WCLONE	2187
++#define WSTOPPED WUNTRACED
++#else
+ #define WNOHANG		0x00000001
+ #define WUNTRACED	0x00000002
+ #define WSTOPPED	WUNTRACED
+@@ -12,6 +24,7 @@
+ #define __WNOTHREAD	0x20000000	/* Don't wait on children of other threads in this group */
+ #define __WALL		0x40000000	/* Wait on all children, regardless of type */
+ #define __WCLONE	0x80000000	/* Wait only on non-SIGCHLD children */
++#endif
+ 
+ /* First argument to waitid: */
+ #define P_ALL		0

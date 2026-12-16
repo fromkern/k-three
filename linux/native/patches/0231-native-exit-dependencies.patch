@@ -1,0 +1,38 @@
+--- a/include/linux/tsacct_kern.h
++++ b/include/linux/tsacct_kern.h
+@@ -8,7 +8,11 @@
+ #ifndef _LINUX_TSACCT_KERN_H
+ #define _LINUX_TSACCT_KERN_H
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TASKSTATS)
+ #include <linux/taskstats.h>
++#else
++struct taskstats;
++#endif
+ 
+ #ifdef CONFIG_TASKSTATS
+ extern void bacct_add_tsk(struct user_namespace *user_ns,
+--- a/include/linux/cn_proc.h
++++ b/include/linux/cn_proc.h
+@@ -17,7 +17,9 @@
+ #ifndef CN_PROC_H
+ #define CN_PROC_H
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PROC_EVENTS)
+ #include <uapi/linux/cn_proc.h>
++#endif
+ 
+ #ifdef CONFIG_PROC_EVENTS
+ void proc_fork_connector(struct task_struct *task);
+--- a/include/linux/io_uring.h
++++ b/include/linux/io_uring.h
+@@ -4,7 +4,9 @@
+ 
+ #include <linux/sched.h>
+ #include <linux/xarray.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IO_URING)
+ #include <uapi/linux/io_uring.h>
++#endif
+ 
+ #if defined(CONFIG_IO_URING)
+ void __io_uring_cancel(bool cancel_all);
