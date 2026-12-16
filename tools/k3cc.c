@@ -373,6 +373,7 @@ static int g_global_types[MAX_GLOBALS];
 static int g_initcall[MAX_GLOBALS];
 static bool g_global_external[MAX_GLOBALS],g_init_data[MAX_GLOBALS],g_explicit_data[MAX_GLOBALS],g_once_data[MAX_GLOBALS],g_initial_thread[MAX_GLOBALS],g_param[MAX_GLOBALS],g_modinfo[MAX_GLOBALS],g_setup[MAX_GLOBALS],g_init_rodata[MAX_GLOBALS];
 static bool g_global_is_array[MAX_GLOBALS];
+static bool g_global_weak[MAX_GLOBALS];
 static bool g_global_internal[MAX_GLOBALS],g_global_used[MAX_GLOBALS];
 static int g_global_line[MAX_GLOBALS];
 static size_t g_global_count = 0;
@@ -1570,6 +1571,9 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
 
     lex(src, basedir);
     while (cur_tok()->type != TOK_EOF) parse_external_declaration(out);
+    for(size_t i=0;i<g_global_count;i++)
+        if(g_global_weak[i] && g_global_external[i])
+            type_error("weak data requires a definition in this translation unit");
     /* Standalone assembly cannot import an unresolved array extent. */
     if(!g_link_symbols) for(size_t i=0;i<g_global_count;i++) {
         native_type type=g_types[g_global_types[i]];
@@ -1839,7 +1843,8 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
                 if(kind!=section) continue;
                 emit_data_section(out,kind);
             }
-            if (g_link_symbols && !g_global_internal[g]) fprintf(out, ".global g_%s\n", g_globals[g]);
+            if (g_link_symbols && !g_global_internal[g])
+                fprintf(out, "%s g_%s\n", g_global_weak[g] ? ".weak" : ".global", g_globals[g]);
             if(g_global_sizes[g]==0) fprintf(out,"g_%s: .space 0\n",g_globals[g]);
             else if (g_global_references[g][0]) {
                 fprintf(out,"g_%s: .word %s%s%+lld%s\n",g_globals[g],g_wrap_pointers ? "wrap(" : "",g_global_references[g],(long long)g_global_values[g],g_wrap_pointers ? ")" : "");

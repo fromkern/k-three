@@ -265,6 +265,33 @@ int early(void){
                 self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,startup,candidate,'-o',image]);images.append(image.read_bytes())
                 result=self.run_tool([VM,'--stack','2000000','-d',image]);self.assertIn('r0 = 42\n',result.stdout);self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertEqual(images[0],images[1])
+    def test_weak_timestamp_record_and_banner_override(self):
+        def unit(name,code):
+            src=self.path/(name+'.c');obj=src.with_suffix('.o')
+            src.write_text('struct uts {int rev;};'+code)
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj])
+            return obj
+        fallback=unit('fallback',"""
+extern struct uts identity;
+extern const char banner[];
+struct uts identity __attribute__((weak));
+const char banner[] __attribute__((weak));
+struct uts identity={1};
+const char banner[]="a";
+int read_version(void){return identity.rev+banner[0]-'a';}
+""")
+        strong=unit('final','struct uts identity={41};const char banner[]="bb";')
+        self.assertCountEqual(read_object(fallback)['weak'],['g_identity','g_banner'])
+        entry=self.path/'entry.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_read_version\n_start: li r7,#2000000\ncall fn_read_version\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        for inputs,expected in [([fallback],1),([strong,fallback],42),([fallback,strong],42)]:
+            image=self.path/'version.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',1000000,
+                           start,*inputs,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn(f'r0 = {expected}\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
     def test_weak_function_binding_and_unresolved_address(self):
         def unit(name,source):
             src=self.path/(name+'.c');obj=src.with_suffix('.o');src.write_text(source)

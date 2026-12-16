@@ -527,7 +527,7 @@ static void parse_external_declaration(FILE *out)
             function_contract object_attr=contract;
             parse_attributes(&object_attr,false,NULL,true);
             if(object_attr.once_data || object_attr.alloc_result || object_attr.alloc_size ||
-               object_attr.nonnull || object_attr.no_inline || object_attr.weak || object_attr.no_instrument || object_attr.pure || object_attr.warn_unused ||
+               object_attr.nonnull || object_attr.no_inline || object_attr.no_instrument || object_attr.pure || object_attr.warn_unused ||
                object_attr.cold || object_attr.no_return || object_attr.format || object_attr.sched_text || object_attr.ref_text || object_attr.init_text)
                 type_error("attribute requires a function");
             /* All file-scope definitions are emitted, even when their only
@@ -574,8 +574,16 @@ static void parse_external_declaration(FILE *out)
                 if(sig->count || sig->variadic || sig->result!=1)
                     type_error("initcall requires int (*)(void)");
             }
-            parse_global_variable(out,name->text,type,internal,external,object_attr.init_data,object_attr.explicit_data);
+            /* A weak marker may precede an initialized definition, including
+             * an array whose bound only becomes known at the definition.
+             * Defer storage, but keep ordinary redeclaration type checks. */
+            if(object_attr.weak && (!g_sections || !g_link_symbols || internal || object_attr.initial_thread))
+                type_error("weak data requires external linkage and sectioned output");
+            bool pending=object_attr.weak && cur_tok()->type!=TOK_ASSIGN;
+            parse_global_variable(out,name->text,type,internal,external || pending,
+                                  object_attr.init_data,object_attr.explicit_data);
             int object=find_global(name->text);
+            g_global_weak[object] |= object_attr.weak;
             if(object_attr.initcall && !g_global_references[object][0])
                 type_error("initcall requires a symbolic function address");
             g_param[object] |= object_attr.param;
