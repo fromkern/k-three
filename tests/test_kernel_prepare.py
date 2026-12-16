@@ -7,6 +7,27 @@ The full prepare exit is reported independently, never converted into success.
 from pathlib import Path
 import argparse,json,os,random,re,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
+def check_kernel_entry(obj):
+    """Verify the production entry definition and ordered early calls, not execution."""
+    sections={sec['name']:sec for sec in obj['sections']}
+    symbols={sym['name']:sym for sym in obj['symbols']}
+    for name,section,public in [('fn_start_kernel','.init.text',True),
+                                ('fn_rest_init','.ref.text',False)]:
+        sym=symbols[name]
+        start=sections[section]['offset']
+        if bool(sym['global'])!=public or not start<=sym['offset']<start+sections[section]['size']:
+            raise ValueError('invalid Linux entry placement: '+name)
+    start=symbols['fn_start_kernel']['offset']
+    end=min([sym['offset'] for name,sym in symbols.items()
+             if name.startswith('fn_') and sym['offset']>start]+
+            [sections['.init.text']['offset']+sections['.init.text']['size']])
+    calls=iter(r['symbol'] for r in sorted(obj['relocations'],key=lambda r:r['offset'])
+               if start<=r['offset']<end)
+    for name in ('fn_setup_arch','fn_parse_args','fn_sched_init','fn_early_irq_init',
+                 'fn_init_IRQ','fn_time_init','fn_console_init'):
+        if name not in calls:
+            raise ValueError('missing or out-of-order start_kernel relocation: '+name)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--workdir',type=Path,required=True);a=p.parse_args()
     work=a.workdir.resolve();report=json.loads((work/'kernel-report.json').read_text());source=work/'source';out=work/'out'
@@ -508,6 +529,7 @@ int k3_verify_mm_inherit(void)
         missing=expected-{item['name'] for item in obj['symbols'] if item['global']}
         if missing:raise ValueError('missing generic IRQ providers: '+repr(missing))
     if 'CONFIG_LOG_BUF_SHIFT=12' in (out/'.config').read_text().splitlines():
+        check_kernel_entry(build_unit('init','main'))
         log=build_unit('kernel/printk','printk')
         nbcon=build_unit('kernel/printk','nbcon')
         for obj,expected in [(log,{'fn__printk','fn_vprintk_store','fn_console_init'}),
