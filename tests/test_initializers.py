@@ -40,6 +40,20 @@ class ObjectInitializers(unittest.TestCase):
             self.assertIn('r0 = 42\n',result.stdout)
             self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertIn('status=halted',result.stdout)
+    def test_constant_subobject_frame_displacements(self):
+        self.execute("""
+struct frame {int a[42]; int tail;};
+int main(void) {
+    int guard=31;
+    struct frame f={.a={[0]=1,[2]=2,[41]=3},.tail=5};
+    int end=17;
+    if(f.a[1] || f.a[40] || end!=17 || guard!=31)return -1;
+    return guard+f.a[0]+f.a[2]+f.a[41]+f.tail;
+}""")
+        asm=(self.path/'unit.s').read_text()
+        self.assertIn('li r1, #-44',asm)
+        self.assertIn('ldi r1, #-2',asm)
+
     def test_nested_record_expression_and_empty_lock(self):
         self.execute('''struct Empty {};
 struct Lock { struct Empty raw; };

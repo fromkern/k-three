@@ -110,14 +110,13 @@ static void parse_pointer_initializer(int type,int64_t *value,char *reference)
 }
 static void emit_local_store(FILE *out,int local,int offset)
 {
-    if(!offset) {
-        /* Frame addressing clobbers only r1. Scalar stores need no temporary
-         * push/pop pair, even with outer expression temporaries live. */
-        gen_local_addr(out,local);fprintf(out,"    store r0, [r1]\n");return;
-    }
-    fprintf(out,"    push r0\n");gen_local_addr(out,local);
-    if(offset) { fprintf(out,"    li r0, #%d\n",offset);gen_index_addr(out); }
-    fprintf(out,"    pop r0\n    store r0, [r1]\n");
+    /* A constant subobject index belongs to the same allocated frame.
+     * Fold it into the displacement before address formation. No encoded
+     * pointer increment is needed, and r0 retains the initializer. */
+    const var_symbol *slot=&g_locals[local];
+    if(offset<0 || offset>=slot->size) type_error("initializer outside local frame slot");
+    emit_integer_load(out,1,offset-slot->index-slot->size);
+    fprintf(out,"    add r1, r3, r1\n    store r0, [r1]\n");
 }
 /* r1 addresses the source. r2 addresses a disjoint caller-frame
  * destination. Source objects can straddle the balanced address cut. */
