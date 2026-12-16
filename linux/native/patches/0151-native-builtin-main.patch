@@ -1,0 +1,37 @@
+--- a/kernel/printk/nbcon.c
++++ b/kernel/printk/nbcon.c
+@@ -11,6 +11,7 @@
+ #include <linux/atomic.h>
+ #ifdef __K3_NATIVE_T27__
+ #include <linux/rcuwait.h>
++#include <linux/irq_work.h>
+ #endif
+ #include <linux/bug.h>
+ #include <linux/console.h>
+@@ -1397,7 +1398,11 @@
+  * preemption is disabled if the current CPU is in the emergency state. See
+  * also nbcon_cpu_emergency_enter().
+  */
++#ifdef __K3_NATIVE_T27__
++static noinline unsigned int *nbcon_get_cpu_emergency_nesting(void)
++#else
+ static __ref unsigned int *nbcon_get_cpu_emergency_nesting(void)
++#endif
+ {
+ 	/*
+ 	 * The value of __printk_percpu_data_ready gets set in normal
+--- a/init/main.c
++++ b/init/main.c
+@@ -12,6 +12,12 @@
+ 
+ #define DEBUG		/* Enable initcall_debug */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MODULES
++#error "T27 module export records are not supported"
++#endif
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/types.h>
+ #include <linux/export.h>
+ #include <linux/extable.h>

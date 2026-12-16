@@ -1,0 +1,48 @@
+--- a/kernel/printk/nbcon.c
++++ b/kernel/printk/nbcon.c
+@@ -9,6 +9,9 @@
+ #define __DISABLE_EXPORTS
+ #endif
+ #include <linux/atomic.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/rcuwait.h>
++#endif
+ #include <linux/bug.h>
+ #include <linux/console.h>
+ #include <linux/delay.h>
+--- a/kernel/workqueue_internal.h
++++ b/kernel/workqueue_internal.h
+@@ -66,7 +66,11 @@
+  */
+ static inline struct worker *current_wq_worker(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (in_task() && k3_task_flags_test(&current->flags, &PF_WQ_WORKER))
++#else
+ 	if (in_task() && (current->flags & PF_WQ_WORKER))
++#endif
+ 		return kthread_data(current);
+ 	return NULL;
+ }
+--- a/init/main.c
++++ b/init/main.c
+@@ -144,7 +144,9 @@
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/initcall.h>
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KUNIT)
+ #include <kunit/test.h>
++#endif
+ 
+ static int kernel_init(void *);
+ 
+@@ -1608,7 +1610,9 @@
+ 
+ 	do_basic_setup();
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KUNIT)
+ 	kunit_run_all_tests();
++#endif
+ 
+ 	wait_for_initramfs();
+ 	console_on_rootfs();

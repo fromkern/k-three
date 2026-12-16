@@ -1,0 +1,58 @@
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -30,6 +30,9 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
+ #include <linux/kernel.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/kthread.h>
++#endif
+ #include <linux/mm.h>
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ #include <linux/tty.h>
+--- a/kernel/printk/nbcon.c
++++ b/kernel/printk/nbcon.c
+@@ -2,6 +2,12 @@
+ // Copyright (C) 2022 Linutronix GmbH, John Ogness
+ // Copyright (C) 2022 Intel, Thomas Gleixner
+ 
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MODULES
++#error "T27 module export records are not supported"
++#endif
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/atomic.h>
+ #include <linux/bug.h>
+ #include <linux/console.h>
+--- a/include/linux/workqueue.h
++++ b/include/linux/workqueue.h
+@@ -319,12 +319,16 @@
+ 	} while (0)
+ #endif
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_LOCKDEP)
++#define __INIT_WORK(_work, _func, _onstack) __INIT_WORK_KEY(_work, _func, _onstack, NULL)
++#else
+ #define __INIT_WORK(_work, _func, _onstack)				\
+ 	do {								\
+ 		static __maybe_unused struct lock_class_key __key;	\
+ 									\
+ 		__INIT_WORK_KEY(_work, _func, _onstack, &__key);	\
+ 	} while (0)
++#endif
+ 
+ #define INIT_WORK(_work, _func)						\
+ 	__INIT_WORK((_work), (_func), 0)
+--- a/init/main.c
++++ b/init/main.c
+@@ -129,7 +129,9 @@
+ #include <linux/pidfs.h>
+ #include <linux/ptdump.h>
+ #include <linux/time_namespace.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BOOT_CONFIG) || defined(CONFIG_BLK_DEV_INITRD)
+ #include <linux/unaligned.h>
++#endif
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <net/net_namespace.h>
+ #endif

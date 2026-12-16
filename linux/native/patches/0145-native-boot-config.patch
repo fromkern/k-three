@@ -1,0 +1,69 @@
+--- a/init/main.c
++++ b/init/main.c
+@@ -112,7 +112,9 @@
+ #include <linux/random.h>
+ #include <linux/moduleloader.h>
+ #include <linux/list.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_INTEGRITY)
+ #include <linux/integrity.h>
++#endif
+ #include <linux/proc_ns.h>
+ #include <linux/io.h>
+ #include <linux/cache.h>
+@@ -1625,5 +1627,7 @@
+ 	 * and default modules
+ 	 */
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_INTEGRITY)
+ 	integrity_load_keys();
+-}
++#endif
++}
+--- a/include/linux/perf_event.h
++++ b/include/linux/perf_event.h
+@@ -139,10 +139,12 @@
+  * PERF_EVENT_FLAG_ARCH bits are reserved for architecture-specific
+  * usage.
+  */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PERF_EVENTS)
+ #define PERF_EVENT_FLAG_ARCH		0x0fffffff
+ #define PERF_EVENT_FLAG_USER_READ_CNT	0x80000000
+ 
+ static_assert((PERF_EVENT_FLAG_USER_READ_CNT & PERF_EVENT_FLAG_ARCH) == 0);
++#endif
+ 
+ /**
+  * struct hw_perf_event - performance event hardware details:
+@@ -715,6 +717,9 @@
+ #define PERF_EV_CAP_SIBLING		BIT(2)
+ #define PERF_EV_CAP_READ_SCOPE		BIT(3)
+ 
++#ifdef __K3_NATIVE_T27__
++struct swevent_hlist;
++#else
+ #define SWEVENT_HLIST_BITS		8
+ #define SWEVENT_HLIST_SIZE		(1 << SWEVENT_HLIST_BITS)
+ 
+@@ -722,6 +727,7 @@
+ 	struct hlist_head		heads[SWEVENT_HLIST_SIZE];
+ 	struct rcu_head			rcu_head;
+ };
++#endif
+ 
+ #define PERF_ATTACH_CONTEXT		0x0001
+ #define PERF_ATTACH_GROUP		0x0002
+--- a/include/linux/socket.h
++++ b/include/linux/socket.h
+@@ -116,7 +116,12 @@
+ #define __CMSG_NXTHDR(ctl, len, cmsg) __cmsg_nxthdr((ctl),(len),(cmsg))
+ #define CMSG_NXTHDR(mhdr, cmsg) cmsg_nxthdr((mhdr), (cmsg))
+ 
++#ifdef __K3_NATIVE_T27__
++/* sizeof(long) == 1 addressable T27 cell. */
++#define CMSG_ALIGN(len) ((size_t)(len))
++#else
+ #define CMSG_ALIGN(len) ( ((len)+sizeof(long)-1) & ~(sizeof(long)-1) )
++#endif
+ 
+ #define CMSG_DATA(cmsg) \
+ 	((void *)(cmsg) + sizeof(struct cmsghdr))
