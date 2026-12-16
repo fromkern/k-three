@@ -215,6 +215,22 @@ int f(int n){return "actual"[n]+key[n];}
         self.assertEqual(len(literals),2)
         self.assertEqual(next(s['size'] for s in native['sections'] if s['name']=='.rodata'),16)
 
+    def test_local_init_storage(self):
+        source=self.path/'early.c';obj=source.with_suffix('.o')
+        source.write_text("""
+int early(void){
+ static int done __attribute__((section(".init.data")));
+ static char tmp[512] __attribute__((section(".init.data")));
+ tmp[511]=done++;
+ return tmp[511];
+}""")
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj])
+        native=read_object(obj)
+        section,=[s for s in native['sections'] if s['name']=='.init.data']
+        self.assertEqual(section['size'],513)
+        locals_=[s for s in native['symbols'] if s['name'].startswith('g_.local.')]
+        self.assertEqual(sorted(s['offset']-section['offset'] for s in locals_),[0,1])
+
     def test_local_static_string_table(self):
         source=self.path/'table.c'
         source.write_text("""int lookup(int n){

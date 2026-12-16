@@ -445,8 +445,9 @@ static void parse_static_local(FILE *out)
         type=complete_static_array(type,g_token_pos+1);
     }
     if(attr.param || attr.modinfo || attr.setup || attr.init_rodata || attr.initial_thread || attr.retain || attr.initcall || attr.alloc_result || attr.alloc_size || attr.nonnull || attr.no_inline || attr.cold || attr.weak || attr.no_instrument || attr.pure || attr.warn_unused ||
-       attr.no_return || attr.init_data || attr.explicit_data || attr.sched_text || attr.ref_text || attr.init_text || attr.format)
+       attr.no_return || attr.explicit_data || attr.sched_text || attr.ref_text || attr.init_text || attr.format)
         type_error("unsupported static local attribute");
+    if(attr.once_data && attr.init_data) type_error("conflicting static local sections");
     if(attr.once_data && (g_types[type].qualifiers&T_CONST))
         type_error("once data must be writable");
     int previous=find_local(name->text);
@@ -461,7 +462,7 @@ static void parse_static_local(FILE *out)
     *local=(var_symbol){.is_global=true,.index=global,.line=name->line,.type=type,
                         .size=type_words(type),.used=attr.maybe_unused};
     snprintf(local->name,MAX_IDENT,"%s",name->text);
-    parse_global_variable(out,storage,type,true,false,false,false);
+    parse_global_variable(out,storage,type,true,false,attr.init_data,false);
     g_once_data[global]=attr.once_data;
     g_global_used[global]=true; /* unused diagnostics belong to the local binding */
     expect_tok(TOK_SEMI,"';' after static local declaration");
