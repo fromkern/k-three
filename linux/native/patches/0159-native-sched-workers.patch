@@ -1,0 +1,102 @@
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -105,7 +105,9 @@
+ #include "smp.h"
+ 
+ #include "../workqueue_internal.h"
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_IO_URING)
+ #include "../../io_uring/io-wq.h"
++#endif
+ #include "../smpboot.h"
+ #include "../locking/mutex.h"
+ 
+@@ -5651,7 +5653,11 @@
+ 
+ 	perf_event_task_tick();
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&curr->flags, &PF_WQ_WORKER))
++#else
+ 	if (curr->flags & PF_WQ_WORKER)
++#endif
+ 		wq_worker_tick(curr);
+ 
+ 	if (!scx_switched_all()) {
+@@ -6985,7 +6991,11 @@
+ static inline void sched_submit_work(struct task_struct *tsk)
+ {
+ 	static DEFINE_WAIT_OVERRIDE_MAP(sched_map, LD_WAIT_CONFIG);
++#ifdef __K3_NATIVE_T27__
++	struct k3_task_flags task_flags;
++#else
+ 	unsigned int task_flags;
++#endif
+ 
+ 	/*
+ 	 * Establish LD_WAIT_CONFIG context to ensure none of the code called
+@@ -6993,15 +7003,28 @@
+ 	 */
+ 	lock_map_acquire_try(&sched_map);
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_copy(&task_flags, &tsk->flags);
++#else
+ 	task_flags = tsk->flags;
++#endif
+ 	/*
+ 	 * If a worker goes to sleep, notify and ask workqueue whether it
+ 	 * wants to wake up a task to maintain concurrency.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&task_flags, &PF_WQ_WORKER))
++		wq_worker_sleeping(tsk);
++#ifdef CONFIG_IO_URING
++	else if (k3_task_flags_test(&task_flags, &PF_IO_WORKER))
++		io_wq_worker_sleeping(tsk);
++#endif
++#else
+ 	if (task_flags & PF_WQ_WORKER)
+ 		wq_worker_sleeping(tsk);
+ 	else if (task_flags & PF_IO_WORKER)
+ 		io_wq_worker_sleeping(tsk);
++#endif
+ 
+ 	/*
+ 	 * spinlock and rwlock must not flush block requests.  This will
+@@ -7023,12 +7046,24 @@
+ 
+ static void sched_update_worker(struct task_struct *tsk)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct k3_task_flags task_flags;
++
++	k3_task_flags_copy(&task_flags, &tsk->flags);
++	if (k3_task_flags_test(&task_flags, &PF_WQ_WORKER))
++		wq_worker_running(tsk);
++#ifdef CONFIG_IO_URING
++	else if (k3_task_flags_test(&task_flags, &PF_IO_WORKER))
++		io_wq_worker_running(tsk);
++#endif
++#else
+ 	if (tsk->flags & (PF_WQ_WORKER | PF_IO_WORKER)) {
+ 		if (tsk->flags & PF_WQ_WORKER)
+ 			wq_worker_running(tsk);
+ 		else
+ 			io_wq_worker_running(tsk);
+ 	}
++#endif
+ }
+ 
+ static __always_inline void __schedule_loop(int sched_mode)
+@@ -7334,7 +7369,11 @@
+  */
+ void rt_mutex_futex_pre_schedule(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	lockdep_assert(!k3_task_flags_test2(&current->flags, &PF_WQ_WORKER, &PF_IO_WORKER));
++#else
+ 	lockdep_assert(!(current->flags & (PF_WQ_WORKER | PF_IO_WORKER)));
++#endif
+ 	lockdep_assert(!current->plug);
+ 	lockdep_assert(!fetch_and_set(current->sched_rt_mutex, 1));
+ }
