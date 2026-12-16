@@ -647,7 +647,7 @@ static void parse_external_declaration(FILE *out)
     for(int i=0;i<count;i++) if(g_types[parameters[i]].kind==TY_STRUCT) {
         if(variadic || !strcmp(function_name,"main"))
             type_error("aggregate parameters require a fixed direct function");
-        if(!declaration && !type_words(parameters[i])) type_error("empty aggregate parameter");
+        if(!declaration) (void)type_words(parameters[i]); /* require a complete type */
     }
     if(g_types[type].kind==TY_STRUCT) {
         if(!strcmp(function_name,"main")) type_error("main cannot return an aggregate");

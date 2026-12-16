@@ -43,6 +43,20 @@ int main(void){
         asm=(self.path/'unit.s').read_text().splitlines()
         for load in ('ldi r1, #-40','li r1, #-41','ldi r0, #40','li r0, #41'):
             self.assertIn('    '+load,asm)
+    def test_empty_record_arguments_preserve_addresses_and_evaluation(self):
+        self.execute("""
+struct empty {};
+struct outer {int first;struct empty field;int last;};
+struct outer o={.first=9,.last=33};
+int hits;
+struct outer *touch(void){ hits++; return &o; }
+int check(struct empty a,int b,int c,int d,struct empty e,int tail){
+ if(sizeof(a) || sizeof(e) || &a==&e || &e==&o.field || &a==&o.field)return -1;
+ return hits==2 && c==3 && d==4 ? b+tail : -2;
+}
+int main(void){
+ return check(touch()->field,o.first,3,4,touch()->field,o.last);
+}""")
     def test_inferred_local_array_bounds(self):
         self.execute("""
 int main(void){

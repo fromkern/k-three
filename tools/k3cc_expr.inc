@@ -914,10 +914,14 @@ static void emit_record_argument(FILE *out,int arg,int type)
 {
     /* Snapshot each record before evaluating the next argument.
      * Its private address consumes one normal argument slot. */
-    size_t offset=reserve_call_record(type);
+    /* GNU empty records still occupy one T27 argument slot. Give the
+     * parameter a private address, evaluate the source once and copy no
+     * cells. A one-cell anchor keeps simultaneous parameters distinct. */
+    int words=type_words(type);
+    size_t offset=reserve_call_record(words ? type : 1);
     emit_address(out,arg);
     fprintf(out,"    li r2, #-%zu\n    add r2, r3, r2\n    push r2\n",offset);
-    emit_record_copy(out,type);
+    if(words) emit_record_copy(out,type);
 }
 
 static void emit_call_value(FILE *out,expression *e)
