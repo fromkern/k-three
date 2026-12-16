@@ -1,10 +1,28 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include <linux/string.h>
 #include <linux/tick.h>
+#include <asm/k3_sched_avg.h>
 
 int k3_clocksource_ops(void);
 int k3_clocksource_ops(void)
 {
+    __k3_u54 avg = { 7625597484986UL, 2 };
+    k3_update_avg(&avg, (__k3_u54){ 15, 3 });
+    if (avg.high != 3 || avg.low != 1)
+        return 32;
+    k3_update_avg(&avg, (__k3_u54){ 7625597484971UL, 2 });
+    if (avg.high != 2 || avg.low != 7625597484986UL)
+        return 33;
+    if (k3_weight_from_cgroup(100) != 1024 || k3_weight_to_cgroup(1024) != 100 ||
+        k3_weight_to_cgroup(0) != 1 || k3_weight_to_cgroup(7625597484986UL) != 10000)
+        return 34;
+    __k3_u54 unlimited = k3_rt_runtime_ns(-1);
+    __k3_u54 usual = k3_rt_runtime_ns(950000);
+    __k3_u54 large = k3_rt_runtime_ns(3812798742493L);
+    if (unlimited.high != 7625597484986UL || unlimited.low != unlimited.high ||
+        usual.high || usual.low != 950000000UL ||
+        large.high != 499 || large.low != 7625597484487UL)
+        return 31;
     unsigned long m = 17;
     if ((CLOCK_SOURCE_MUST_VERIFY & CLOCK_SOURCE_IS_CONTINUOUS) ||
         (CLOCK_EVT_FEAT_KTIME & CLOCK_EVT_FEAT_ONESHOT) ||

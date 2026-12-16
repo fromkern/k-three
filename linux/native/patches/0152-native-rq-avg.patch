@@ -1,0 +1,50 @@
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -259,12 +259,17 @@
+ 
+ #define cap_scale(v, s)		((v)*(s) >> SCHED_CAPACITY_SHIFT)
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sched_avg.h>
++#define update_avg k3_update_avg
++#else
+ static inline void update_avg(u64 *avg, u64 sample)
+ {
+ 	s64 diff = sample - *avg;
+ 
+ 	*avg += diff / 8;
+ }
++#endif
+ 
+ /*
+  * Shifting a value by an exponent greater *or equal* to the size of said value
+@@ -279,6 +284,10 @@
+  * maps pretty well onto the shares value used by scheduler and the round-trip
+  * conversions preserve the original value over the entire range.
+  */
++#ifdef __K3_NATIVE_T27__
++#define sched_weight_from_cgroup k3_weight_from_cgroup
++#define sched_weight_to_cgroup k3_weight_to_cgroup
++#else
+ static inline unsigned long sched_weight_from_cgroup(unsigned long cgrp_weight)
+ {
+ 	return DIV_ROUND_CLOSEST_ULL(cgrp_weight * 1024, CGROUP_WEIGHT_DFL);
+@@ -290,6 +299,7 @@
+ 		       DIV_ROUND_CLOSEST_ULL(weight * CGROUP_WEIGHT_DFL, 1024),
+ 		       CGROUP_WEIGHT_MIN, CGROUP_WEIGHT_MAX);
+ }
++#endif
+ 
+ /*
+  * !! For sched_setattr_nocheck() (kernel) only !!
+--- a/init/main.c
++++ b/init/main.c
+@@ -175,7 +175,7 @@
+ #define MAX_INIT_ENVS CONFIG_INIT_ENV_ARG_LIMIT
+ 
+ /* Default late time init is NULL. archs can override this later. */
+-void (*__initdata late_time_init)(void);
++void (*late_time_init)(void) __initdata;
+ 
+ /* Untouched command line saved by arch-specific code. */
+ char __initdata boot_command_line[COMMAND_LINE_SIZE];

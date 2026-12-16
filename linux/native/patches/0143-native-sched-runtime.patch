@@ -1,0 +1,49 @@
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -340,7 +340,7 @@
+ 	/* nests inside the rq lock: */
+ 	raw_spinlock_t		rt_runtime_lock;
+ 	ktime_t			rt_period;
+-	u64			rt_runtime;
++	rq_u64_t		rt_runtime;
+ 	struct hrtimer		rt_period_timer;
+ 	unsigned int		rt_period_active;
+ };
+@@ -2358,6 +2358,20 @@
+ extern struct static_key_false sched_numa_balancing;
+ extern struct static_key_false sched_schedstats;
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clocksource.h>
++static inline rq_u64_t global_rt_period(void)
++{
++	if (sysctl_sched_rt_period <= 0)
++		__builtin_trap();
++	return k3_rt_runtime_ns(sysctl_sched_rt_period);
++}
++
++static inline rq_u64_t global_rt_runtime(void)
++{
++	return k3_rt_runtime_ns(sysctl_sched_rt_runtime);
++}
++#else
+ static inline u64 global_rt_period(void)
+ {
+ 	return (u64)sysctl_sched_rt_period * NSEC_PER_USEC;
+@@ -2370,6 +2384,7 @@
+ 
+ 	return (u64)sysctl_sched_rt_runtime * NSEC_PER_USEC;
+ }
++#endif
+ 
+ /*
+  * Is p the current execution context?
+@@ -2791,7 +2806,7 @@
+ extern void resched_curr_lazy(struct rq *rq);
+ extern void resched_cpu(int cpu);
+ 
+-extern void init_rt_bandwidth(struct rt_bandwidth *rt_b, u64 period, u64 runtime);
++extern void init_rt_bandwidth(struct rt_bandwidth *rt_b, rq_u64_t period, rq_u64_t runtime);
+ extern bool sched_rt_bandwidth_account(struct rt_rq *rt_rq);
+ 
+ extern void init_dl_entity(struct sched_dl_entity *dl_se);

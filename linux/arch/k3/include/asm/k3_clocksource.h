@@ -4,6 +4,19 @@
 
 #include <asm/k3_math54.h>
 
+/* Scheduler sysctls are signed microseconds. Negative runtime is
+ * unlimited, represented by the largest natural two-cell value. */
+static inline __k3_u54 k3_rt_runtime_ns(int usec)
+{
+    if (usec < 0)
+        return (__k3_u54){ 0UL - 1UL, 0UL - 1UL };
+    __k3_u54 input = { (unsigned long)usec, 0 };
+    __k3_u54 factor = { 1000, 0 };
+    __k3_u54 output;
+    k3_u54_mul_wrap(&input, &factor, &output);
+    return output;
+}
+
 /* The fixed-point denominator is 3^shift. If the multiplier fits a
  * natural cell, the numerator fits two cells even after rounding.
  * Reject invalid divisors or scales before committing the result. */
