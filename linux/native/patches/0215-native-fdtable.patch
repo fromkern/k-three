@@ -1,0 +1,585 @@
+--- a/include/linux/fdtable.h
++++ b/include/linux/fdtable.h
+@@ -21,7 +21,11 @@
+  * The default fd array needs to be at least BITS_PER_LONG,
+  * as this is the granularity returned by copy_fdset().
+  */
++#ifdef __K3_NATIVE_T27__
++#define NR_OPEN_DEFAULT K3_FLAGS_PER_WORD
++#else
+ #define NR_OPEN_DEFAULT BITS_PER_LONG
++#endif
+ 
+ struct fdtable {
+ 	unsigned int max_fds;
+--- a/include/uapi/linux/close_range.h
++++ b/include/uapi/linux/close_range.h
+@@ -3,10 +3,18 @@
+ #define _UAPI_LINUX_CLOSE_RANGE_H
+ 
+ /* Unshare the file descriptor table before closing file descriptors. */
++#ifdef __K3_NATIVE_T27__
++#define CLOSE_RANGE_UNSHARE	2U
++#else
+ #define CLOSE_RANGE_UNSHARE	(1U << 1)
++#endif
+ 
+ /* Set the FD_CLOEXEC bit instead of closing the file descriptor. */
++#ifdef __K3_NATIVE_T27__
++#define CLOSE_RANGE_CLOEXEC	4U
++#else
+ #define CLOSE_RANGE_CLOEXEC	(1U << 2)
++#endif
+ 
+ #endif /* _UAPI_LINUX_CLOSE_RANGE_H */
+ 
+--- a/fs/file.c
++++ b/fs/file.c
+@@ -7,6 +7,9 @@
+  *  Manage the dynamic fd arrays in the process files_struct.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/syscalls.h>
+ #include <linux/export.h>
+ #include <linux/fs.h>
+@@ -16,6 +19,9 @@
+ #include <linux/slab.h>
+ #include <linux/file.h>
+ #include <linux/fdtable.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/security.h>
++#endif
+ #include <linux/bitops.h>
+ #include <linux/spinlock.h>
+ #include <linux/rcupdate.h>
+@@ -96,11 +102,19 @@
+ EXPORT_SYMBOL_GPL(__file_ref_put);
+ 
+ unsigned int sysctl_nr_open __read_mostly = 1024*1024;
++#ifdef __K3_NATIVE_T27__
++unsigned int sysctl_nr_open_min = K3_FLAGS_PER_WORD;
++#else
+ unsigned int sysctl_nr_open_min = BITS_PER_LONG;
++#endif
+ /* our min() is unusable in constant expressions ;-/ */
+ #define __const_min(x, y) ((x) < (y) ? (x) : (y))
+ unsigned int sysctl_nr_open_max =
++#ifdef __K3_NATIVE_T27__
++	INT_MAX / K3_FLAGS_PER_WORD * K3_FLAGS_PER_WORD;
++#else
+ 	__const_min(INT_MAX, ~(size_t)0/sizeof(void *)) & -BITS_PER_LONG;
++#endif
+ 
+ static void __free_fdtable(struct fdtable *fdt)
+ {
+@@ -117,7 +131,11 @@
+ #define BITBIT_NR(nr)	BITS_TO_LONGS(BITS_TO_LONGS(nr))
+ #define BITBIT_SIZE(nr)	(BITBIT_NR(nr) * sizeof(long))
+ 
++#ifdef __K3_NATIVE_T27__
++#define fdt_words(fdt) ((fdt)->max_fds / K3_FLAGS_PER_WORD) // words in ->open_fds
++#else
+ #define fdt_words(fdt) ((fdt)->max_fds / BITS_PER_LONG) // words in ->open_fds
++#endif
+ /*
+  * Copy 'count' fd bits from the old table to the new table and clear the extra
+  * space if any.  This does not copy the file pointers.  Called with the files
+@@ -129,9 +147,17 @@
+ 	unsigned int nwords = fdt_words(nfdt);
+ 
+ 	bitmap_copy_and_extend(nfdt->open_fds, ofdt->open_fds,
++#ifdef __K3_NATIVE_T27__
++			copy_words * K3_FLAGS_PER_WORD, nwords * K3_FLAGS_PER_WORD);
++#else
+ 			copy_words * BITS_PER_LONG, nwords * BITS_PER_LONG);
++#endif
+ 	bitmap_copy_and_extend(nfdt->close_on_exec, ofdt->close_on_exec,
++#ifdef __K3_NATIVE_T27__
++			copy_words * K3_FLAGS_PER_WORD, nwords * K3_FLAGS_PER_WORD);
++#else
+ 			copy_words * BITS_PER_LONG, nwords * BITS_PER_LONG);
++#endif
+ 	bitmap_copy_and_extend(nfdt->full_fds_bits, ofdt->full_fds_bits,
+ 			copy_words, nwords);
+ }
+@@ -182,10 +208,20 @@
+ 	 * 3.  on 64bit don't skip anything, 1Kb fd array means 128 slots there
+ 	 * and we are never going to be asked for 64 or less.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* Grow in whole ternary bitmap words, capped below the descriptor
++	 * limit. sysctl_nr_open may change concurrently. */
++	nr = K3_FLAGS_PER_WORD;
++	while (nr < slots_wanted && nr < INT_MAX / 3)
++		nr *= 3;
++	if (nr < slots_wanted)
++		nr = INT_MAX;
++#else
+ 	if (IS_ENABLED(CONFIG_32BIT) && slots_wanted < 256)
+ 		nr = 256;
+ 	else
+ 		nr = roundup_pow_of_two(slots_wanted);
++#endif
+ 	/*
+ 	 * Note that this can drive nr *below* what we had passed if sysctl_nr_open
+ 	 * had been set lower between the check in expand_files() and here.
+@@ -194,7 +230,11 @@
+ 	 * bitmaps handling below becomes unpleasant, to put it mildly...
+ 	 */
+ 	if (unlikely(nr > sysctl_nr_open)) {
++#ifdef __K3_NATIVE_T27__
++		nr = sysctl_nr_open / K3_FLAGS_PER_WORD * K3_FLAGS_PER_WORD;
++#else
+ 		nr = round_down(sysctl_nr_open, BITS_PER_LONG);
++#endif
+ 		if (nr < slots_wanted)
+ 			return ERR_PTR(-EMFILE);
+ 	}
+@@ -224,14 +264,26 @@
+ 	fdt->fd = data;
+ 
+ 	data = kvmalloc(max_t(size_t,
++#ifdef __K3_NATIVE_T27__
++				 2 * (nr / K3_FLAGS_PER_WORD) + BITBIT_SIZE(nr), L1_CACHE_BYTES),
++#else
+ 				 2 * nr / BITS_PER_BYTE + BITBIT_SIZE(nr), L1_CACHE_BYTES),
++#endif
+ 				 GFP_KERNEL_ACCOUNT);
+ 	if (!data)
+ 		goto out_arr;
+ 	fdt->open_fds = data;
++#ifdef __K3_NATIVE_T27__
++	data += nr / K3_FLAGS_PER_WORD;
++#else
+ 	data += nr / BITS_PER_BYTE;
++#endif
+ 	fdt->close_on_exec = data;
++#ifdef __K3_NATIVE_T27__
++	data += nr / K3_FLAGS_PER_WORD;
++#else
+ 	data += nr / BITS_PER_BYTE;
++#endif
+ 	fdt->full_fds_bits = data;
+ 
+ 	return fdt;
+@@ -336,15 +388,27 @@
+ {
+ 	__set_bit(fd, fdt->open_fds);
+ 	__set_close_on_exec(fd, fdt, set);
++#ifdef __K3_NATIVE_T27__
++	fd /= K3_FLAGS_PER_WORD;
++#else
+ 	fd /= BITS_PER_LONG;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (fdt->open_fds[fd] == LONG_MAX)
++#else
+ 	if (!~fdt->open_fds[fd])
++#endif
+ 		__set_bit(fd, fdt->full_fds_bits);
+ }
+ 
+ static inline void __clear_open_fd(unsigned int fd, struct fdtable *fdt)
+ {
+ 	__clear_bit(fd, fdt->open_fds);
++#ifdef __K3_NATIVE_T27__
++	fd /= K3_FLAGS_PER_WORD;
++#else
+ 	fd /= BITS_PER_LONG;
++#endif
+ 	if (test_bit(fd, fdt->full_fds_bits))
+ 		__clear_bit(fd, fdt->full_fds_bits);
+ }
+@@ -374,7 +438,11 @@
+ 		if (last == punch_hole->from)
+ 			return NR_OPEN_DEFAULT;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	return (last / K3_FLAGS_PER_WORD + 1) * K3_FLAGS_PER_WORD;
++#else
+ 	return ALIGN(last + 1, BITS_PER_LONG);
++#endif
+ }
+ 
+ /*
+@@ -435,7 +503,11 @@
+ 		open_files = sane_fdtable_size(old_fdt, punch_hole);
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	copy_fd_bitmaps(new_fdt, old_fdt, open_files / K3_FLAGS_PER_WORD);
++#else
+ 	copy_fd_bitmaps(new_fdt, old_fdt, open_files / BITS_PER_LONG);
++#endif
+ 
+ 	old_fds = old_fdt->fd;
+ 	new_fds = new_fdt->fd;
+@@ -485,12 +557,20 @@
+ 
+ 	for (;;) {
+ 		unsigned long set;
++#ifdef __K3_NATIVE_T27__
++		i = j * K3_FLAGS_PER_WORD;
++#else
+ 		i = j * BITS_PER_LONG;
++#endif
+ 		if (i >= fdt->max_fds)
+ 			break;
+ 		set = fdt->open_fds[j++];
+ 		while (set) {
++#ifdef __K3_NATIVE_T27__
++			if (set % 3) {
++#else
+ 			if (set & 1) {
++#endif
+ 				struct file *file = fdt->fd[i];
+ 				if (file) {
+ 					filp_close(file, files);
+@@ -498,7 +578,11 @@
+ 				}
+ 			}
+ 			i++;
++#ifdef __K3_NATIVE_T27__
++			set = set / 3;
++#else
+ 			set >>= 1;
++#endif
+ 		}
+ 	}
+ 
+@@ -545,20 +629,52 @@
+ 
+ static unsigned int find_next_fd(struct fdtable *fdt, unsigned int start)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int maxfd = fdt->max_fds; /* always multiple of K3_FLAGS_PER_WORD */
++#else
+ 	unsigned int maxfd = fdt->max_fds; /* always multiple of BITS_PER_LONG */
++#endif
++#ifdef __K3_NATIVE_T27__
++	unsigned int maxbit = maxfd / K3_FLAGS_PER_WORD;
++#else
+ 	unsigned int maxbit = maxfd / BITS_PER_LONG;
++#endif
++#ifdef __K3_NATIVE_T27__
++	unsigned int bitbit = start / K3_FLAGS_PER_WORD;
++#else
+ 	unsigned int bitbit = start / BITS_PER_LONG;
++#endif
+ 	unsigned int bit;
+ 
+ 	/*
+ 	 * Try to avoid looking at the second level bitmap
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	bit = find_next_zero_bit(&fdt->open_fds[bitbit], K3_FLAGS_PER_WORD,
++#else
+ 	bit = find_next_zero_bit(&fdt->open_fds[bitbit], BITS_PER_LONG,
++#endif
++#ifdef __K3_NATIVE_T27__
++				 start % K3_FLAGS_PER_WORD);
++#else
+ 				 start & (BITS_PER_LONG - 1));
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (bit < K3_FLAGS_PER_WORD)
++#else
+ 	if (bit < BITS_PER_LONG)
++#endif
++#ifdef __K3_NATIVE_T27__
++		return bit + bitbit * K3_FLAGS_PER_WORD;
++#else
+ 		return bit + bitbit * BITS_PER_LONG;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	bitbit = find_next_zero_bit(fdt->full_fds_bits, maxbit, bitbit) * K3_FLAGS_PER_WORD;
++#else
+ 	bitbit = find_next_zero_bit(fdt->full_fds_bits, maxbit, bitbit) * BITS_PER_LONG;
++#endif
+ 	if (bitbit >= maxfd)
+ 		return maxfd;
+ 	if (bitbit > start)
+@@ -605,7 +721,11 @@
+ 	if (start <= files->next_fd)
+ 		files->next_fd = fd + 1;
+ 
++#ifdef __K3_NATIVE_T27__
++	__set_open_fd(fd, fdt, (flags / O_CLOEXEC) % 2);
++#else
+ 	__set_open_fd(fd, fdt, flags & O_CLOEXEC);
++#endif
+ 	error = fd;
+ 	VFS_BUG_ON(rcu_access_pointer(fdt->fd[fd]) != NULL);
+ 
+@@ -656,7 +776,11 @@
+ 	struct files_struct *files = current->files;
+ 	struct fdtable *fdt;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON_ONCE(unlikely(k3_fmode_has(&file->f_mode, FMODE_BACKING))))
++#else
+ 	if (WARN_ON_ONCE(unlikely(file->f_mode & FMODE_BACKING)))
++#endif
+ 		return;
+ 
+ 	rcu_read_lock_sched();
+@@ -795,13 +919,21 @@
+ 	struct task_struct *me = current;
+ 	struct files_struct *cur_fds = me->files, *fds = NULL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags > CLOSE_RANGE_UNSHARE + CLOSE_RANGE_CLOEXEC || flags % 2)
++#else
+ 	if (flags & ~(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC))
++#endif
+ 		return -EINVAL;
+ 
+ 	if (fd > max_fd)
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (((flags / CLOSE_RANGE_UNSHARE) % 2) && atomic_read(&cur_fds->count) > 1) {
++#else
+ 	if ((flags & CLOSE_RANGE_UNSHARE) && atomic_read(&cur_fds->count) > 1) {
++#endif
+ 		struct fd_range range = {fd, max_fd}, *punch_hole = &range;
+ 
+ 		/*
+@@ -809,7 +941,11 @@
+ 		 * copy all of the file descriptors since they still want to
+ 		 * use them.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if ((flags / CLOSE_RANGE_CLOEXEC) % 2)
++#else
+ 		if (flags & CLOSE_RANGE_CLOEXEC)
++#endif
+ 			punch_hole = NULL;
+ 
+ 		fds = dup_fd(cur_fds, punch_hole);
+@@ -822,7 +958,11 @@
+ 		swap(cur_fds, fds);
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((flags / CLOSE_RANGE_CLOEXEC) % 2)
++#else
+ 	if (flags & CLOSE_RANGE_CLOEXEC)
++#endif
+ 		__range_cloexec(cur_fds, fd, max_fd);
+ 	else
+ 		__range_close(cur_fds, fd, max_fd);
+@@ -870,7 +1010,11 @@
+ 	spin_lock(&files->file_lock);
+ 	for (i = 0; ; i++) {
+ 		unsigned long set;
++#ifdef __K3_NATIVE_T27__
++		unsigned fd = i * K3_FLAGS_PER_WORD;
++#else
+ 		unsigned fd = i * BITS_PER_LONG;
++#endif
+ 		fdt = files_fdtable(files);
+ 		if (fd >= fdt->max_fds)
+ 			break;
+@@ -878,9 +1022,17 @@
+ 		if (!set)
+ 			continue;
+ 		fdt->close_on_exec[i] = 0;
++#ifdef __K3_NATIVE_T27__
++		for ( ; set ; fd++, set = set / 3) {
++#else
+ 		for ( ; set ; fd++, set >>= 1) {
++#endif
+ 			struct file *file;
++#ifdef __K3_NATIVE_T27__
++			if (!(set % 3))
++#else
+ 			if (!(set & 1))
++#endif
+ 				continue;
+ 			file = fdt->fd[fd];
+ 			if (!file)
+@@ -901,7 +1053,11 @@
+ {
+ 	struct file __rcu *file;
+ 	struct file __rcu *file_reloaded;
++#ifdef __K3_NATIVE_T27__
++	struct file __rcu *volatile file_reloaded_cmp;
++#else
+ 	struct file __rcu *file_reloaded_cmp;
++#endif
+ 
+ 	file = rcu_dereference_raw(*f);
+ 	if (!file)
+@@ -918,7 +1074,11 @@
+ 	 * between reuse/allocation and the pointer check below.
+ 	 */
+ 	file_reloaded_cmp = file_reloaded;
++#ifdef __K3_NATIVE_T27__
++	__builtin_k3_compiler_barrier();
++#else
+ 	OPTIMIZER_HIDE_VAR(file_reloaded_cmp);
++#endif
+ 
+ 	/*
+ 	 * file_ref_get() above provided a full memory barrier when we
+@@ -995,6 +1155,14 @@
+ 		struct file *file;
+ 		struct fdtable *fdt = rcu_dereference_raw(files->fdt);
+ 		struct file __rcu **fdentry;
++#ifdef __K3_NATIVE_T27__
++		/* The reference VM does not speculate. Preserve the full
++		 * pointer and retain the RCU rechecks after file_ref_get. */
++		if (fd >= fdt->max_fds)
++			return NULL;
++		fdentry = fdt->fd + fd;
++		file = rcu_dereference_raw(*fdentry);
++#else
+ 		unsigned long nospec_mask;
+ 
+ 		/* Mask is a 0 for invalid fd's, ~0 for valid ones */
+@@ -1010,6 +1178,7 @@
+ 		/* Do the load, then mask any invalid result */
+ 		file = rcu_dereference_raw(*fdentry);
+ 		file = (void *)(nospec_mask & (unsigned long)file);
++#endif
+ 		if (unlikely(!file))
+ 			return NULL;
+ 
+@@ -1051,7 +1220,11 @@
+ 		 * This isn't the file we're looking for or we're not
+ 		 * allowed to get a reference to it.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_fmode_has(&file->f_mode, mask))) {
++#else
+ 		if (unlikely(file->f_mode & mask)) {
++#endif
+ 			fput(file);
+ 			return NULL;
+ 		}
+@@ -1089,7 +1262,11 @@
+ 
+ struct file *fget_raw(unsigned int fd)
+ {
++#ifdef __K3_NATIVE_T27__
++	return __fget(fd, (fmode_t){ 0 });
++#else
+ 	return __fget(fd, 0);
++#endif
+ }
+ EXPORT_SYMBOL(fget_raw);
+ 
+@@ -1099,7 +1276,11 @@
+ 
+ 	task_lock(task);
+ 	if (task->files)
++#ifdef __K3_NATIVE_T27__
++		file = __fget_files(task->files, fd, (fmode_t){ 0 });
++#else
+ 		file = __fget_files(task->files, fd, 0);
++#endif
+ 	task_unlock(task);
+ 
+ 	return file;
+@@ -1117,7 +1298,11 @@
+ 	if (files) {
+ 		rcu_read_lock();
+ 		for (; fd < files_fdtable(files)->max_fds; fd++) {
++#ifdef __K3_NATIVE_T27__
++			file = __fget_files_rcu(files, fd, (fmode_t){ 0 });
++#else
+ 			file = __fget_files_rcu(files, fd, 0);
++#endif
+ 			if (file)
+ 				break;
+ 		}
+@@ -1168,7 +1353,11 @@
+ 	 */
+ 	if (likely(atomic_read_acquire(&files->count) == 1)) {
+ 		file = files_lookup_fd_raw(files, fd);
++#ifdef __K3_NATIVE_T27__
++		if (!file || unlikely(k3_fmode_has(&file->f_mode, mask)))
++#else
+ 		if (!file || unlikely(file->f_mode & mask))
++#endif
+ 			return EMPTY_FD;
+ 		return BORROWED_FD(file);
+ 	} else {
+@@ -1186,7 +1375,11 @@
+ 
+ struct fd fdget_raw(unsigned int fd)
+ {
++#ifdef __K3_NATIVE_T27__
++	return __fget_light(fd, (fmode_t){ 0 });
++#else
+ 	return __fget_light(fd, 0);
++#endif
+ }
+ 
+ /*
+@@ -1201,7 +1394,11 @@
+  */
+ static inline bool file_needs_f_pos_lock(struct file *file)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_ATOMIC_POS)))
++#else
+ 	if (!(file->f_mode & FMODE_ATOMIC_POS))
++#endif
+ 		return false;
+ 	if (__file_ref_read_raw(&file->f_ref) != FILE_REF_ONEREF)
+ 		return true;
+@@ -1222,7 +1419,11 @@
+ 	 * this file obj, in which case the caller is expected to provide the
+ 	 * appropriate locking.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_fmode_has(&file->f_mode, FMODE_ATOMIC_POS)) || file->f_op->iterate_shared)
++#else
+ 	if ((file->f_mode & FMODE_ATOMIC_POS) || file->f_op->iterate_shared)
++#endif
+ 		return false;
+ 
+ 	return true;
+@@ -1308,7 +1509,11 @@
+ 		goto Ebusy;
+ 	get_file(file);
+ 	rcu_assign_pointer(fdt->fd[fd], file);
++#ifdef __K3_NATIVE_T27__
++	__set_open_fd(fd, fdt, (flags / O_CLOEXEC) % 2);
++#else
+ 	__set_open_fd(fd, fdt, flags & O_CLOEXEC);
++#endif
+ 	spin_unlock(&files->file_lock);
+ 
+ 	if (tofree)
+@@ -1412,7 +1617,11 @@
+ 	struct file *file;
+ 	struct files_struct *files = current->files;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags && flags != O_CLOEXEC)
++#else
+ 	if ((flags & ~O_CLOEXEC) != 0)
++#endif
+ 		return -EINVAL;
+ 
+ 	if (unlikely(oldfd == newfd))
+@@ -1453,7 +1662,11 @@
+ 		int retval = oldfd;
+ 
+ 		rcu_read_lock();
++#ifdef __K3_NATIVE_T27__
++		f = __fget_files_rcu(files, oldfd, (fmode_t){ 0 });
++#else
+ 		f = __fget_files_rcu(files, oldfd, 0);
++#endif
+ 		if (!f)
+ 			retval = -EBADF;
+ 		rcu_read_unlock();

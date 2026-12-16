@@ -1,0 +1,31 @@
+--- a/fs/internal.h
++++ b/fs/internal.h
+@@ -108,15 +108,28 @@
+ {
+ 	put_write_access(file->f_inode);
+ 	mnt_put_write_access(file->f_path.mnt);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&file->f_mode, FMODE_BACKING)))
++#else
+ 	if (unlikely(file->f_mode & FMODE_BACKING))
++#endif
+ 		mnt_put_write_access(backing_file_user_path(file)->mnt);
+ }
+ 
+ static inline void put_file_access(struct file *file)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, FMODE_READ) &&
++	    !k3_fmode_has(&file->f_mode, FMODE_WRITE)) {
++#else
+ 	if ((file->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ) {
++#endif
+ 		i_readcount_dec(file->f_inode);
++#ifdef __K3_NATIVE_T27__
++	} else if (k3_fmode_has(&file->f_mode, FMODE_WRITER)) {
++#else
+ 	} else if (file->f_mode & FMODE_WRITER) {
++#endif
+ 		file_put_write_access(file);
+ 	}
+ }

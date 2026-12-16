@@ -2,6 +2,8 @@
 #include <linux/sched.h>
 #include <linux/file_ref.h>
 #include <linux/file.h>
+#include <linux/fdtable.h>
+#include <uapi/linux/close_range.h>
 #include <linux/time64.h>
 #include <linux/quota.h>
 #include <asm/fcntl.h>
@@ -62,5 +64,18 @@ int k3_file_ops(void)
     if (sizeof(qsize_t) != 2 || dquot_state_types(DQUOT_SUSPENDED | (DQUOT_SUSPENDED << 2),
                                                 DQUOT_SUSPENDED) != 10) return 22;
     if (O_SYNC != 04010000 || O_TMPFILE != 020200000) return 23;
+    _Static_assert(NR_OPEN_DEFAULT == 27);
+    _Static_assert(CLOSE_RANGE_UNSHARE == 2 && CLOSE_RANGE_CLOEXEC == 4);
+    struct files_struct files = { 0 };
+    files.fdt = &files.fdtab;
+    files.fdtab.fd = files.fd_array;
+    files.fdtab.max_fds = NR_OPEN_DEFAULT;
+    files.fd_array[26] = top;
+    if (files_lookup_fd_raw(&files, 26) != top || files_lookup_fd_raw(&files, 27))
+        return 24;
+    unsigned long slots[2] = { 0 };
+    bitmap_set(slots, 0, 28);
+    if (slots[0] != LONG_MAX || slots[1] != 1 || find_next_zero_bit(slots, 54, 26) != 28)
+        return 25;
     return 0;
 }
