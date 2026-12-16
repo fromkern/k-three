@@ -118,7 +118,7 @@ def initial_stack(obj):
         if section['name']!='.data..init_thread_info':continue
         # Pooled literals move out before the stack is extended in place.
         tail=sections[sections.index(section)+1:]
-        require(all(s['name']==LITERALS for s in tail) and section['size']==4,
+        require(all(s['name'] in (LITERALS,UWORD) for s in tail) and section['size']==4,
                 'invalid initial thread layout')
         require(any(s['name']=='g_init_thread_info' and s['global'] and
                     s['offset']==section['offset'] for s in obj['symbols'])
@@ -130,6 +130,32 @@ def initial_stack(obj):
 TEXT_SETS=('.softirqentry.text','.sched.text')
 
 LITERALS='.k3.literals'
+UWORD='.k3.uword'
+
+def collect_uword(obj,start,end,pool,interned):
+    """Fold only complete private code with identical local relocation targets."""
+    labels={s['name']:s['offset'] for s in obj['symbols']
+            if start<=s['offset']<end and not s['global']}
+    code=obj['words'][start:end]
+    refs=[]
+    for r in obj['relocations']:
+        if not start<=r['offset']<end: continue
+        site=r['offset']-start
+        kind=r['type']
+        if kind=='BASE27':
+            dest=r['addend']
+        else:
+            require(r['symbol'] in labels,'external arithmetic runtime reference')
+            dest=labels[r['symbol']]+r['addend']
+        require(start<=dest<end,'arithmetic runtime target out of range')
+        # Only the displacement field is rewritten in a relative branch.
+        code[site]=(code[site]+(3**10-1)//2)%(3**10)-(3**10-1)//2 if kind=='REL17' else 0
+        refs.append((site,kind,dest-start))
+    key=(tuple(code),tuple(sorted(refs)))
+    if key not in interned:
+        interned[key]=len(pool)
+        pool.extend(obj['words'][start:end])
+    return interned[key]
 
 def collect_literals(obj,start,end,pool,interned):
     """Use symbol extents, including embedded zero cells and the terminator."""
@@ -151,7 +177,7 @@ def collect_literals(obj,start,end,pool,interned):
 def linker_sets():
     # Collected linker sets are a contiguous suffix in each input. Keep
     # original coordinates until final addresses for all sets are known.
-    layouts={LITERALS:(1,None,None),
+    layouts={LITERALS:(1,None,None),UWORD:(1,None,None),
              '.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
              '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
              '__param':(7,'g___start___param','g___stop___param'),
@@ -184,6 +210,7 @@ def link(objects,base,entry,*,footprint=None):
     payloads={name:[] for name in layouts}
     moves=[]
     literals={}
+    runtimes={}
     collected=0
     for obj in objects:
         stack=initial_stack(obj)
@@ -200,7 +227,9 @@ def link(objects,base,entry,*,footprint=None):
                     'expected complete trailing records in '+name)
             start=section['offset']
             before=len(payloads[name])
-            if name==LITERALS:
+            if name==UWORD:
+                position=collect_uword(obj,start,end,payloads[name],runtimes)
+            elif name==LITERALS:
                 position=collect_literals(obj,start,end,payloads[name],literals)
             else:
                 position=before
@@ -273,7 +302,8 @@ def link(objects,base,entry,*,footprint=None):
             exports[name]=origins[section]+offset
     if footprint is not None:
         footprint.update(placed_cells=len(words),literal_cells=len(payloads[LITERALS]),
-                         distinct_literals=len(literals),capacity_cells=WORDS)
+                         distinct_literals=len(literals),runtime_cells=len(payloads[UWORD]),
+                         distinct_runtimes=len(runtimes),capacity_cells=WORDS)
     require(words,'cannot link an empty executable')
     require(entry in exports,'entry symbol is not exported: '+entry)
     start=exports[entry]
@@ -305,7 +335,7 @@ def link(objects,base,entry,*,footprint=None):
             require(0<=target<R,'relocated target exceeds architectural namespace')
             site=relocated(relocation['offset'])
             if kind=='REL17' and spans:
-                require(not any(first<=relocation['offset']<last and section not in TEXT_SETS
+                require(not any(first<=relocation['offset']<last and section not in TEXT_SETS and section!=UWORD
                                 for first,last,section,_ in spans),'branch inside linker set')
             index=site-base
             if kind=='REL17':

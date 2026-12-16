@@ -238,6 +238,48 @@ int f(int n){return "actual"[n]+key[n];}
         self.assertEqual(len(literals),2)
         self.assertEqual(next(s['size'] for s in native['sections'] if s['name']=='.k3.literals'),16)
 
+    def test_arithmetic_pool_uses_normalized_local_relocations(self):
+        units=[]
+        for i in (1,2):
+            src=self.path/f'div{i}.c'
+            # Different sizes and local labels before the private runtime.
+            src.write_text(f'unsigned part{i}(unsigned n,unsigned d){{'+
+                           ('if(!n)return 0;' if i==2 else '')+'return n/d;}')
+            obj=src.with_suffix('.o')
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj])
+            units.append(obj)
+        src=self.path/'caller.c'
+        src.write_text("""unsigned part1(unsigned,unsigned);unsigned part2(unsigned,unsigned);
+int main(void){return part1(84,4)+part2(105,5);}""")
+        obj=src.with_suffix('.o')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj])
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        inputs=[read_object(x) for x in [start,obj,*units]]
+        section=next(s for s in inputs[-1]['sections'] if s['name']=='.k3.uword')
+        for base in (1000000,3**27//2+1000):
+            info={}
+            words,_,layout=link(inputs,base,'_start',footprint=info)
+            self.assertEqual(info['distinct_runtimes'],1)
+            self.assertEqual(info['runtime_cells'],section['size'])
+            self.assertEqual(len(words),sum(len(o['words']) for o in inputs)-section['size'])
+            self.assertFalse(any(k.startswith('fn___k3u_') for k in layout['exports']))
+            image=self.path/'arith.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,obj,*units,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+        # Identical opcodes with different targets cannot share a copy.
+        ref=next(r for r in inputs[-1]['relocations']
+                 if r['offset']>=section['offset'] and r['type']=='ABS27')
+        ref['addend']+=1
+        link(inputs,1000000,'_start',footprint=info)
+        self.assertEqual(info['distinct_runtimes'],2)
+        ref['symbol']='fn_main'
+        with self.assertRaisesRegex(ValueError,'external arithmetic runtime reference'):
+            link(inputs,1000000,'_start')
+
     def test_private_literal_records_pool_across_units(self):
         objects=[]
         for i in (1,2):

@@ -1606,7 +1606,10 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         }
     }
     emit_reachable_inlines(out);
-    if(g_unsigned_ops) append_unsigned_runtime(out);
+    /* Keep the private arithmetic closure together. Its only non-C
+     * dependency is the checked address helper below. */
+    FILE *uword=g_sections && g_unsigned_ops ? compiler_stage() : NULL;
+    if(g_unsigned_ops) append_unsigned_runtime(uword ? uword : out);
     if(g_uses_lattice) fputs(
         "__k3_lattice:\n"
         "    push r6\n"
@@ -1786,7 +1789,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
      * into bounded operations so every intermediate fits a native T27 word.
      * r0/r1 are delta/base. r2/r4 are saved scratch; r3 is untouched. */
     if (g_uses_index_addr) {
-        fprintf(out,
+        fprintf(uword ? uword : out,
             "\n__k3_index_addr:\n"
             "    push r2\n    push r4\n"
             "    brn r0, .Lidx_negative\n"
@@ -1892,6 +1895,10 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
     }
 
     if(g_sections) emit_literal_pool(out);
+    if(uword) {
+        fprintf(out,".section .k3.uword\n");
+        compiler_copy_stage(out,uword);
+    }
     if(g_softirq_code) {
         fprintf(out,".section .softirqentry.text\n");
         compiler_copy_stage(out,g_softirq_code);
