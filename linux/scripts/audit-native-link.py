@@ -21,7 +21,7 @@ TARGETS = [
     'arch/k3/kernel/irq.o', 'arch/k3/kernel/signal.o',
     'arch/k3/kernel/time.o', 'arch/k3/kernel/sys_k3.o',
     'arch/k3/kernel/ptrace.o',
-    'init/main.o', 'init/do_mounts.o', 'init/version-timestamp.o', 'init/init_task.o', 'kernel/sched/core.o', 'kernel/sched/build_utility.o',
+    'init/main.o', 'init/do_mounts.o', 'init/version.o', 'init/version-timestamp.o', 'init/init_task.o', 'kernel/sched/core.o', 'kernel/sched/build_utility.o',
     'mm/init-mm.o', 'kernel/nsproxy.o', 'kernel/pid.o', 'kernel/cred.o',
     'fs/file.o', 'fs/fs_struct.o', 'kernel/signal.o', 'kernel/irq/dummychip.o',
     'kernel/irq/irqdesc.o', 'kernel/irq/chip.o', 'kernel/softirq.o',

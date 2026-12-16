@@ -546,8 +546,20 @@ int k3_verify_mm_inherit(void)
         missing=expected-{item['name'] for item in obj['symbols'] if item['global']}
         if missing:raise ValueError('missing generic IRQ providers: '+repr(missing))
     if 'CONFIG_LOG_BUF_SHIFT=12' in (out/'.config').read_text().splitlines():
+        archive=run(['ar','t','init/built-in.a'],'init-archive')
+        members=archive.stdout.splitlines()
+        required={'init/main.o','init/version.o','init/do_mounts.o','init/init_task.o'}
+        if not required<=set(members) or 'init/version-timestamp.o' in members:
+            raise ValueError('wrong archive members for the preliminary kernel link')
         check_kernel_entry(build_unit('init','main'))
+        version=build_unit('init','version')
+        if not {'g_init_uts_ns','g_linux_banner'}<=set(version.get('weak',())):
+            raise ValueError('missing preliminary weak UTS data')
+        if not any(sec['name']=='.k3.linux.notes' for sec in version['sections']):
+            raise ValueError('missing kernel build salt and LTO metadata')
         stamp=build_unit('init','version-timestamp')
+        if {'g_init_uts_ns','g_linux_banner'} & set(stamp.get('weak',())):
+            raise ValueError('weak final timestamp data')
         requires(stamp,{'g_init_user_ns'})
         check_version_timestamp(stamp,out)
         mounts=build_unit('init','do_mounts')
