@@ -307,7 +307,11 @@ int main(void){
         self.run_tool([ASM,'-r',entry,'-o',start])
         inputs=[read_object(x) for x in [start,*objects]]
         for base in (1000000,3**27//2+1000):
-            words,_,_=link(inputs,base,'_start')
+            counts={}
+            words,_,_=link(inputs,base,'_start',footprint=counts)
+            self.assertEqual(counts['pooled_savings_cells'],4)
+            self.assertEqual(counts['excess_cells'],0)
+            self.assertEqual(counts['required_cells'],len(words))
             self.assertEqual(len(words),sum(len(o['words']) for o in inputs)-4)
             image=self.path/'lit.k3b'
             self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,*objects,'-o',image])

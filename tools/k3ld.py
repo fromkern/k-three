@@ -256,7 +256,16 @@ def plan_sections(objects,base,footprint):
         plan.append((stack,end,spans,padding))
     total=placed+collected
     if footprint is not None:
+        # Attribute every cell before relocation, even on an oversized plan.
+        # The object's initial thread_info already occupies part of the stack.
+        raw=sum(len(obj['words']) for obj in objects)
+        padding_cells=sum(item[3] for item in plan)
+        stack_cells=sum(THREAD_WORDS-stack['size'] for stack,_,_,_ in plan if stack)
+        saved=sum(last-first for _,_,spans,_ in plan for first,last,_,_ in spans)-collected
+        require(raw+padding_cells+stack_cells-saved==total,'inconsistent image accounting')
         footprint.update(required_cells=total,capacity_cells=WORDS,
+                         input_cells=raw,padding_cells=padding_cells,stack_growth_cells=stack_cells,
+                         pooled_savings_cells=saved,excess_cells=max(0,total-WORDS),
                          literal_cells=len(payloads[LITERALS]),distinct_literals=len(literals),
                          runtime_cells=len(payloads[UWORD]),distinct_runtimes=len(runtimes))
     require(total<=WORDS,'linked image exceeds tool word capacity')

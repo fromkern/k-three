@@ -556,6 +556,11 @@ data: .word 0
             ld.link([big,obj,aligned],0,'answer',footprint=info)
         self.assertEqual(info['required_cells'],ld.WORDS+28)
         self.assertEqual(info['capacity_cells'],ld.WORDS)
+        self.assertEqual(info['input_cells'],ld.WORDS+2)
+        self.assertEqual(info['padding_cells'],26)
+        self.assertEqual(info['pooled_savings_cells'],0)
+        self.assertEqual(info['stack_growth_cells'],0)
+        self.assertEqual(info['excess_cells'],28)
         self.assertNotIn('placed_cells',info)
     def test_large_image_capacity_and_full_width_placement(self):
         # Keep every format/tool at the same declared bound, without weakening
