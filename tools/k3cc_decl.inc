@@ -383,6 +383,12 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
     if(unbounded) (void)type_words(g_types[type].base);
     if(external && cur_tok()->type==TOK_ASSIGN) type_error("extern initializers are unsupported");
     int words=(opaque_external || unbounded) ? 0 : type_words(type),index=find_global(name);
+    if(!external) {
+        int element=type;
+        while(g_types[element].kind==TY_ARRAY) element=g_types[element].base;
+        if(g_types[element].kind==TY_STRUCT && type_words(element)>K3_MAX_WORDS)
+            type_error("aggregate storage exceeds compiler capacity");
+    }
     if(index>=0) {
         if((init_data && g_explicit_data[index]) || (explicit_data && g_init_data[index]))
             type_error("conflicting global data sections");

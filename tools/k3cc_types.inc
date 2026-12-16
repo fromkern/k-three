@@ -412,6 +412,9 @@ static int parse_type_specifier(void)
         type=intern_type(TY_STRUCT,si,0,0);
         if(match_tok(TOK_LBRACE)) {
             if(g_structs[si].complete) type_error("duplicate aggregate definition");
+            /* A referenced record layout consumes no frame or initializer
+             * words. Its field offsets obey the same image bound as arrays. */
+            int layout_limit=g_sections ? K3_IMAGE_MAX_WORDS : K3_MAX_WORDS;
             while(cur_tok()->type!=TOK_RBRACE) {
                 if(cur_tok()->type==TOK_EOF) type_error("unterminated aggregate definition");
                 if(match_tok(TOK_SEMI)) continue; /* GNU empty member declaration */
@@ -422,7 +425,7 @@ static int parse_type_specifier(void)
                     struct_def *inner=&g_structs[g_types[base].base],*outer=&g_structs[si];
                     if(inner->name[0] || !inner->complete) type_error("anonymous member requires an unnamed definition");
                     int words=type_words(base),origin=outer->is_union ? 0 : outer->total_size;
-                    if(words>K3_MAX_WORDS-origin) type_error("anonymous aggregate exceeds compiler capacity");
+                    if(words>layout_limit-origin) type_error("anonymous aggregate exceeds compiler capacity");
                     for(int i=0;i<inner->field_count;i++) {
                         field_def field=inner->fields[i];
                         /* An anonymous union contributes one positional
@@ -449,7 +452,7 @@ static int parse_type_specifier(void)
                     reserve_field(structure);
                     int words=(g_types[member].kind==TY_ARRAY && g_types[member].count==0) ? 0 : type_words(member);
                     int origin=structure->is_union ? 0 : structure->total_size;
-                    if(words>K3_MAX_WORDS-origin) type_error("aggregate exceeds compiler capacity");
+                    if(words>layout_limit-origin) type_error("aggregate exceeds compiler capacity");
                     field_def *field=&structure->fields[structure->field_count++];
                     snprintf(field->name,MAX_IDENT,"%s",name->text);
                     field->initializer_span=1;field->promoted=false;field->type=member;field->size=words;field->offset=origin;

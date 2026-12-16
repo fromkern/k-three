@@ -52,6 +52,26 @@ int main(void){
             self.assertIn('r0 = 42\n',run.stdout)
             self.assertIn('r7 = 2000000\n',run.stdout)
 
+    def test_large_referenced_record_layout_without_materializing_it(self):
+        src=self.path/'layout.c'
+        obj=src.with_suffix('.o')
+        cmd=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj]
+        record='struct trace { int used; char buf[8191]; };'
+        src.write_text(record+"""
+_Static_assert(sizeof(struct trace)==8192,"layout");
+extern struct trace trace;
+int tail(void){return trace.buf[8190];}
+""")
+        self.run_tool(cmd)
+        original=obj.read_bytes()
+        self.assertIn('g_trace',{r['symbol'] for r in read_object(obj)['relocations']})
+        for decl in ('struct trace x;', 'struct trace a[2];',
+                     'int f(void){struct trace x;return x.used;}',
+                     'struct bad {char a[531441];int b;};'):
+            src.write_text(record+decl)
+            self.run_tool(cmd,good=False)
+            self.assertEqual(obj.read_bytes(),original)
+
     def test_large_zero_fill_does_not_consume_initializer_or_stack_storage(self):
         source=self.path/'large.c'
         obj=source.with_suffix('.o')
