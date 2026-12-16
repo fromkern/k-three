@@ -1,0 +1,41 @@
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -1397,7 +1397,14 @@
+ 
+ static inline u32 sched_rng(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	u32 value;
++
++	k3_prandom_u32_state(this_cpu_ptr(&sched_rnd_state), &value);
++	return value;
++#else
+ 	return prandom_u32_state(this_cpu_ptr(&sched_rnd_state));
++#endif
+ }
+ 
+ #define cpu_rq(cpu)		(&per_cpu(runqueues, (cpu)))
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -8611,7 +8611,21 @@
+ {
+ 	sched_init_numa(NUMA_NO_NODE);
+ 
++#ifdef __K3_NATIVE_T27__
++	/* UP equivalent of DO_ONCE: seed with local interrupts excluded. */
++	{
++		static bool seeded;
++		unsigned long flags = arch_local_irq_save();
++
++		if (!seeded) {
++			prandom_seed_full_state(&sched_rnd_state);
++			seeded = true;
++		}
++		arch_local_irq_restore(flags);
++	}
++#else
+ 	prandom_init_once(&sched_rnd_state);
++#endif
+ 
+ 	/*
+ 	 * There's no userspace yet to cause hotplug operations; hence all the

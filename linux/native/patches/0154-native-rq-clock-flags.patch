@@ -1,0 +1,43 @@
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -1786,7 +1786,7 @@
+ 	WARN_ON_ONCE(rq->clock_update_flags < RQCF_ACT_SKIP);
+ }
+ 
+-static inline u64 rq_clock(struct rq *rq)
++static inline rq_u64_t rq_clock(struct rq *rq)
+ {
+ 	lockdep_assert_rq_held(rq);
+ 	assert_clock_updated(rq);
+@@ -1794,7 +1794,7 @@
+ 	return rq->clock;
+ }
+ 
+-static inline u64 rq_clock_task(struct rq *rq)
++static inline rq_u64_t rq_clock_task(struct rq *rq)
+ {
+ 	lockdep_assert_rq_held(rq);
+ 	assert_clock_updated(rq);
+@@ -2446,14 +2446,14 @@
+ }
+ 
+ /* Wake flags. The first three directly map to some SD flag value */
+-#define WF_EXEC			0x02 /* Wakeup after exec; maps to SD_BALANCE_EXEC */
+-#define WF_FORK			0x04 /* Wakeup after fork; maps to SD_BALANCE_FORK */
+-#define WF_TTWU			0x08 /* Wakeup;            maps to SD_BALANCE_WAKE */
+-
+-#define WF_SYNC			0x10 /* Waker goes to sleep after wakeup */
+-#define WF_MIGRATED		0x20 /* Internal use, task got migrated */
+-#define WF_CURRENT_CPU		0x40 /* Prefer to move the wakee to the current CPU. */
+-#define WF_RQ_SELECTED		0x80 /* ->select_task_rq() was called */
++#define WF_EXEC			(1U << 1) /* Wakeup after exec; maps to SD_BALANCE_EXEC */
++#define WF_FORK			(1U << 2) /* Wakeup after fork; maps to SD_BALANCE_FORK */
++#define WF_TTWU			(1U << 3) /* Wakeup;            maps to SD_BALANCE_WAKE */
++
++#define WF_SYNC			(1U << 4) /* Waker goes to sleep after wakeup */
++#define WF_MIGRATED		(1U << 5) /* Internal use, task got migrated */
++#define WF_CURRENT_CPU		(1U << 6) /* Prefer to move the wakee to the current CPU. */
++#define WF_RQ_SELECTED		(1U << 7) /* ->select_task_rq() was called */
+ 
+ static_assert(WF_EXEC == SD_BALANCE_EXEC);
+ static_assert(WF_FORK == SD_BALANCE_FORK);

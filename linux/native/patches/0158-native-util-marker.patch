@@ -1,0 +1,80 @@
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -587,7 +587,17 @@
+  * it is safe to use MSB.
+  */
+ #define UTIL_EST_WEIGHT_SHIFT		2
++#ifdef __K3_NATIVE_T27__
++/* Keep one positive trit above the utilization range. Treat the
++ * estimate as a number, never as a mask of balanced digits. */
++#define UTIL_AVG_UNCHANGED (1U << 26)
++static inline unsigned int k3_util_est_value(unsigned int value)
++{
++	return value >= UTIL_AVG_UNCHANGED ? value - UTIL_AVG_UNCHANGED : value;
++}
++#else
+ #define UTIL_AVG_UNCHANGED		0x80000000
++#endif
+ 
+ struct sched_statistics {
+ #ifdef CONFIG_SCHEDSTATS
+--- a/kernel/sched/pelt.h
++++ b/kernel/sched/pelt.h
+@@ -58,11 +58,19 @@
+ 
+ 	/* Avoid store if the flag has been already reset */
+ 	enqueued = avg->util_est;
++#ifdef __K3_NATIVE_T27__
++	if (enqueued < UTIL_AVG_UNCHANGED)
++#else
+ 	if (!(enqueued & UTIL_AVG_UNCHANGED))
++#endif
+ 		return;
+ 
+ 	/* Reset flag to report util_avg has been updated */
++#ifdef __K3_NATIVE_T27__
++	enqueued = k3_util_est_value(enqueued);
++#else
+ 	enqueued &= ~UTIL_AVG_UNCHANGED;
++#endif
+ 	WRITE_ONCE(avg->util_est, enqueued);
+ }
+ 
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -5007,7 +5007,11 @@
+ 
+ static inline unsigned long _task_util_est(struct task_struct *p)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_util_est_value(READ_ONCE(p->se.avg.util_est));
++#else
+ 	return READ_ONCE(p->se.avg.util_est) & ~UTIL_AVG_UNCHANGED;
++#endif
+ }
+ 
+ static inline unsigned long task_util_est(struct task_struct *p)
+@@ -5072,7 +5076,11 @@
+ 	 * If the PELT values haven't changed since enqueue time,
+ 	 * skip the util_est update.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (ewma >= UTIL_AVG_UNCHANGED)
++#else
+ 	if (ewma & UTIL_AVG_UNCHANGED)
++#endif
+ 		return;
+ 
+ 	/* Get utilization at dequeue */
+@@ -5123,7 +5131,11 @@
+ 	ewma  -= last_ewma_diff;
+ 	ewma >>= UTIL_EST_WEIGHT_SHIFT;
+ done:
++#ifdef __K3_NATIVE_T27__
++	ewma += UTIL_AVG_UNCHANGED;
++#else
+ 	ewma |= UTIL_AVG_UNCHANGED;
++#endif
+ 	WRITE_ONCE(p->se.avg.util_est, ewma);
+ 
+ 	trace_sched_util_est_se_tp(&p->se);

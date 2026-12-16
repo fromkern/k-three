@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include <linux/string.h>
 #include <linux/tick.h>
+#include <linux/sched.h>
 #include <asm/k3_sched_avg.h>
 
 int k3_clocksource_ops(void);
 int k3_clocksource_ops(void)
 {
+    if (UTIL_AVG_UNCHANGED != 2541865828329UL ||
+        k3_util_est_value(0) || k3_util_est_value(UTIL_AVG_UNCHANGED) ||
+        k3_util_est_value(1024) != 1024 ||
+        k3_util_est_value(UTIL_AVG_UNCHANGED + 1024) != 1024)
+        return 35;
     __k3_u54 avg = { 7625597484986UL, 2 };
     k3_update_avg(&avg, (__k3_u54){ 15, 3 });
     if (avg.high != 3 || avg.low != 1)
