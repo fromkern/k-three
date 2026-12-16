@@ -7,6 +7,23 @@ The full prepare exit is reported independently, never converted into success.
 from pathlib import Path
 import argparse,json,os,random,re,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
+def check_version_timestamp(obj, out):
+    """Compare native words with the headers produced by this Kbuild."""
+    symbols={s['name']:s for s in obj['symbols'] if s['global']}
+    if not {'g_linux_banner','g_init_uts_ns'}<=symbols.keys():
+        raise ValueError('missing Linux timestamp providers')
+    def generated(file,name):
+        text=(out/'include/generated'/file).read_text()
+        value=re.search(r'^#define '+name+r' (".*")$',text,re.M)
+        if not value:raise ValueError('missing generated '+name)
+        return json.loads(value[1]).encode()
+    first=symbols['g_linux_banner']['offset']
+    last=obj['words'].index(0,first)
+    banner=bytes(obj['words'][first:last])
+    if (not banner.startswith(b'Linux version '+generated('utsrelease.h','UTS_RELEASE')+b' ') or
+        not banner.endswith(b' '+generated('utsversion.h','UTS_VERSION')+b'\n')):
+        raise ValueError('kernel banner does not match the generated release and timestamp')
+
 def check_kernel_entry(obj):
     """Verify the production entry definition and ordered early calls, not execution."""
     sections={sec['name']:sec for sec in obj['sections']}
@@ -530,6 +547,15 @@ int k3_verify_mm_inherit(void)
         if missing:raise ValueError('missing generic IRQ providers: '+repr(missing))
     if 'CONFIG_LOG_BUF_SHIFT=12' in (out/'.config').read_text().splitlines():
         check_kernel_entry(build_unit('init','main'))
+        stamp=build_unit('init','version-timestamp')
+        requires(stamp,{'g_init_user_ns'})
+        check_version_timestamp(stamp,out)
+        mounts=build_unit('init','do_mounts')
+        requires(mounts,{'fn_ramfs_init_fs_context','fn_ktime_get_raw',
+                         'fn_k3_ktime_add_safe','fn_k3_s54_compare'})
+        expected={'fn_prepare_namespace','fn_init_rootfs','g_rootfs_fs_type'}
+        if not expected<={s['name'] for s in mounts['symbols'] if s['global']}:
+            raise ValueError('missing root namespace providers')
         log=build_unit('kernel/printk','printk')
         nbcon=build_unit('kernel/printk','nbcon')
         for obj,expected in [(log,{'fn__printk','fn_vprintk_store','fn_console_init'}),
