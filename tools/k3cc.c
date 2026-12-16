@@ -1021,6 +1021,9 @@ static int find_global(const char *name)
     return -1;
 }
 
+/* A local target fits REL17 throughout the image. Use the same r5
+ * scratch as JMP label, avoiding an absolute target load and relocation. */
+#define K3_LOCAL_JUMP "    ldi r5, #0\n    brz r5, .L%d\n"
 #include "k3cc_types.inc"
 #include "k3cc_expr.inc"
 #include "k3cc_const.inc"
@@ -1204,7 +1207,7 @@ static void emit_case_range(FILE *out,int64_t low,int64_t high,int label)
     }
     int miss=++g_label_counter;
     fprintf(out,"    brn r2, .L%d\n    li r1, #%lld\n    cmp r2, r0, r1\n",miss,(long long)high);
-    fprintf(out,"    brp r2, .L%d\n    jmp .L%d\n.L%d:\n",miss,label,miss);
+    fprintf(out,"    brp r2, .L%d\n" K3_LOCAL_JUMP ".L%d:\n",miss,label,miss);
 }
 
 /* switch (expr) { case c: ... default: ... } with C fallthrough.  The
@@ -1248,7 +1251,7 @@ static bool parse_switch(FILE *out)
         if(low>limit) { low-=radix;high-=radix; }
         emit_case_range(out,low,high,labels[k]);
     }
-    fprintf(out, "    jmp .L%d\n", has_default ? default_label : end_label);
+    fprintf(out, K3_LOCAL_JUMP, has_default ? default_label : end_label);
 
     /* Bodies, with labels at the case/default markers. */
     loop_push(end_label, -1);
@@ -1293,7 +1296,7 @@ static void parse_statement(FILE *out,bool block_item)
         token *label=cur_tok();
         expect_tok(TOK_IDENT,"label after goto");
         expect_tok(TOK_SEMI,"';' after goto");
-        fprintf(out,"    jmp .L%d\n",jump_label(label->text,false));
+        fprintf(out,K3_LOCAL_JUMP,jump_label(label->text,false));
         g_last_statement_falls=false;
         return;
     }
@@ -1322,15 +1325,18 @@ static void parse_statement(FILE *out,bool block_item)
         parse_statement(then_code,false);
         bool then_falls=g_last_statement_falls;
         if(unlikely) {
+            bool else_falls=true;
             if(match_tok(TOK_ELSE)) {
                 parse_statement(out,false);
-                falls=then_falls || g_last_statement_falls;
+                else_falls=g_last_statement_falls;
+                falls=then_falls || else_falls;
             }
-            fprintf(out,"    jmp .L%d\n.L%d:\n",lbl_end,lbl_else);
+            if(else_falls) fprintf(out,K3_LOCAL_JUMP,lbl_end);
+            fprintf(out,".L%d:\n",lbl_else);
             compiler_copy_stage(out,then_code);
             fprintf(out,".L%d:\n",lbl_end);
         } else if (match_tok(TOK_ELSE)) {
-            fprintf(out, "    jmp .L%d\n", lbl_end);
+            if(then_falls) fprintf(out, K3_LOCAL_JUMP, lbl_end);
             fprintf(out, ".L%d:\n", lbl_else);
             parse_statement(out,false);
             falls=then_falls || g_last_statement_falls;
@@ -1374,7 +1380,7 @@ static void parse_statement(FILE *out,bool block_item)
         parse_statement(out,false);
         falls=!forever || g_has_break[g_loop_depth-1];
         loop_pop();
-        fprintf(out, "    jmp .L%d\n", lbl_loop);
+        fprintf(out, K3_LOCAL_JUMP, lbl_loop);
         fprintf(out, ".L%d:\n", lbl_end);
     } else if (match_tok(TOK_FOR)) {
         size_t saved_locals=g_local_count,saved_words=g_frame_words,saved_scope=g_scope_local_start;
@@ -1438,7 +1444,7 @@ static void parse_statement(FILE *out,bool block_item)
         }
         g_token_pos = after_body;
 
-        fprintf(out, "    jmp .L%d\n", lbl_loop);
+        fprintf(out, K3_LOCAL_JUMP, lbl_loop);
         fprintf(out, ".L%d:\n", lbl_end);
         emit_cleanups(out,saved_locals);
         g_local_count=saved_locals;g_frame_words=saved_words;g_scope_local_start=saved_scope;
@@ -1453,7 +1459,7 @@ static void parse_statement(FILE *out,bool block_item)
         g_has_break[g_loop_depth-1]=true;
         emit_cleanups(out,g_loop_locals[g_loop_depth-1]);
         emit_control_stack_restore(out,g_loop_markers[g_loop_depth-1]);
-        fprintf(out, "    jmp .L%d\n", g_break_labels[g_loop_depth - 1]);
+        fprintf(out, K3_LOCAL_JUMP, g_break_labels[g_loop_depth - 1]);
     } else if (match_tok(TOK_CONTINUE)) {
         expect_tok(TOK_SEMI, "';' after continue");
         int frame = -1;
@@ -1470,7 +1476,7 @@ static void parse_statement(FILE *out,bool block_item)
         }
         emit_cleanups(out,g_loop_locals[frame]);
         emit_control_stack_restore(out,g_loop_markers[frame]);
-        fprintf(out, "    jmp .L%d\n", g_continue_labels[frame]);
+        fprintf(out, K3_LOCAL_JUMP, g_continue_labels[frame]);
     } else if (match_tok(TOK_RETURN)) {
         if(g_current_noreturn) type_error("return statement in noreturn function");
         falls=false;

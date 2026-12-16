@@ -836,7 +836,7 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
         fprintf(out,"    cmp r2, r0, r1\n");
         if((ap || bp || natural) && op!=TOK_EQ && op!=TOK_NEQ) {
             int negative=++g_label_counter,done=++g_label_counter;
-            fprintf(out,"    brn r0, .L%d\n    brp r1, .L%d\n    brz r1, .L%d\n    ldi r2, #-1\n    jmp .L%d\n",negative,done,done,done);
+            fprintf(out,"    brn r0, .L%d\n    brp r1, .L%d\n    brz r1, .L%d\n    ldi r2, #-1\n" K3_LOCAL_JUMP,negative,done,done,done);
             fprintf(out,".L%d:\n    brn r1, .L%d\n    ldi r2, #1\n.L%d:\n",negative,done,done);
         }
         int yes=++g_label_counter;
@@ -943,7 +943,7 @@ static void emit_named_call(FILE *out,const char *name,const char *label)
         int target=find_function(name);
         if(target>=0 && g_functions[target].contract.no_return) {
             int bad=++g_label_counter;
-            fprintf(out,".L%d:\n    trap #-1\n    jmp .L%d\n",bad,bad);
+            fprintf(out,".L%d:\n    trap #-1\n" K3_LOCAL_JUMP,bad,bad);
             return;
         }
     }
@@ -1057,7 +1057,7 @@ static void emit_call_value(FILE *out,expression *e)
     }
     if(strcmp(e->name,"__builtin_trap")==0) {
         int label=++g_label_counter;
-        fprintf(out,".L%d:\n    trap #-1\n    jmp .L%d\n",label,label);return;
+        fprintf(out,".L%d:\n    trap #-1\n" K3_LOCAL_JUMP,label,label);return;
     }
     const char *label=NULL;
     if(u32_builtin(e->name,&label)>=0) g_uses_u32=true;
@@ -1085,7 +1085,7 @@ static void emit_value(FILE *out,int n)
         /* Natural indices in the negative half of the T27 encoding
          * also exceed every representable object bound. */
         fprintf(out,"    brn r0, .L%d\n    li r1, #%lld\n    sub r1, r1, r0\n",bad,(long long)e->value);
-        fprintf(out,"    brp r1, .L%d\n.L%d:\n    trap #-1\n    jmp .L%d\n.L%d:\n",good,bad,bad,good);
+        fprintf(out,"    brp r1, .L%d\n.L%d:\n    trap #-1\n" K3_LOCAL_JUMP ".L%d:\n",good,bad,bad,good);
         break;
     }
     case EX_VA:emit_va_value(out,e);break;
@@ -1145,7 +1145,7 @@ static void emit_value(FILE *out,int n)
         if(e->op==TOK_MINUS) fprintf(out,"    neg r0, r0\n");
         if(e->op==TOK_NOT) {
             int yes=++g_label_counter,done=++g_label_counter;
-            fprintf(out,"    brz r0, .L%d\n    ldi r0, #0\n    jmp .L%d\n.L%d:\n    ldi r0, #1\n.L%d:\n",yes,done,yes,done);
+            fprintf(out,"    brz r0, .L%d\n    ldi r0, #0\n" K3_LOCAL_JUMP ".L%d:\n    ldi r0, #1\n.L%d:\n",yes,done,yes,done);
         }
         break;
     case EX_INCREMENT:
@@ -1195,7 +1195,7 @@ static void emit_value(FILE *out,int n)
         int no=++g_label_counter,done=++g_label_counter;
         emit_value(out,e->left);emit_cond_jump(out,"brz",no);
         if(!e->omitted_middle) emit_value(out,e->right);
-        fprintf(out,"    jmp .L%d\n.L%d:\n",done,no);emit_value(out,e->third);fprintf(out,".L%d:\n",done);break;
+        fprintf(out,K3_LOCAL_JUMP ".L%d:\n",done,no);emit_value(out,e->third);fprintf(out,".L%d:\n",done);break;
     }
     case EX_BINARY:
         diagnose_binary(n);

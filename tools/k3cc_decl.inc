@@ -128,7 +128,7 @@ static void emit_record_copy(FILE *out,int type)
     fprintf(out,"    load r0, [r1]\n    store r0, [r2]\n    addi r4, #-1\n    brz r4, .L%d\n",done);
     fprintf(out,"    addi r2, #1\n    ldi r0, #1\n");
     gen_index_addr(out);
-    fprintf(out,"    jmp .L%d\n.L%d:\n",loop,done);
+    fprintf(out,K3_LOCAL_JUMP ".L%d:\n",loop,done);
 }
 
 static void record_source(FILE *out,int type,int node)
@@ -781,7 +781,7 @@ static void parse_external_declaration(FILE *out)
             type_error("possible fallthrough in forced inline function");
         fprintf(body,".Lexit%d:\n    mov r7, r3\n",g_frame_label);
     }
-    else if(!g_current_noreturn) emit_function_return(body);
+    else if(!g_current_noreturn && g_last_statement_falls) emit_function_return(body);
     g_current_noreturn=false;
     g_in_function=false;g_function_name=NULL;
     int64_t extra=(int64_t)g_frame_max-count-hidden;

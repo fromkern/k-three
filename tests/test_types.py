@@ -32,6 +32,23 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_local_branches_and_terminal_arms(self):
+        self.execute("""
+int choose(int i) {
+ if (i<0) return -1;
+ else if (i) return 41;
+ else return 1;
+}
+int main(void) {
+ int n=0;
+ while (n<3) { ++n; if(n==2)continue; if(n>2)break; }
+ if(choose(-1)!=-1)return 0;
+ return choose(n)+choose(0);
+}""",base=3**27//2+1000)
+        asm=(self.path/'unit.s').read_text()
+        self.assertIn('    brz r5, .L',asm)
+        self.assertNotIn('    ret\n    mov r7, r3\n    ret',asm)
+
     def test_register_suffix_reads_after_nested_side_effects(self):
         self.execute("""
 struct pair { int pad; int value; };

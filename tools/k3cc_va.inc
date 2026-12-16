@@ -46,7 +46,7 @@ static int parse_va_builtin(const char *name)
 static void emit_va_cursor_check(FILE *out,int limit)
 {
     int bad=++g_label_counter,good=++g_label_counter;
-    fprintf(out,"    load r2, [r1]\n    brn r2, .L%d\n    li r4, #%d\n    sub r4, r4, r2\n    brp r4, .L%d\n.L%d:\n    trap #-1\n    jmp .L%d\n.L%d:\n",bad,limit,good,bad,bad,good);
+    fprintf(out,"    load r2, [r1]\n    brn r2, .L%d\n    li r4, #%d\n    sub r4, r4, r2\n    brp r4, .L%d\n.L%d:\n    trap #-1\n" K3_LOCAL_JUMP ".L%d:\n",bad,limit,good,bad,bad,good);
 }
 static void emit_va_value(FILE *out,expression *e)
 {
@@ -73,7 +73,7 @@ static void emit_va_value(FILE *out,expression *e)
         fprintf(out,"    push r1\n    ldi r0, #2\n");gen_index_addr(out);emit_va_cursor_check(out,MAX_ARGS);
         fprintf(out,"    mov r0, r2\n    addi r0, #1\n    store r0, [r1]\n    pop r1\n");
         int stacked=++g_label_counter,load=++g_label_counter;
-        fprintf(out,"    li r4, #4\n    sub r4, r2, r4\n    brz r4, .L%d\n    brp r4, .L%d\n    load r1, [r1]\n    mov r0, r2\n    jmp .L%d\n.L%d:\n",stacked,stacked,load,stacked);
+        fprintf(out,"    li r4, #4\n    sub r4, r2, r4\n    brz r4, .L%d\n    brp r4, .L%d\n    load r1, [r1]\n    mov r0, r2\n" K3_LOCAL_JUMP ".L%d:\n",stacked,stacked,load,stacked);
         fprintf(out,"    ldi r0, #1\n");gen_index_addr(out);
         fprintf(out,"    load r1, [r1]\n    mov r0, r4\n.L%d:\n",load);gen_index_addr(out);
         fprintf(out,"    load r0, [r1]\n");emit_conversion(out,e->type);
