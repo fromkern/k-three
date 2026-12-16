@@ -238,6 +238,39 @@ int f(int n){return "actual"[n]+key[n];}
         self.assertEqual(len(literals),2)
         self.assertEqual(next(s['size'] for s in native['sections'] if s['name']=='.k3.literals'),16)
 
+    def test_private_signed_and_lattice_helpers_share_relocated_code(self):
+        entry=self.path/'entry.s'
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        start=entry.with_suffix('.o')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        objects=[start]
+        for name,body in [('a','int a(int x,int y){return (x/y)|1;}'),
+                          ('b','int b(int x,int y){if(!y)return -1;return (x/y)&13;}'),
+                          ('main','int a(int,int); int b(int,int); int main(void){return a(87,3)+b(39,3);}')]:
+            src=self.path/(name+'.c')
+            src.write_text(body)
+            obj=src.with_suffix('.o')
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj])
+            objects.append(obj)
+        inputs=[read_object(o) for o in objects]
+        section=next(s for s in inputs[1]['sections'] if s['name']=='.k3.arith')
+        for base in (1000000,3**27//2+1000):
+            info={}
+            words,_,layout=link(inputs,base,'_start',footprint=info)
+            self.assertEqual(info['distinct_runtimes'],1)
+            self.assertEqual(info['pooled_savings_cells'],section['size'])
+            self.assertNotIn('__k3_divmod',layout['exports'])
+            image=self.path/'signed.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,*objects,'-o',image])
+            result=self.run_tool([VM,'--stack','2000000','-d',image])
+            # 29 has low trit -1. Its lattice join with 1 is 31, plus 13.
+            self.assertIn('r0 = 44\n',result.stdout)
+            self.assertIn('r7 = 2000000\n',result.stdout)
+        ref=next(r for r in inputs[1]['relocations'] if r['offset']>=section['offset'])
+        ref.update(symbol='fn_main',type='ABS27')
+        with self.assertRaisesRegex(ValueError,'external arithmetic runtime'):
+            link(inputs,1000000,'_start')
+
     def test_arithmetic_pool_uses_normalized_local_relocations(self):
         units=[]
         for i in (1,2):

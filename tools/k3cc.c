@@ -1619,6 +1619,11 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
      * dependency is the checked address helper below. */
     FILE *uword=g_sections && g_unsigned_ops ? compiler_stage() : NULL;
     if(g_unsigned_ops) append_unsigned_runtime(uword ? uword : out);
+    /* Signed division and the trit lattice have no unsigned-runtime
+     * dependencies. Pool their private relocations independently. */
+    FILE *text=out;
+    FILE *arith=g_sections && (g_uses_lattice || g_uses_divmod) ? compiler_stage() : NULL;
+    if(arith) out=arith;
     if(g_uses_lattice) fputs(
         "__k3_lattice:\n    push r5\n    push r3\n"
         "    push r6\n"
@@ -1766,6 +1771,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         fprintf(out, "    pop r3\n    pop r5\n    jmp r5\n\n");
     }
 
+    out=text;
     /* Address formation is modulo 3^27; this does not change signed integer
      * arithmetic or validate out-of-object indices. Split same-sign overflow
      * into bounded operations so every intermediate fits a native T27 word.
@@ -1880,6 +1886,10 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
     if(uword) {
         fprintf(out,".section .k3.uword\n");
         compiler_copy_stage(out,uword);
+    }
+    if(arith) {
+        fprintf(out,".section .k3.arith\n");
+        compiler_copy_stage(out,arith);
     }
     if(g_softirq_code) {
         fprintf(out,".section .softirqentry.text\n");

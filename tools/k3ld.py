@@ -118,7 +118,7 @@ def initial_stack(obj):
         if section['name']!='.data..init_thread_info':continue
         # Pooled literals move out before the stack is extended in place.
         tail=sections[sections.index(section)+1:]
-        require(all(s['name'] in (LITERALS,UWORD) for s in tail) and section['size']==4,
+        require(all(s['name'] in (LITERALS,*RUNTIME_SETS) for s in tail) and section['size']==4,
                 'invalid initial thread layout')
         require(any(s['name']=='g_init_thread_info' and s['global'] and
                     s['offset']==section['offset'] for s in obj['symbols'])
@@ -131,8 +131,10 @@ TEXT_SETS=('.softirqentry.text','.sched.text')
 
 LITERALS='.k3.literals'
 UWORD='.k3.uword'
+ARITH='.k3.arith'
+RUNTIME_SETS=(UWORD,ARITH)
 
-def collect_uword(obj,start,end,pool,interned):
+def collect_runtime(obj,start,end,pool,interned):
     """Fold only complete private code with identical local relocation targets."""
     labels={s['name']:s['offset'] for s in obj['symbols']
             if start<=s['offset']<end and not s['global']}
@@ -177,7 +179,7 @@ def collect_literals(obj,start,end,pool,interned):
 def linker_sets():
     # Collected linker sets are a contiguous suffix in each input. Keep
     # original coordinates until final addresses for all sets are known.
-    layouts={LITERALS:(1,None,None),UWORD:(1,None,None),
+    layouts={LITERALS:(1,None,None),UWORD:(1,None,None),ARITH:(1,None,None),
              '.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
              '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
              '__param':(7,'g___start___param','g___stop___param'),
@@ -207,7 +209,7 @@ def plan_sections(objects,base,footprint):
     layouts=linker_sets()
     payloads={name:[] for name in layouts}
     literals={}
-    runtimes={}
+    runtimes={name:{} for name in RUNTIME_SETS}
     collected=0
     for obj in objects:
         stack=initial_stack(obj)
@@ -224,8 +226,8 @@ def plan_sections(objects,base,footprint):
                     'expected complete trailing records in '+name)
             start=section['offset']
             before=len(payloads[name])
-            if name==UWORD:
-                position=collect_uword(obj,start,end,payloads[name],runtimes)
+            if name in RUNTIME_SETS:
+                position=collect_runtime(obj,start,end,payloads[name],runtimes[name])
             elif name==LITERALS:
                 position=collect_literals(obj,start,end,payloads[name],literals)
             else:
@@ -267,7 +269,8 @@ def plan_sections(objects,base,footprint):
                          input_cells=raw,padding_cells=padding_cells,stack_growth_cells=stack_cells,
                          pooled_savings_cells=saved,excess_cells=max(0,total-WORDS),
                          literal_cells=len(payloads[LITERALS]),distinct_literals=len(literals),
-                         runtime_cells=len(payloads[UWORD]),distinct_runtimes=len(runtimes))
+                         runtime_cells=sum(len(payloads[key]) for key in RUNTIME_SETS),
+                         distinct_runtimes=sum(len(pool) for pool in runtimes.values()))
     require(total<=WORDS,'linked image exceeds tool word capacity')
     return plan,payloads
 
@@ -365,7 +368,7 @@ def link(objects,base,entry,*,footprint=None):
             require(0<=target<R,'relocated target exceeds architectural namespace')
             site=relocated(relocation['offset'])
             if kind=='REL17' and spans:
-                require(not any(first<=relocation['offset']<last and section not in TEXT_SETS and section!=UWORD
+                require(not any(first<=relocation['offset']<last and section not in TEXT_SETS and section not in RUNTIME_SETS
                                 for first,last,section,_ in spans),'branch inside linker set')
             index=site-base
             if kind=='REL17':
