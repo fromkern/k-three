@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
-from k3ld import initial_stack, link, read_object
+from k3ld import active_sets, initial_stack, link, read_object
 
 # Keep the scope explicit. This is a diagnostic link of the boot dependencies,
 # independent of Kbuild's complete vmlinux target.
@@ -25,7 +25,7 @@ TARGETS = [
     'mm/init-mm.o', 'kernel/nsproxy.o', 'kernel/pid.o', 'kernel/cred.o',
     'fs/file.o', 'fs/fs_struct.o', 'kernel/signal.o', 'kernel/irq/dummychip.o',
     'kernel/irq/irqdesc.o', 'kernel/irq/chip.o', 'kernel/softirq.o',
-    'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o',
+    'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o', 'kernel/printk/nbcon.o',
     'kernel/panic.o', 'lib/cmdline.o', 'lib/find_bit.o',
     'drivers/char/random.o', 'arch/k3/lib/random_linux.o',
 ]
@@ -85,10 +85,10 @@ def audit(work, build):
         local = {s['name'] for s in obj['symbols']} | set(obj.get('weak', []))
         for name in sorted({r['symbol'] for r in obj['relocations'] if r['symbol']} - local):
             imports[name].append(target)
-    # k3ld publishes the setup bounds only for a real collected table.
-    if sections.get('.init.setup'):
-        for name in ('g___setup_start', 'g___setup_end'):
-            exports[name].append('<linker>')
+    for _, layout in active_sets(sections):
+        for name in layout[1:]:
+            if name is not None:
+                exports[name].append('<linker>')
     unresolved = {key: values for key, values in imports.items() if key not in exports}
     conflicts = {key: strong for key, values in exports.items()
                  if len(strong := [t for t in values if key not in inputs.get(t, {}).get('weak', [])]) > 1}

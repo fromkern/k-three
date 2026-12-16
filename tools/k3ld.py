@@ -125,15 +125,9 @@ def initial_stack(obj):
         return section
     return None
 
-def link(objects,base,entry):
-    require(integer(base,0,R-1),'invalid image base')
-    require(1<=len(objects)<=1024,'expected 1..1024 input objects')
-    words=[]
-    modules=[]
-    exports={}
-    weak_exports=set()
+def linker_sets():
     # Collected linker sets are a contiguous suffix in each input. Keep
-    # original coordinates until final addresses for both sets are known.
+    # original coordinates until final addresses for all sets are known.
     layouts={'.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
              '__param':(7,'g___start___param','g___stop___param'),
              '.init.setup':(3,'g___setup_start','g___setup_end')}
@@ -142,6 +136,23 @@ def link(objects,base,entry):
         begin='g___initcall_start' if level=='early' else (
             'g___initcall'+level+'_start' if level.isdigit() else None)
         layouts[name]=(1,begin,'g___initcall_end' if name==INITCALLS[-1] else None)
+    return layouts
+
+def active_sets(payloads):
+    has_initcalls=any(payloads.get(name) for name in INITCALLS)
+    for name,layout in linker_sets().items():
+        # Empty levels share the next boundary, as in the kernel script.
+        if payloads.get(name) or (has_initcalls and name in INITCALLS):
+            yield name,layout
+
+def link(objects,base,entry):
+    require(integer(base,0,R-1),'invalid image base')
+    require(1<=len(objects)<=1024,'expected 1..1024 input objects')
+    words=[]
+    modules=[]
+    exports={}
+    weak_exports=set()
+    layouts=linker_sets()
     payloads={name:[] for name in layouts}
     moves=[]
     collected=0
@@ -210,15 +221,13 @@ def link(objects,base,entry):
                 require(name not in exports,'duplicate export: '+name)
                 exports[name]=value
     origins={}
-    has_initcalls=any(payloads[name] for name in INITCALLS)
-    for name,records in payloads.items():
-        # Empty levels share the next boundary, as in the kernel script.
-        if not records and not (has_initcalls and name in INITCALLS):continue
+    for name,layout in active_sets(payloads):
+        records=payloads[name]
         require(len(words)+len(records)<=WORDS and base+len(words)+len(records)<R,
                 'linker set exceeds image capacity')
         origins[name]=base+len(words)
         words.extend(records)
-        for symbol,address in zip(layouts[name][1:],(origins[name],base+len(words))):
+        for symbol,address in zip(layout[1:],(origins[name],base+len(words))):
             if symbol is None:continue
             require(symbol not in exports,'duplicate export: '+symbol)
             exports[symbol]=address
