@@ -987,7 +987,7 @@ static void emit_value(FILE *out,int n)
         break;
     }
     case EX_VA:emit_va_value(out,e);break;
-    case EX_NUMBER:fprintf(out,"    li r0, #%lld\n",(long long)e->value);break;
+    case EX_NUMBER:emit_integer_load(out,0,e->value);break;
     case EX_STRING:case EX_FUNCTION:emit_address(out,n);fprintf(out,"    mov r0, r1\n");break;
     case EX_VARIABLE:case EX_DEREFERENCE:case EX_MEMBER:
         emit_address(out,n);

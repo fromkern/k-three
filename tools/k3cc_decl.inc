@@ -709,7 +709,8 @@ static void parse_external_declaration(FILE *out)
             fprintf(out,"    li r5, #%d\n    add r5, r7, r5\n    load r5, [r5]\n    push r5\n",2*i-2+hidden);
         }
     }
-    fprintf(out,"    li r1, #%d\n    add r3, r7, r1\n",count+hidden);
+    emit_integer_load(out,1,count+hidden);
+    fprintf(out,"    add r3, r7, r1\n");
     for(int i=0;i<count;i++) {
         enum type_kind kind=g_types[parameters[i]].kind;
         if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_SHORT || kind==TY_USHORT || kind==TY_BOOL) {
@@ -740,7 +741,8 @@ static void parse_external_declaration(FILE *out)
     else if(!g_current_noreturn) emit_function_return(body);
     g_current_noreturn=false;
     g_in_function=false;g_function_name=NULL;
-    fprintf(out,"    li r1, #%zu\n    sub r7, r7, r1\n",g_frame_max-(size_t)(count+hidden));
+    emit_integer_load(out,1,(int64_t)g_frame_max-count-hidden);
+    fprintf(out,"    sub r7, r7, r1\n");
     if(!g_forcing_inline) fprintf(out,".equ __frame_%d, %zu\n",g_frame_label,g_frame_max);
     if(g_verbose_asm) {
         fprintf(out,"; native T27 %s: arguments=%d, frame=%zu words, signed_wrap=%d, pointer_wrap=%d\n",function_name,count,g_frame_max,g_wrap_signed,g_wrap_pointers);

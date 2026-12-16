@@ -32,6 +32,17 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_four_trit_local_and_literal_boundaries(self):
+        code="""
+int main(void){
+ int pad[39]; int near=40; int far=41;
+ pad[0]=near; pad[38]=far;
+ return pad[0]+pad[38]-39;
+}"""
+        self.execute(code)
+        asm=(self.path/'unit.s').read_text().splitlines()
+        for load in ('ldi r1, #-40','li r1, #-41','ldi r0, #40','li r0, #41'):
+            self.assertIn('    '+load,asm)
     def test_inferred_local_array_bounds(self):
         self.execute("""
 int main(void){

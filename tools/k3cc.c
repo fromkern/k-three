@@ -478,6 +478,14 @@ static void loop_pop(void)
     }
 }
 
+/* A signed four-trit immediate takes a single instruction. Keep symbolic
+ * references in two-cell LI form for the assembler and linker. */
+static void emit_integer_load(FILE *out, int reg, int64_t value)
+{
+    const char *op = value >= -40 && value <= 40 ? "ldi" : "li";
+    fprintf(out, "    %s r%d, #%lld\n", op, reg, (long long)value);
+}
+
 static void gen_local_addr(FILE *out, int loc)
 {
     /* r3 is the frame pointer: it points one word above the first pushed
@@ -487,7 +495,7 @@ static void gen_local_addr(FILE *out, int loc)
      * expression temporaries are pushed on the stack. */
     int extent = g_locals[loc].is_array || g_locals[loc].struct_idx >= 0 ? g_locals[loc].size : 1;
     int offset = -(g_locals[loc].index + extent);
-    fprintf(out, "    li r1, #%d\n", offset);
+    emit_integer_load(out, 1, offset);
     fprintf(out, "    add r1, r3, r1\n");
 }
 
