@@ -1,0 +1,58 @@
+--- a/include/linux/moduleparam.h
++++ b/include/linux/moduleparam.h
+@@ -411,13 +411,20 @@
+ 
+ typedef int (*parse_unknown_fn)(char *param, char *val, const char *doing, void *arg);
+ 
++/* Internal initcall bounds include -1 and match kernel_param.level. */
++#ifdef __K3_NATIVE_T27__
++typedef int kparam_level_t;
++#else
++typedef s16 kparam_level_t;
++#endif
++
+ /* Called on module insert or kernel boot */
+ extern char *parse_args(const char *name,
+ 		      char *args,
+ 		      const struct kernel_param *params,
+ 		      unsigned num,
+-		      s16 level_min,
+-		      s16 level_max,
++		      kparam_level_t level_min,
++		      kparam_level_t level_max,
+ 		      void *arg, parse_unknown_fn unknown);
+ 
+ /* Called by module remove. */
+--- a/kernel/params.c
++++ b/kernel/params.c
+@@ -119,8 +119,8 @@
+ 		     const char *doing,
+ 		     const struct kernel_param *params,
+ 		     unsigned num_params,
+-		     s16 min_level,
+-		     s16 max_level,
++		     kparam_level_t min_level,
++		     kparam_level_t max_level,
+ 		     void *arg, parse_unknown_fn handle_unknown)
+ {
+ 	unsigned int i;
+@@ -162,8 +162,8 @@
+ 		 char *args,
+ 		 const struct kernel_param *params,
+ 		 unsigned num,
+-		 s16 min_level,
+-		 s16 max_level,
++		 kparam_level_t min_level,
++		 kparam_level_t max_level,
+ 		 void *arg, parse_unknown_fn unknown)
+ {
+ 	char *param, *val, *err = NULL;
+@@ -421,7 +421,7 @@
+ 		       unsigned int min, unsigned int max,
+ 		       void *elem, int elemsize,
+ 		       int (*set)(const char *, const struct kernel_param *kp),
+-		       s16 level,
++		       kparam_level_t level,
+ 		       unsigned int *num)
+ {
+ 	int ret;

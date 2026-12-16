@@ -3,6 +3,24 @@
 #define K3_LOG_HEADER_H
 #include <asm/k3_scale.h>
 #include <asm/k3_div54.h>
+#include <asm/k3_math54.h>
+
+/* Signed monotonic deltas truncate toward zero. Divide the magnitude
+ * before formatting so negative sub-microsecond intervals print as 0. */
+static inline void k3_log_elapsed_us(char *buf, const __k3_s54 *end,
+                                     const __k3_s54 *start)
+{
+    __k3_s54 delta;
+    __k3_u54 magnitude;
+    if (!k3_s54_combine(end, start, 1, 0, &delta))
+        __builtin_trap();
+    int negative = k3_s54_magnitude(&delta, &magnitude);
+    k3_u54_div_word(&magnitude, 1000);
+    if (negative && (magnitude.low || magnitude.high))
+        *buf++ = '-';
+    int n = k3_num_to_str54(buf, 26, &magnitude, 0);
+    buf[n] = 0;
+}
 
 /* Linux printk time is a seconds field of at least five columns
  * followed by six truncated decimal microsecond digits. The full

@@ -13,6 +13,14 @@
 #define barrier() __builtin_k3_compiler_barrier()
 #define CC_HAS_TYPEOF_UNQUAL 0
 
+/* No address instrumentation exists on the T27 target. Do not let a
+ * future instrumented build silently lose the early entry exclusion. */
+#if defined(CONFIG_KASAN) || defined(__SANITIZE_ADDRESS__)
+#error K3 requires a real no_sanitize_address attribute for instrumented builds
+#else
+#define __no_sanitize_address
+#endif
+
 #define __compiler_offsetof(type, member) __builtin_offsetof(type, member)
 
 #endif

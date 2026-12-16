@@ -11,6 +11,17 @@ int k3_printk_ops(void)
     __k3_u54 seq = { 9, 1 };
     __k3_u54 stamp = { 1999, 0 };
     char out[96];
+    __k3_s54 a = { 999, 0 }, b = { 0, 0 };
+    k3_log_elapsed_us(out, &b, &a);
+    if (out[0] != '0' || out[1]) return -21;
+    a.high = 1;
+    const char *elapsed = "-7625597485";
+    k3_log_elapsed_us(out, &b, &a);
+    for (int i = 0; i < 12; ++i)
+        if (out[i] != elapsed[i]) return -22;
+    k3_log_elapsed_us(out, &a, &b);
+    for (int i = 0; i < 11; ++i)
+        if (out[i] != elapsed[i + 1]) return -23;
     const char *expected = "29,7625597484996,1,c,caller=C2;";
     const char *short_time = "[    0.000001]";
     if (k3_log_time(stamp, out) != 14)

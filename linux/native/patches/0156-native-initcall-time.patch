@@ -1,0 +1,29 @@
+--- a/init/main.c
++++ b/init/main.c
+@@ -25,6 +25,9 @@
+ #include <linux/proc_fs.h>
+ #include <linux/binfmts.h>
+ #include <linux/kernel.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_log_header.h>
++#endif
+ #include <linux/syscalls.h>
+ #include <linux/stackprotector.h>
+ #include <linux/string.h>
+@@ -1239,8 +1242,16 @@
+ 	ktime_t rettime, *calltime = data;
+ 
+ 	rettime = ktime_get();
++#ifdef __K3_NATIVE_T27__
++	char elapsed[28];
++
++	k3_log_elapsed_us(elapsed, &rettime, calltime);
++	printk(KERN_DEBUG "initcall %pS returned %d after %s usecs\n",
++	       fn, ret, elapsed);
++#else
+ 	printk(KERN_DEBUG "initcall %pS returned %d after %lld usecs\n",
+ 		 fn, ret, (unsigned long long)ktime_us_delta(rettime, *calltime));
++#endif
+ }
+ 
+ static __init_or_module void
