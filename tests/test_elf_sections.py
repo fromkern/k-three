@@ -401,6 +401,7 @@ int a=1,b=2,c,d;
 const int e=3,f=4;
 int __attribute__((section(".init.data"))) seed=5;
 int __attribute__((section(".init.text"))) initial(void){return seed;}
+int __attribute__((section(".ref.text"))) bridge(void){return initial();}
 int first(void){return a+b+c;}
 int second(void){return d+e+f;}
 """)
@@ -409,7 +410,7 @@ int second(void){return d+e+f;}
         for flags in (grouped[:1],grouped[1:],grouped):
             self.run_tool([*cc,*flags,'-c',source,'-o',obj])
             native=read_object(obj)
-            placement={'.text':['fn_first','fn_second'],'.data':['g_a','g_b'],
+            placement={'.text':['fn_first','fn_second'],'.ref.text':['fn_bridge'],'.data':['g_a','g_b'],
                        '.rodata':['g_e','g_f'],'.bss':['g_c','g_d'],
                        '.init.text':['fn_initial'],'.init.data':['g_seed']}
             self.assertCountEqual([s['name'] for s in native['sections']],placement)
@@ -510,6 +511,8 @@ int main(void){return init()+one+two+zero;}
         result=self.run_tool([VM,'--stack','2000000','-d',image])
         self.assertIn('r0 = 42\n',result.stdout)
         for text in ['int __attribute__((section(".init.text"))) x;',
+                     'int __attribute__((section(".ref.text"))) x;',
+                     'int __attribute__((section(".ref.text"),section(".init.text"))) f(void){return 1;}',
                      'int f(void) __attribute__((section(".init.data")));',
                      'int __attribute__((section(".unknown"))) x;']:
             source.write_text(text)
