@@ -1,0 +1,139 @@
+--- a/include/linux/blkdev.h
++++ b/include/linux/blkdev.h
+@@ -1812,10 +1812,14 @@
+ static inline void printk_all_partitions(void)
+ {
+ }
++#ifdef __K3_NATIVE_T27__
++#include <linux/root_dev.h>
++#else
+ static inline int early_lookup_bdev(const char *pathname, dev_t *dev)
+ {
+ 	return -EINVAL;
+ }
++#endif
+ #endif /* CONFIG_BLOCK */
+ 
+ int bdev_freeze(struct block_device *bdev);
+--- a/include/linux/root_dev.h
++++ b/include/linux/root_dev.h
+@@ -15,4 +15,12 @@
+ 
+ extern dev_t ROOT_DEV;
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_BLOCK)
++#include <linux/errno.h>
++static inline int early_lookup_bdev(const char *pathname, dev_t *dev)
++{
++	return -EINVAL;
++}
+ #endif
++
++#endif
+--- a/init/do_mounts.h
++++ b/init/do_mounts.h
+@@ -1,6 +1,8 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+ #include <linux/kernel.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ #include <linux/blkdev.h>
++#endif
+ #include <linux/init.h>
+ #include <linux/syscalls.h>
+ #include <linux/unistd.h>
+--- a/init/do_mounts.c
++++ b/init/do_mounts.c
+@@ -21,7 +21,9 @@
+ #include <linux/fs_struct.h>
+ #include <linux/slab.h>
+ #include <linux/ramfs.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TMPFS)
+ #include <linux/shmem_fs.h>
++#endif
+ #include <linux/ktime.h>
+ 
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_ROOT_NFS)
+@@ -216,10 +218,15 @@
+ 	struct page *page = alloc_page(GFP_KERNEL);
+ 	char *fs_names = page_address(page);
+ 	char *p;
++#ifdef __K3_NATIVE_T27__
++	/* Space for two full natural 27-trit components and the NUL. */
++	char b[sizeof("unknown-block(7625597484986,7625597484986)")];
++#else
+ 	char b[BDEVNAME_SIZE];
++#endif
+ 	int num_fs, i;
+ 
+-	scnprintf(b, BDEVNAME_SIZE, "unknown-block(%u,%u)",
++	scnprintf(b, sizeof(b), "unknown-block(%u,%u)",
+ 		  MAJOR(ROOT_DEV), MINOR(ROOT_DEV));
+ 	if (root_fs_names)
+ 		num_fs = split_fs_names(fs_names, PAGE_SIZE);
+@@ -250,7 +257,9 @@
+ 		printk("VFS: Cannot open root device \"%s\" or %s: error %d\n",
+ 				pretty_name, b, err);
+ 		printk("Please append a correct \"root=\" boot option; here are the available partitions:\n");
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ 		printk_all_partitions();
++#endif
+ 
+ 		if (root_fs_names)
+ 			num_fs = list_bdev_fs_names(fs_names, PAGE_SIZE);
+@@ -276,7 +285,9 @@
+ 	}
+ 
+ 	printk("List of all partitions:\n");
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BLOCK)
+ 	printk_all_partitions();
++#endif
+ 	printk("No filesystem could mount root, tried: ");
+ 	for (i = 0, p = fs_names; i < num_fs; i++, p += strlen(p)+1)
+ 		printk(" %s", p);
+@@ -454,13 +465,35 @@
+ 
+ 	pr_info("Waiting for root device %s...\n", root_device_name);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (root_wait > 0) {
++		struct timespec64 duration = {
++			.tv_sec = { root_wait / MSEC_PER_SEC, 0 },
++			.tv_nsec = (root_wait % MSEC_PER_SEC) * NSEC_PER_MSEC,
++		};
++		ktime_t now = ktime_get_raw();
++		ktime_t delta = timespec64_to_ktime(duration);
++
++		k3_ktime_add_safe(&now, &delta, &end);
++	}
++#else
+ 	end = ktime_add_ms(ktime_get_raw(), root_wait);
++#endif
+ 
+ 	while (!driver_probe_done() ||
+ 	       early_lookup_bdev(root_device_name, &ROOT_DEV) < 0) {
+ 		msleep(5);
++#ifdef __K3_NATIVE_T27__
++		if (root_wait > 0) {
++			ktime_t now = ktime_get_raw();
++
++			if (k3_ktime_after(&now, &end))
++				break;
++		}
++#else
+ 		if (root_wait > 0 && ktime_after(ktime_get_raw(), end))
+ 			break;
++#endif
+ 	}
+ 
+ 	async_synchronize_full();
+@@ -533,8 +566,10 @@
+ static bool is_tmpfs;
+ static int rootfs_init_fs_context(struct fs_context *fc)
+ {
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TMPFS)
+ 	if (IS_ENABLED(CONFIG_TMPFS) && is_tmpfs)
+ 		return shmem_init_fs_context(fc);
++#endif
+ 
+ 	return ramfs_init_fs_context(fc);
+ }
