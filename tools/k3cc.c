@@ -1614,7 +1614,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
     FILE *uword=g_sections && g_unsigned_ops ? compiler_stage() : NULL;
     if(g_unsigned_ops) append_unsigned_runtime(uword ? uword : out);
     if(g_uses_lattice) fputs(
-        "__k3_lattice:\n"
+        "__k3_lattice:\n    push r5\n    push r3\n"
         "    push r6\n"
         "    push r2\n"
         "    ldi r2, #27\n"
@@ -1661,7 +1661,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         "    pop r2\n"
         "    pop r6\n"
         "    mov r0, r3\n"
-        "    ret\n"
+        "    pop r3\n    pop r5\n    jmp r5\n"
         ,out);
 
     /* Signed division/modulo helper, emitted only when used.
@@ -1671,7 +1671,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
      * this version builds the powers b*3^k and 3^k on the stack (O(trits))
      * and then subtracts them from the largest down.  r0/r1 hold the
      * dividend/divisor, r3 the quotient, r4 the remainder; r2 and r5 are
-     * scratch.  The caller saves r3 and r6 around the call. */
+     * scratch. Save the frame and continuation, leaving r6 untouched. */
     if (g_uses_divmod) {
         fprintf(out, "; __k3_divmod: r0 = r0 / r1, r1 = r0 %% r1 (toward zero)\n");
         fprintf(out, "; Ternary long division: O(trits) shifted subtraction.\n");
@@ -1679,8 +1679,8 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         fprintf(out, "    brnz r1, .Ldiv_go\n");
         fprintf(out, "    ldi r0, #0\n");
         fprintf(out, "    ldi r1, #0\n");
-        fprintf(out, "    ret\n");
-        fprintf(out, ".Ldiv_go:\n");
+        fprintf(out, "    jmp r5\n");
+        fprintf(out, ".Ldiv_go:\n    push r5\n    push r3\n");
         /* Save sign(a) then sign(b) on the stack. */
         fprintf(out, "    mov r2, r0\n");
         fprintf(out, "    cmpi r2, #0\n");
@@ -1757,7 +1757,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         fprintf(out, "    neg r4, r4\n");
         fprintf(out, ".Ldiv_remdone:\n");
         fprintf(out, "    mov r1, r4\n");
-        fprintf(out, "    ret\n\n");
+        fprintf(out, "    pop r3\n    pop r5\n    jmp r5\n\n");
     }
 
     /* Address formation is modulo 3^27; this does not change signed integer

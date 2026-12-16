@@ -32,6 +32,22 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_register_suffix_reads_after_nested_side_effects(self):
+        self.execute("""
+struct pair { int pad; int value; };
+volatile int cell;
+int step(void) { cell=12; return 3; }
+int combine(int a,int b,int *c,int d){return (a+b+*c+d);}
+int probe(struct pair *p,int a,int b,int c){return p->value+a+b+c;}
+int main(void){
+ struct pair pair;
+ pair.value=15;
+ if(combine(step(),cell,&pair.value,12)!=42)return 1;
+ return probe(&pair,cell,3,12);
+}""")
+        asm=(self.path/'unit.s').read_text()
+        self.assertIn('    ldi r4, #12',asm)
+
     def test_nested_frame_and_indirect_stores(self):
         self.execute("""
 struct inner { int pad; int value; };

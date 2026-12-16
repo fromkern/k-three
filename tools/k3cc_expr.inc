@@ -708,10 +708,19 @@ static int parse_typeof_type(void)
     expect_tok(TOK_RPAREN,"')' after typeof");
     g_expression_depth--;return type;
 }
+/* These private arithmetic leaves take their continuation in r5.
+ * It follows the LI and branch in a non-wrapping image, so even at
+ * base zero it cannot encode address zero. The helper saves the
+ * frame pointer once in its shared body. No public C ABI change. */
+static void emit_arithmetic_leaf(FILE *out,const char *target)
+{
+    int done=++g_label_counter;
+    fprintf(out,"    li r5, .L%d\n    brnz r5, %s\n.L%d:\n",done,target,done);
+}
 static void emit_division(FILE *out,bool remainder)
 {
     g_uses_divmod=true;
-    fprintf(out,"    push r6\n    push r3\n    call __k3_divmod\n    pop r3\n    pop r6\n");
+    emit_arithmetic_leaf(out,"__k3_divmod");
     if(remainder) fprintf(out,"    mov r0, r1\n");
 }
 static void emit_truth_value(FILE *out)
@@ -819,7 +828,8 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
     else if(op==TOK_SLASH || op==TOK_PERCENT) emit_division(out,op==TOK_PERCENT);
     else if(op==TOK_AMP || op==TOK_BITOR) {
         g_uses_lattice=true;
-        fprintf(out,"    push r6\n    push r3\n    ldi r2, #%d\n    call __k3_lattice\n    pop r3\n    pop r6\n",op==TOK_BITOR ? 1 : 0);
+        fprintf(out,"    ldi r2, #%d\n",op==TOK_BITOR ? 1 : 0);
+        emit_arithmetic_leaf(out,"__k3_lattice");
     }
     else if(op==TOK_SHL || op==TOK_SHR) fprintf(out,"    %s r0, r0, r1\n",op==TOK_SHL ? "shl" : "shr");
     else {
@@ -966,6 +976,43 @@ static void emit_record_argument(FILE *out,int arg,int type)
     if(words) emit_record_copy(out,type);
 }
 
+/* A suffix of simple arguments can be evaluated directly into ABI
+ * registers. Do not commute loads (including volatile ones), and never
+ * keep a register live across a nested call or a conversion helper. */
+static bool direct_argument(expression *call,int i,int f)
+{
+    expression *arg=&g_nodes[call->arguments[i]];
+    if(f>=0 && i<g_functions[f].arity) {
+        enum type_kind dest=g_types[g_functions[f].parameter_types[i]].kind;
+        if(dest!=TY_WORD && dest!=TY_UNSIGNED_WORD && dest!=TY_POINTER && dest!=TY_ENUM)
+            return false;
+    }
+    if(arg->kind==EX_NUMBER || arg->kind==EX_STRING || arg->kind==EX_FUNCTION) return true;
+    if(arg->kind==EX_ADDRESS) return g_nodes[arg->left].kind==EX_VARIABLE;
+    if(arg->kind!=EX_VARIABLE) return false;
+    enum type_kind kind=g_types[arg->type].kind;
+    return kind==TY_WORD || kind==TY_UNSIGNED_WORD || kind==TY_POINTER ||
+           kind==TY_ENUM || kind==TY_ARRAY;
+}
+static void emit_direct_argument(FILE *out,int n,int reg)
+{
+    expression *arg=&g_nodes[n];
+    if(arg->kind==EX_NUMBER) { emit_integer_load(out,reg,arg->value);return; }
+    if(arg->kind==EX_STRING) {
+        g_addressed_literal[arg->value]=true;
+        fprintf(out,"    li r%d, __str_%lld\n",reg,(long long)arg->value);
+        return;
+    }
+    if(arg->kind==EX_FUNCTION) { fprintf(out,"    li r%d, fn_%s\n",reg,arg->name);return; }
+    bool address=arg->kind==EX_ADDRESS;
+    if(address) arg=&g_nodes[arg->left];
+    if(arg->local) {
+        emit_integer_load(out,reg,arg->value);
+        fprintf(out,"    add r%d, r3, r%d\n",reg,reg);
+    } else fprintf(out,"    li r%d, g_%s\n",reg,g_globals[arg->reference]);
+    if(arg->record_parameter || (!address && g_types[arg->type].kind!=TY_ARRAY))
+        fprintf(out,"    load r%d, [r%d]\n",reg,reg);
+}
 static void emit_call_value(FILE *out,expression *e)
 {
     if(!strcmp(e->name,"__builtin_return_address")) {
@@ -981,21 +1028,22 @@ static void emit_call_value(FILE *out,expression *e)
         fprintf(out,"    li r0, #%d\n",constant_query(e->arguments[0]));return;
     }
     bool aggregate=emit_result_slot(out,e);
-    /* Only the final scalar can remain live in r0. Earlier operands
-     * retain their snapshots across arbitrary nested calls. The fifth
-     * argument and variadics still use the normal overflow area. */
-    bool tail_register=e->argc>0 && e->argc<=4 &&
-        g_types[value_type(e->arguments[e->argc-1])].kind!=TY_STRUCT;
-    for(int i=0;i<e->argc;i++) {
+    static const int registers[5]={0,1,2,4,5};
+    int f=find_function(e->name),prefix=e->argc;
+    if(prefix<=4) {
+        while(prefix>1 && direct_argument(e,prefix-1,f)) prefix--;
+    }
+    bool tail_register=prefix>0 && prefix<=4 &&
+        g_types[value_type(e->arguments[prefix-1])].kind!=TY_STRUCT;
+    for(int i=0;i<prefix;i++) {
         int arg=e->arguments[i],type=value_type(arg);
         if(g_types[type].kind==TY_STRUCT) {
             emit_record_argument(out,arg,type);
             continue;
         }
         emit_value(out,arg);
-        int f=find_function(e->name);
         if(f>=0) emit_conversion(out,i<g_functions[f].arity ? g_functions[f].parameter_types[i] : integer_promotion_type(value_type(e->arguments[i])));
-        if(!tail_register || i+1!=e->argc) fprintf(out,"    push r0\n");
+        if(!tail_register || i+1!=prefix) fprintf(out,"    push r0\n");
     }
     if(strcmp(e->name,"print")==0 || strcmp(e->name,"putc")==0 || strcmp(e->name,"puts")==0) {
         if(!tail_register) fprintf(out,"    pop r0\n");
@@ -1013,12 +1061,12 @@ static void emit_call_value(FILE *out,expression *e)
     }
     const char *label=NULL;
     if(u32_builtin(e->name,&label)>=0) g_uses_u32=true;
-    static const int registers[5]={0,1,2,4,5};
     if(e->argc>5) emit_stack_arguments(out,e->argc);
     else {
-        if(tail_register && e->argc>1)
-            fprintf(out,"    mov r%d, r0\n",registers[e->argc-1]);
-        for(int i=e->argc-1-tail_register;i>=0;i--) fprintf(out,"    pop r%d\n",registers[i]);
+        if(tail_register && prefix>1)
+            fprintf(out,"    mov r%d, r0\n",registers[prefix-1]);
+        for(int i=prefix;i<e->argc;i++) emit_direct_argument(out,e->arguments[i],registers[i]);
+        for(int i=prefix-1-tail_register;i>=0;i--) fprintf(out,"    pop r%d\n",registers[i]);
         if(e->argc==5) fprintf(out,"    push r5\n");
     }
     fprintf(out,"    push r6\n    push r3\n");
