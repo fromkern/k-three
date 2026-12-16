@@ -427,6 +427,23 @@ static char text[]="a" "b";
 int main(void){if(sizeof(names)!=3||sizeof(data)!=3||sizeof(text)!=3)return -1;
 return names[1][1]-text[1]+data[2]+32;}''')
 
+    def test_grouped_static_record_literals(self):
+        self.execute("""typedef struct {unsigned long bits[2];int *ns;} Set;
+struct Cred {Set active;Set limit;};
+int n=11;
+Set first=(((Set){{7,8},&n}));
+struct Cred root={.active=((Set){{1,2},&n}),.limit=((Set){{3,4},&n})};
+int main(void){
+ if(first.bits[1]!=8 || root.limit.bits[0]!=3)return -1;
+ return first.bits[0]+root.active.bits[1]+*first.ns+*root.active.ns+*root.limit.ns;}""")
+        c=self.path/'bad.c'
+        for suffix,msg in [('((A){1};',"after static record literal"),
+                           ('((B){1});','incompatible static record literal')]:
+            c.write_text('typedef struct {int x;} A; typedef struct {int y;} B; A a='+suffix)
+            result=self.run_tool([CC,str(c),'-o',str(self.path/'bad.s')])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(msg,result.stderr)
+
     def test_static_nested_record_literal(self):
         self.execute('''typedef struct {int n;int *p;} Cell;
 struct Lock {union {Cell rlock;};};

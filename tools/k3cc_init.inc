@@ -134,23 +134,18 @@ static void initialize_local_record(initializer_target *target,int type,int offs
 /* A file-scope record literal used by value initializes the destination
  * directly. Look ahead before parsing a type so ordinary scalar casts can
  * still initialize the first field through brace elision. */
-static bool static_record_literal(int type)
+static size_t static_record_prefix(int type)
 {
-    if(g_types[type].kind!=TY_STRUCT || cur_tok()->type!=TOK_LPAREN) return false;
+    if(g_types[type].kind!=TY_STRUCT || cur_tok()->type!=TOK_LPAREN) return 0;
+    size_t start=g_token_pos+1;
+    while(start<g_token_count && g_tokens[start].type==TOK_LPAREN) start++;
     int depth=1;
-    for(size_t i=g_token_pos+1;i+1<g_token_count;i++) {
+    for(size_t i=start;i+1<g_token_count;i++) {
         if(g_tokens[i].type==TOK_LPAREN) depth++;
         if(g_tokens[i].type!=TOK_RPAREN || --depth) continue;
-        if(g_tokens[i+1].type!=TOK_LBRACE) return false;
-        advance_tok();
-        token *name=NULL;
-        int literal=parse_declarator_head(parse_type_specifier(),&name,true);
-        if(name || unqualified_type(literal)!=unqualified_type(type))
-            type_error("incompatible static record literal");
-        expect_tok(TOK_RPAREN,"')' after static record type");
-        return true;
+        return g_tokens[i+1].type==TOK_LBRACE ? start-g_token_pos : 0;
     }
-    return false;
+    return 0;
 }
 static void parse_object_initializer(initializer_target *target,int type,int offset,int nesting)
 {
@@ -185,7 +180,17 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         initialize_local_record(target,type,offset,node);
         return;
     }
-    if(target->static_storage) (void)static_record_literal(type);
+    /* Count grouping parentheses separately from the cast. A macro such
+     * as ((cap_t){{lo, hi}}) still has static storage and relocations. */
+    size_t prefix=target->static_storage ? static_record_prefix(type) : 0;
+    if(prefix) {
+        for(size_t i=0;i<prefix;i++) advance_tok();
+        token *name=NULL;
+        int literal=parse_declarator_head(parse_type_specifier(),&name,true);
+        if(name || unqualified_type(literal)!=unqualified_type(type))
+            type_error("incompatible static record literal");
+        expect_tok(TOK_RPAREN,"')' after static record type");
+    }
     expect_tok(TOK_LBRACE,"brace-enclosed aggregate initializer");
     clear_initializer_object(target,type,offset);
     if(character_array(type) && cur_tok()->type==TOK_STR) {
@@ -249,7 +254,7 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         int expr=-1;
         while(aggregate_type(child) && cur_tok()->type!=TOK_LBRACE &&
               (expr>=0 || !(character_array(child) && cur_tok()->type==TOK_STR))) {
-            if(target->static_storage && static_record_literal(child)) break;
+            if(target->static_storage && static_record_prefix(child)) break;
             if(!target->static_storage && g_types[child].kind==TY_STRUCT) {
                 if(expr<0) { reset_expression_arena();expr=parse_assignment_node(); }
                 if(unqualified_type(child)==unqualified_type(g_nodes[expr].type)) break;
@@ -287,6 +292,7 @@ static void parse_object_initializer(initializer_target *target,int type,int off
         if(!match_tok(TOK_COMMA)) break;
     }
     expect_tok(TOK_RBRACE,"'}' after aggregate initializer");
+    for(size_t i=1;i<prefix;i++) expect_tok(TOK_RPAREN,"')' after static record literal");
     if(g_types[type].kind==TY_STRUCT && had_elements && !used_designator && !zero_initializer && depth>0) {
         int next=path[0]+(depth>1 ? 1 : 0);
         if(next<initializer_children(type)) native_diagnostic("missing-field-initializers",cur_tok()->line,"trailing native struct fields are implicitly zero-initialized");
