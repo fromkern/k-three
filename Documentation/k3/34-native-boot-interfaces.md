@@ -57,3 +57,22 @@ installation. Timer delivery and scheduler startup remain unverified.
   storage. Private labels do not become kernel exports. A reference outside
   the section is rejected. Division through two independently compiled
   objects runs at both tested guest bases.
+
+## Signal, namespace and file state
+
+- The upstream restart syscall dispatches through the current task's restart
+  block. Guest tests exercise the default negative EINTR result and a real
+  callback. This does not establish a userspace syscall entry convention.
+- Clone selectors crossing the clone3 format boundary use explicit 64-bit
+  fields. Native namespace tree parents retain the full pointer cell.
+  Colour is separate. Upstream insertion, lookup and erasure are tested at
+  both guest bases, including addresses beyond the balanced sign cut.
+- The embedded descriptor table holds 27 entries per bitmap cell. The
+  native reference and descriptor flags do not consume pointer digits.
+  Open-file lifecycle and process creation still require kernel providers.
+- Page cache positions use signed 54-trit offsets and 729-cell pages.
+  The native block operation and its request flags occupy separate cells.
+  Writeback errors occupy one atomic cell with eight natural errno trits,
+  a seen trit and eighteen generation trits. Only an observed error advances
+  the generation on replacement. These are internal representations, not
+  disk, wire or userspace layouts.
