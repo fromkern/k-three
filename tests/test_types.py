@@ -32,6 +32,22 @@ class NativeTypes(unittest.TestCase):
         self.assertIn(f'r0 = {result}\n',completed.stdout)
         self.assertIn('r7 = 6560\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_nested_frame_and_indirect_stores(self):
+        self.execute("""
+struct inner { int pad; int value; };
+struct outer { int pad; struct inner inside; };
+struct outer global;
+int calls;
+struct outer *pick(void){ ++calls; return &global; }
+int read_copy(struct outer record){return record.inside.value;}
+int main(void){
+ struct outer frame;
+ frame.inside.value=40;
+ pick()->inside.value=read_copy(frame)+1;
+ if(calls!=1 || global.inside.value!=41) return -1;
+ frame.inside.value=global.inside.value+1;
+ return frame.inside.value;
+}""")
     def test_trit_projection_at_balanced_limits(self):
         # Use runtime arguments so that constant folding cannot hide the
         # conversion at either end of the balanced register range.

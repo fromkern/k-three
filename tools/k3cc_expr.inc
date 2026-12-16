@@ -838,6 +838,14 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
         fprintf(out,"    ldi r0, #0\n.L%d:\n",yes);
     }
 }
+/* Only a direct frame object or named storage has an address we can
+ * form after evaluating a store's RHS. A by-value record parameter
+ * contains an address rather than the record itself. */
+static bool fixed_lvalue(int n)
+{
+    while(g_nodes[n].kind==EX_MEMBER) n=g_nodes[n].left;
+    return g_nodes[n].kind==EX_VARIABLE && g_nodes[n].local && !g_nodes[n].record_parameter;
+}
 static void emit_address(FILE *out,int n)
 {
     expression *e=&g_nodes[n];
@@ -859,8 +867,23 @@ static void emit_address(FILE *out,int n)
     else if(e->kind==EX_FUNCTION) fprintf(out,"    li r1, fn_%s\n",e->name);
     else if(e->kind==EX_DEREFERENCE) { emit_value(out,e->left);fprintf(out,"    mov r1, r0\n"); }
     else if(e->kind==EX_MEMBER) {
-        emit_address(out,e->left);
-        if(e->value) { emit_integer_load(out,0,e->value);gen_index_scratch(out); }
+        /* Fold nested field displacements, never the base evaluation.
+         * Frame storage is contiguous within the checked stack range.
+         * For all other bases use the full modulo-3^27 address helper. */
+        int base=n;
+        int64_t offset=0;
+        do {
+            offset+=g_nodes[base].value;
+            base=g_nodes[base].left;
+        } while(g_nodes[base].kind==EX_MEMBER);
+        expression *root=&g_nodes[base];
+        if(root->kind==EX_VARIABLE && root->local && !root->record_parameter) {
+            emit_integer_load(out,1,root->value+offset);
+            fprintf(out,"    add r1, r3, r1\n");
+        } else {
+            emit_address(out,base);
+            if(offset) { emit_integer_load(out,0,offset);gen_index_scratch(out); }
+        }
     } else type_error("expression has no lvalue address");
 }
 /* Arguments were evaluated left-to-right onto the stack. For a larger
@@ -1089,6 +1112,14 @@ static void emit_value(FILE *out,int n)
         else fprintf(out,"    pop r1\n    store r0, [r1]\n");
         break;
     case EX_ASSIGN:
+        if(e->op==TOK_ASSIGN && g_types[e->type].kind!=TY_STRUCT &&
+           (g_nodes[e->left].kind==EX_VARIABLE || fixed_lvalue(e->left))) {
+            emit_value(out,e->right);
+            emit_conversion(out,e->type);
+            emit_address(out,e->left);
+            fprintf(out,"    store r0, [r1]\n");
+            break;
+        }
         emit_address(out,e->left);fprintf(out,"    push r1\n");
         if(g_types[e->type].kind==TY_STRUCT) {
             /* Both operands execute even for GNU empty structures. */
