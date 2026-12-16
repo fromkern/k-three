@@ -12,6 +12,8 @@
 #include <linux/blk_types.h>
 #include <linux/pagemap.h>
 #include <asm/k3_errseq.h>
+#include <asm/k3_rw_range.h>
+#include <linux/fsnotify.h>
 
 int k3_file_ops(void);
 int k3_file_ops(void)
@@ -113,5 +115,20 @@ int k3_file_ops(void)
         return 34;
     if (k3_flags_word_clear(WQ_FLAG_WOKEN | WQ_FLAG_DONE, WQ_FLAG_WOKEN) != WQ_FLAG_DONE)
         return 35;
+    loff_t negative = { -7, 0 }, low_edge = { LONG_MIN, 0 };
+    if (k3_rw_range(negative, 1, false) != -EINVAL ||
+        k3_rw_range(negative, 6, true) ||
+        k3_rw_range(negative, 7, true) != -EOVERFLOW ||
+        k3_rw_range(low_edge, LONG_MAX, true) != -EOVERFLOW)
+        return 36;
+    if (k3_rw_range(K3_OFFSET_MAX, 1, false) != -EINVAL ||
+        k3_rw_range(K3_OFFSET_MAX, 1, true) ||
+        k3_rw_range(cut, LONG_MAX, false) ||
+        k3_rw_range(cut, ULONG_MAX, true) != -EINVAL)
+        return 37;
+    if (MAX_RW_COUNT % PAGE_SIZE || LONG_MAX - MAX_RW_COUNT >= PAGE_SIZE ||
+        FS_ERROR != FS_IN_IGNORED || (FS_ISDIR & FS_RENAME) ||
+        (FS_MNT_MOVE & FS_MNT_ATTACH) != FS_MNT_ATTACH)
+        return 38;
     return 0;
 }

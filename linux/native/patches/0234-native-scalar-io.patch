@@ -1,0 +1,404 @@
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -3090,7 +3090,11 @@
+ /* /sys/fs */
+ extern struct kobject *fs_kobj;
+ 
++#ifdef __K3_NATIVE_T27__
++#define MAX_RW_COUNT (INT_MAX - INT_MAX % PAGE_SIZE)
++#else
+ #define MAX_RW_COUNT (INT_MAX & PAGE_MASK)
++#endif
+ 
+ /* fs/open.c */
+ struct audit_names;
+--- a/fs/Makefile
++++ b/fs/Makefile
+@@ -21,6 +21,7 @@
+ obj-$(CONFIG_BUFFER_HEAD)	+= buffer.o mpage.o
+ obj-$(CONFIG_PROC_FS)		+= proc_namespace.o
+ obj-$(CONFIG_LEGACY_DIRECT_IO)	+= direct-io.o
++obj-$(CONFIG_K3) += rw_scalar.o
+ obj-y				+= notify/
+ obj-$(CONFIG_EPOLL)		+= eventpoll.o
+ obj-y				+= anon_inodes.o
+--- a/fs/read_write.c
++++ b/fs/read_write.c
+@@ -17,7 +17,9 @@
+ #include <linux/syscalls.h>
+ #include <linux/pagemap.h>
+ #include <linux/splice.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/mount.h>
+ #include <linux/fs.h>
+ #include "internal.h"
+@@ -450,6 +452,7 @@
+ }
+ #endif
+ 
++#ifndef __K3_NATIVE_T27__
+ int rw_verify_area(int read_write, struct file *file, const loff_t *ppos, size_t count)
+ {
+ 	int mask = read_write == READ ? MAY_READ : MAY_WRITE;
+@@ -750,6 +753,14 @@
+ {
+ 	return ksys_write(fd, buf, count);
+ }
++
++#else
++/* Native rw_verify_area, read and write are built in rw_scalar.o. */
++static inline loff_t *file_ppos(struct file *file)
++{
++	return k3_fmode_has(&file->f_mode, FMODE_STREAM) ? NULL : &file->f_pos;
++}
++#endif
+ 
+ ssize_t ksys_pread64(unsigned int fd, char __user *buf, size_t count,
+ 		     loff_t pos)
+diff --git a/fs/rw_scalar.c b/fs/rw_scalar.c
+new file mode 100644
+--- /dev/null
++++ b/fs/rw_scalar.c
+@@ -0,0 +1,340 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ *  Scalar I/O from Scalar I/O from linux/fs/read_write.c (Linux 6.18.67) (Linux 6.18.67)
++ *
++ *  Copyright (C) 1991, 1992  Linus Torvalds
++ */
++
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
++#include <linux/slab.h>
++#include <linux/stat.h>
++#include <linux/sched/xacct.h>
++#include <linux/fcntl.h>
++#include <linux/file.h>
++#include <linux/uio.h>
++#include <linux/fsnotify.h>
++#include <linux/security.h>
++#include <linux/export.h>
++#include <linux/syscalls.h>
++#include <linux/pagemap.h>
++#include <linux/splice.h>
++#include <linux/mount.h>
++#include <linux/fs.h>
++#include "internal.h"
++
++#include <linux/uaccess.h>
++#include <asm/unistd.h>
++
++#include <asm/k3_rw_range.h>
++
++static inline bool unsigned_offsets(struct file *file)
++{
++	return file->f_op->fop_flags & FOP_UNSIGNED_OFFSET;
++}
++
++/* file_ppos returns &file->f_pos or NULL if file is stream */
++static inline loff_t *file_ppos(struct file *file)
++{
++	return k3_fmode_has(&file->f_mode, FMODE_STREAM) ? NULL : &file->f_pos;
++}
++
++
++int rw_verify_area(int read_write, struct file *file, const loff_t *ppos, size_t count)
++{
++	int mask = read_write == READ ? MAY_READ : MAY_WRITE;
++	int ret;
++
++	if (count > LONG_MAX)
++		return -EINVAL;
++	if (ppos) {
++		ret = k3_rw_range(*ppos, count, unsigned_offsets(file));
++		if (ret)
++			return ret;
++	}
++
++	ret = security_file_permission(file, mask);
++	if (ret)
++		return ret;
++
++	return fsnotify_file_area_perm(file, mask, ppos, count);
++}
++EXPORT_SYMBOL(rw_verify_area);
++
++static ssize_t new_sync_read(struct file *filp, char __user *buf, size_t len, loff_t *ppos)
++{
++	struct kiocb kiocb;
++	struct iov_iter iter;
++	ssize_t ret;
++
++	init_sync_kiocb(&kiocb, filp);
++	if (ppos)
++		kiocb.ki_pos = *ppos;
++	else
++		kiocb.ki_pos = (loff_t){ 0 };
++	iov_iter_ubuf(&iter, ITER_DEST, buf, len);
++
++	ret = filp->f_op->read_iter(&kiocb, &iter);
++	BUG_ON(ret == -EIOCBQUEUED);
++	if (ppos)
++		*ppos = kiocb.ki_pos;
++	return ret;
++}
++
++static int warn_unsupported(struct file *file, const char *op)
++{
++	pr_warn_ratelimited(
++		"kernel %s not supported for file %pD4 (pid: %d comm: %.20s)\n",
++		op, file, current->pid, current->comm);
++	return -EINVAL;
++}
++
++ssize_t __kernel_read(struct file *file, void *buf, size_t count, loff_t *pos)
++{
++	struct kvec iov = {
++		.iov_base	= buf,
++		.iov_len	= min_t(size_t, count, MAX_RW_COUNT),
++	};
++	struct kiocb kiocb;
++	struct iov_iter iter;
++	ssize_t ret;
++
++	if (WARN_ON_ONCE(!(k3_fmode_has(&file->f_mode, FMODE_READ))))
++		return -EINVAL;
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_READ)))
++		return -EINVAL;
++	/*
++	 * Also fail if ->read_iter and ->read are both wired up as that
++	 * implies very convoluted semantics.
++	 */
++	if (unlikely(!file->f_op->read_iter || file->f_op->read))
++		return warn_unsupported(file, "read");
++
++	init_sync_kiocb(&kiocb, file);
++	if (pos)
++		kiocb.ki_pos = *pos;
++	else
++		kiocb.ki_pos = (loff_t){ 0 };
++	iov_iter_kvec(&iter, ITER_DEST, &iov, 1, iov.iov_len);
++	ret = file->f_op->read_iter(&kiocb, &iter);
++	if (ret > 0) {
++		if (pos)
++			*pos = kiocb.ki_pos;
++		fsnotify_access(file);
++		add_rchar(current, ret);
++	}
++	inc_syscr(current);
++	return ret;
++}
++
++ssize_t kernel_read(struct file *file, void *buf, size_t count, loff_t *pos)
++{
++	ssize_t ret;
++
++	ret = rw_verify_area(READ, file, pos, count);
++	if (ret)
++		return ret;
++	return __kernel_read(file, buf, count, pos);
++}
++EXPORT_SYMBOL(kernel_read);
++
++ssize_t vfs_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
++{
++	ssize_t ret;
++
++	if (!(k3_fmode_has(&file->f_mode, FMODE_READ)))
++		return -EBADF;
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_READ)))
++		return -EINVAL;
++	if (unlikely(!access_ok(buf, count)))
++		return -EFAULT;
++
++	ret = rw_verify_area(READ, file, pos, count);
++	if (ret)
++		return ret;
++	if (count > MAX_RW_COUNT)
++		count =  MAX_RW_COUNT;
++
++	if (file->f_op->read)
++		ret = file->f_op->read(file, buf, count, pos);
++	else if (file->f_op->read_iter)
++		ret = new_sync_read(file, buf, count, pos);
++	else
++		ret = -EINVAL;
++	if (ret > 0) {
++		fsnotify_access(file);
++		add_rchar(current, ret);
++	}
++	inc_syscr(current);
++	return ret;
++}
++
++static ssize_t new_sync_write(struct file *filp, const char __user *buf, size_t len, loff_t *ppos)
++{
++	struct kiocb kiocb;
++	struct iov_iter iter;
++	ssize_t ret;
++
++	init_sync_kiocb(&kiocb, filp);
++	if (ppos)
++		kiocb.ki_pos = *ppos;
++	else
++		kiocb.ki_pos = (loff_t){ 0 };
++	iov_iter_ubuf(&iter, ITER_SOURCE, (void __user *)buf, len);
++
++	ret = filp->f_op->write_iter(&kiocb, &iter);
++	BUG_ON(ret == -EIOCBQUEUED);
++	if (ret > 0 && ppos)
++		*ppos = kiocb.ki_pos;
++	return ret;
++}
++
++/* caller is responsible for file_start_write/file_end_write */
++ssize_t __kernel_write_iter(struct file *file, struct iov_iter *from, loff_t *pos)
++{
++	struct kiocb kiocb;
++	ssize_t ret;
++
++	if (WARN_ON_ONCE(!(k3_fmode_has(&file->f_mode, FMODE_WRITE))))
++		return -EBADF;
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_WRITE)))
++		return -EINVAL;
++	/*
++	 * Also fail if ->write_iter and ->write are both wired up as that
++	 * implies very convoluted semantics.
++	 */
++	if (unlikely(!file->f_op->write_iter || file->f_op->write))
++		return warn_unsupported(file, "write");
++
++	init_sync_kiocb(&kiocb, file);
++	if (pos)
++		kiocb.ki_pos = *pos;
++	else
++		kiocb.ki_pos = (loff_t){ 0 };
++	ret = file->f_op->write_iter(&kiocb, from);
++	if (ret > 0) {
++		if (pos)
++			*pos = kiocb.ki_pos;
++		fsnotify_modify(file);
++		add_wchar(current, ret);
++	}
++	inc_syscw(current);
++	return ret;
++}
++
++/* caller is responsible for file_start_write/file_end_write */
++ssize_t __kernel_write(struct file *file, const void *buf, size_t count, loff_t *pos)
++{
++	struct kvec iov = {
++		.iov_base	= (void *)buf,
++		.iov_len	= min_t(size_t, count, MAX_RW_COUNT),
++	};
++	struct iov_iter iter;
++	iov_iter_kvec(&iter, ITER_SOURCE, &iov, 1, iov.iov_len);
++	return __kernel_write_iter(file, &iter, pos);
++}
++/*
++ * This "EXPORT_SYMBOL_GPL()" is more of a "EXPORT_SYMBOL_DONTUSE()",
++ * but autofs is one of the few internal kernel users that actually
++ * wants this _and_ can be built as a module. So we need to export
++ * this symbol for autofs, even though it really isn't appropriate
++ * for any other kernel modules.
++ */
++EXPORT_SYMBOL_GPL(__kernel_write);
++
++ssize_t kernel_write(struct file *file, const void *buf, size_t count,
++			    loff_t *pos)
++{
++	ssize_t ret;
++
++	ret = rw_verify_area(WRITE, file, pos, count);
++	if (ret)
++		return ret;
++
++	file_start_write(file);
++	ret =  __kernel_write(file, buf, count, pos);
++	file_end_write(file);
++	return ret;
++}
++EXPORT_SYMBOL(kernel_write);
++
++ssize_t vfs_write(struct file *file, const char __user *buf, size_t count, loff_t *pos)
++{
++	ssize_t ret;
++
++	if (!(k3_fmode_has(&file->f_mode, FMODE_WRITE)))
++		return -EBADF;
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_WRITE)))
++		return -EINVAL;
++	if (unlikely(!access_ok(buf, count)))
++		return -EFAULT;
++
++	ret = rw_verify_area(WRITE, file, pos, count);
++	if (ret)
++		return ret;
++	if (count > MAX_RW_COUNT)
++		count =  MAX_RW_COUNT;
++	file_start_write(file);
++	if (file->f_op->write)
++		ret = file->f_op->write(file, buf, count, pos);
++	else if (file->f_op->write_iter)
++		ret = new_sync_write(file, buf, count, pos);
++	else
++		ret = -EINVAL;
++	if (ret > 0) {
++		fsnotify_modify(file);
++		add_wchar(current, ret);
++	}
++	inc_syscw(current);
++	file_end_write(file);
++	return ret;
++}
++
++ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
++{
++	CLASS(fd_pos, f)(fd);
++	ssize_t ret = -EBADF;
++
++	if (!fd_empty(f)) {
++		loff_t pos, *ppos = file_ppos(fd_file(f));
++		if (ppos) {
++			pos = *ppos;
++			ppos = &pos;
++		}
++		ret = vfs_read(fd_file(f), buf, count, ppos);
++		if (ret >= 0 && ppos)
++			fd_file(f)->f_pos = pos;
++	}
++	return ret;
++}
++
++SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)
++{
++	return ksys_read(fd, buf, count);
++}
++
++ssize_t ksys_write(unsigned int fd, const char __user *buf, size_t count)
++{
++	CLASS(fd_pos, f)(fd);
++	ssize_t ret = -EBADF;
++
++	if (!fd_empty(f)) {
++		loff_t pos, *ppos = file_ppos(fd_file(f));
++		if (ppos) {
++			pos = *ppos;
++			ppos = &pos;
++		}
++		ret = vfs_write(fd_file(f), buf, count, ppos);
++		if (ret >= 0 && ppos)
++			fd_file(f)->f_pos = pos;
++	}
++
++	return ret;
++}
++
++SYSCALL_DEFINE3(write, unsigned int, fd, const char __user *, buf,
++		size_t, count)
++{
++	return ksys_write(fd, buf, count);
++}

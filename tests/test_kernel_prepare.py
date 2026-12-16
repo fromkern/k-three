@@ -599,6 +599,11 @@ int k3_verify_mm_inherit(void)
         build_unit('kernel/time','sleep_timeout')
         panic=build_unit('kernel','panic')
         softirq=build_unit('kernel','softirq')
+        scalar=build_unit('fs','rw_scalar')
+        requires(scalar,{'fn_fdget_pos','fn_fput','fn_access_ok','fn_iov_iter_kvec','fn_k3_s54_combine'})
+        if not {'fn_sys_read','fn_sys_write','fn_vfs_read','fn_vfs_write','fn_rw_verify_area',
+                'fn_kernel_read','fn_kernel_write'}<={s['name'] for s in scalar['symbols'] if s['global']}:
+            raise ValueError('missing scalar I/O providers')
         exit_unit=build_unit('kernel','exit')
         requires(exit_unit,{'fn_do_task_dead','fn_k3_u54_add','fn_k3_task_flags_set','fn_k3_uaccess_set_asid'})
         if not {'fn_sys_exit','fn_sys_exit_group','fn_do_exit','fn_kernel_wait4','fn_sys_waitid'}<={s['name'] for s in exit_unit['symbols'] if s['global']}:
