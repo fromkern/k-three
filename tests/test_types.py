@@ -166,6 +166,19 @@ int check(struct empty a,int b,int c,int d,struct empty e,int tail){
 int main(void){
  return check(touch()->field,o.first,3,4,touch()->field,o.last);
 }""")
+    def test_incomplete_table_typedef_per_object_and_parameter(self):
+        self.execute("""
+struct token {int key; const char *label;};
+typedef struct token Table[];
+static const Table a={{1,"a"},{2,"b"}};
+static const Table b={{10,"c"}};
+int read(const Table table){return table[0].key;}
+int main(void){
+ Table c={{30,"d"},{3,"e"},{4,"f"}};
+ if(sizeof(a)!=4 || sizeof(b)!=2 || sizeof(c)!=6)return -1;
+ if(a[1].label[0]!='b')return -2;
+ return read(b)+read(c)+a[1].key;
+}""")
     def test_inferred_local_array_bounds(self):
         self.execute("""
 int main(void){
@@ -398,6 +411,9 @@ int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
           'nested_tail':'struct A{int x;int a[];};struct B{struct A b;};struct B b={{1,{2}}};int main(){return 0;}',
           'local_tail':'struct A{int x;int a[];};int main(){struct A a={1,{2}};return 0;}',
           'function_alias_conflict':'typedef int F(int);F f,g;int g(int *x){return *x;}int main(){return 0;}',
+          'nested_unbounded_alias':'typedef int A[];typedef A Bad[2];int main(){return 0;}',
+          'unbounded_alias_const':'typedef int A[];const A a={1};int main(){a[0]=3;return 0;}',
+          'unbounded_alias_local':'typedef int A[];int main(){A a;return 0;}',
           'inferred_sparse':'int a[]={[5]=1};int main(){return 0;}',
           'inferred_empty':'int a[]={};int main(){return 0;}',
           'static_record_mismatch':'struct A{int a;};struct B{int a;};struct A a=(struct B){42};int main(){return 0;}',

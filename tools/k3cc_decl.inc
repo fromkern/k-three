@@ -185,7 +185,9 @@ static void parse_typedef_declaration(void)
             advance_tok();name=cur_tok();advance_tok();advance_tok();type=base;
         } else type=parse_declarator_head(base,&name,false);
         if(cur_tok()->type==TOK_LPAREN) type=function_type_suffix(type);
-        type=parse_array_declarator(type);add_alias(name->text,type);
+        /* An omitted outer bound belongs to each object definition,
+         * not to the alias. Parameters decay before storage is needed. */
+        type=parse_array_declarator_mode(type,true);add_alias(name->text,type);
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after typedef");
 }

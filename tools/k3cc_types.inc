@@ -291,6 +291,8 @@ static int parse_array_declarator_mode(int type,bool allow_incomplete_outer)
     int counts[16],depth=0;
     while(match_tok(TOK_LBRACKET)) {
         if(g_types[type].kind==TY_VOID) type_error("array element cannot have void type");
+        if(g_types[type].kind==TY_ARRAY && !g_types[type].count)
+            type_error("array element cannot have incomplete array type");
         if(depth==16) type_error("array declarator is too deep");
         int bound_type;
         int64_t bound;
