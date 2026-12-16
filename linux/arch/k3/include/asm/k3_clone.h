@@ -12,8 +12,10 @@ struct k3_clone_flags {
 };
 enum {
     K3_CLONE_NEWTIME = 7,
+    K3_CLONE_THREAD = 16,
     K3_CLONE_NEWUTS = 26,
     K3_CLONE_NEWIPC = 27,
+    K3_CLONE_NEWUSER = 28,
     K3_CLONE_NEWPID = 29,
     K3_CLONE_NEWNET = 30
 };

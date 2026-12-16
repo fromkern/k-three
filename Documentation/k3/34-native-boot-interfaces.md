@@ -39,6 +39,11 @@ installation. Timer delivery and scheduler startup remain unverified.
 - Character classification uses the upstream 256-entry table with one
   trit per class. Wider native values do not index that table. The guest
   checks ASCII classes, high cells and per-CPU exchange operations.
+- At the clone3 boundary, the 64 selectors occupy three native flag words.
+  The credential copy path reads positions 16 (CLONE_THREAD) and 28
+  (CLONE_NEWUSER) using the same conversion as namespace operations. The
+  LSM context length crosses the explicit u32 interface with a checked
+  conversion. These object and selector tests do not verify process creation.
 - The native object format collects `.softirqentry.text` and `.sched.text`
   into distinct ranges. REL17 displacements use final cell addresses.
   `.k3.literals` contains private, immutable, terminated records. The linker
@@ -46,3 +51,9 @@ installation. Timer delivery and scheduler startup remain unverified.
   Named arrays keep separate storage. The audit field
   `pre_relocation_footprint` measures placement even on unresolved imports.
   Only a successful link produces a final map.
+- The compiler emits a private `.k3.uword` section when unsigned runtime
+  arithmetic is needed. Its complete code and internal relocation targets,
+  normalized to section offsets, determine whether two copies can share
+  storage. Private labels do not become kernel exports. A reference outside
+  the section is rejected. Division through two independently compiled
+  objects runs at both tested guest bases.

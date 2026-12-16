@@ -594,6 +594,8 @@ int k3_verify_mm_inherit(void)
         panic=build_unit('kernel','panic')
         softirq=build_unit('kernel','softirq')
         fs_struct=build_unit('fs','fs_struct')
+        cred_unit=build_unit('kernel','cred')
+        requires(cred_unit,{'fn_bitmap_from_arr64','fn_test_bit','fn_k3_wire_put'})
         pid_unit=build_unit('kernel','pid')
         pool=build_unit('mm','mempool')
         requires(softirq,{'g_irq_stat'})
@@ -607,6 +609,7 @@ int k3_verify_mm_inherit(void)
         for obj,names in [(panic,{'fn_panic'}),
                           (strings,{'fn_sized_strscpy','fn_strcmp','fn_memcmp'}),
                           (rate,{'fn____ratelimit'}),(regs,{'g___irq_regs'}),
+                          (cred_unit,{'g_init_cred','fn_copy_creds','fn_prepare_creds','fn_commit_creds'}),
                           (pid_unit,{'g_init_struct_pid','g_init_pid_ns','fn_pid_idr_init','fn_pidfd_get_pid'}),
                           (pool,{'fn_mempool_init_node','fn_mempool_alloc_noprof'}),
                           (softirq,{'fn_raise_softirq_irqoff','fn___do_softirq'}),

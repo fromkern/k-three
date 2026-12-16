@@ -24,6 +24,11 @@ int k3_namespace_ops(void)
         !cpu.softirq_activated || !cpu.online) return 13;
     struct k3_clone_flags flags;
     u64 raw = { .octets = { 128, 0, 0, 248, 3, 0, 0, 128 } };
+    if (!k3_clone_requested(&raw, K3_CLONE_NEWUSER) ||
+        k3_clone_requested(&raw, K3_CLONE_THREAD)) return 14;
+    u64 thread = { .octets = { 0, 0, 1, 0, 0, 0, 0, 0 } };
+    if (!k3_clone_requested(&thread, K3_CLONE_THREAD) ||
+        k3_clone_requested(&thread, K3_CLONE_NEWUSER)) return 15;
     bitmap_from_arr64(flags.words, &raw, 64);
     if (!test_bit(7, flags.words) || !test_bit(63, flags.words) ||
         !test_bit(32, flags.words) || !test_bit(33, flags.words)) return 1;

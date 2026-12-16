@@ -1,0 +1,26 @@
+--- a/kernel/cred.c
++++ b/kernel/cred.c
+@@ -14,6 +14,7 @@
+ #include <linux/cred.h>
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_clone.h>
++#include <asm/k3_wire.h>
+ #endif
+ #include <linux/slab.h>
+ #include <linux/sched.h>
+@@ -684,7 +685,15 @@
+ 	u32 secid;
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* The LSM context interface explicitly takes a u32 length. */
++	u32 length = { { 0 } };
++	if (!k3_wire_put(length.octets, 4, 0, 32, strlen(secctx)))
++		return -EOVERFLOW;
++	ret = security_secctx_to_secid(secctx, length, &secid);
++#else
+ 	ret = security_secctx_to_secid(secctx, strlen(secctx), &secid);
++#endif
+ 	if (ret < 0)
+ 		return ret;
+ 
