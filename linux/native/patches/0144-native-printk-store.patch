@@ -1,0 +1,90 @@
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -2168,11 +2168,18 @@
+  * additional NMI context per CPU is also separately tracked. Until per-CPU
+  * is available, a separate "early tracking" is performed.
+  */
+-static DEFINE_PER_CPU(u8, printk_count);
+-static u8 printk_count_early;
++#ifdef __K3_NATIVE_T27__
++typedef unsigned int printk_depth_t;
++typedef __k3_u54 printk_timestamp_t;
++#else
++typedef u8 printk_depth_t;
++typedef u64 printk_timestamp_t;
++#endif
++static DEFINE_PER_CPU(printk_depth_t, printk_count);
++static printk_depth_t printk_count_early;
+ #ifdef CONFIG_HAVE_NMI
+-static DEFINE_PER_CPU(u8, printk_count_nmi);
+-static u8 printk_count_nmi_early;
++static DEFINE_PER_CPU(printk_depth_t, printk_count_nmi);
++static printk_depth_t printk_count_nmi_early;
+ #endif
+ 
+ /*
+@@ -2187,7 +2194,7 @@
+  * Return a pointer to the dedicated counter for the CPU+context of the
+  * caller.
+  */
+-static u8 *__printk_recursion_counter(void)
++static printk_depth_t *__printk_recursion_counter(void)
+ {
+ #ifdef CONFIG_HAVE_NMI
+ 	if (in_nmi()) {
+@@ -2206,14 +2213,14 @@
+  * The caller must check the boolean return value to see if the recursion is
+  * allowed. On failure, interrupts are not disabled.
+  *
+- * @recursion_ptr must be a variable of type (u8 *) and is the same variable
++ * @recursion_ptr must be a variable of type (printk_depth_t *) and is the same variable
+  * that is passed to printk_exit_irqrestore().
+  */
+ #define printk_enter_irqsave(recursion_ptr, flags)	\
+ ({							\
+ 	bool success = true;				\
+ 							\
+-	typecheck(u8 *, recursion_ptr);			\
++	typecheck(printk_depth_t *, recursion_ptr);			\
+ 	local_irq_save(flags);				\
+ 	(recursion_ptr) = __printk_recursion_counter();	\
+ 	if (*(recursion_ptr) > PRINTK_MAX_RECURSION) {	\
+@@ -2228,7 +2235,7 @@
+ /* Exit recursion tracking, restoring interrupts. */
+ #define printk_exit_irqrestore(recursion_ptr, flags)	\
+ 	do {						\
+-		typecheck(u8 *, recursion_ptr);		\
++		typecheck(printk_depth_t *, recursion_ptr);		\
+ 		(*(recursion_ptr))--;			\
+ 		local_irq_restore(flags);		\
+ 	} while (0)
+@@ -2342,13 +2349,13 @@
+ 	unsigned long irqflags;
+ 	printk_len_t trunc_msg_len = 0;
+ 	char prefix_buf[8];
+-	u8 *recursion_ptr;
++	printk_depth_t *recursion_ptr;
+ 	printk_len_t reserve_size;
+ 	va_list args2;
+ 	prb_caller_t caller_id;
+ 	printk_len_t text_len;
+ 	int ret = 0;
+-	u64 ts_nsec;
++	printk_timestamp_t ts_nsec;
+ 
+ 	if (!printk_enter_irqsave(recursion_ptr, irqflags))
+ 		return 0;
+@@ -2432,8 +2439,13 @@
+ 		memcpy(&r.text_buf[text_len], trunc_msg, trunc_msg_len);
+ 	r.info->text_len = text_len + trunc_msg_len;
+ 	r.info->facility = facility;
++#ifdef __K3_NATIVE_T27__
++	r.info->level = level < 0 ? (level % 8 + 8) % 8 : level % 8;
++	r.info->flags = flags & (LOG_FORCE_CON | LOG_NEWLINE | LOG_CONT);
++#else
+ 	r.info->level = level & 7;
+ 	r.info->flags = flags & 0x1f;
++#endif
+ 	r.info->ts_nsec = ts_nsec;
+ 	r.info->caller_id = caller_id;
+ 	if (dev_info)

@@ -1,0 +1,206 @@
+--- a/kernel/printk/printk_ringbuffer.h
++++ b/kernel/printk/printk_ringbuffer.h
+@@ -148,6 +148,14 @@
+  */
+ #define PRB_INITIAL_SEQ(bits) { 0UL - _DESCS_COUNT(bits), 0UL - 1UL }
+ #define PRB_ZERO_SEQ { 0, 0 }
++#define PRB_SEQ_MAX ((prb_seq_t){ 0UL - 1UL, 0UL - 1UL })
++static inline prb_seq_t prb_seq_prev(prb_seq_t seq)
++{
++	if (!seq.low)
++		seq.high--;
++	seq.low--;
++	return seq;
++}
+ #define prb_seq_low(v) ((v).low)
+ static inline prb_seq_t prb_seq_word(unsigned long low)
+ {
+@@ -197,6 +205,8 @@
+ #else
+ #define PRB_INITIAL_SEQ(bits) (-(u64)_DESCS_COUNT(bits))
+ #define PRB_ZERO_SEQ 0
++#define PRB_SEQ_MAX ((u64)-1)
++#define prb_seq_prev(v) ((v) - 1)
+ #define prb_seq_low(v) (v)
+ #define prb_seq_word(v) ((u64)(v))
+ #define prb_seq_add(v, d) ((v) + (d))
+--- a/kernel/printk/internal.h
++++ b/kernel/printk/internal.h
+@@ -47,7 +47,10 @@
+ 
+ #ifdef CONFIG_PRINTK
+ 
+-#ifdef CONFIG_PRINTK_CALLER
++#ifdef __K3_NATIVE_T27__
++/* A 17-digit seconds field plus syslog priority, caller and separator. */
++#define PRINTK_PREFIX_MAX	64
++#elif defined(CONFIG_PRINTK_CALLER)
+ #define PRINTK_PREFIX_MAX	48
+ #else
+ #define PRINTK_PREFIX_MAX	32
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -486,7 +486,7 @@
+ static DECLARE_WAIT_QUEUE_HEAD(legacy_wait);
+ /* All 3 protected by @syslog_lock. */
+ /* the next printk record to read by syslog(READ) or /proc/kmsg */
+-static u64 syslog_seq;
++static prb_seq_t syslog_seq;
+ static size_t syslog_partial;
+ static bool syslog_time;
+ 
+@@ -1460,6 +1460,9 @@
+ 	return sprintf(buf, "<%u>", level);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#define print_time k3_log_time
++#else
+ static size_t print_time(u64 ts, char *buf)
+ {
+ 	unsigned long rem_nsec = do_div(ts, 1000000000);
+@@ -1467,6 +1470,7 @@
+ 	return sprintf(buf, "[%5lu.%06lu]",
+ 		       (unsigned long)ts, rem_nsec / 1000);
+ }
++#endif
+ 
+ #ifdef CONFIG_PRINTK_CALLER
+ static size_t print_caller(u32 id, char *buf)
+@@ -1487,7 +1491,7 @@
+ 	size_t len = 0;
+ 
+ 	if (syslog)
+-		len = print_syslog((info->facility << 3) | info->level, buf);
++		len = print_syslog(info->facility * 8U + info->level, buf);
+ 
+ 	if (time)
+ 		len += print_time(info->ts_nsec, buf + len);
+@@ -1644,17 +1648,17 @@
+  * @max_seq is simply an upper bound and does not need to exist. If the caller
+  * does not require an upper bound, -1 can be used for @max_seq.
+  */
+-static u64 find_first_fitting_seq(u64 start_seq, u64 max_seq, size_t size,
++static prb_seq_t find_first_fitting_seq(prb_seq_t start_seq, prb_seq_t max_seq, size_t size,
+ 				  bool syslog, bool time)
+ {
+ 	struct printk_info info;
+ 	unsigned int line_count;
+ 	size_t len = 0;
+-	u64 seq;
++	prb_seq_t seq;
+ 
+ 	/* Determine the size of the records up to @max_seq. */
+ 	prb_for_each_info(start_seq, prb, seq, &info, &line_count) {
+-		if (info.seq >= max_seq)
++		if (!prb_seq_lt(info.seq, max_seq))
+ 			break;
+ 		len += get_record_print_text_size(&info, line_count, syslog, time);
+ 	}
+@@ -1663,7 +1667,7 @@
+ 	 * Adjust the upper bound for the next loop to avoid subtracting
+ 	 * lengths that were never added.
+ 	 */
+-	if (seq < max_seq)
++	if (prb_seq_lt(seq, max_seq))
+ 		max_seq = seq;
+ 
+ 	/*
+@@ -1673,7 +1677,7 @@
+ 	 * that prevents an infinite loop that could occur with a retry.
+ 	 */
+ 	prb_for_each_info(start_seq, prb, seq, &info, &line_count) {
+-		if (len <= size || info.seq >= max_seq)
++		if (len <= size || !prb_seq_lt(info.seq, max_seq))
+ 			break;
+ 		len -= get_record_print_text_size(&info, line_count, syslog, time);
+ 	}
+@@ -1688,7 +1692,7 @@
+ 	struct printk_record r;
+ 	char *text;
+ 	int len = 0;
+-	u64 seq;
++	prb_seq_t seq;
+ 
+ 	text = kmalloc(PRINTK_MESSAGE_MAX, GFP_KERNEL);
+ 	if (!text)
+@@ -1722,7 +1726,7 @@
+ 
+ 		if (len)
+ 			goto out;
+-	} while (syslog_seq != seq);
++	} while (!prb_seq_eq(syslog_seq, seq));
+ 
+ 	/*
+ 	 * Copy records that fit into the buffer. The above cycle makes sure
+@@ -1736,7 +1740,7 @@
+ 		if (!prb_read_valid(prb, syslog_seq, &r))
+ 			break;
+ 
+-		if (r.info->seq != syslog_seq) {
++		if (!prb_seq_eq(r.info->seq, syslog_seq)) {
+ 			/* message is gone, move to next valid one */
+ 			syslog_seq = r.info->seq;
+ 			syslog_partial = 0;
+@@ -1753,7 +1757,7 @@
+ 		n = record_print_text(&r, true, syslog_time);
+ 		if (n - syslog_partial <= size) {
+ 			/* message fits into buffer, move forward */
+-			syslog_seq = r.info->seq + 1;
++			syslog_seq = prb_seq_add(r.info->seq, 1);
+ 			n -= syslog_partial;
+ 			syslog_partial = 0;
+ 		} else if (!len){
+@@ -1792,7 +1796,7 @@
+ 	struct printk_record r;
+ 	char *text;
+ 	int len = 0;
+-	u64 seq;
++	prb_seq_t seq;
+ 	bool time;
+ 
+ 	text = kmalloc(PRINTK_MESSAGE_MAX, GFP_KERNEL);
+@@ -1804,7 +1808,7 @@
+ 	 * Find first record that fits, including all following records,
+ 	 * into the user-provided buffer for this dump.
+ 	 */
+-	seq = find_first_fitting_seq(latched_seq_read_nolock(&clear_seq), -1,
++	seq = find_first_fitting_seq(latched_seq_read_nolock(&clear_seq), PRB_SEQ_MAX,
+ 				     size, true, time);
+ 
+ 	prb_rec_init_rd(&r, &info, text, PRINTK_MESSAGE_MAX);
+@@ -1815,7 +1819,7 @@
+ 		textlen = record_print_text(&r, true, time);
+ 
+ 		if (len + textlen > size) {
+-			seq--;
++			seq = prb_seq_prev(seq);
+ 			break;
+ 		}
+ 
+@@ -1919,7 +1923,7 @@
+ 			mutex_unlock(&syslog_lock);
+ 			return 0;
+ 		}
+-		if (info.seq != syslog_seq) {
++		if (!prb_seq_eq(info.seq, syslog_seq)) {
+ 			/* messages are gone, move to first one */
+ 			syslog_seq = info.seq;
+ 			syslog_partial = 0;
+@@ -1930,11 +1934,15 @@
+ 			 * for pending data, not the size; return the count of
+ 			 * records, not the length.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			error = k3_devkmsg_lost(prb_next_seq(prb), syslog_seq);
++#else
+ 			error = prb_next_seq(prb) - syslog_seq;
++#endif
+ 		} else {
+ 			bool time = syslog_partial ? syslog_time : printk_time;
+ 			unsigned int line_count;
+-			u64 seq;
++			prb_seq_t seq;
+ 
+ 			prb_for_each_info(syslog_seq, prb, seq, &info,
+ 					  &line_count) {

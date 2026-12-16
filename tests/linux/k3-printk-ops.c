@@ -12,6 +12,19 @@ int k3_printk_ops(void)
     __k3_u54 stamp = { 1999, 0 };
     char out[96];
     const char *expected = "29,7625597484996,1,c,caller=C2;";
+    const char *short_time = "[    0.000001]";
+    if (k3_log_time(stamp, out) != 14)
+        return 11;
+    for (int i = 0; i <= 14; ++i)
+        if (out[i] != short_time[i])
+            return 12;
+    __k3_u54 max = { 7625597484986UL, 7625597484986UL };
+    const char *full_time = "[58149737003040059.690390]";
+    if (k3_log_time(max, out) != 26)
+        return 13;
+    for (int i = 0; i <= 26; ++i)
+        if (out[i] != full_time[i])
+            return 14;
     if (ready || label[0] != 'k')
         return 1;
     ready = 1;

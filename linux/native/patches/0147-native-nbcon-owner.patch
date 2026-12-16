@@ -1,0 +1,134 @@
+--- a/include/linux/console.h
++++ b/include/linux/console.h
+@@ -223,10 +223,7 @@
+  * assigned the lock after giving up.
+  */
+ #ifdef __K3_NATIVE_T27__
+-/* Only printk/nbcon.c interprets the atomic owner state. Keep it opaque
+- * until its bitfield operations are ported. Legacy drivers do not own it.
+- */
+-struct nbcon_state;
++#include <asm/k3_nbcon.h>
+ #else
+ struct nbcon_state {
+ 	union {
+--- a/kernel/printk/nbcon.c
++++ b/kernel/printk/nbcon.c
+@@ -128,7 +128,11 @@
+  */
+ static inline void nbcon_state_set(struct console *con, struct nbcon_state *new)
+ {
++#ifdef __K3_NATIVE_T27__
++	atomic_set(&ACCESS_PRIVATE(con, nbcon_state), k3_nbcon_pack(new));
++#else
+ 	atomic_set(&ACCESS_PRIVATE(con, nbcon_state), new->atom);
++#endif
+ }
+ 
+ /**
+@@ -138,7 +142,11 @@
+  */
+ static inline void nbcon_state_read(struct console *con, struct nbcon_state *state)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_nbcon_unpack(state, atomic_read(&ACCESS_PRIVATE(con, nbcon_state)));
++#else
+ 	state->atom = atomic_read(&ACCESS_PRIVATE(con, nbcon_state));
++#endif
+ }
+ 
+ /**
+@@ -152,7 +160,11 @@
+ static inline bool nbcon_state_try_cmpxchg(struct console *con, struct nbcon_state *cur,
+ 					   struct nbcon_state *new)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_nbcon_exchange(&ACCESS_PRIVATE(con, nbcon_state), cur, new);
++#else
+ 	return atomic_try_cmpxchg(&ACCESS_PRIVATE(con, nbcon_state), &cur->atom, new->atom);
++#endif
+ }
+ 
+ /**
+@@ -276,7 +288,7 @@
+ 		 */
+ 		WARN_ON_ONCE(cur->unsafe_takeover);
+ 
+-		new.atom = cur->atom;
++		new = *cur;
+ 		new.prio	= ctxt->prio;
+ 		new.req_prio	= NBCON_PRIO_NONE;
+ 		new.unsafe	= cur->unsafe_takeover;
+@@ -373,7 +385,7 @@
+ 	 */
+ 	WARN_ON_ONCE(cur->unsafe);
+ 
+-	new.atom = cur->atom;
++	new = *cur;
+ 	new.prio	= ctxt->prio;
+ 	new.req_prio	= NBCON_PRIO_NONE;
+ 	new.unsafe	= cur->unsafe_takeover;
+@@ -473,12 +485,12 @@
+ 	 * Setup a request for the handover. The caller should try to acquire
+ 	 * the console directly when the current state has been modified.
+ 	 */
+-	new.atom = cur->atom;
++	new = *cur;
+ 	new.req_prio = ctxt->prio;
+ 	if (!nbcon_state_try_cmpxchg(con, cur, &new))
+ 		return -EAGAIN;
+ 
+-	cur->atom = new.atom;
++	*cur = new;
+ 
+ 	/* Wait until there is no owner and then acquire the console. */
+ 	for (timeout = ctxt->spinwait_max_us; timeout >= 0; timeout--) {
+@@ -511,14 +523,14 @@
+ 			return -EPERM;
+ 
+ 		/* Unset request for handover. */
+-		new.atom = cur->atom;
++		new = *cur;
+ 		new.req_prio = NBCON_PRIO_NONE;
+ 		if (nbcon_state_try_cmpxchg(con, cur, &new)) {
+ 			/*
+ 			 * Request successfully unset. Report failure of
+ 			 * acquiring via handover.
+ 			 */
+-			cur->atom = new.atom;
++			*cur = new;
+ 			return request_err;
+ 		}
+ 
+@@ -566,7 +578,7 @@
+ 	WARN_ON_ONCE(cur->unsafe != true);
+ 
+ 	do {
+-		new.atom = cur->atom;
++		new = *cur;
+ 		new.cpu			= cpu;
+ 		new.prio		= ctxt->prio;
+ 		new.unsafe		|= cur->unsafe_takeover;
+@@ -684,7 +696,7 @@
+ 		if (!nbcon_owner_matches(&cur, cpu, ctxt->prio))
+ 			break;
+ 
+-		new.atom = cur.atom;
++		new = cur;
+ 		new.prio = NBCON_PRIO_NONE;
+ 
+ 		/*
+@@ -845,11 +857,11 @@
+ 		if (!nbcon_context_can_proceed(ctxt, &cur))
+ 			return false;
+ 
+-		new.atom = cur.atom;
++		new = cur;
+ 		new.unsafe = unsafe;
+ 	} while (!nbcon_state_try_cmpxchg(con, &cur, &new));
+ 
+-	cur.atom = new.atom;
++	cur = new;
+ out:
+ 	return nbcon_context_can_proceed(ctxt, &cur);
+ }

@@ -1,0 +1,446 @@
+--- a/kernel/printk/nbcon.c
++++ b/kernel/printk/nbcon.c
+@@ -161,7 +161,7 @@
+  *
+  * Return:	Sequence number of the next record to print on @con.
+  */
+-u64 nbcon_seq_read(struct console *con)
++prb_seq_t nbcon_seq_read(struct console *con)
+ {
+ 	unsigned long nbcon_seq = atomic_long_read(&ACCESS_PRIVATE(con, nbcon_seq));
+ 
+@@ -176,7 +176,7 @@
+  * Only to be used during init (before registration) or in extreme situations
+  * (such as panic with CONSOLE_REPLAY_ALL).
+  */
+-void nbcon_seq_force(struct console *con, u64 seq)
++void nbcon_seq_force(struct console *con, prb_seq_t seq)
+ {
+ 	/*
+ 	 * If the specified record no longer exists, the oldest available record
+@@ -184,7 +184,11 @@
+ 	 * the lower 32 bits of the sequence number are stored. The upper 32 bits
+ 	 * are derived from the sequence numbers available in the ringbuffer.
+ 	 */
+-	u64 valid_seq = max_t(u64, seq, prb_first_valid_seq(prb));
++	prb_seq_t first = prb_first_valid_seq(prb);
++	prb_seq_t valid_seq = seq;
++
++	if (prb_seq_lt(seq, first))
++		valid_seq = first;
+ 
+ 	atomic_long_set(&ACCESS_PRIVATE(con, nbcon_seq), __u64seq_to_ulseq(valid_seq));
+ }
+@@ -200,7 +204,7 @@
+  * nbcon_seq_force() was used or the current context no longer owns the
+  * console. In the later case, it will stop printing anyway.
+  */
+-static void nbcon_seq_try_update(struct nbcon_context *ctxt, u64 new_seq)
++static void nbcon_seq_try_update(struct nbcon_context *ctxt, prb_seq_t new_seq)
+ {
+ 	unsigned long nbcon_seq = __u64seq_to_ulseq(ctxt->seq);
+ 	struct console *con = ctxt->console;
+@@ -1014,7 +1018,7 @@
+ 	 * message to let the user know the record is replayed.
+ 	 */
+ 	ulseq = atomic_long_read(&ACCESS_PRIVATE(con, nbcon_prev_seq));
+-	if (__ulseq_to_u64seq(prb, ulseq) == pmsg.seq) {
++	if (prb_seq_eq(__ulseq_to_u64seq(prb, ulseq), pmsg.seq)) {
+ 		console_prepend_replay(&pmsg);
+ 	} else {
+ 		/*
+@@ -1081,7 +1085,7 @@
+ 		WRITE_ONCE(con->dropped, dropped);
+ 	}
+ 
+-	nbcon_seq_try_update(ctxt, pmsg.seq + 1);
++	nbcon_seq_try_update(ctxt, prb_seq_add(pmsg.seq, 1));
+ 
+ 	return nbcon_context_exit_unsafe(ctxt);
+ }
+@@ -1500,7 +1504,7 @@
+  * returned, it cannot be expected that the unfinalized record will become
+  * available.
+  */
+-static int __nbcon_atomic_flush_pending_con(struct console *con, u64 stop_seq,
++static int __nbcon_atomic_flush_pending_con(struct console *con, prb_seq_t stop_seq,
+ 					    bool allow_unsafe_takeover)
+ {
+ 	struct nbcon_write_context wctxt = { };
+@@ -1515,7 +1519,7 @@
+ 	if (!nbcon_context_try_acquire(ctxt, false))
+ 		return -EPERM;
+ 
+-	while (nbcon_seq_read(con) < stop_seq) {
++	while (prb_seq_lt(nbcon_seq_read(con), stop_seq)) {
+ 		/*
+ 		 * nbcon_emit_next_record() returns false when the console was
+ 		 * handed over or taken over. In both cases the context is no
+@@ -1526,7 +1530,7 @@
+ 
+ 		if (!ctxt->backlog) {
+ 			/* Are there reserved but not yet finalized records? */
+-			if (nbcon_seq_read(con) < stop_seq)
++			if (prb_seq_lt(nbcon_seq_read(con), stop_seq))
+ 				err = -ENOENT;
+ 			break;
+ 		}
+@@ -1548,7 +1552,7 @@
+  * are added while this context was flushing and there is no other context
+  * to handle the printing, this context must also flush those records.
+  */
+-static void nbcon_atomic_flush_pending_con(struct console *con, u64 stop_seq,
++static void nbcon_atomic_flush_pending_con(struct console *con, prb_seq_t stop_seq,
+ 					   bool allow_unsafe_takeover)
+ {
+ 	struct console_flush_type ft;
+@@ -1598,7 +1602,7 @@
+  * @stop_seq:			Flush up until this record
+  * @allow_unsafe_takeover:	True, to allow unsafe hostile takeovers
+  */
+-static void __nbcon_atomic_flush_pending(u64 stop_seq, bool allow_unsafe_takeover)
++static void __nbcon_atomic_flush_pending(prb_seq_t stop_seq, bool allow_unsafe_takeover)
+ {
+ 	struct console *con;
+ 	int cookie;
+@@ -1613,7 +1617,7 @@
+ 		if (!console_is_usable(con, flags, true))
+ 			continue;
+ 
+-		if (nbcon_seq_read(con) >= stop_seq)
++		if (!prb_seq_lt(nbcon_seq_read(con), stop_seq))
+ 			continue;
+ 
+ 		nbcon_atomic_flush_pending_con(con, stop_seq, allow_unsafe_takeover);
+--- a/include/linux/kmsg_dump.h
++++ b/include/linux/kmsg_dump.h
+@@ -35,8 +35,13 @@
+  * @next_seq:	Points after the newest message to dump
+  */
+ struct kmsg_dump_iter {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54	cur_seq;
++	__k3_u54	next_seq;
++#else
+ 	u64	cur_seq;
+ 	u64	next_seq;
++#endif
+ };
+ 
+ /**
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -3228,7 +3228,7 @@
+ 
+ 	/* Skip messages of formatted length 0. */
+ 	if (pmsg.outbuf_len == 0) {
+-		con->seq = pmsg.seq + 1;
++		con->seq = prb_seq_add(pmsg.seq, 1);
+ 		goto skip;
+ 	}
+ 
+@@ -3248,7 +3248,7 @@
+ 		 */
+ 
+ 		con->write(con, outbuf, pmsg.outbuf_len);
+-		con->seq = pmsg.seq + 1;
++		con->seq = prb_seq_add(pmsg.seq, 1);
+ 	} else {
+ 		/*
+ 		 * While actively printing out messages, if another printk()
+@@ -3272,7 +3272,7 @@
+ 
+ 		start_critical_timings();
+ 
+-		con->seq = pmsg.seq + 1;
++		con->seq = prb_seq_add(pmsg.seq, 1);
+ 
+ 		*handover = console_lock_spinning_disable_and_check(cookie);
+ 		printk_safe_exit_irqrestore(flags);
+@@ -3318,7 +3318,7 @@
+  *
+  * Requires the console_lock.
+  */
+-static bool console_flush_one_record(bool do_cond_resched, u64 *next_seq, bool *handover,
++static bool console_flush_one_record(bool do_cond_resched, prb_seq_t *next_seq, bool *handover,
+ 				     bool *any_usable)
+ {
+ 	struct console_flush_type ft;
+@@ -3331,7 +3331,7 @@
+ 	cookie = console_srcu_read_lock();
+ 	for_each_console_srcu(con) {
+ 		short flags = console_srcu_read_flags(con);
+-		u64 printk_seq;
++		prb_seq_t printk_seq;
+ 		bool progress;
+ 
+ 		/*
+@@ -3370,7 +3370,7 @@
+ 			printk_seq = con->seq;
+ 
+ 		/* Track the next of the highest seq flushed. */
+-		if (printk_seq > *next_seq)
++		if (prb_seq_lt(*next_seq, printk_seq))
+ 			*next_seq = printk_seq;
+ 
+ 		if (!progress)
+@@ -3416,12 +3416,12 @@
+  *
+  * Requires the console_lock.
+  */
+-static bool console_flush_all(bool do_cond_resched, u64 *next_seq, bool *handover)
++static bool console_flush_all(bool do_cond_resched, prb_seq_t *next_seq, bool *handover)
+ {
+ 	bool any_usable = false;
+ 	bool any_progress;
+ 
+-	*next_seq = 0;
++	*next_seq = prb_seq_word(0);
+ 	*handover = false;
+ 
+ 	do {
+@@ -3443,7 +3443,7 @@
+ 	bool do_cond_resched;
+ 	bool handover;
+ 	bool flushed;
+-	u64 next_seq;
++	prb_seq_t next_seq;
+ 
+ 	/*
+ 	 * Console drivers are called with interrupts disabled, so
+@@ -3607,7 +3607,7 @@
+ 	struct console *c;
+ 	short flags;
+ 	int cookie;
+-	u64 seq;
++	prb_seq_t seq;
+ 
+ 	seq = prb_first_valid_seq(prb);
+ 
+@@ -3639,7 +3639,7 @@
+ {
+ 	struct console_flush_type ft;
+ 	bool handover;
+-	u64 next_seq;
++	prb_seq_t next_seq;
+ 
+ 	/*
+ 	 * Ignore the console lock and flush out the messages. Attempting a
+@@ -3776,7 +3776,7 @@
+ 	cookie = console_srcu_read_lock();
+ 	for_each_console_srcu(con) {
+ 		short flags = console_srcu_read_flags(con);
+-		u64 printk_seq;
++		prb_seq_t printk_seq;
+ 
+ 		/*
+ 		 * The legacy printer thread is only responsible for nbcon
+@@ -4073,11 +4073,11 @@
+ }
+ 
+ /* Return the starting sequence number for a newly registered console. */
+-static u64 get_init_console_seq(struct console *newcon, bool bootcon_registered)
++static prb_seq_t get_init_console_seq(struct console *newcon, bool bootcon_registered)
+ {
+ 	struct console *con;
+ 	bool handover;
+-	u64 init_seq;
++	prb_seq_t init_seq;
+ 
+ 	if (newcon->flags & (CON_PRINTBUFFER | CON_BOOT)) {
+ 		/* Get a consistent copy of @syslog_seq. */
+@@ -4122,7 +4122,7 @@
+ 
+ 				init_seq = prb_next_seq(prb);
+ 				for_each_console(con) {
+-					u64 seq;
++					prb_seq_t seq;
+ 
+ 					if (!(con->flags & CON_BOOT) ||
+ 					    !(con->flags & CON_ENABLED)) {
+@@ -4134,7 +4134,7 @@
+ 					else
+ 						seq = con->seq;
+ 
+-					if (seq < init_seq)
++					if (prb_seq_lt(seq, init_seq))
+ 						init_seq = seq;
+ 				}
+ 			}
+@@ -4177,7 +4177,7 @@
+ 	bool realcon_registered = false;
+ 	struct console *con;
+ 	unsigned long flags;
+-	u64 init_seq;
++	prb_seq_t init_seq;
+ 	int err;
+ 
+ 	console_list_lock();
+@@ -4622,12 +4622,12 @@
+ 	unsigned long remaining_jiffies = timeout_jiffies;
+ 	struct console_flush_type ft;
+ 	struct console *c;
+-	u64 last_diff = 0;
+-	u64 printk_seq;
++	prb_seq_t last_diff = PRB_ZERO_SEQ;
++	prb_seq_t printk_seq;
+ 	short flags;
+ 	int cookie;
+-	u64 diff;
+-	u64 seq;
++	prb_seq_t diff;
++	prb_seq_t seq;
+ 
+ 	/* Sorry, pr_flush() will not work this early. */
+ 	if (system_state < SYSTEM_SCHEDULING)
+@@ -4650,7 +4650,7 @@
+ 		unsigned long begin_jiffies;
+ 		unsigned long slept_jiffies;
+ 
+-		diff = 0;
++		diff = prb_seq_word(0);
+ 
+ 		/*
+ 		 * Hold the console_lock to guarantee safe access to
+@@ -4689,18 +4689,18 @@
+ 				printk_seq = c->seq;
+ 			}
+ 
+-			if (printk_seq < seq)
+-				diff += seq - printk_seq;
++			if (prb_seq_lt(printk_seq, seq))
++				diff = prb_seq_add_distance(diff, seq, printk_seq);
+ 		}
+ 		console_srcu_read_unlock(cookie);
+ 
+-		if (diff != last_diff && reset_on_progress)
++		if (!prb_seq_eq(diff, last_diff) && reset_on_progress)
+ 			remaining_jiffies = timeout_jiffies;
+ 
+ 		console_unlock();
+ 
+ 		/* Note: @diff is 0 if there are no usable consoles. */
+-		if (diff == 0 || remaining_jiffies == 0)
++		if (prb_seq_zero(diff) || remaining_jiffies == 0)
+ 			break;
+ 
+ 		/* msleep(1) might sleep much longer. Check time by jiffies. */
+@@ -4713,7 +4713,7 @@
+ 		last_diff = diff;
+ 	}
+ 
+-	return (diff == 0);
++	return (prb_seq_zero(diff));
+ }
+ 
+ /**
+@@ -5048,14 +5048,14 @@
+ bool kmsg_dump_get_line(struct kmsg_dump_iter *iter, bool syslog,
+ 			char *line, size_t size, size_t *len)
+ {
+-	u64 min_seq = latched_seq_read_nolock(&clear_seq);
++	prb_seq_t min_seq = latched_seq_read_nolock(&clear_seq);
+ 	struct printk_info info;
+ 	unsigned int line_count;
+ 	struct printk_record r;
+ 	size_t l = 0;
+ 	bool ret = false;
+ 
+-	if (iter->cur_seq < min_seq)
++	if (prb_seq_lt(iter->cur_seq, min_seq))
+ 		iter->cur_seq = min_seq;
+ 
+ 	prb_rec_init_rd(&r, &info, line, size);
+@@ -5075,7 +5075,7 @@
+ 
+ 	}
+ 
+-	iter->cur_seq = r.info->seq + 1;
++	iter->cur_seq = prb_seq_add(r.info->seq, 1);
+ 	ret = true;
+ out:
+ 	if (len)
+@@ -5106,11 +5106,11 @@
+ bool kmsg_dump_get_buffer(struct kmsg_dump_iter *iter, bool syslog,
+ 			  char *buf, size_t size, size_t *len_out)
+ {
+-	u64 min_seq = latched_seq_read_nolock(&clear_seq);
++	prb_seq_t min_seq = latched_seq_read_nolock(&clear_seq);
+ 	struct printk_info info;
+ 	struct printk_record r;
+-	u64 seq;
+-	u64 next_seq;
++	prb_seq_t seq;
++	prb_seq_t next_seq;
+ 	size_t len = 0;
+ 	bool ret = false;
+ 	bool time = printk_time;
+@@ -5118,18 +5118,18 @@
+ 	if (!buf || !size)
+ 		goto out;
+ 
+-	if (iter->cur_seq < min_seq)
++	if (prb_seq_lt(iter->cur_seq, min_seq))
+ 		iter->cur_seq = min_seq;
+ 
+ 	if (prb_read_valid_info(prb, iter->cur_seq, &info, NULL)) {
+-		if (info.seq != iter->cur_seq) {
++		if (!prb_seq_eq(info.seq, iter->cur_seq)) {
+ 			/* messages are gone, move to first available one */
+ 			iter->cur_seq = info.seq;
+ 		}
+ 	}
+ 
+ 	/* last entry */
+-	if (iter->cur_seq >= iter->next_seq)
++	if (!prb_seq_lt(iter->cur_seq, iter->next_seq))
+ 		goto out;
+ 
+ 	/*
+@@ -5150,7 +5150,7 @@
+ 	prb_rec_init_rd(&r, &info, buf, size);
+ 
+ 	prb_for_each_record(seq, prb, seq, &r) {
+-		if (r.info->seq >= iter->next_seq)
++		if (!prb_seq_lt(r.info->seq, iter->next_seq))
+ 			break;
+ 
+ 		len += record_print_text(&r, syslog, time);
+--- a/kernel/printk/internal.h
++++ b/kernel/printk/internal.h
+@@ -120,8 +120,8 @@
+ void console_lock_spinning_enable(void);
+ int console_lock_spinning_disable_and_check(int cookie);
+ 
+-u64 nbcon_seq_read(struct console *con);
+-void nbcon_seq_force(struct console *con, u64 seq);
++printk_seq_t nbcon_seq_read(struct console *con);
++void nbcon_seq_force(struct console *con, printk_seq_t seq);
+ bool nbcon_alloc(struct console *con);
+ void nbcon_free(struct console *con);
+ enum nbcon_prio nbcon_get_default_prio(void);
+--- a/kernel/printk/printk_ringbuffer.h
++++ b/kernel/printk/printk_ringbuffer.h
+@@ -148,6 +148,14 @@
+  */
+ #define PRB_INITIAL_SEQ(bits) { 0UL - _DESCS_COUNT(bits), 0UL - 1UL }
+ #define PRB_ZERO_SEQ { 0, 0 }
++static inline prb_seq_t prb_seq_add_distance(prb_seq_t sum, prb_seq_t end, prb_seq_t start)
++{
++	unsigned long old = sum.low;
++
++	sum.low += end.low - start.low;
++	sum.high += end.high - start.high - (end.low < start.low) + (sum.low < old);
++	return sum;
++}
+ #define PRB_SEQ_MAX ((prb_seq_t){ 0UL - 1UL, 0UL - 1UL })
+ static inline prb_seq_t prb_seq_prev(prb_seq_t seq)
+ {
+@@ -205,6 +213,7 @@
+ #else
+ #define PRB_INITIAL_SEQ(bits) (-(u64)_DESCS_COUNT(bits))
+ #define PRB_ZERO_SEQ 0
++#define prb_seq_add_distance(total, end, start) ((total) + (end) - (start))
+ #define PRB_SEQ_MAX ((u64)-1)
+ #define prb_seq_prev(v) ((v) - 1)
+ #define prb_seq_low(v) (v)

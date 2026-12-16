@@ -2,6 +2,8 @@
 # Kernel-only bring-up to printk via a native boot console. No userspace.
 # Keep the regular defconfig for subsystem and userspace integration.
 CONFIG_PRINTK=y
+# Minimal 3^8-cell early log plus descriptor storage for bring-up.
+CONFIG_LOG_BUF_SHIFT=12
 CONFIG_BUG=y
 CONFIG_K3_HW_MMIO=y
 CONFIG_MULTIUSER=y

@@ -4,6 +4,25 @@
 #include <asm/k3_scale.h>
 #include <asm/k3_div54.h>
 
+/* Linux printk time is a seconds field of at least five columns
+ * followed by six truncated decimal microsecond digits. The full
+ * T54 nanosecond range needs up to 17 seconds digits. */
+static inline unsigned int k3_log_time(__k3_u54 ns, char *buf)
+{
+    unsigned long usec = k3_u54_div_word(&ns, 1000000000UL) / 1000UL;
+    buf[0] = '[';
+    unsigned int n = 1 + k3_num_to_str54(buf + 1, 17, &ns, 5);
+    buf[n++] = '.';
+    for (int i = 5; i >= 0; --i) {
+        buf[n + i] = '0' + usec % 10;
+        usec /= 10;
+    }
+    n += 6;
+    buf[n++] = ']';
+    buf[n] = 0;
+    return n;
+}
+
 /* The /dev/kmsg header uses decimal SYSLOG priority, sequence number
  * and microseconds. The logging core retains full natural T54 values.
  * Two 26-digit values, up to 14 priority digits and a caller suffix
