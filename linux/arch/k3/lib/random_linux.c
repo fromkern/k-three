@@ -1,5 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include <linux/random.h>
+#include <asm/k3_prandom.h>
+
+#ifdef CONFIG_SMP
+#error Full PRNG initialization needs per-CPU state on SMP
+#endif
+
+void prandom_seed_full_state(struct rnd_state *state)
+{
+    __u32 seeds[4];
+    k3_get_random_octets(seeds, sizeof(seeds));
+    k3_prandom_initialize_full(state, seeds);
+}
 
 /* sizeof and buffer lengths are native storage-word units in T27 v1.
  * Fill every trit, including the upper trits of integer/pointer objects. */

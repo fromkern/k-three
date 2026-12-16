@@ -101,6 +101,21 @@ void k3_prandom_u32_state(struct rnd_state *state,__u32 *out)
     store32(&state->s3,c); store32(&state->s4,d);
     store32(out,value);
 }
+/* lib/random32.c uses four independent seeds and ten warm-up steps.
+ * Keep deterministic state expansion separate from the entropy source. */
+void k3_prandom_initialize_full(struct rnd_state *state,const __u32 *seeds)
+{
+    int a = load32(&seeds[0]), b = load32(&seeds[1]);
+    int c = load32(&seeds[2]), d = load32(&seeds[3]);
+    store32(&state->s1,a < 2 ? a + 2 : a);
+    store32(&state->s2,b < 8 ? b + 8 : b);
+    store32(&state->s3,c < 16 ? c + 16 : c);
+    store32(&state->s4,d < 128 ? d + 128 : d);
+    __u32 discard;
+    for (int i = 0; i < 10; ++i)
+        k3_prandom_u32_state(state,&discard);
+}
+
 void k3_next_pseudo_random32(const __u32 *seed,__u32 *out)
 {
     int value = load32(seed), lo = value % 65536, hi = value / 65536;

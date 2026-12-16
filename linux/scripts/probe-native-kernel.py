@@ -112,7 +112,7 @@ def main():
         subprocess.run([asm,'-r',str(entry),'-o',str(start)],check=True,capture_output=True)
         providers=[str(out/'drivers/char/random.o')] if not report['rng_upstream_provider']['exit'] else []
         adapter['provider_object_included']=bool(providers)
-        link=[sys.executable,str(ROOT/'tools/k3ld.py'),'--assembler',asm,'--base','1000000',str(start),str(path),str(out/'arch/k3/lib/random_math.o'),*providers,'-o',str(work/'rng-provider.k3b')]
+        link=[sys.executable,str(ROOT/'tools/k3ld.py'),'--assembler',asm,'--base','1000000',str(start),str(path),str(out/'arch/k3/lib/random_math.o'),str(out/'arch/k3/lib/prandom_binary.o'),*providers,'-o',str(work/'rng-provider.k3b')]
         linked=subprocess.run(link,capture_output=True,text=True,timeout=180)
         (work/'rng-provider-link.log').write_text(linked.stdout+linked.stderr)
         adapter.update({'provider_link_command':link,'provider_link_exit':linked.returncode,'provider_link_complete':linked.returncode==0})

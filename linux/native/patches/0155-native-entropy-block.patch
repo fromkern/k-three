@@ -1,0 +1,12 @@
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -36,7 +36,9 @@
+ #include <linux/poll.h>
+ #include <linux/init.h>
+ #include <linux/fs.h>
++#ifdef CONFIG_BLOCK
+ #include <linux/blkdev.h>
++#endif
+ #include <linux/interrupt.h>
+ #include <linux/mm.h>
+ #include <linux/nodemask.h>

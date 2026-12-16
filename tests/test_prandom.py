@@ -41,6 +41,18 @@ class NativePrandom(unittest.TestCase):
             for _ in range(4):
                 state,value=step(state);code+='k3_prandom_u32_state(&state,&out);'+check('out',value)
                 for name,n in zip(['s1','s2','s3','s4'],state):code+=check('state.'+name,n)
+        # Exercise independent entropy words and the ten-step Linux warmup
+        # without substituting a test provider for the kernel RNG.
+        full='struct rnd_state state;__u32 seeds[4];__u32 out;int main(void){'
+        for seeds in [(1,7,15,127),(2,8,16,128),(mask,0x76543210,0x12345678,0)]:
+            for i,x in enumerate(seeds):full+=put('seeds[%d]'%i,x,4)
+            full+='k3_prandom_initialize_full(&state,seeds);'
+            state=[x+m if x<m else x for x,m in zip(seeds,(2,8,16,128))]
+            for _ in range(10):state,_=step(state)
+            for name,x in zip(['s1','s2','s3','s4'],state):full+=check('state.'+name,x)
+            state,value=step(state)
+            full+='k3_prandom_u32_state(&state,&out);'+check('out',value)
+        self.execute(full+'return 42;}')
         for value in [0,1,2**31,2**32-1,123456789]:
             code+=put('lcg',value,4)+'k3_next_pseudo_random32(&lcg,&lcg);'+check('lcg',(value*1664525+1013904223)&mask)
         code+='return 42;}';self.execute(code)
