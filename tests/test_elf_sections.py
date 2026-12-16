@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'tools'))
-from k3ld import read_object
+from k3ld import link,read_object
 from k3elf import EH,SH
 ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
 class Sections(unittest.TestCase):
@@ -159,6 +159,29 @@ int main(void){
         data=self.path/'other.s';other=data.with_suffix('.o')
         data.write_text('.section .data\n.space 31\n')
         self.run_tool([ASM,'-r',data,'-o',other])
+        image=self.path/'edges.k3b'
+        self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',1000000,obj,other,'-o',image])
+        run=self.run_tool([VM,'-d',image])
+        self.assertIn('r0 = 42\n',run.stdout)
+
+    def test_irq_scheduler_and_normal_text_relocations(self):
+        src=self.path/'edges.s';obj=src.with_suffix('.o')
+        src.write_text('.section .text\n.global _start\n_start: ldi r0,#0\n'
+                       'brz r0, irq\nfinish: halt\n.section .softirqentry.text\n'
+                       'irq: ldi r0,#1\nbrp r0, schedule\n.section .sched.text\n'
+                       'schedule: li r0,#42\nbrp r0, finish\n')
+        self.run_tool([ASM,'-r',src,'-o',obj])
+        self.assertEqual(sum(r['type']=='REL17' for r in read_object(obj)['relocations']),3)
+        data=self.path/'other.s';other=data.with_suffix('.o')
+        data.write_text('.section .data\n.space 31\n.section .softirqentry.text\n.space 3\n.section .sched.text\n.space 3\n')
+        self.run_tool([ASM,'-r',data,'-o',other])
+        objs=[read_object(x) for x in (obj,other)]
+        exports=link(objs,1000000,'_start')[2]['exports']
+        for name in ('softirqentry','sched'):
+            section='.'+name+'.text'
+            size=sum(sec['size'] for o in objs for sec in o['sections'] if sec['name']==section)
+            self.assertEqual(exports[f'g___{name}_text_end']-exports[f'g___{name}_text_start'],size)
+        self.assertEqual(exports['g___softirqentry_text_end'],exports['g___sched_text_start'])
         image=self.path/'edges.k3b'
         self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',1000000,obj,other,'-o',image])
         run=self.run_tool([VM,'-d',image])

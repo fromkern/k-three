@@ -100,6 +100,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 else if(!strcmp(section,".k3.linux.notes")) contract->linux_notes=true;
                 else if(!strcmp(section,".modinfo")) contract->modinfo=true;
                 else if(!strcmp(section,".init.rodata")) contract->init_rodata=true;
+                else if(!strcmp(section,".softirqentry.text")) contract->softirq_text=true;
                 else if(!strcmp(section,".sched.text")) contract->sched_text=true;
                 else if(!strcmp(section,".ref.text")) contract->ref_text=true;
                 else if(!strcmp(section,".init.text")) contract->init_text=true;
@@ -208,8 +209,9 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     if(contract.param || contract.linux_notes || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.initcall || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->ref_text |= contract.ref_text;
     old->init_text |= contract.init_text;
+    old->softirq_text |= contract.softirq_text;
     old->sched_text |= contract.sched_text;
-    if(old->init_text + old->ref_text + old->sched_text > 1) type_error("conflicting native text sections");
+    if(old->init_text + old->ref_text + old->sched_text + old->softirq_text > 1) type_error("conflicting native text sections");
 }
 
 static void check_pointer_contracts(const expression *call,function_contract contract)

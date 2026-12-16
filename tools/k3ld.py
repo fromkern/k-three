@@ -125,10 +125,13 @@ def initial_stack(obj):
         return section
     return None
 
+TEXT_SETS=('.softirqentry.text','.sched.text')
+
 def linker_sets():
     # Collected linker sets are a contiguous suffix in each input. Keep
     # original coordinates until final addresses for all sets are known.
-    layouts={'.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
+    layouts={'.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
+             '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
              '__param':(7,'g___start___param','g___stop___param'),
              '.init.setup':(3,'g___setup_start','g___setup_end')}
     layouts['.con_initcall.init']=(1,'g___con_initcall_start','g___con_initcall_end')
@@ -163,7 +166,9 @@ def link(objects,base,entry):
         for section in reversed(obj.get('sections',())):
             name=section['name']
             if name not in layouts:continue
-            if name=='.sched.text':require(section is obj['sections'][-1], 'scheduler text must be last')
+            if name in TEXT_SETS:
+                require(all(later in TEXT_SETS and TEXT_SETS.index(later)>TEXT_SETS.index(name)
+                            for _,_,later,_ in spans),'invalid trailing text set order')
             size=section['size']
             require(section['offset']+size==end and size and not size%layouts[name][0],
                     'expected complete trailing records in '+name)
@@ -175,7 +180,7 @@ def link(objects,base,entry):
         if spans:
             require(all(not sym['global'] for sym in obj['symbols']
                         for first,last,name,_ in spans
-                        if name!='.sched.text' and first<=sym['offset']<last),
+                        if name not in TEXT_SETS and first<=sym['offset']<last),
                     'linker set records must be private')
         moves.append(spans)
         pos=base+len(words)
@@ -263,7 +268,7 @@ def link(objects,base,entry):
             require(0<=target<R,'relocated target exceeds architectural namespace')
             site=relocated(relocation['offset'])
             if kind=='REL17' and spans:
-                require(not any(first<=relocation['offset']<last and section!='.sched.text'
+                require(not any(first<=relocation['offset']<last and section not in TEXT_SETS
                                 for first,last,section,_ in spans),'branch inside linker set')
             index=site-base
             if kind=='REL17':
