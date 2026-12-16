@@ -201,6 +201,20 @@ int main(void){
             self.assertIn('r0 = 42\n',run.stdout)
             self.assertIn('r7 = 2000000\n',run.stdout)
 
+    def test_literals_only_needed_at_compile_time_use_no_image_cells(self):
+        source=self.path/'pool.c';obj=source.with_suffix('.o')
+        source.write_text("""
+_Static_assert(sizeof("size only")==10,"diagnostic");
+char name[]="copied";
+const char *key="retained";
+int f(int n){return "actual"[n]+key[n];}
+""")
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj])
+        native=read_object(obj)
+        literals=[s for s in native['symbols'] if s['name'].startswith('__str_')]
+        self.assertEqual(len(literals),2)
+        self.assertEqual(next(s['size'] for s in native['sections'] if s['name']=='.rodata'),16)
+
     def test_local_static_string_table(self):
         source=self.path/'table.c'
         source.write_text("""int lookup(int n){

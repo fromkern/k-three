@@ -833,7 +833,10 @@ static void emit_address(FILE *out,int n)
         emit_value(out,n);
         fprintf(out,"    mov r1, r0\n");
     } else if(e->kind==EX_STATEMENT && (e->statement_lvalue || g_types[e->type].kind==TY_STRUCT)) fputs(g_fragments[e->reference],out);
-    else if(e->kind==EX_STRING) fprintf(out,"    li r1, __str_%lld\n",(long long)e->value);
+    else if(e->kind==EX_STRING) {
+        g_addressed_literal[e->value]=true;
+        fprintf(out,"    li r1, __str_%lld\n",(long long)e->value);
+    }
     else if(e->kind==EX_FUNCTION) fprintf(out,"    li r1, fn_%s\n",e->name);
     else if(e->kind==EX_DEREFERENCE) { emit_value(out,e->left);fprintf(out,"    mov r1, r0\n"); }
     else if(e->kind==EX_MEMBER) {

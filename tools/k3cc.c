@@ -454,7 +454,7 @@ static bool g_string_wide[MAX_STRINGS];
 static int g_string_count = 0;
 static int g_function_literal=-1;
 static const char *g_function_name;
-static bool g_section_literal[MAX_STRINGS];
+static bool g_section_literal[MAX_STRINGS],g_addressed_literal[MAX_STRINGS];
 
 static size_t g_loop_locals[MAX_LOOP_DEPTH];
 static void loop_push(int break_label, int continue_label)
@@ -1529,10 +1529,14 @@ static void emit_literal_pool(FILE *out)
 {
     /* String literals (null-terminated) for puts(). */
     if (g_string_count > 0) {
-        if(g_sections) emit_data_section(out,0);
+        bool emitted=false;
         fprintf(out, "; --- string literals ---\n");
         for (int i = 0; i < g_string_count; ++i) {
-            if(g_section_literal[i]) continue;
+            /* Tokens used only for diagnostics, function attributes or
+             * array initialization need no standalone addressable copy. */
+            if(g_section_literal[i] || (g_sections && !g_addressed_literal[i])) continue;
+            if(g_sections && !emitted) emit_data_section(out,0);
+            emitted=true;
             fprintf(out, "__str_%d:\n", i);
             for(int c=0;c<g_string_lengths[i];c++)
                 fprintf(out,"    .word %lld\n",(long long)g_string_values[i][c]);

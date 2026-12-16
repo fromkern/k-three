@@ -46,7 +46,7 @@ static void constant_object_address(int n,int64_t *value,char *reference)
         snprintf(reference,MAX_IDENT+16,"g_%s",g_globals[e->reference]);return;
     }
     if(e->kind==EX_FUNCTION) { snprintf(reference,MAX_IDENT+16,"fn_%s",e->name);return; }
-    if(e->kind==EX_STRING) { snprintf(reference,MAX_IDENT+16,"__str_%lld",(long long)e->value);return; }
+    if(e->kind==EX_STRING) { g_addressed_literal[e->value]=true;snprintf(reference,MAX_IDENT+16,"__str_%lld",(long long)e->value);return; }
     if(e->kind==EX_DEREFERENCE) { constant_pointer_node(e->left,value,reference);return; }
     if(e->kind==EX_MEMBER) {
         constant_object_address(e->left,value,reference);
