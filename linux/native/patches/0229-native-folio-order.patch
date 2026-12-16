@@ -1,0 +1,28 @@
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -922,7 +922,11 @@
+ 			folio);
+ 	mapping_set_update(&xas, mapping);
+ 
++#ifdef __K3_NATIVE_T27__
++	VM_BUG_ON_FOLIO(index % folio_nr_pages(folio), folio);
++#else
+ 	VM_BUG_ON_FOLIO(index & (folio_nr_pages(folio) - 1), folio);
++#endif
+ 	huge = folio_test_hugetlb(folio);
+ 	nr = folio_nr_pages(folio);
+ 
+@@ -2082,8 +2086,13 @@
+ 		if (order > mapping_max_folio_order(mapping))
+ 			order = mapping_max_folio_order(mapping);
+ 		/* If we're not aligned, allocate a smaller folio */
++#ifdef __K3_NATIVE_T27__
++		while (order && index % (1UL << order))
++			order--;
++#else
+ 		if (index & ((1UL << order) - 1))
+ 			order = __ffs(index);
++#endif
+ 
+ 		do {
+ 			gfp_t alloc_gfp = gfp;

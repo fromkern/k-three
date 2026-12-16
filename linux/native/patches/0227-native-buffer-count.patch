@@ -1,0 +1,28 @@
+--- a/include/linux/buffer_head.h
++++ b/include/linux/buffer_head.h
+@@ -215,7 +215,12 @@
+ 			sector_t len);
+ static inline void clean_bdev_bh_alias(struct buffer_head *bh)
+ {
++#ifdef __K3_NATIVE_T27__
++	const sector_t one = { 1, 0 };
++	clean_bdev_aliases(bh->b_bdev, bh->b_blocknr, one);
++#else
+ 	clean_bdev_aliases(bh->b_bdev, bh->b_blocknr, 1);
++#endif
+ }
+ 
+ void mark_buffer_async_write(struct buffer_head *bh);
+@@ -466,7 +471,12 @@
+ 
+ static inline void bh_read_batch(int nr, struct buffer_head *bhs[])
+ {
++#ifdef __K3_NATIVE_T27__
++	const blk_opf_t read = { REQ_OP_READ, 0 };
++	__bh_read_batch(nr, bhs, read, true);
++#else
+ 	__bh_read_batch(nr, bhs, 0, true);
++#endif
+ }
+ 
+ static inline void bh_readahead_batch(int nr, struct buffer_head *bhs[],

@@ -1,0 +1,39 @@
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -2673,7 +2673,11 @@
+ 	 * well to keep locking rules simple.
+ 	 */
+ 	filemap_invalidate_lock_shared(mapping);
++#ifdef __K3_NATIVE_T27__
++	index = mapping_align_index(mapping, k3_position_index(iocb->ki_pos, false));
++#else
+ 	index = (iocb->ki_pos >> (PAGE_SHIFT + min_order)) << min_order;
++#endif
+ 	error = filemap_add_folio(mapping, folio, index,
+ 			mapping_gfp_constraint(mapping, GFP_KERNEL));
+ 	if (error == -EEXIST)
+@@ -2714,15 +2718,24 @@
+ {
+ 	struct file *filp = iocb->ki_filp;
+ 	struct address_space *mapping = filp->f_mapping;
++#ifdef __K3_NATIVE_T27__
++	pgoff_t index = k3_position_index(iocb->ki_pos, false);
++#else
+ 	pgoff_t index = iocb->ki_pos >> PAGE_SHIFT;
++#endif
+ 	pgoff_t last_index;
+ 	struct folio *folio;
+ 	unsigned int flags;
+ 	int err = 0;
+ 
+ 	/* "last_index" is the index of the folio beyond the end of the read */
++#ifdef __K3_NATIVE_T27__
++	last_index = k3_read_batch_end(iocb->ki_pos, count,
++					mapping_min_folio_nrpages(mapping));
++#else
+ 	last_index = round_up(iocb->ki_pos + count,
+ 			mapping_min_folio_nrbytes(mapping)) >> PAGE_SHIFT;
++#endif
+ retry:
+ 	if (fatal_signal_pending(current))
+ 		return -EINTR;

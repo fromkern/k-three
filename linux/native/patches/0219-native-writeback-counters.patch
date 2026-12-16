@@ -1,0 +1,32 @@
+--- a/include/linux/backing-dev.h
++++ b/include/linux/backing-dev.h
+@@ -61,17 +61,29 @@
+ }
+ 
+ static inline void wb_stat_mod(struct bdi_writeback *wb,
++#ifdef __K3_NATIVE_T27__
++				 enum wb_stat_item item, __k3_s54 amount)
++#else
+ 				 enum wb_stat_item item, s64 amount)
++#endif
+ {
+ 	percpu_counter_add_batch(&wb->stat[item], amount, WB_STAT_BATCH);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline __k3_s54 wb_stat(struct bdi_writeback *wb, enum wb_stat_item item)
++#else
+ static inline s64 wb_stat(struct bdi_writeback *wb, enum wb_stat_item item)
++#endif
+ {
+ 	return percpu_counter_read_positive(&wb->stat[item]);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline __k3_s54 wb_stat_sum(struct bdi_writeback *wb, enum wb_stat_item item)
++#else
+ static inline s64 wb_stat_sum(struct bdi_writeback *wb, enum wb_stat_item item)
++#endif
+ {
+ 	return percpu_counter_sum_positive(&wb->stat[item]);
+ }

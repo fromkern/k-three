@@ -599,6 +599,12 @@ int k3_verify_mm_inherit(void)
         build_unit('kernel/time','sleep_timeout')
         panic=build_unit('kernel','panic')
         softirq=build_unit('kernel','softirq')
+        cache=build_unit('mm','filemap')
+        requires(cache,{'fn_k3_s54_compare','fn_k3_u54_div_word','fn_errseq_check_and_advance','fn_errseq_set'})
+        errors=build_unit('lib','errseq')
+        requires(errors,{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_warn_slowpath_fmt'})
+        if not {'fn_errseq_check_and_advance','fn_errseq_set','fn_errseq_sample','fn_errseq_check'}<={s['name'] for s in errors['symbols'] if s['global']}:
+            raise ValueError('missing writeback error providers')
         file_unit=build_unit('fs','file')
         requires(file_unit,{'fn_bitmap_copy_and_extend','fn_find_next_zero_bit','fn_call_rcu','fn_fput'})
         if not {'g_init_files','fn_fdget','fn_fdget_pos','fn_fdget_raw','fn_dup_fd'}<={s['name'] for s in file_unit['symbols'] if s['global']}:

@@ -1,0 +1,119 @@
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -3336,10 +3336,23 @@
+ 	const struct address_space_operations *ops = mapping->a_ops;
+ 	size_t offset, bsz = i_blocksize(mapping->host);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (xa_is_value(folio) || folio_test_uptodate(folio)) {
++		if (seek_data)
++			return start;
++		return end;
++	}
++	if (!ops->is_partially_uptodate) {
++		if (seek_data)
++			return end;
++		return start;
++	}
++#else
+ 	if (xa_is_value(folio) || folio_test_uptodate(folio))
+ 		return seek_data ? start : end;
+ 	if (!ops->is_partially_uptodate)
+ 		return seek_data ? end : start;
++#endif
+ 
+ 	xas_pause(xas);
+ 	rcu_read_unlock();
+@@ -3401,6 +3414,19 @@
+ loff_t mapping_seek_hole_data(struct address_space *mapping, loff_t start,
+ 		loff_t end, int whence)
+ {
++#ifdef __K3_NATIVE_T27__
++	const loff_t error = { -ENXIO, 0 };
++	const loff_t one = { 1, 0 };
++	loff_t last;
++	bool seek_data = (whence == SEEK_DATA);
++	struct folio *folio;
++
++	if (k3_s54_compare(&end, &start) <= 0 ||
++	    !k3_s54_combine(&end, &one, true, 0, &last))
++		return error;
++	XA_STATE(xas, &mapping->i_pages, k3_cache_range_index(start));
++	pgoff_t max = k3_cache_range_index(last);
++#else
+ 	XA_STATE(xas, &mapping->i_pages, start >> PAGE_SHIFT);
+ 	pgoff_t max = (end - 1) >> PAGE_SHIFT;
+ 	bool seek_data = (whence == SEEK_DATA);
+@@ -3408,38 +3434,72 @@
+ 
+ 	if (end <= start)
+ 		return -ENXIO;
++#endif
+ 
+ 	rcu_read_lock();
+ 	while ((folio = find_get_entry(&xas, max, XA_PRESENT))) {
++#ifdef __K3_NATIVE_T27__
++		loff_t pos = k3_index_position(xas.xa_index);
++#else
+ 		loff_t pos = (u64)xas.xa_index << PAGE_SHIFT;
++#endif
+ 		size_t seek_size;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_compare(&start, &pos) < 0) {
++#else
+ 		if (start < pos) {
++#endif
+ 			if (!seek_data)
+ 				goto unlock;
+ 			start = pos;
+ 		}
+ 
+ 		seek_size = seek_folio_size(&xas, folio);
++#ifdef __K3_NATIVE_T27__
++		if (!k3_next_file_block(pos, seek_size, &pos))
++			pos = end;
++#else
+ 		pos = round_up((u64)pos + 1, seek_size);
++#endif
+ 		start = folio_seek_hole_data(&xas, mapping, folio, start, pos,
+ 				seek_data);
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_compare(&start, &pos) < 0)
++#else
+ 		if (start < pos)
++#endif
+ 			goto unlock;
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_compare(&start, &end) >= 0)
++#else
+ 		if (start >= end)
++#endif
+ 			break;
+ 		if (seek_size > PAGE_SIZE)
++#ifdef __K3_NATIVE_T27__
++			xas_set(&xas, k3_cache_range_index(pos));
++#else
+ 			xas_set(&xas, pos >> PAGE_SHIFT);
++#endif
+ 		if (!xa_is_value(folio))
+ 			folio_put(folio);
+ 	}
+ 	if (seek_data)
++#ifdef __K3_NATIVE_T27__
++		start = error;
++#else
+ 		start = -ENXIO;
++#endif
+ unlock:
+ 	rcu_read_unlock();
+ 	if (folio && !xa_is_value(folio))
+ 		folio_put(folio);
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&start, &end) > 0)
++#else
+ 	if (start > end)
++#endif
+ 		return end;
+ 	return start;
+ }

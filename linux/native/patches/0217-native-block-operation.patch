@@ -1,0 +1,218 @@
+--- a/include/linux/blk_types.h
++++ b/include/linux/blk_types.h
+@@ -93,7 +93,12 @@
+ /*
+  * Block error status values.  See block/blk-core:blk_errors for the details.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Internal status code, distinct from an external status octet. */
++typedef unsigned int blk_status_t;
++#else
+ typedef u8 __bitwise blk_status_t;
++#endif
+ typedef u16 blk_short_t;
+ #define	BLK_STS_OK 0
+ #define BLK_STS_NOTSUPP		((__force blk_status_t)1)
+@@ -198,7 +203,15 @@
+ 	return true;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Internal request metadata, not a wire-format __u32. */
++typedef struct {
++	unsigned int operation;
++	unsigned long flags;
++} blk_opf_t;
++#else
+ typedef __u32 __bitwise blk_opf_t;
++#endif
+ 
+ typedef unsigned int blk_qc_t;
+ #define BLK_QC_T_NONE		-1U
+@@ -321,7 +334,9 @@
+ typedef __u32 __bitwise blk_mq_req_flags_t;
+ 
+ #define REQ_OP_BITS	8
++#ifndef __K3_NATIVE_T27__
+ #define REQ_OP_MASK	(__force blk_opf_t)((1 << REQ_OP_BITS) - 1)
++#endif
+ #define REQ_FLAG_BITS	24
+ 
+ /**
+@@ -337,6 +352,40 @@
+  * If a operation does not transfer data the least significant bit has no
+  * meaning.
+  */
++#ifdef __K3_NATIVE_T27__
++enum req_op {
++	/* read sectors from the device */
++	REQ_OP_READ		= 0,
++	/* write sectors to the device */
++	REQ_OP_WRITE		= 1,
++	/* flush the volatile write cache */
++	REQ_OP_FLUSH		= 2,
++	/* discard sectors */
++	REQ_OP_DISCARD		= 3,
++	/* securely erase sectors */
++	REQ_OP_SECURE_ERASE	= 5,
++	/* write data at the current zone write pointer */
++	REQ_OP_ZONE_APPEND	= 7,
++	/* write the zero filled sector many times */
++	REQ_OP_WRITE_ZEROES	= 9,
++	/* Open a zone */
++	REQ_OP_ZONE_OPEN	= 11,
++	/* Close a zone */
++	REQ_OP_ZONE_CLOSE	= 13,
++	/* Transition a zone to full */
++	REQ_OP_ZONE_FINISH	= 15,
++	/* reset a zone write pointer */
++	REQ_OP_ZONE_RESET	= 17,
++	/* reset all the zone present on the device */
++	REQ_OP_ZONE_RESET_ALL	= 19,
++
++	/* Driver private requests */
++	REQ_OP_DRV_IN		= 34,
++	REQ_OP_DRV_OUT		= 35,
++
++	REQ_OP_LAST		= 36,
++};
++#else
+ enum req_op {
+ 	/* read sectors from the device */
+ 	REQ_OP_READ		= (__force blk_opf_t)0,
+@@ -369,6 +418,7 @@
+ 
+ 	REQ_OP_LAST		= (__force blk_opf_t)36,
+ };
++#endif
+ 
+ /* Keep cmd_flag_name[] in sync with the definitions below */
+ enum req_flag_bits {
+@@ -403,6 +453,33 @@
+ 	__REQ_NR_BITS,		/* stops here */
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++/* Keep upstream selector numbers. Only the flag portion occupies
++ * Boolean trits. Combining a request with a raw mask is ill-typed. */
++_Static_assert(__REQ_NR_BITS - REQ_OP_BITS <= 27);
++#define REQ_FAILFAST_DEV (1UL << (__REQ_FAILFAST_DEV - REQ_OP_BITS))
++#define REQ_FAILFAST_TRANSPORT (1UL << (__REQ_FAILFAST_TRANSPORT - REQ_OP_BITS))
++#define REQ_FAILFAST_DRIVER (1UL << (__REQ_FAILFAST_DRIVER - REQ_OP_BITS))
++#define REQ_SYNC (1UL << (__REQ_SYNC - REQ_OP_BITS))
++#define REQ_META (1UL << (__REQ_META - REQ_OP_BITS))
++#define REQ_PRIO (1UL << (__REQ_PRIO - REQ_OP_BITS))
++#define REQ_NOMERGE (1UL << (__REQ_NOMERGE - REQ_OP_BITS))
++#define REQ_IDLE (1UL << (__REQ_IDLE - REQ_OP_BITS))
++#define REQ_INTEGRITY (1UL << (__REQ_INTEGRITY - REQ_OP_BITS))
++#define REQ_FUA (1UL << (__REQ_FUA - REQ_OP_BITS))
++#define REQ_PREFLUSH (1UL << (__REQ_PREFLUSH - REQ_OP_BITS))
++#define REQ_RAHEAD (1UL << (__REQ_RAHEAD - REQ_OP_BITS))
++#define REQ_BACKGROUND (1UL << (__REQ_BACKGROUND - REQ_OP_BITS))
++#define REQ_NOWAIT (1UL << (__REQ_NOWAIT - REQ_OP_BITS))
++#define REQ_POLLED (1UL << (__REQ_POLLED - REQ_OP_BITS))
++#define REQ_ALLOC_CACHE (1UL << (__REQ_ALLOC_CACHE - REQ_OP_BITS))
++#define REQ_SWAP (1UL << (__REQ_SWAP - REQ_OP_BITS))
++#define REQ_DRV (1UL << (__REQ_DRV - REQ_OP_BITS))
++#define REQ_FS_PRIVATE (1UL << (__REQ_FS_PRIVATE - REQ_OP_BITS))
++#define REQ_ATOMIC (1UL << (__REQ_ATOMIC - REQ_OP_BITS))
++#define REQ_P2PDMA (1UL << (__REQ_P2PDMA - REQ_OP_BITS))
++#define REQ_NOUNMAP (1UL << (__REQ_NOUNMAP - REQ_OP_BITS))
++#else
+ #define REQ_FAILFAST_DEV	\
+ 			(__force blk_opf_t)(1ULL << __REQ_FAILFAST_DEV)
+ #define REQ_FAILFAST_TRANSPORT	\
+@@ -429,6 +506,7 @@
+ #define REQ_P2PDMA	(__force blk_opf_t)(1ULL << __REQ_P2PDMA)
+ 
+ #define REQ_NOUNMAP	(__force blk_opf_t)(1ULL << __REQ_NOUNMAP)
++#endif
+ 
+ #define REQ_FAILFAST_MASK \
+ 	(REQ_FAILFAST_DEV | REQ_FAILFAST_TRANSPORT | REQ_FAILFAST_DRIVER)
+@@ -447,12 +525,20 @@
+ 
+ static inline enum req_op bio_op(const struct bio *bio)
+ {
++#ifdef __K3_NATIVE_T27__
++	return bio->bi_opf.operation;
++#else
+ 	return bio->bi_opf & REQ_OP_MASK;
++#endif
+ }
+ 
+ static inline bool op_is_write(blk_opf_t op)
+ {
++#ifdef __K3_NATIVE_T27__
++	return op.operation % 2;
++#else
+ 	return !!(op & (__force blk_opf_t)1);
++#endif
+ }
+ 
+ /*
+@@ -461,7 +547,11 @@
+  */
+ static inline bool op_is_flush(blk_opf_t op)
+ {
++#ifdef __K3_NATIVE_T27__
++	return op.flags & (REQ_FUA | REQ_PREFLUSH);
++#else
+ 	return op & (REQ_FUA | REQ_PREFLUSH);
++#endif
+ }
+ 
+ /*
+@@ -471,13 +561,22 @@
+  */
+ static inline bool op_is_sync(blk_opf_t op)
+ {
++#ifdef __K3_NATIVE_T27__
++	return op.operation == REQ_OP_READ ||
++		(op.flags & (REQ_SYNC | REQ_FUA | REQ_PREFLUSH));
++#else
+ 	return (op & REQ_OP_MASK) == REQ_OP_READ ||
+ 		(op & (REQ_SYNC | REQ_FUA | REQ_PREFLUSH));
++#endif
+ }
+ 
+ static inline bool op_is_discard(blk_opf_t op)
+ {
++#ifdef __K3_NATIVE_T27__
++	return op.operation == REQ_OP_DISCARD;
++#else
+ 	return (op & REQ_OP_MASK) == REQ_OP_DISCARD;
++#endif
+ }
+ 
+ /*
+@@ -485,7 +584,11 @@
+  */
+ static inline bool op_is_zone_mgmt(enum req_op op)
+ {
++#ifdef __K3_NATIVE_T27__
++	switch (op) {
++#else
+ 	switch (op & REQ_OP_MASK) {
++#endif
+ 	case REQ_OP_ZONE_RESET:
+ 	case REQ_OP_ZONE_RESET_ALL:
+ 	case REQ_OP_ZONE_OPEN:
+@@ -499,9 +602,17 @@
+ 
+ static inline int op_stat_group(enum req_op op)
+ {
++#ifdef __K3_NATIVE_T27__
++	blk_opf_t request = { op, 0 };
++
++	if (op_is_discard(request))
++		return STAT_DISCARD;
++	return op_is_write(request);
++#else
+ 	if (op_is_discard(op))
+ 		return STAT_DISCARD;
+ 	return op_is_write(op);
++#endif
+ }
+ 
+ struct blk_rq_stat {

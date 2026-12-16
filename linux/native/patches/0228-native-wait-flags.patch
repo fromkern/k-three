@@ -1,0 +1,70 @@
+--- a/include/linux/wait.h
++++ b/include/linux/wait.h
+@@ -16,11 +16,19 @@
+ int default_wake_function(struct wait_queue_entry *wq_entry, unsigned mode, int flags, void *key);
+ 
+ /* wait_queue_entry::flags */
++#ifdef __K3_NATIVE_T27__
++#define WQ_FLAG_EXCLUSIVE	1U
++#define WQ_FLAG_WOKEN		3U
++#define WQ_FLAG_CUSTOM		9U
++#define WQ_FLAG_DONE		27U
++#define WQ_FLAG_PRIORITY	81U
++#else
+ #define WQ_FLAG_EXCLUSIVE	0x01
+ #define WQ_FLAG_WOKEN		0x02
+ #define WQ_FLAG_CUSTOM		0x04
+ #define WQ_FLAG_DONE		0x08
+ #define WQ_FLAG_PRIORITY	0x10
++#endif
+ 
+ /*
+  * A single wait-queue entry structure:
+--- a/kernel/sched/wait.c
++++ b/kernel/sched/wait.c
+@@ -5,6 +5,9 @@
+  * (C) 2004 Nadia Yvette Chambers, Oracle
+  */
+ #include "sched.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
+ #include <linux/wait_bit.h>
+ 
+ void __init_waitqueue_head(struct wait_queue_head *wq_head, const char *name, struct lock_class_key *key)
+@@ -20,7 +23,11 @@
+ {
+ 	unsigned long flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	wq_entry->flags = k3_flags_word_clear(wq_entry->flags, WQ_FLAG_EXCLUSIVE);
++#else
+ 	wq_entry->flags &= ~WQ_FLAG_EXCLUSIVE;
++#endif
+ 	spin_lock_irqsave(&wq_head->lock, flags);
+ 	__add_wait_queue(wq_head, wq_entry);
+ 	spin_unlock_irqrestore(&wq_head->lock, flags);
+@@ -250,7 +257,11 @@
+ {
+ 	unsigned long flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	wq_entry->flags = k3_flags_word_clear(wq_entry->flags, WQ_FLAG_EXCLUSIVE);
++#else
+ 	wq_entry->flags &= ~WQ_FLAG_EXCLUSIVE;
++#endif
+ 	spin_lock_irqsave(&wq_head->lock, flags);
+ 	if (list_empty(&wq_entry->entry))
+ 		__add_wait_queue(wq_head, wq_entry);
+@@ -449,7 +460,11 @@
+ 	 * being true or the store to wq_entry->flags in woken_wake_function()
+ 	 * follows ours in the coherence order.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	smp_store_mb(wq_entry->flags, k3_flags_word_clear(wq_entry->flags, WQ_FLAG_WOKEN)); /* B */
++#else
+ 	smp_store_mb(wq_entry->flags, wq_entry->flags & ~WQ_FLAG_WOKEN); /* B */
++#endif
+ 
+ 	return timeout;
+ }

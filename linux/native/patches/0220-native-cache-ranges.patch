@@ -1,0 +1,150 @@
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -428,7 +428,11 @@
+ static inline int __filemap_fdatawrite(struct address_space *mapping,
+ 	int sync_mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return __filemap_fdatawrite_range(mapping, (loff_t){ 0, 0 }, K3_OFFSET_MAX, sync_mode);
++#else
+ 	return __filemap_fdatawrite_range(mapping, 0, LLONG_MAX, sync_mode);
++#endif
+ }
+ 
+ int filemap_fdatawrite(struct address_space *mapping)
+@@ -493,10 +497,22 @@
+ 			   loff_t start_byte, loff_t end_byte)
+ {
+ 	struct folio *folio;
++#ifdef __K3_NATIVE_T27__
++	XA_STATE(xas, &mapping->i_pages, k3_cache_range_index(start_byte));
++#else
+ 	XA_STATE(xas, &mapping->i_pages, start_byte >> PAGE_SHIFT);
++#endif
++#ifdef __K3_NATIVE_T27__
++	pgoff_t max = k3_cache_range_index(end_byte);
++#else
+ 	pgoff_t max = end_byte >> PAGE_SHIFT;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&end_byte, &start_byte) < 0)
++#else
+ 	if (end_byte < start_byte)
++#endif
+ 		return false;
+ 
+ 	rcu_read_lock();
+@@ -523,8 +539,16 @@
+ static void __filemap_fdatawait_range(struct address_space *mapping,
+ 				     loff_t start_byte, loff_t end_byte)
+ {
++#ifdef __K3_NATIVE_T27__
++	pgoff_t index = k3_cache_range_index(start_byte);
++#else
+ 	pgoff_t index = start_byte >> PAGE_SHIFT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	pgoff_t end = k3_cache_range_index(end_byte);
++#else
+ 	pgoff_t end = end_byte >> PAGE_SHIFT;
++#endif
+ 	struct folio_batch fbatch;
+ 	unsigned nr_folios;
+ 
+@@ -636,7 +660,11 @@
+  */
+ int filemap_fdatawait_keep_errors(struct address_space *mapping)
+ {
++#ifdef __K3_NATIVE_T27__
++	__filemap_fdatawait_range(mapping, (loff_t){ 0, 0 }, K3_OFFSET_MAX);
++#else
+ 	__filemap_fdatawait_range(mapping, 0, LLONG_MAX);
++#endif
+ 	return filemap_check_and_keep_errors(mapping);
+ }
+ EXPORT_SYMBOL(filemap_fdatawait_keep_errors);
+@@ -650,11 +678,23 @@
+ bool filemap_range_has_writeback(struct address_space *mapping,
+ 				 loff_t start_byte, loff_t end_byte)
+ {
++#ifdef __K3_NATIVE_T27__
++	XA_STATE(xas, &mapping->i_pages, k3_cache_range_index(start_byte));
++#else
+ 	XA_STATE(xas, &mapping->i_pages, start_byte >> PAGE_SHIFT);
++#endif
++#ifdef __K3_NATIVE_T27__
++	pgoff_t max = k3_cache_range_index(end_byte);
++#else
+ 	pgoff_t max = end_byte >> PAGE_SHIFT;
++#endif
+ 	struct folio *folio;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&end_byte, &start_byte) < 0)
++#else
+ 	if (end_byte < start_byte)
++#endif
+ 		return false;
+ 
+ 	rcu_read_lock();
+@@ -690,7 +730,11 @@
+ {
+ 	int err = 0, err2;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&lend, &lstart) < 0)
++#else
+ 	if (lend < lstart)
++#endif
+ 		return 0;
+ 
+ 	if (mapping_needs_writeback(mapping)) {
+@@ -793,7 +837,11 @@
+ 	int err = 0, err2;
+ 	struct address_space *mapping = file->f_mapping;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&lend, &lstart) < 0)
++#else
+ 	if (lend < lstart)
++#endif
+ 		return 0;
+ 
+ 	if (mapping_needs_writeback(mapping)) {
+@@ -4516,11 +4564,22 @@
+ 			     loff_t start, loff_t end)
+ {
+ 	struct address_space *mapping = inode->i_mapping;
++#ifdef __K3_NATIVE_T27__
++	pgoff_t first, last, nr;
++
++	if (!mapping || !mapping->nrpages || k3_s54_compare(&end, &start) < 0)
++		goto out;
++	first = k3_cache_range_index(start);
++	last = k3_cache_range_index(end);
++	nr = last == ULONG_MAX ? ULONG_MAX : last - first + 1;
++	if (first == ULONG_MAX)
++#else
+ 	pgoff_t first = start >> PAGE_SHIFT;
+ 	pgoff_t last = end >> PAGE_SHIFT;
+ 	pgoff_t nr = end == LLONG_MAX ? ULONG_MAX : last - first + 1;
+ 
+ 	if (!mapping || !mapping->nrpages || end < start)
++#endif
+ 		goto out;
+ 
+ 	/* Prevent new folios from being added to the inode. */
+@@ -4544,7 +4603,11 @@
+ 	}
+ 
+ 	/* Wait for writeback to complete on all folios and discard. */
++#ifdef __K3_NATIVE_T27__
++	invalidate_inode_pages2_range(mapping, first, last);
++#else
+ 	invalidate_inode_pages2_range(mapping, start / PAGE_SIZE, end / PAGE_SIZE);
++#endif
+ 
+ unlock:
+ 	filemap_invalidate_unlock(mapping);

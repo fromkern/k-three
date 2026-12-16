@@ -1,0 +1,117 @@
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -2793,9 +2793,13 @@
+ 
+ static inline bool pos_same_folio(loff_t pos1, loff_t pos2, struct folio *folio)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_same_read_folio(pos1, pos2, folio_size(folio));
++#else
+ 	unsigned int shift = folio_shift(folio);
+ 
+ 	return (pos1 >> shift == pos2 >> shift);
++#endif
+ }
+ 
+ static void filemap_end_dropbehind_read(struct folio *folio)
+@@ -2836,6 +2840,15 @@
+ 	loff_t isize, end_offset;
+ 	loff_t last_pos = ra->prev_pos;
+ 
++#ifdef __K3_NATIVE_T27__
++	loff_t zero = { 0, 0 };
++	loff_t limit = inode->i_sb->s_maxbytes;
++	if (unlikely(k3_s54_compare(&iocb->ki_pos, &zero) < 0))
++		return -EINVAL;
++	if (unlikely(k3_s54_compare(&iocb->ki_pos, &limit) >= 0 || !iov_iter_count(iter)))
++		return 0;
++	iov_iter_truncate(iter, k3_read_room(iocb->ki_pos, limit, iov_iter_count(iter)));
++#else
+ 	if (unlikely(iocb->ki_pos < 0))
+ 		return -EINVAL;
+ 	if (unlikely(iocb->ki_pos >= inode->i_sb->s_maxbytes))
+@@ -2844,6 +2857,7 @@
+ 		return 0;
+ 
+ 	iov_iter_truncate(iter, inode->i_sb->s_maxbytes - iocb->ki_pos);
++#endif
+ 	folio_batch_init(&fbatch);
+ 
+ 	do {
+@@ -2873,9 +2887,18 @@
+ 		 * another truncate extends the file - this is desired though).
+ 		 */
+ 		isize = i_size_read(inode);
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_s54_compare(&iocb->ki_pos, &isize) >= 0))
++#else
+ 		if (unlikely(iocb->ki_pos >= isize))
++#endif
+ 			goto put_folios;
++#ifdef __K3_NATIVE_T27__
++		end_offset = k3_file_advance(iocb->ki_pos,
++					k3_read_room(iocb->ki_pos, isize, iter->count));
++#else
+ 		end_offset = min_t(loff_t, isize, iocb->ki_pos + iter->count);
++#endif
+ 
+ 		/*
+ 		 * Once we start copying data, we don't want to be touching any
+@@ -2887,19 +2910,33 @@
+ 		 * When a read accesses the same folio several times, only
+ 		 * mark it as accessed the first time.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!pos_same_folio(iocb->ki_pos, last_pos, fbatch.folios[0]))
++#else
+ 		if (!pos_same_folio(iocb->ki_pos, last_pos - 1,
+ 				    fbatch.folios[0]))
++#endif
+ 			folio_mark_accessed(fbatch.folios[0]);
+ 
+ 		for (i = 0; i < folio_batch_count(&fbatch); i++) {
+ 			struct folio *folio = fbatch.folios[i];
+ 			size_t fsize = folio_size(folio);
++#ifdef __K3_NATIVE_T27__
++			size_t offset = k3_file_folio_offset(folio, iocb->ki_pos);
++			size_t bytes = k3_read_room(iocb->ki_pos, end_offset, fsize - offset);
++			loff_t origin = folio_pos(folio);
++#else
+ 			size_t offset = iocb->ki_pos & (fsize - 1);
+ 			size_t bytes = min_t(loff_t, end_offset - iocb->ki_pos,
+ 					     fsize - offset);
++#endif
+ 			size_t copied;
+ 
++#ifdef __K3_NATIVE_T27__
++			if (k3_s54_compare(&end_offset, &origin) < 0)
++#else
+ 			if (end_offset < folio_pos(folio))
++#endif
+ 				break;
+ 			if (i > 0)
+ 				folio_mark_accessed(folio);
+@@ -2914,7 +2951,11 @@
+ 			copied = copy_folio_to_iter(folio, offset, bytes, iter);
+ 
+ 			already_read += copied;
++#ifdef __K3_NATIVE_T27__
++			iocb->ki_pos = k3_file_advance(iocb->ki_pos, copied);
++#else
+ 			iocb->ki_pos += copied;
++#endif
+ 			last_pos = iocb->ki_pos;
+ 
+ 			if (copied < bytes) {
+@@ -2930,7 +2971,11 @@
+ 			folio_put(folio);
+ 		}
+ 		folio_batch_init(&fbatch);
++#ifdef __K3_NATIVE_T27__
++	} while (iov_iter_count(iter) && k3_s54_compare(&iocb->ki_pos, &isize) < 0 && !error);
++#else
+ 	} while (iov_iter_count(iter) && iocb->ki_pos < isize && !error);
++#endif
+ 
+ 	file_accessed(filp);
+ 	ra->prev_pos = last_pos;

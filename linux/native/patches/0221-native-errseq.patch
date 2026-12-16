@@ -1,0 +1,109 @@
+--- a/include/linux/errseq.h
++++ b/include/linux/errseq.h
+@@ -5,7 +5,11 @@
+ #ifndef _LINUX_ERRSEQ_H
+ #define _LINUX_ERRSEQ_H
+ 
++#ifdef __K3_NATIVE_T27__
++typedef unsigned long errseq_t;
++#else
+ typedef u32	errseq_t;
++#endif
+ 
+ errseq_t errseq_set(errseq_t *eseq, int err);
+ errseq_t errseq_sample(errseq_t *eseq);
+--- a/lib/errseq.c
++++ b/lib/errseq.c
+@@ -1,4 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/err.h>
+ #include <linux/bug.h>
+ #include <linux/atomic.h>
+@@ -33,6 +36,10 @@
+  * has ever been an error set since it was first initialized.
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_errseq.h>
++_Static_assert(MAX_ERRNO < K3_ERRSEQ_SEEN);
++#else
+ /* The low bits are designated for error code (max of MAX_ERRNO) */
+ #define ERRSEQ_SHIFT		(ilog2(MAX_ERRNO) + 1)
+ 
+@@ -44,6 +51,7 @@
+ 
+ /* The lowest bit of the counter */
+ #define ERRSEQ_CTR_INC		(1 << (ERRSEQ_SHIFT + 1))
++#endif
+ 
+ /**
+  * errseq_set - set a errseq_t for later reporting
+@@ -79,12 +87,17 @@
+ 	for (;;) {
+ 		errseq_t new;
+ 
++#ifdef __K3_NATIVE_T27__
++		/* Only advance a generation that a reader has observed. */
++		new = k3_errseq_replace(old, err);
++#else
+ 		/* Clear out error bits and set new error */
+ 		new = (old & ~(ERRNO_MASK | ERRSEQ_SEEN)) | -err;
+ 
+ 		/* Only increment if someone has looked at it */
+ 		if (old & ERRSEQ_SEEN)
+ 			new += ERRSEQ_CTR_INC;
++#endif
+ 
+ 		/* If there would be no change, then call it done */
+ 		if (new == old) {
+@@ -126,7 +139,11 @@
+ 	errseq_t old = READ_ONCE(*eseq);
+ 
+ 	/* If nobody has seen this error yet, then we can be the first. */
++#ifdef __K3_NATIVE_T27__
++	if (!k3_errseq_seen(old))
++#else
+ 	if (!(old & ERRSEQ_SEEN))
++#endif
+ 		old = 0;
+ 	return old;
+ }
+@@ -149,7 +166,11 @@
+ 
+ 	if (likely(cur == since))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	return k3_errseq_error(cur);
++#else
+ 	return -(cur & ERRNO_MASK);
++#endif
+ }
+ EXPORT_SYMBOL(errseq_check);
+ 
+@@ -197,7 +218,11 @@
+ 		 * flag is clear, so an unstored value could come back later
+ 		 * and hide the errors that were recorded in the meantime.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		new = k3_errseq_seen(old) ? old : old + K3_ERRSEQ_SEEN;
++#else
+ 		new = old | ERRSEQ_SEEN;
++#endif
+ 		if (new != old) {
+ 			errseq_t cur = cmpxchg(eseq, old, new);
+ 
+@@ -207,7 +232,11 @@
+ 			}
+ 		}
+ 		*since = new;
++#ifdef __K3_NATIVE_T27__
++		err = k3_errseq_error(new);
++#else
+ 		err = -(new & ERRNO_MASK);
++#endif
+ 		break;
+ 	}
+ 	return err;

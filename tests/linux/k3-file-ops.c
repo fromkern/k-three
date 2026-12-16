@@ -9,6 +9,9 @@
 #include <asm/fcntl.h>
 #include <linux/unicode.h>
 #include <asm/k3_fmode.h>
+#include <linux/blk_types.h>
+#include <linux/pagemap.h>
+#include <asm/k3_errseq.h>
 
 int k3_file_ops(void);
 int k3_file_ops(void)
@@ -77,5 +80,38 @@ int k3_file_ops(void)
     bitmap_set(slots, 0, 28);
     if (slots[0] != LONG_MAX || slots[1] != 1 || find_next_zero_bit(slots, 54, 26) != 28)
         return 25;
+    blk_opf_t req = { REQ_OP_WRITE, REQ_NOUNMAP | REQ_FUA };
+    if (!op_is_write(req) || !op_is_sync(req) || !op_is_flush(req) || op_is_discard(req))
+        return 26;
+    req.flags = REQ_NOUNMAP;
+    if (op_is_sync(req) || op_is_flush(req) || op_stat_group(REQ_OP_DISCARD) != STAT_DISCARD)
+        return 27;
+    req.operation = REQ_OP_READ;
+    if (!op_is_sync(req) || op_is_write(req))
+        return 28;
+    unsigned long seq = k3_errseq_replace(0, -EIO);
+    if (k3_errseq_seen(seq) || k3_errseq_error(seq) != -EIO ||
+        k3_errseq_replace(seq, -ENOMEM) != ENOMEM ||
+        k3_errseq_replace(seq + K3_ERRSEQ_SEEN, -ENOMEM) != K3_ERRSEQ_STEP + ENOMEM)
+        return 29;
+    seq = ULONG_MAX - K3_ERRSEQ_STEP + 1 + K3_ERRSEQ_SEEN + EIO;
+    if (k3_errseq_replace(seq, -4095) != 4095)
+        return 30;
+    loff_t cut = { LONG_MAX, 0 }, after = k3_file_advance(cut, 1), next;
+    if (after.low != LONG_MIN || after.high != 1 || k3_read_room(cut, after, 9) != 1 ||
+        k3_cache_range_index(K3_OFFSET_MAX) != ULONG_MAX)
+        return 31;
+    loff_t position = k3_index_position(10);
+    if (k3_read_batch_end(position, 1, 9) != 18 ||
+        !k3_same_read_folio(position, k3_file_advance(position, 729), 729) ||
+        k3_same_read_folio(position, position, 729))
+        return 32;
+    if (!k3_next_file_block(cut, 512, &next) || k3_read_room(cut, next, 513) != 35)
+        return 33;
+    size_t read_offset = 1, read_count = 7;
+    if (!k3_folio_read_range(cut, after, &read_offset, &read_count) || read_offset || read_count != 6)
+        return 34;
+    if (k3_flags_word_clear(WQ_FLAG_WOKEN | WQ_FLAG_DONE, WQ_FLAG_WOKEN) != WQ_FLAG_DONE)
+        return 35;
     return 0;
 }

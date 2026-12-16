@@ -1,0 +1,283 @@
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -2871,7 +2871,12 @@
+ 		if ((iocb->ki_flags & IOCB_WAITQ) && already_read)
+ 			iocb->ki_flags |= IOCB_NOWAIT;
+ 
++#ifdef __K3_NATIVE_T27__
++		isize = i_size_read(inode);
++		if (unlikely(k3_s54_compare(&iocb->ki_pos, &isize) >= 0))
++#else
+ 		if (unlikely(iocb->ki_pos >= i_size_read(inode)))
++#endif
+ 			break;
+ 
+ 		error = filemap_get_pages(iocb, iter->count, &fbatch, false);
+@@ -2987,7 +2992,13 @@
+ {
+ 	struct address_space *mapping = iocb->ki_filp->f_mapping;
+ 	loff_t pos = iocb->ki_pos;
++#ifdef __K3_NATIVE_T27__
++	if (!count)
++		return 0;
++	loff_t end = k3_file_advance(pos, count - 1);
++#else
+ 	loff_t end = pos + count - 1;
++#endif
+ 
+ 	if (iocb->ki_flags & IOCB_NOWAIT) {
+ 		if (filemap_range_needs_writeback(mapping, pos, end))
+@@ -3020,16 +3031,34 @@
+ 	 * about to write.  We do this *before* the write so that we can return
+ 	 * without clobbering -EIOCBQUEUED from ->direct_IO().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	return invalidate_inode_pages2_range(mapping, k3_cache_range_index(pos),
++#else
+ 	return invalidate_inode_pages2_range(mapping, pos >> PAGE_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++					     k3_cache_range_index(end));
++#else
+ 					     end >> PAGE_SHIFT);
++#endif
+ }
+ 
+ int kiocb_invalidate_pages(struct kiocb *iocb, size_t count)
+ {
+ 	struct address_space *mapping = iocb->ki_filp->f_mapping;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!count)
++		return 0;
+ 	return filemap_invalidate_pages(mapping, iocb->ki_pos,
++#else
++	return filemap_invalidate_pages(mapping, iocb->ki_pos,
++#endif
++#ifdef __K3_NATIVE_T27__
++					k3_file_advance(iocb->ki_pos, count - 1),
++#else
+ 					iocb->ki_pos + count - 1,
++#endif
+ 					iocb->ki_flags & IOCB_NOWAIT);
+ }
+ EXPORT_SYMBOL_GPL(kiocb_invalidate_pages);
+@@ -3076,7 +3105,11 @@
+ 
+ 		retval = mapping->a_ops->direct_IO(iocb, iter);
+ 		if (retval >= 0) {
++#ifdef __K3_NATIVE_T27__
++			iocb->ki_pos = k3_file_advance(iocb->ki_pos, retval);
++#else
+ 			iocb->ki_pos += retval;
++#endif
+ 			count -= retval;
+ 		}
+ 		if (retval != -EIOCBQUEUED)
+@@ -3093,7 +3126,12 @@
+ 		 */
+ 		if (retval < 0 || !count || IS_DAX(inode))
+ 			return retval;
++#ifdef __K3_NATIVE_T27__
++		loff_t limit = i_size_read(inode);
++		if (k3_s54_compare(&iocb->ki_pos, &limit) >= 0)
++#else
+ 		if (iocb->ki_pos >= i_size_read(inode))
++#endif
+ 			return retval;
+ 	}
+ 
+@@ -3109,7 +3147,11 @@
+ 			       struct folio *folio, loff_t fpos, size_t size)
+ {
+ 	struct page *page;
++#ifdef __K3_NATIVE_T27__
++	size_t spliced = 0, offset = k3_file_folio_offset(folio, fpos);
++#else
+ 	size_t spliced = 0, offset = offset_in_folio(folio, fpos);
++#endif
+ 
+ 	page = folio_page(folio, offset / PAGE_SIZE);
+ 	size = min(size, folio_size(folio) - offset);
+@@ -3168,7 +3210,11 @@
+ 	bool writably_mapped;
+ 	int i, error = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_s54_compare(ppos, &in->f_mapping->host->i_sb->s_maxbytes) >= 0))
++#else
+ 	if (unlikely(*ppos >= in->f_mapping->host->i_sb->s_maxbytes))
++#endif
+ 		return 0;
+ 
+ 	init_sync_kiocb(&iocb, in);
+@@ -3184,7 +3230,12 @@
+ 	do {
+ 		cond_resched();
+ 
++#ifdef __K3_NATIVE_T27__
++		isize = i_size_read(in->f_mapping->host);
++		if (k3_s54_compare(ppos, &isize) >= 0)
++#else
+ 		if (*ppos >= i_size_read(in->f_mapping->host))
++#endif
+ 			break;
+ 
+ 		iocb.ki_pos = *ppos;
+@@ -3201,9 +3252,17 @@
+ 		 * another truncate extends the file - this is desired though).
+ 		 */
+ 		isize = i_size_read(in->f_mapping->host);
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_s54_compare(ppos, &isize) >= 0))
++#else
+ 		if (unlikely(*ppos >= isize))
++#endif
+ 			break;
++#ifdef __K3_NATIVE_T27__
++		end_offset = k3_file_advance(*ppos, k3_read_room(*ppos, isize, len));
++#else
+ 		end_offset = min_t(loff_t, isize, *ppos + len);
++#endif
+ 
+ 		/*
+ 		 * Once we start copying data, we don't want to be touching any
+@@ -3215,7 +3274,12 @@
+ 			struct folio *folio = fbatch.folios[i];
+ 			ssize_t n;
+ 
++#ifdef __K3_NATIVE_T27__
++			loff_t origin = folio_pos(folio);
++			if (k3_s54_compare(&origin, &end_offset) >= 0)
++#else
+ 			if (folio_pos(folio) >= end_offset)
++#endif
+ 				goto out;
+ 			folio_mark_accessed(folio);
+ 
+@@ -3227,7 +3291,11 @@
+ 			if (writably_mapped)
+ 				flush_dcache_folio(folio);
+ 
++#ifdef __K3_NATIVE_T27__
++			n = k3_read_room(*ppos, isize, len);
++#else
+ 			n = min_t(loff_t, len, isize - *ppos);
++#endif
+ 			n = splice_folio_into_pipe(pipe, folio, *ppos, n);
+ 			if (n <= 0) {
+ 				error = n;
+@@ -3235,9 +3303,18 @@
+ 			}
+ 			len -= n;
+ 			total_spliced += n;
++#ifdef __K3_NATIVE_T27__
++			*ppos = k3_file_advance(*ppos, n);
++#else
+ 			*ppos += n;
++#endif
+ 			in->f_ra.prev_pos = *ppos;
++#ifdef __K3_NATIVE_T27__
++			loff_t next = folio_next_pos(folio);
++			if (pipe_is_full(pipe) || k3_s54_compare(ppos, &next) < 0)
++#else
+ 			if (pipe_is_full(pipe) || *ppos < folio_next_pos(folio))
++#endif
+ 				goto out;
+ 		}
+ 
+@@ -4343,8 +4420,16 @@
+ 
+ 	if (mapping->nrpages &&
+ 	    invalidate_inode_pages2_range(mapping,
++#ifdef __K3_NATIVE_T27__
++			k3_cache_range_index(iocb->ki_pos),
++#else
+ 			iocb->ki_pos >> PAGE_SHIFT,
++#endif
++#ifdef __K3_NATIVE_T27__
++			k3_cache_range_index(k3_file_advance(iocb->ki_pos, count - 1))))
++#else
+ 			(iocb->ki_pos + count - 1) >> PAGE_SHIFT))
++#endif
+ 		dio_warn_stale_pagecache(iocb->ki_filp);
+ }
+ 
+@@ -4390,9 +4475,18 @@
+ 		loff_t pos = iocb->ki_pos;
+ 
+ 		kiocb_invalidate_post_direct_write(iocb, written);
++#ifdef __K3_NATIVE_T27__
++		pos = k3_file_advance(pos, written);
++#else
+ 		pos += written;
++#endif
+ 		write_len -= written;
++#ifdef __K3_NATIVE_T27__
++		loff_t old_size = i_size_read(inode);
++		if (k3_s54_compare(&pos, &old_size) > 0 && !S_ISBLK(inode->i_mode)) {
++#else
+ 		if (pos > i_size_read(inode) && !S_ISBLK(inode->i_mode)) {
++#endif
+ 			i_size_write(inode, pos);
+ 			mark_inode_dirty(inode);
+ 		}
+@@ -4423,7 +4517,11 @@
+ 
+ 		bytes = iov_iter_count(i);
+ retry:
++#ifdef __K3_NATIVE_T27__
++		offset = (unsigned long)pos.low % chunk;
++#else
+ 		offset = pos & (chunk - 1);
++#endif
+ 		bytes = min(chunk - offset, bytes);
+ 		balance_dirty_pages_ratelimited(mapping);
+ 
+@@ -4437,7 +4535,11 @@
+ 		if (unlikely(status < 0))
+ 			break;
+ 
++#ifdef __K3_NATIVE_T27__
++		offset = k3_file_folio_offset(folio, pos);
++#else
+ 		offset = offset_in_folio(folio, pos);
++#endif
+ 		if (bytes > folio_size(folio) - offset)
+ 			bytes = folio_size(folio) - offset;
+ 
+@@ -4470,7 +4572,11 @@
+ 			 * might be severe memory pressure.
+ 			 */
+ 			if (chunk > PAGE_SIZE)
++#ifdef __K3_NATIVE_T27__
++				chunk /= 3;
++#else
+ 				chunk /= 2;
++#endif
+ 			if (copied) {
+ 				bytes = copied;
+ 				goto retry;
+@@ -4486,14 +4592,22 @@
+ 				break;
+ 			}
+ 		} else {
++#ifdef __K3_NATIVE_T27__
++			pos = k3_file_advance(pos, status);
++#else
+ 			pos += status;
++#endif
+ 			written += status;
+ 		}
+ 	} while (iov_iter_count(i));
+ 
+ 	if (!written)
+ 		return status;
++#ifdef __K3_NATIVE_T27__
++	iocb->ki_pos = k3_file_advance(iocb->ki_pos, written);
++#else
+ 	iocb->ki_pos += written;
++#endif
+ 	return written;
+ }
+ EXPORT_SYMBOL(generic_perform_write);

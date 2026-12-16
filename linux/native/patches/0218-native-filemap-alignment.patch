@@ -1,0 +1,105 @@
+--- a/include/linux/buffer_head.h
++++ b/include/linux/buffer_head.h
+@@ -363,7 +363,11 @@
+ {
+ 	gfp_t gfp;
+ 
++#ifdef __K3_NATIVE_T27__
++	gfp = k3_flags_word_clear(mapping_gfp_mask(bdev->bd_mapping), __GFP_FS);
++#else
+ 	gfp = mapping_gfp_constraint(bdev->bd_mapping, ~__GFP_FS);
++#endif
+ 	gfp |= __GFP_NOFAIL;
+ 
+ 	return bdev_getblk(bdev, block, size, gfp);
+@@ -374,7 +378,11 @@
+ {
+ 	gfp_t gfp;
+ 
++#ifdef __K3_NATIVE_T27__
++	gfp = k3_flags_word_clear(mapping_gfp_mask(bdev->bd_mapping), __GFP_FS);
++#else
+ 	gfp = mapping_gfp_constraint(bdev->bd_mapping, ~__GFP_FS);
++#endif
+ 	gfp |= __GFP_MOVABLE | __GFP_NOFAIL;
+ 
+ 	return bdev_getblk(bdev, block, size, gfp);
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -10,6 +10,9 @@
+  * most "normal" filesystems (but you don't /have/ to use this:
+  * the NFS filesystem used to do this differently, for example)
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/compiler.h>
+ #include <linux/dax.h>
+@@ -2012,9 +2015,17 @@
+ 		if ((fgp_flags & FGP_WRITE) && mapping_can_writeback(mapping))
+ 			gfp |= __GFP_WRITE;
+ 		if (fgp_flags & FGP_NOFS)
++#ifdef __K3_NATIVE_T27__
++			gfp = k3_flags_word_clear(gfp, __GFP_FS);
++#else
+ 			gfp &= ~__GFP_FS;
++#endif
+ 		if (fgp_flags & FGP_NOWAIT) {
++#ifdef __K3_NATIVE_T27__
++			gfp = k3_flags_word_clear(gfp, GFP_KERNEL);
++#else
+ 			gfp &= ~GFP_KERNEL;
++#endif
+ 			gfp |= GFP_NOWAIT;
+ 		}
+ 		if (WARN_ON_ONCE(!(fgp_flags & (FGP_LOCK | FGP_FOR_MMAP))))
+@@ -2158,7 +2169,11 @@
+ 			nr = folio_nr_pages(folio);
+ 		else
+ 			nr = 1 << xa_get_order(&mapping->i_pages, indices[idx]);
++#ifdef __K3_NATIVE_T27__
++		*start = (indices[idx] + nr) / nr * nr;
++#else
+ 		*start = round_down(indices[idx] + nr, nr);
++#endif
+ 	}
+ 	rcu_read_unlock();
+ 
+@@ -2214,7 +2229,11 @@
+ 					folio);
+ 		} else {
+ 			nr = 1 << xas_get_order(&xas);
++#ifdef __K3_NATIVE_T27__
++			base = xas.xa_index / nr * nr;
++#else
+ 			base = xas.xa_index & ~(nr - 1);
++#endif
+ 			/* Omit order>0 value which begins before the start */
+ 			if (base < *start)
+ 				continue;
+@@ -3133,13 +3152,24 @@
+ 	if (unlikely(folio->mapping != mapping))
+ 		goto unlock;
+ 
++#ifdef __K3_NATIVE_T27__
++	offset = k3_file_folio_offset(folio, start) / bsz * bsz;
++#else
+ 	offset = offset_in_folio(folio, start) & ~(bsz - 1);
++#endif
+ 
+ 	do {
+ 		if (ops->is_partially_uptodate(folio, offset, bsz) ==
+ 							seek_data)
+ 			break;
++#ifdef __K3_NATIVE_T27__
++		if (!k3_next_file_block(start, bsz, &start)) {
++			start = end;
++			break;
++		}
++#else
+ 		start = (start + bsz) & ~((u64)bsz - 1);
++#endif
+ 		offset += bsz;
+ 	} while (offset < folio_size(folio));
+ unlock:
