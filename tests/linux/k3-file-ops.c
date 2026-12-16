@@ -13,6 +13,7 @@
 #include <linux/pagemap.h>
 #include <asm/k3_errseq.h>
 #include <asm/k3_rw_range.h>
+#include <asm/k3_file_limits.h>
 #include <linux/fsnotify.h>
 
 int k3_file_ops(void);
@@ -130,5 +131,10 @@ int k3_file_ops(void)
         FS_ERROR != FS_IN_IGNORED || (FS_ISDIR & FS_RENAME) ||
         (FS_MNT_MOVE & FS_MNT_ATTACH) != FS_MNT_ATTACH)
         return 38;
+    if (k3_file_budget(0, 0) || k3_file_budget(10240, 10240) != 729 ||
+        k3_file_budget(10240, 10239) != 728 || k3_file_budget(10240, 0) ||
+        k3_file_budget(10240, 5120) != 182 || k3_file_budget(10240, 10241) != 729 ||
+        k3_file_budget(ULONG_MAX, ULONG_MAX) != 542877008452UL)
+        return 39;
     return 0;
 }

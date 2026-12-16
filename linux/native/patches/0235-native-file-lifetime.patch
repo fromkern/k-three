@@ -1,0 +1,434 @@
+--- a/fs/file_table.c
++++ b/fs/file_table.c
+@@ -6,6 +6,9 @@
+  *  Copyright (C) 1997 David S. Miller (davem@caip.rutgers.edu)
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/string.h>
+ #include <linux/slab.h>
+ #include <linux/file.h>
+@@ -23,6 +26,9 @@
+ #include <linux/fsnotify.h>
+ #include <linux/sysctl.h>
+ #include <linux/percpu_counter.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_file_limits.h>
++#endif
+ #include <linux/percpu.h>
+ #include <linux/task_work.h>
+ #include <linux/swap.h>
+@@ -91,10 +97,18 @@
+ static inline void file_free(struct file *f)
+ {
+ 	security_file_free(f);
++#ifdef __K3_NATIVE_T27__
++	if (likely(!(k3_fmode_has(&f->f_mode, FMODE_NOACCOUNT))))
++#else
+ 	if (likely(!(f->f_mode & FMODE_NOACCOUNT)))
++#endif
+ 		percpu_counter_dec(&nr_files);
+ 	put_cred(f->f_cred);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&f->f_mode, FMODE_BACKING))) {
++#else
+ 	if (unlikely(f->f_mode & FMODE_BACKING)) {
++#endif
+ 		backing_file_free(backing_file(f));
+ 	} else {
+ 		kmem_cache_free(filp_cachep, f);
+@@ -106,7 +120,14 @@
+  */
+ static long get_nr_files(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 total = percpu_counter_read_positive(&nr_files);
++	if (total.high || total.low < 0)
++		__builtin_trap();
++	return total.low;
++#else
+ 	return percpu_counter_read_positive(&nr_files);
++#endif
+ }
+ 
+ /*
+@@ -126,7 +147,11 @@
+ static int proc_nr_files(const struct ctl_table *table, int write, void *buffer,
+ 			 size_t *lenp, loff_t *ppos)
+ {
++#ifdef __K3_NATIVE_T27__
++	files_stat.nr_files = get_nr_files();
++#else
+ 	files_stat.nr_files = percpu_counter_sum_positive(&nr_files);
++#endif
+ 	return proc_doulongvec_minmax(table, write, buffer, lenp, ppos);
+ }
+ 
+@@ -213,7 +238,11 @@
+ #endif
+ 
+ 	f->f_iocb_flags = 0;
++#ifdef __K3_NATIVE_T27__
++	f->f_pos	= (loff_t){ 0 };
++#else
+ 	f->f_pos	= 0;
++#endif
+ 	f->f_wb_err	= 0;
+ 	f->f_sb_err	= 0;
+ 
+@@ -251,7 +280,11 @@
+ 		 * percpu_counters are inaccurate.  Do an expensive check before
+ 		 * we go and fail.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (get_nr_files() >= files_stat.max_files)
++#else
+ 		if (percpu_counter_sum_positive(&nr_files) >= files_stat.max_files)
++#endif
+ 			goto over;
+ 	}
+ 
+@@ -299,7 +332,11 @@
+ 		return ERR_PTR(error);
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&f->f_mode, (fmode_t){ }, FMODE_NOACCOUNT);
++#else
+ 	f->f_mode |= FMODE_NOACCOUNT;
++#endif
+ 
+ 	return f;
+ }
+@@ -336,7 +373,11 @@
+ 	}
+ 
+ 	/* The f_mode flags must be set before fput(). */
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&ff->file.f_mode, (fmode_t){ }, k3_fmode_join(FMODE_BACKING, FMODE_NOACCOUNT));
++#else
+ 	ff->file.f_mode |= FMODE_BACKING | FMODE_NOACCOUNT;
++#endif
+ 	error = init_backing_file(ff, user_file);
+ 	if (unlikely(error)) {
+ 		fput(&ff->file);
+@@ -362,17 +403,45 @@
+ 	file->f_wb_err = filemap_sample_wb_err(file->f_mapping);
+ 	file->f_sb_err = file_sample_sb_err(file);
+ 	if (fop->llseek)
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&file->f_mode, (fmode_t){ }, FMODE_LSEEK);
++#else
+ 		file->f_mode |= FMODE_LSEEK;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if ((k3_fmode_has(&file->f_mode, FMODE_READ)) &&
++#else
+ 	if ((file->f_mode & FMODE_READ) &&
++#endif
+ 	     likely(fop->read || fop->read_iter))
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&file->f_mode, (fmode_t){ }, FMODE_CAN_READ);
++#else
+ 		file->f_mode |= FMODE_CAN_READ;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if ((k3_fmode_has(&file->f_mode, FMODE_WRITE)) &&
++#else
+ 	if ((file->f_mode & FMODE_WRITE) &&
++#endif
+ 	     likely(fop->write || fop->write_iter))
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&file->f_mode, (fmode_t){ }, FMODE_CAN_WRITE);
++#else
+ 		file->f_mode |= FMODE_CAN_WRITE;
++#endif
+ 	file->f_iocb_flags = iocb_flags(file);
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&file->f_mode, (fmode_t){ }, FMODE_OPENED);
++#else
+ 	file->f_mode |= FMODE_OPENED;
++#endif
+ 	file->f_op = fop;
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, FMODE_READ) && !k3_fmode_has(&file->f_mode, FMODE_WRITE))
++#else
+ 	if ((file->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ)
++#endif
+ 		i_readcount_inc(path->dentry->d_inode);
+ }
+ 
+@@ -483,7 +552,11 @@
+ 	struct inode *inode = file->f_inode;
+ 	fmode_t mode = file->f_mode;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!(k3_fmode_has(&file->f_mode, FMODE_OPENED))))
++#else
+ 	if (unlikely(!(file->f_mode & FMODE_OPENED)))
++#endif
+ 		goto out;
+ 
+ 	might_sleep();
+@@ -497,21 +570,33 @@
+ 	locks_remove_file(file);
+ 
+ 	security_file_release(file);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely((file->f_flags / FASYNC) % 2)) {
++#else
+ 	if (unlikely(file->f_flags & FASYNC)) {
++#endif
+ 		if (file->f_op->fasync)
+ 			file->f_op->fasync(-1, file, 0);
+ 	}
+ 	if (file->f_op->release)
+ 		file->f_op->release(inode, file);
+ 	if (unlikely(S_ISCHR(inode->i_mode) && inode->i_cdev != NULL &&
++#ifdef __K3_NATIVE_T27__
++		     !(k3_fmode_has(&mode, FMODE_PATH)))) {
++#else
+ 		     !(mode & FMODE_PATH))) {
++#endif
+ 		cdev_put(inode->i_cdev);
+ 	}
+ 	fops_put(file->f_op);
+ 	file_f_owner_release(file);
+ 	put_file_access(file);
+ 	dput(dentry);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&mode, FMODE_NEED_UNMOUNT)))
++#else
+ 	if (unlikely(mode & FMODE_NEED_UNMOUNT))
++#endif
+ 		dissolve_on_fput(mnt);
+ 	mntput(mnt);
+ out:
+@@ -556,12 +641,20 @@
+ {
+ 	struct task_struct *task = current;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!k3_fmode_has(&file->f_mode, k3_fmode_join(FMODE_BACKING, FMODE_OPENED)))) {
++#else
+ 	if (unlikely(!(file->f_mode & (FMODE_BACKING | FMODE_OPENED)))) {
++#endif
+ 		file_free(file);
+ 		return;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (likely(!in_interrupt() && !(k3_task_flags_test(&task->flags, &PF_KTHREAD)))) {
++#else
+ 	if (likely(!in_interrupt() && !(task->flags & PF_KTHREAD))) {
++#endif
+ 		init_task_work(&file->f_task_work, ____fput);
+ 		if (!task_work_add(task, &file->f_task_work, TWA_RESUME))
+ 			return;
+@@ -637,7 +730,11 @@
+ 	bfilp_cachep = kmem_cache_create("bfilp", sizeof(struct backing_file),
+ 				&args, SLAB_HWCACHE_ALIGN | SLAB_PANIC |
+ 				SLAB_ACCOUNT | SLAB_TYPESAFE_BY_RCU);
++#ifdef __K3_NATIVE_T27__
++	percpu_counter_init(&nr_files, ((__k3_s54){ 0 }), GFP_KERNEL);
++#else
+ 	percpu_counter_init(&nr_files, 0, GFP_KERNEL);
++#endif
+ }
+ 
+ /*
+@@ -648,10 +745,14 @@
+ {
+ 	unsigned long n;
+ 	unsigned long nr_pages = totalram_pages();
++#ifdef __K3_NATIVE_T27__
++	n = k3_file_budget(nr_pages, nr_free_pages());
++#else
+ 	unsigned long memreserve = (nr_pages - nr_free_pages()) * 3/2;
+ 
+ 	memreserve = min(memreserve, nr_pages - 1);
+ 	n = ((nr_pages - memreserve) * (PAGE_SIZE / 1024)) / 10;
++#endif
+ 
+ 	files_stat.max_files = max_t(unsigned long, n, NR_FILE);
+ }
+--- a/fs/file.c
++++ b/fs/file.c
+@@ -1728,3 +1728,9 @@
+ 	return res;
+ }
+ EXPORT_SYMBOL(iterate_fd);
++
++#ifdef __K3_NATIVE_T27__
++#include <linux/dnotify.h>
++#include <linux/filelock.h>
++#include "close_path.inc"
++#endif
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -1532,75 +1532,9 @@
+ }
+ #endif
+ 
+-/*
+- * "id" is the POSIX thread ID. We use the
+- * files pointer for this..
+- */
+-static int filp_flush(struct file *filp, fl_owner_t id)
+-{
+-	int retval = 0;
+-
+-	if (CHECK_DATA_CORRUPTION(file_count(filp) == 0, filp,
+-			"VFS: Close: file count is 0 (f_op=%ps)",
+-			filp->f_op)) {
+-		return 0;
+-	}
+-
+-	if (filp->f_op->flush)
+-		retval = filp->f_op->flush(filp, id);
+-
+-	if (likely(!(filp->f_mode & FMODE_PATH))) {
+-		dnotify_flush(filp, id);
+-		locks_remove_posix(filp, id);
+-	}
+-	return retval;
+-}
+-
+-int filp_close(struct file *filp, fl_owner_t id)
+-{
+-	int retval;
+-
+-	retval = filp_flush(filp, id);
+-	fput_close(filp);
+-
+-	return retval;
+-}
+-EXPORT_SYMBOL(filp_close);
+-
+-/*
+- * Careful here! We test whether the file pointer is NULL before
+- * releasing the fd. This ensures that one clone task can't release
+- * an fd while another clone is opening it.
+- */
+-SYSCALL_DEFINE1(close, unsigned int, fd)
+-{
+-	int retval;
+-	struct file *file;
+-
+-	file = file_close_fd(fd);
+-	if (!file)
+-		return -EBADF;
+-
+-	retval = filp_flush(file, current->files);
+-
+-	/*
+-	 * We're returning to user space. Don't bother
+-	 * with any delayed fput() cases.
+-	 */
+-	fput_close_sync(file);
+-
+-	if (likely(retval == 0))
+-		return 0;
+-
+-	/* can't restart close syscall because file table entry was cleared */
+-	if (retval == -ERESTARTSYS ||
+-	    retval == -ERESTARTNOINTR ||
+-	    retval == -ERESTARTNOHAND ||
+-	    retval == -ERESTART_RESTARTBLOCK)
+-		retval = -EINTR;
+-
+-	return retval;
+-}
++#ifndef __K3_NATIVE_T27__
++#include "close_path.inc"
++#endif
+ 
+ /*
+  * This routine simulates a hangup on the tty, to arrange that users
+diff --git a/fs/close_path.inc b/fs/close_path.inc
+new file mode 100644
+--- /dev/null
++++ b/fs/close_path.inc
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ *  linux/fs/open.c
++ *
++ *  Copyright (C) 1991, 1992  Linus Torvalds
++ */
++
++/*
++ * "id" is the POSIX thread ID. We use the
++ * files pointer for this..
++ */
++static int filp_flush(struct file *filp, fl_owner_t id)
++{
++	int retval = 0;
++
++	if (CHECK_DATA_CORRUPTION(file_count(filp) == 0, filp,
++			"VFS: Close: file count is 0 (f_op=%ps)",
++			filp->f_op)) {
++		return 0;
++	}
++
++	if (filp->f_op->flush)
++		retval = filp->f_op->flush(filp, id);
++
++#ifdef __K3_NATIVE_T27__
++	if (likely(!k3_fmode_has(&filp->f_mode, FMODE_PATH))) {
++#else
++	if (likely(!(filp->f_mode & FMODE_PATH))) {
++#endif
++		dnotify_flush(filp, id);
++		locks_remove_posix(filp, id);
++	}
++	return retval;
++}
++
++int filp_close(struct file *filp, fl_owner_t id)
++{
++	int retval;
++
++	retval = filp_flush(filp, id);
++	fput_close(filp);
++
++	return retval;
++}
++EXPORT_SYMBOL(filp_close);
++
++/*
++ * Careful here! We test whether the file pointer is NULL before
++ * releasing the fd. This ensures that one clone task can't release
++ * an fd while another clone is opening it.
++ */
++SYSCALL_DEFINE1(close, unsigned int, fd)
++{
++	int retval;
++	struct file *file;
++
++	file = file_close_fd(fd);
++	if (!file)
++		return -EBADF;
++
++	retval = filp_flush(file, current->files);
++
++	/*
++	 * We're returning to user space. Don't bother
++	 * with any delayed fput() cases.
++	 */
++	fput_close_sync(file);
++
++	if (likely(retval == 0))
++		return 0;
++
++	/* can't restart close syscall because file table entry was cleared */
++	if (retval == -ERESTARTSYS ||
++	    retval == -ERESTARTNOINTR ||
++	    retval == -ERESTARTNOHAND ||
++	    retval == -ERESTART_RESTARTBLOCK)
++		retval = -EINTR;
++
++	return retval;
++}

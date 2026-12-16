@@ -615,6 +615,13 @@ int k3_verify_mm_inherit(void)
         if not {'fn_errseq_check_and_advance','fn_errseq_set','fn_errseq_sample','fn_errseq_check'}<={s['name'] for s in errors['symbols'] if s['global']}:
             raise ValueError('missing writeback error providers')
         file_unit=build_unit('fs','file')
+        requires(file_unit,{'fn_fput_close','fn_fput_close_sync'})
+        if not {'fn_sys_close','fn_filp_close'}<={s['name'] for s in file_unit['symbols'] if s['global']}:
+            raise ValueError('missing file close providers')
+        lifetime=build_unit('fs','file_table')
+        requires(lifetime,{'fn___file_ref_put','fn_k3_u54_muldiv','fn_k3_task_flags_test','fn_k3_s54_combine'})
+        if not {'fn_fput','fn_fput_close','fn_fput_close_sync','fn_files_init','fn_files_maxfiles_init'}<={s['name'] for s in lifetime['symbols'] if s['global']}:
+            raise ValueError('missing file lifetime providers')
         requires(file_unit,{'fn_bitmap_copy_and_extend','fn_find_next_zero_bit','fn_call_rcu','fn_fput'})
         if not {'g_init_files','fn_fdget','fn_fdget_pos','fn_fdget_raw','fn_dup_fd'}<={s['name'] for s in file_unit['symbols'] if s['global']}:
             raise ValueError('missing descriptor table providers')
@@ -622,6 +629,8 @@ int k3_verify_mm_inherit(void)
         cred_unit=build_unit('kernel','cred')
         requires(cred_unit,{'fn_bitmap_from_arr64','fn_test_bit','fn_k3_wire_put'})
         pid_unit=build_unit('kernel','pid')
+        if not {'fn_sys_getpid','fn_sys_gettid','fn_sys_getppid'}<={s['name'] for s in pid_unit['symbols'] if s['global']}:
+            raise ValueError('missing process identity providers')
         pool=build_unit('mm','mempool')
         requires(softirq,{'g_irq_stat'})
         requires(pid_unit,{'fn_fdget','fn_fput','fn_pidfd_pid','fn_ptrace_may_access'})

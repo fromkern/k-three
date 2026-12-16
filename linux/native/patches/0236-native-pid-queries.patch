@@ -1,0 +1,106 @@
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -952,3 +952,7 @@
+ 	return pidfd_getfd(pid, fd);
+ #endif
+ }
++
++#ifdef __K3_NATIVE_T27__
++#include "pid_query.inc"
++#endif
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -987,42 +987,9 @@
+ }
+ #endif /* CONFIG_MULTIUSER */
+ 
+-/**
+- * sys_getpid - return the thread group id of the current process
+- *
+- * Note, despite the name, this returns the tgid not the pid.  The tgid and
+- * the pid are identical unless CLONE_THREAD was specified on clone() in
+- * which case the tgid is the same in all threads of the same group.
+- *
+- * This is SMP safe as current->tgid does not change.
+- */
+-SYSCALL_DEFINE0(getpid)
+-{
+-	return task_tgid_vnr(current);
+-}
+-
+-/* Thread ID - the internal kernel "pid" */
+-SYSCALL_DEFINE0(gettid)
+-{
+-	return task_pid_vnr(current);
+-}
+-
+-/*
+- * Accessing ->real_parent is not SMP-safe, it could
+- * change from under us. However, we can use a stale
+- * value of ->real_parent under rcu_read_lock(), see
+- * release_task()->call_rcu(delayed_put_task_struct).
+- */
+-SYSCALL_DEFINE0(getppid)
+-{
+-	int pid;
+-
+-	rcu_read_lock();
+-	pid = task_tgid_vnr(rcu_dereference(current->real_parent));
+-	rcu_read_unlock();
+-
+-	return pid;
+-}
++#ifndef __K3_NATIVE_T27__
++#include "pid_query.inc"
++#endif
+ 
+ SYSCALL_DEFINE0(getuid)
+ {
+diff --git a/kernel/pid_query.inc b/kernel/pid_query.inc
+new file mode 100644
+--- /dev/null
++++ b/kernel/pid_query.inc
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ *  linux/kernel/sys.c
++ *
++ *  Copyright (C) 1991, 1992  Linus Torvalds
++ */
++
++/**
++ * sys_getpid - return the thread group id of the current process
++ *
++ * Note, despite the name, this returns the tgid not the pid.  The tgid and
++ * the pid are identical unless CLONE_THREAD was specified on clone() in
++ * which case the tgid is the same in all threads of the same group.
++ *
++ * This is SMP safe as current->tgid does not change.
++ */
++SYSCALL_DEFINE0(getpid)
++{
++	return task_tgid_vnr(current);
++}
++
++/* Thread ID - the internal kernel "pid" */
++SYSCALL_DEFINE0(gettid)
++{
++	return task_pid_vnr(current);
++}
++
++/*
++ * Accessing ->real_parent is not SMP-safe, it could
++ * change from under us. However, we can use a stale
++ * value of ->real_parent under rcu_read_lock(), see
++ * release_task()->call_rcu(delayed_put_task_struct).
++ */
++SYSCALL_DEFINE0(getppid)
++{
++	int pid;
++
++	rcu_read_lock();
++	pid = task_tgid_vnr(rcu_dereference(current->real_parent));
++	rcu_read_unlock();
++
++	return pid;
++}
