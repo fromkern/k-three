@@ -76,3 +76,34 @@ installation. Timer delivery and scheduler startup remain unverified.
   a seen trit and eighteen generation trits. Only an observed error advances
   the generation on replacement. These are internal representations, not
   disk, wire or userspace layouts.
+
+## Process exit and file operations
+
+- The upstream exit and wait object exports `sys_exit`, `do_exit` and
+  `kernel_wait4`. Native wait selectors use one Boolean trit per option.
+  A digit of two is invalid. The numeric Linux exit status is the least
+  nonnegative residue of the argument modulo 256, multiplied by 256.
+  This remains true for negative arguments.
+- On the single executor, entering lazy TLB mode clears the user-copy
+  binding. The supervisor stays in ASID zero and the saved trap ASID
+  survives. This does not implement allocation, switching or teardown
+  of a user address space.
+- Kbuild produces upstream scalar read/write, close, file release and
+  PID query objects. File positions use signed 54-trit values. File table
+  sizing scales the page budget by 729/10240 with wide intermediates.
+  Vector I/O, the complete VFS and user syscall execution remain unverified.
+
+These are object and component checks. A userspace init cannot yet rely on
+an executable kernel, a working process lifecycle or a tested console fd.
+
+## Mutex ownership
+
+The UP kernel stores the unmodified T27 owner address in one cell and
+WAITERS, HANDOFF and PICKUP in another (weights 1, 3 and 9). IRQ exclusion
+covers both cells during compare-and-exchange. A failed exchange refreshes
+the entire expected pair. This representation requires neither pointer
+alignment nor reserved address bits. SMP and NMI observers are unsupported.
+
+The upstream mutex object compiles. VM checks cover the pair operations
+at the negative address endpoint and an unaligned owner value. They do
+not exercise a contended sleep or a scheduler context switch.
