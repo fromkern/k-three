@@ -507,6 +507,17 @@ int k3_verify_mm_inherit(void)
                          (desc,{'fn_generic_handle_irq','fn_irq_to_desc','fn_early_irq_init'})]:
         missing=expected-{item['name'] for item in obj['symbols'] if item['global']}
         if missing:raise ValueError('missing generic IRQ providers: '+repr(missing))
+    if 'CONFIG_LOG_BUF_SHIFT=12' in (out/'.config').read_text().splitlines():
+        log=build_unit('kernel/printk','printk')
+        nbcon=build_unit('kernel/printk','nbcon')
+        for obj,expected in [(log,{'fn__printk','fn_vprintk_store','fn_console_init'}),
+                             (nbcon,{'fn_nbcon_seq_read','fn_nbcon_seq_force'})]:
+            missing=expected-{item['name'] for item in obj['symbols'] if item['global']}
+            if missing:raise ValueError('missing printk providers: '+repr(missing))
+        sections={s['name']:s['size'] for s in log['sections']}
+        for name in ('__param','.init.setup','.initcall4.init','.initcall7.init','.sched.text'):
+            if not sections.get(name):raise ValueError('missing printk section '+name)
+        requires(log,{'fn_nbcon_seq_read','fn_prb_read_valid','fn_vsnprintf'})
     requires(irq,{'fn_k3_install_irq','fn_generic_handle_irq','fn_irq_enter','fn_irq_exit',
                   'fn_irq_set_chip','fn___irq_set_handler','fn_handle_simple_irq'})
     signal=build_unit('arch/k3/kernel','signal')
@@ -658,7 +669,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon')
     imports=[]
     body=[]
     linked=[]
