@@ -685,6 +685,14 @@ int k3_verify_mm_inherit(void)
         requires(file_unit,{'fn_fput_close','fn_fput_close_sync'})
         if not {'fn_sys_close','fn_filp_close'}<={s['name'] for s in file_unit['symbols'] if s['global']}:
             raise ValueError('missing file close providers')
+        parser=build_unit('lib','parser')
+        requires(parser,{'fn_kstrtou64','fn_simple_strtoul'})
+        if not {'fn_match_token','fn_match_u64'}<={s['name'] for s in parser['symbols'] if s['global']}:
+            raise ValueError('missing option parser')
+        cpu=build_unit('kernel','cpu')
+        requires(cpu,{'fn_match_token','fn_test_and_set_bit','fn_k3_atomic_inc'})
+        if not {'fn_boot_cpu_init','fn_boot_cpu_hotplug_init','fn_set_cpu_online','g___cpu_online_mask'}<={s['name'] for s in cpu['symbols'] if s['global']}:
+            raise ValueError('missing boot CPU providers')
         fork=build_unit('kernel','fork')
         requires(fork,{'fn_k3_mm_create','fn_k3_mm_drop','fn_k3_mm_detach','fn_k3_mm_bind','fn_sched_fork'})
         if not {'fn_mm_alloc','fn_copy_process','fn_kernel_clone','fn_kernel_thread','fn_user_mode_thread','fn_fork_init'}<={s['name'] for s in fork['symbols'] if s['global']}:

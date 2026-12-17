@@ -16,6 +16,7 @@
 /* Supervisor reference-control interface; no host VM pointer enters the ABI. */
 void arch_local_irq_enable(void);
 void arch_local_irq_disable(void);
+unsigned long arch_local_save_flags(void);
 unsigned long arch_local_irq_save(void);
 void arch_local_irq_restore(unsigned long flags);
 _Bool arch_irqs_disabled_flags(unsigned long flags);

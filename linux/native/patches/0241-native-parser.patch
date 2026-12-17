@@ -1,0 +1,25 @@
+--- a/lib/parser.c
++++ b/lib/parser.c
+@@ -3,6 +3,9 @@
+  * lib/parser.c - simple parser for mount, etc. options.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/ctype.h>
+ #include <linux/types.h>
+ #include <linux/export.h>
+@@ -175,7 +178,12 @@
+ 
+ 	if (match_strlcpy(buf, s, NUMBER_BUF_LEN) >= NUMBER_BUF_LEN)
+ 		return -ERANGE;
++#ifdef __K3_NATIVE_T27__
++	/* match_u64 accepts exactly the external numeric u64 range. */
++	ret = kstrtou64(buf, base, &val);
++#else
+ 	ret = kstrtoull(buf, base, &val);
++#endif
+ 	if (!ret)
+ 		*result = val;
+ 	return ret;

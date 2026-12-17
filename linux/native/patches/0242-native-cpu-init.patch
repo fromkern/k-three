@@ -1,0 +1,444 @@
+--- a/include/linux/pm_opp.h
++++ b/include/linux/pm_opp.h
+@@ -74,7 +74,11 @@
+ 	config_clks_t config_clks;
+ 	const char *prop_name;
+ 	config_regulators_t config_regulators;
++#ifdef __K3_NATIVE_T27__
++	const u32 *supported_hw;
++#else
+ 	const unsigned int *supported_hw;
++#endif
+ 	unsigned int supported_hw_count;
+ 	const char * const *regulator_names;
+ 	struct device *required_dev;
+@@ -131,7 +135,7 @@
+ 
+ unsigned long dev_pm_opp_get_power(struct dev_pm_opp *opp);
+ 
+-unsigned long dev_pm_opp_get_freq_indexed(struct dev_pm_opp *opp, u32 index);
++unsigned long dev_pm_opp_get_freq_indexed(struct dev_pm_opp *opp, unsigned int index);
+ 
+ unsigned int dev_pm_opp_get_level(struct dev_pm_opp *opp);
+ 
+@@ -156,19 +160,19 @@
+ 
+ struct dev_pm_opp *
+ dev_pm_opp_find_freq_exact_indexed(struct device *dev, unsigned long freq,
+-				   u32 index, bool available);
++				   unsigned int index, bool available);
+ 
+ struct dev_pm_opp *dev_pm_opp_find_freq_floor(struct device *dev,
+ 					      unsigned long *freq);
+ 
+ struct dev_pm_opp *dev_pm_opp_find_freq_floor_indexed(struct device *dev,
+-						      unsigned long *freq, u32 index);
++						      unsigned long *freq, unsigned int index);
+ 
+ struct dev_pm_opp *dev_pm_opp_find_freq_ceil(struct device *dev,
+ 					     unsigned long *freq);
+ 
+ struct dev_pm_opp *dev_pm_opp_find_freq_ceil_indexed(struct device *dev,
+-						     unsigned long *freq, u32 index);
++						     unsigned long *freq, unsigned int index);
+ 
+ struct dev_pm_opp *dev_pm_opp_find_level_exact(struct device *dev,
+ 					       unsigned int level);
+@@ -259,7 +263,7 @@
+ 	return 0;
+ }
+ 
+-static inline unsigned long dev_pm_opp_get_freq_indexed(struct dev_pm_opp *opp, u32 index)
++static inline unsigned long dev_pm_opp_get_freq_indexed(struct dev_pm_opp *opp, unsigned int index)
+ {
+ 	return 0;
+ }
+@@ -321,7 +325,7 @@
+ 
+ static inline struct dev_pm_opp *
+ dev_pm_opp_find_freq_exact_indexed(struct device *dev, unsigned long freq,
+-				   u32 index, bool available)
++				   unsigned int index, bool available)
+ {
+ 	return ERR_PTR(-EOPNOTSUPP);
+ }
+@@ -333,7 +337,7 @@
+ }
+ 
+ static inline struct dev_pm_opp *
+-dev_pm_opp_find_freq_floor_indexed(struct device *dev, unsigned long *freq, u32 index)
++dev_pm_opp_find_freq_floor_indexed(struct device *dev, unsigned long *freq, unsigned int index)
+ {
+ 	return ERR_PTR(-EOPNOTSUPP);
+ }
+@@ -345,7 +349,7 @@
+ }
+ 
+ static inline struct dev_pm_opp *
+-dev_pm_opp_find_freq_ceil_indexed(struct device *dev, unsigned long *freq, u32 index)
++dev_pm_opp_find_freq_ceil_indexed(struct device *dev, unsigned long *freq, unsigned int index)
+ {
+ 	return ERR_PTR(-EOPNOTSUPP);
+ }
+--- a/include/linux/pm_qos.h
++++ b/include/linux/pm_qos.h
+@@ -16,6 +16,16 @@
+ #include <linux/notifier.h>
+ #include <linux/device.h>
+ 
++/* Constraints must be read and written in a single cell. Preserve the
++ * Linux numeric sentinel, including its nanosecond conversion. */
++#ifdef __K3_NATIVE_T27__
++typedef int pm_qos_value_t;
++#define PM_QOS_VALUE_MAX 2147483647
++#else
++typedef s32 pm_qos_value_t;
++#define PM_QOS_VALUE_MAX S32_MAX
++#endif
++
+ enum pm_qos_flags_status {
+ 	PM_QOS_FLAGS_UNDEFINED = -1,
+ 	PM_QOS_FLAGS_NONE,
+@@ -24,8 +34,12 @@
+ };
+ 
+ #define PM_QOS_DEFAULT_VALUE	(-1)
+-#define PM_QOS_LATENCY_ANY	S32_MAX
++#define PM_QOS_LATENCY_ANY	PM_QOS_VALUE_MAX
++#ifdef __K3_NATIVE_T27__
++#define PM_QOS_LATENCY_ANY_NS (PM_QOS_LATENCY_ANY * NSEC_PER_USEC)
++#else
+ #define PM_QOS_LATENCY_ANY_NS	((s64)PM_QOS_LATENCY_ANY * NSEC_PER_USEC)
++#endif
+ 
+ #define PM_QOS_CPU_LATENCY_DEFAULT_VALUE	(2000 * USEC_PER_SEC)
+ #define PM_QOS_RESUME_LATENCY_DEFAULT_VALUE	PM_QOS_LATENCY_ANY
+@@ -51,9 +65,9 @@
+  */
+ struct pm_qos_constraints {
+ 	struct plist_head list;
+-	s32 target_value;	/* Do not change to 64 bit */
+-	s32 default_value;
+-	s32 no_constraint_value;
++	pm_qos_value_t target_value;	/* Do not change to 64 bit */
++	pm_qos_value_t default_value;
++	pm_qos_value_t no_constraint_value;
+ 	enum pm_qos_type type;
+ 	struct blocking_notifier_head *notifiers;
+ };
+@@ -65,17 +79,17 @@
+ 
+ struct pm_qos_flags_request {
+ 	struct list_head node;
+-	s32 flags;	/* Do not change to 64 bit */
++	pm_qos_value_t flags;	/* Do not change to 64 bit */
+ };
+ 
+ struct pm_qos_flags {
+ 	struct list_head list;
+-	s32 effective_flags;	/* Do not change to 64 bit */
++	pm_qos_value_t effective_flags;	/* Do not change to 64 bit */
+ };
+ 
+ 
+ #define FREQ_QOS_MIN_DEFAULT_VALUE	0
+-#define FREQ_QOS_MAX_DEFAULT_VALUE	S32_MAX
++#define FREQ_QOS_MAX_DEFAULT_VALUE	PM_QOS_VALUE_MAX
+ 
+ enum freq_qos_req_type {
+ 	FREQ_QOS_MIN = 1,
+@@ -136,40 +150,40 @@
+ 	return req->dev != NULL;
+ }
+ 
+-s32 pm_qos_read_value(struct pm_qos_constraints *c);
++pm_qos_value_t pm_qos_read_value(struct pm_qos_constraints *c);
+ int pm_qos_update_target(struct pm_qos_constraints *c, struct plist_node *node,
+ 			 enum pm_qos_req_action action, int value);
+ bool pm_qos_update_flags(struct pm_qos_flags *pqf,
+ 			 struct pm_qos_flags_request *req,
+-			 enum pm_qos_req_action action, s32 val);
++			 enum pm_qos_req_action action, pm_qos_value_t val);
+ 
+ #ifdef CONFIG_CPU_IDLE
+-s32 cpu_latency_qos_limit(void);
++pm_qos_value_t cpu_latency_qos_limit(void);
+ bool cpu_latency_qos_request_active(struct pm_qos_request *req);
+-void cpu_latency_qos_add_request(struct pm_qos_request *req, s32 value);
+-void cpu_latency_qos_update_request(struct pm_qos_request *req, s32 new_value);
++void cpu_latency_qos_add_request(struct pm_qos_request *req, pm_qos_value_t value);
++void cpu_latency_qos_update_request(struct pm_qos_request *req, pm_qos_value_t new_value);
+ void cpu_latency_qos_remove_request(struct pm_qos_request *req);
+ #else
+-static inline s32 cpu_latency_qos_limit(void) { return INT_MAX; }
++static inline pm_qos_value_t cpu_latency_qos_limit(void) { return INT_MAX; }
+ static inline bool cpu_latency_qos_request_active(struct pm_qos_request *req)
+ {
+ 	return false;
+ }
+ static inline void cpu_latency_qos_add_request(struct pm_qos_request *req,
+-					       s32 value) {}
++					       pm_qos_value_t value) {}
+ static inline void cpu_latency_qos_update_request(struct pm_qos_request *req,
+-						  s32 new_value) {}
++						  pm_qos_value_t new_value) {}
+ static inline void cpu_latency_qos_remove_request(struct pm_qos_request *req) {}
+ #endif
+ 
+ #ifdef CONFIG_PM
+-enum pm_qos_flags_status __dev_pm_qos_flags(struct device *dev, s32 mask);
+-enum pm_qos_flags_status dev_pm_qos_flags(struct device *dev, s32 mask);
+-s32 __dev_pm_qos_resume_latency(struct device *dev);
+-s32 dev_pm_qos_read_value(struct device *dev, enum dev_pm_qos_req_type type);
++enum pm_qos_flags_status __dev_pm_qos_flags(struct device *dev, pm_qos_value_t mask);
++enum pm_qos_flags_status dev_pm_qos_flags(struct device *dev, pm_qos_value_t mask);
++pm_qos_value_t __dev_pm_qos_resume_latency(struct device *dev);
++pm_qos_value_t dev_pm_qos_read_value(struct device *dev, enum dev_pm_qos_req_type type);
+ int dev_pm_qos_add_request(struct device *dev, struct dev_pm_qos_request *req,
+-			   enum dev_pm_qos_req_type type, s32 value);
+-int dev_pm_qos_update_request(struct dev_pm_qos_request *req, s32 new_value);
++			   enum dev_pm_qos_req_type type, pm_qos_value_t value);
++int dev_pm_qos_update_request(struct dev_pm_qos_request *req, pm_qos_value_t new_value);
+ int dev_pm_qos_remove_request(struct dev_pm_qos_request *req);
+ int dev_pm_qos_add_notifier(struct device *dev,
+ 			    struct notifier_block *notifier,
+@@ -181,28 +195,28 @@
+ void dev_pm_qos_constraints_destroy(struct device *dev);
+ int dev_pm_qos_add_ancestor_request(struct device *dev,
+ 				    struct dev_pm_qos_request *req,
+-				    enum dev_pm_qos_req_type type, s32 value);
+-int dev_pm_qos_expose_latency_limit(struct device *dev, s32 value);
++				    enum dev_pm_qos_req_type type, pm_qos_value_t value);
++int dev_pm_qos_expose_latency_limit(struct device *dev, pm_qos_value_t value);
+ void dev_pm_qos_hide_latency_limit(struct device *dev);
+-int dev_pm_qos_expose_flags(struct device *dev, s32 value);
++int dev_pm_qos_expose_flags(struct device *dev, pm_qos_value_t value);
+ void dev_pm_qos_hide_flags(struct device *dev);
+-int dev_pm_qos_update_flags(struct device *dev, s32 mask, bool set);
+-s32 dev_pm_qos_get_user_latency_tolerance(struct device *dev);
+-int dev_pm_qos_update_user_latency_tolerance(struct device *dev, s32 val);
++int dev_pm_qos_update_flags(struct device *dev, pm_qos_value_t mask, bool set);
++pm_qos_value_t dev_pm_qos_get_user_latency_tolerance(struct device *dev);
++int dev_pm_qos_update_user_latency_tolerance(struct device *dev, pm_qos_value_t val);
+ int dev_pm_qos_expose_latency_tolerance(struct device *dev);
+ void dev_pm_qos_hide_latency_tolerance(struct device *dev);
+ 
+-static inline s32 dev_pm_qos_requested_resume_latency(struct device *dev)
++static inline pm_qos_value_t dev_pm_qos_requested_resume_latency(struct device *dev)
+ {
+ 	return dev->power.qos->resume_latency_req->data.pnode.prio;
+ }
+ 
+-static inline s32 dev_pm_qos_requested_flags(struct device *dev)
++static inline pm_qos_value_t dev_pm_qos_requested_flags(struct device *dev)
+ {
+ 	return dev->power.qos->flags_req->data.flr.flags;
+ }
+ 
+-static inline s32 dev_pm_qos_raw_resume_latency(struct device *dev)
++static inline pm_qos_value_t dev_pm_qos_raw_resume_latency(struct device *dev)
+ {
+ 	return IS_ERR_OR_NULL(dev->power.qos) ?
+ 		PM_QOS_RESUME_LATENCY_NO_CONSTRAINT :
+@@ -210,14 +224,14 @@
+ }
+ #else
+ static inline enum pm_qos_flags_status __dev_pm_qos_flags(struct device *dev,
+-							  s32 mask)
++							  pm_qos_value_t mask)
+ 			{ return PM_QOS_FLAGS_UNDEFINED; }
+ static inline enum pm_qos_flags_status dev_pm_qos_flags(struct device *dev,
+-							s32 mask)
++							pm_qos_value_t mask)
+ 			{ return PM_QOS_FLAGS_UNDEFINED; }
+-static inline s32 __dev_pm_qos_resume_latency(struct device *dev)
++static inline pm_qos_value_t __dev_pm_qos_resume_latency(struct device *dev)
+ 			{ return PM_QOS_RESUME_LATENCY_NO_CONSTRAINT; }
+-static inline s32 dev_pm_qos_read_value(struct device *dev,
++static inline pm_qos_value_t dev_pm_qos_read_value(struct device *dev,
+ 					enum dev_pm_qos_req_type type)
+ {
+ 	switch (type) {
+@@ -236,10 +250,10 @@
+ static inline int dev_pm_qos_add_request(struct device *dev,
+ 					 struct dev_pm_qos_request *req,
+ 					 enum dev_pm_qos_req_type type,
+-					 s32 value)
++					 pm_qos_value_t value)
+ 			{ return 0; }
+ static inline int dev_pm_qos_update_request(struct dev_pm_qos_request *req,
+-					    s32 new_value)
++					    pm_qos_value_t new_value)
+ 			{ return 0; }
+ static inline int dev_pm_qos_remove_request(struct dev_pm_qos_request *req)
+ 			{ return 0; }
+@@ -262,30 +276,30 @@
+ static inline int dev_pm_qos_add_ancestor_request(struct device *dev,
+ 						  struct dev_pm_qos_request *req,
+ 						  enum dev_pm_qos_req_type type,
+-						  s32 value)
+-			{ return 0; }
+-static inline int dev_pm_qos_expose_latency_limit(struct device *dev, s32 value)
++						  pm_qos_value_t value)
++			{ return 0; }
++static inline int dev_pm_qos_expose_latency_limit(struct device *dev, pm_qos_value_t value)
+ 			{ return 0; }
+ static inline void dev_pm_qos_hide_latency_limit(struct device *dev) {}
+-static inline int dev_pm_qos_expose_flags(struct device *dev, s32 value)
++static inline int dev_pm_qos_expose_flags(struct device *dev, pm_qos_value_t value)
+ 			{ return 0; }
+ static inline void dev_pm_qos_hide_flags(struct device *dev) {}
+-static inline int dev_pm_qos_update_flags(struct device *dev, s32 m, bool set)
+-			{ return 0; }
+-static inline s32 dev_pm_qos_get_user_latency_tolerance(struct device *dev)
++static inline int dev_pm_qos_update_flags(struct device *dev, pm_qos_value_t m, bool set)
++			{ return 0; }
++static inline pm_qos_value_t dev_pm_qos_get_user_latency_tolerance(struct device *dev)
+ 			{ return PM_QOS_LATENCY_TOLERANCE_NO_CONSTRAINT; }
+-static inline int dev_pm_qos_update_user_latency_tolerance(struct device *dev, s32 val)
++static inline int dev_pm_qos_update_user_latency_tolerance(struct device *dev, pm_qos_value_t val)
+ 			{ return 0; }
+ static inline int dev_pm_qos_expose_latency_tolerance(struct device *dev)
+ 			{ return 0; }
+ static inline void dev_pm_qos_hide_latency_tolerance(struct device *dev) {}
+ 
+-static inline s32 dev_pm_qos_requested_resume_latency(struct device *dev)
++static inline pm_qos_value_t dev_pm_qos_requested_resume_latency(struct device *dev)
+ {
+ 	return PM_QOS_RESUME_LATENCY_NO_CONSTRAINT;
+ }
+-static inline s32 dev_pm_qos_requested_flags(struct device *dev) { return 0; }
+-static inline s32 dev_pm_qos_raw_resume_latency(struct device *dev)
++static inline pm_qos_value_t dev_pm_qos_requested_flags(struct device *dev) { return 0; }
++static inline pm_qos_value_t dev_pm_qos_raw_resume_latency(struct device *dev)
+ {
+ 	return PM_QOS_RESUME_LATENCY_NO_CONSTRAINT;
+ }
+@@ -298,16 +312,16 @@
+ 
+ void freq_constraints_init(struct freq_constraints *qos);
+ 
+-s32 freq_qos_read_value(struct freq_constraints *qos,
++pm_qos_value_t freq_qos_read_value(struct freq_constraints *qos,
+ 			enum freq_qos_req_type type);
+ 
+ int freq_qos_add_request(struct freq_constraints *qos,
+ 			 struct freq_qos_request *req,
+-			 enum freq_qos_req_type type, s32 value);
+-int freq_qos_update_request(struct freq_qos_request *req, s32 new_value);
++			 enum freq_qos_req_type type, pm_qos_value_t value);
++int freq_qos_update_request(struct freq_qos_request *req, pm_qos_value_t new_value);
+ int freq_qos_remove_request(struct freq_qos_request *req);
+ int freq_qos_apply(struct freq_qos_request *req,
+-		   enum pm_qos_req_action action, s32 value);
++		   enum pm_qos_req_action action, pm_qos_value_t value);
+ 
+ int freq_qos_add_notifier(struct freq_constraints *qos,
+ 			  enum freq_qos_req_type type,
+--- a/include/linux/cpufreq.h
++++ b/include/linux/cpufreq.h
+@@ -20,6 +20,9 @@
+ #include <linux/spinlock.h>
+ #include <linux/sysfs.h>
+ #include <linux/minmax.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math54.h>
++#endif
+ 
+ /*********************************************************************
+  *                        CPUFREQ INTERFACE                          *
+@@ -198,7 +201,11 @@
+ 	struct cpufreq_policy *policy;
+ 	unsigned int old;
+ 	unsigned int new;
++#ifdef __K3_NATIVE_T27__
++	unsigned long flags;		/* flags of cpufreq_driver, see below. */
++#else
+ 	u8 flags;		/* flags of cpufreq_driver, see below. */
++#endif
+ };
+ 
+ /* Only for ACPI */
+@@ -348,7 +355,11 @@
+ 
+ struct cpufreq_driver {
+ 	char		name[CPUFREQ_NAME_LEN];
++#ifdef __K3_NATIVE_T27__
++	unsigned long		flags;
++#else
+ 	u16		flags;
++#endif
+ 	void		*driver_data;
+ 
+ 	/* needed by all drivers */
+@@ -565,7 +576,14 @@
+ static inline unsigned long cpufreq_scale(unsigned long old, u_int div,
+ 		u_int mult)
+ {
+-#if BITS_PER_LONG == 32
++#ifdef __K3_NATIVE_T27__
++	/* The product of two T27 words fits exactly in two native limbs.
++	 * Retain the low word of the quotient as in the upstream cast. */
++	__k3_u54 value = { old, 0 }, factor = { mult, 0 };
++	k3_u54_mul_wrap(&value, &factor, &value);
++	k3_u54_div_word(&value, div);
++	return value.low;
++#elif BITS_PER_LONG == 32
+ 	u64 result = ((u64) old) * ((u64) mult);
+ 	do_div(result, div);
+ 	return (unsigned long) result;
+@@ -603,7 +621,11 @@
+ 					 unsigned int freq);
+ 	struct list_head	governor_list;
+ 	struct module		*owner;
++#ifdef __K3_NATIVE_T27__
++	unsigned long			flags;
++#else
+ 	u8			flags;
++#endif
+ };
+ 
+ /* Governor flags */
+--- a/include/linux/ring_buffer.h
++++ b/include/linux/ring_buffer.h
+@@ -15,7 +15,12 @@
+  * Don't refer to this struct directly, use functions below.
+  */
+ struct ring_buffer_event {
++#ifdef __K3_NATIVE_T27__
++	/* Opaque trace-mmap header. T27 has no C bitfield layout. */
++	u32		header;
++#else
+ 	u32		type_len:5, time_delta:27;
++#endif
+ 
+ 	u32		array[];
+ };
+--- a/include/linux/trace_events.h
++++ b/include/linux/trace_events.h
+@@ -273,8 +273,13 @@
+ 			const char *name;
+ 			const int  size;
+ 			const int  align;
++#ifdef __K3_NATIVE_T27__
++			const bool is_signed;
++			bool needs_test;
++#else
+ 			const unsigned int is_signed:1;
+ 			unsigned int needs_test:1;
++#endif
+ 			const int  filter_type;
+ 			const int  len;
+ 		};
+--- a/kernel/cpu.c
++++ b/kernel/cpu.c
+@@ -3,6 +3,9 @@
+  *
+  * This code is licenced under the GPL.
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/sched/mm.h>
+ #include <linux/proc_fs.h>
+ #include <linux/smp.h>
