@@ -720,6 +720,12 @@ int k3_verify_mm_inherit(void)
         build_unit('kernel/time','sleep_timeout')
         panic=build_unit('kernel','panic')
         softirq=build_unit('kernel','softirq')
+        opened=build_unit('fs','open')
+        requires(opened,{'fn_build_open_flags','fn_build_open_how','fn_k3_s54_combine',
+                         'fn_k3_task_flags_test','fn_fd_install'})
+        if not {'fn_sys_openat2','fn_vfs_fallocate','fn_do_truncate','fn_vfs_open'} <= {
+                s['name'] for s in opened['symbols'] if s['global']}:
+            raise ValueError('missing open and range providers')
         scalar=build_unit('fs','rw_scalar')
         requires(scalar,{'fn_fdget_pos','fn_fput','fn_access_ok','fn_iov_iter_kvec','fn_k3_s54_combine'})
         if not {'fn_sys_read','fn_sys_write','fn_vfs_read','fn_vfs_write','fn_rw_verify_area',
@@ -1113,6 +1119,12 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
+    # Run the same open flag object used by fs/open.o, with its real wire codecs.
+    policy=build_unit('fs','open_flags')
+    requires(policy,{'fn_k3_wire_get','fn_k3_wire_put'})
+    (source/'arch/k3/lib/k3-open-ops.c').write_bytes((ROOT/'tests/linux/k3-open-ops.c').read_bytes())
+    build_unit('arch/k3/lib','k3-open-ops')
+    extra.append(('k3-open',[start,out/'arch/k3/lib/k3-open-ops.o',out/'fs/open_flags.o',*native],2000000))
     units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim','scan','async')
     imports=[]
     body=[]

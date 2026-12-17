@@ -1,0 +1,980 @@
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -98,4 +98,15 @@
+ 			ssize_t bytes, void *private);
+ 
++#ifdef __K3_NATIVE_T27__
++#define MAY_EXEC		BIT(0)
++#define MAY_WRITE		BIT(1)
++#define MAY_READ		BIT(2)
++#define MAY_APPEND		BIT(3)
++#define MAY_ACCESS		BIT(4)
++#define MAY_OPEN		BIT(5)
++#define MAY_CHDIR		BIT(6)
++/* called from RCU mode, don't block */
++#define MAY_NOT_BLOCK		BIT(7)
++#else
+ #define MAY_EXEC		0x00000001
+ #define MAY_WRITE		0x00000002
+@@ -107,4 +118,5 @@
+ /* called from RCU mode, don't block */
+ #define MAY_NOT_BLOCK		0x00000080
++#endif
+ 
+ /*
+@@ -1609,4 +1621,25 @@
+ 
+ /* sb->s_iflags */
++#ifdef __K3_NATIVE_T27__
++#define SB_I_CGROUPWB	BIT(0)	/* cgroup-aware writeback enabled */
++#define SB_I_NOEXEC	BIT(1)	/* Ignore executables on this fs */
++#define SB_I_NODEV	BIT(2)	/* Ignore devices on this fs */
++#define SB_I_STABLE_WRITES BIT(3)	/* don't modify blks until WB is done */
++
++/* sb->s_iflags to limit user namespace mounts */
++#define SB_I_USERNS_VISIBLE		BIT(4) /* fstype already mounted */
++#define SB_I_IMA_UNVERIFIABLE_SIGNATURE	BIT(5)
++#define SB_I_UNTRUSTED_MOUNTER		BIT(6)
++#define SB_I_EVM_HMAC_UNSUPPORTED	BIT(7)
++
++#define SB_I_SKIP_SYNC	BIT(8)	/* Skip superblock at global sync */
++#define SB_I_PERSB_BDI	BIT(9)	/* has a per-sb bdi */
++#define SB_I_TS_EXPIRY_WARNED BIT(10) /* warned about timestamp range expiry */
++#define SB_I_RETIRED	BIT(11)	/* superblock shouldn't be reused */
++#define SB_I_NOUMASK	BIT(12)	/* VFS does not apply umask */
++#define SB_I_NOIDMAP	BIT(13)	/* No idmapped mounts on this superblock */
++#define SB_I_ALLOW_HSM	BIT(14)	/* Allow HSM events on this superblock */
++#define SB_I_NO_DATA_INTEGRITY	BIT(15) /* fs cannot guarantee data persistence on sync */
++#else
+ #define SB_I_CGROUPWB	0x00000001	/* cgroup-aware writeback enabled */
+ #define SB_I_NOEXEC	0x00000002	/* Ignore executables on this fs */
+@@ -1628,4 +1661,5 @@
+ #define SB_I_ALLOW_HSM	0x00004000	/* Allow HSM events on this superblock */
+ #define SB_I_NO_DATA_INTEGRITY	0x00008000 /* fs cannot guarantee data persistence on sync */
++#endif
+ 
+ /* Possible states of 'frozen' field */
+@@ -4346,5 +4380,10 @@
+ #ifdef __K3_NATIVE_T27__
+ #define __FMODE_EXEC 32
+-#define ACC_MODE(x) ("\004\002\006\006"[(unsigned int)(x) % 4U])
++static inline int k3_acc_mode(unsigned int flags)
++{
++	unsigned int access = flags % 4U;
++	return access == 0 ? MAY_READ : access == 1 ? MAY_WRITE : MAY_READ | MAY_WRITE;
++}
++#define ACC_MODE(x) k3_acc_mode(x)
+ #define OPEN_FMODE(flag) k3_open_fmode(flag)
+ #else
+--- a/include/linux/stat.h
++++ b/include/linux/stat.h
+@@ -7,4 +7,11 @@
+ #include <uapi/linux/stat.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#define S_IRWXUGO	(S_IRWXU + S_IRWXG + S_IRWXO)
++#define S_IALLUGO	(S_ISUID + S_ISGID + S_ISVTX + S_IRWXUGO)
++#define S_IRUGO		(S_IRUSR + S_IRGRP + S_IROTH)
++#define S_IWUGO		(S_IWUSR + S_IWGRP + S_IWOTH)
++#define S_IXUGO		(S_IXUSR + S_IXGRP + S_IXOTH)
++#else
+ #define S_IRWXUGO	(S_IRWXU|S_IRWXG|S_IRWXO)
+ #define S_IALLUGO	(S_ISUID|S_ISGID|S_ISVTX|S_IRWXUGO)
+@@ -12,4 +19,5 @@
+ #define S_IWUGO		(S_IWUSR|S_IWGRP|S_IWOTH)
+ #define S_IXUGO		(S_IXUSR|S_IXGRP|S_IXOTH)
++#endif
+ 
+ #define UTIME_NOW	((1l << 30) - 1l)
+--- a/include/linux/namei.h
++++ b/include/linux/namei.h
+@@ -4,4 +4,7 @@
+ 
+ #include <linux/fs.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_mode.h>
++#endif
+ #include <linux/kernel.h>
+ #include <linux/path.h>
+@@ -38,4 +41,12 @@
+ #define LOOKUP_RENAME_TARGET	BIT(19)	/* ... in destination of rename() */
+ 
++#ifdef __K3_NATIVE_T27__
++/* Five internal scope selectors above the last intent trit. */
++#define LOOKUP_NO_SYMLINKS	BIT(20) /* No symlink crossing. */
++#define LOOKUP_NO_MAGICLINKS	BIT(21) /* No nd_jump_link() crossing. */
++#define LOOKUP_NO_XDEV		BIT(22) /* No mountpoint crossing. */
++#define LOOKUP_BENEATH		BIT(23) /* No escaping from starting point. */
++#define LOOKUP_IN_ROOT		BIT(24) /* Treat dirfd as fs root. */
++#else
+ /* 4 spare bits for intent */
+ 
+@@ -46,4 +57,5 @@
+ #define LOOKUP_BENEATH		BIT(27) /* No escaping from starting point. */
+ #define LOOKUP_IN_ROOT		BIT(28) /* Treat dirfd as fs root. */
++#endif
+ /* LOOKUP_* flags which do scope-related checks based on the dirfd. */
+ #define LOOKUP_IS_SCOPED (LOOKUP_BENEATH | LOOKUP_IN_ROOT)
+@@ -117,5 +129,9 @@
+ {
+ 	if (!IS_POSIXACL(dir) && !(dir->i_sb->s_iflags & SB_I_NOUMASK))
++#ifdef __K3_NATIVE_T27__
++		mode = k3_mode_strip(mode, current_umask());
++#else
+ 		mode &= ~current_umask();
++#endif
+ 	return mode;
+ }
+--- a/include/linux/fcntl.h
++++ b/include/linux/fcntl.h
+@@ -7,4 +7,11 @@
+ 
+ /* List of all valid flags for the open/openat flags argument: */
++#ifdef __K3_NATIVE_T27__
++#define VALID_OPEN_FLAGS \
++	(O_RDONLY + O_WRONLY + O_RDWR + O_CREAT + O_EXCL + O_NOCTTY + O_TRUNC + \
++	 O_APPEND + O_NONBLOCK + __O_SYNC + O_DSYNC + \
++	 FASYNC	+ O_DIRECT + O_LARGEFILE + O_DIRECTORY + O_NOFOLLOW + \
++	 O_NOATIME + O_CLOEXEC + O_PATH + __O_TMPFILE)
++#else
+ #define VALID_OPEN_FLAGS \
+ 	(O_RDONLY | O_WRONLY | O_RDWR | O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC | \
+@@ -12,9 +19,16 @@
+ 	 FASYNC	| O_DIRECT | O_LARGEFILE | O_DIRECTORY | O_NOFOLLOW | \
+ 	 O_NOATIME | O_CLOEXEC | O_PATH | __O_TMPFILE)
++#endif
+ 
+ /* List of all valid flags for the how->resolve argument: */
++#ifdef __K3_NATIVE_T27__
++#define VALID_RESOLVE_FLAGS \
++	(RESOLVE_NO_XDEV + RESOLVE_NO_MAGICLINKS + RESOLVE_NO_SYMLINKS + \
++	 RESOLVE_BENEATH + RESOLVE_IN_ROOT + RESOLVE_CACHED)
++#else
+ #define VALID_RESOLVE_FLAGS \
+ 	(RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS | \
+ 	 RESOLVE_BENEATH | RESOLVE_IN_ROOT | RESOLVE_CACHED)
++#endif
+ 
+ /* List of all open_how "versions". */
+--- a/include/linux/falloc.h
++++ b/include/linux/falloc.h
+@@ -32,4 +32,13 @@
+  * FALLOC_FL_KEEP_SIZE is the only supported flag so far.
+  */
++#ifdef __K3_NATIVE_T27__
++#define FALLOC_FL_MODE_MASK	(FALLOC_FL_ALLOCATE_RANGE +	\
++				 FALLOC_FL_PUNCH_HOLE +		\
++				 FALLOC_FL_COLLAPSE_RANGE +	\
++				 FALLOC_FL_ZERO_RANGE +		\
++				 FALLOC_FL_INSERT_RANGE +	\
++				 FALLOC_FL_UNSHARE_RANGE +	\
++				 FALLOC_FL_WRITE_ZEROES)
++#else
+ #define FALLOC_FL_MODE_MASK	(FALLOC_FL_ALLOCATE_RANGE |	\
+ 				 FALLOC_FL_PUNCH_HOLE |		\
+@@ -39,4 +48,5 @@
+ 				 FALLOC_FL_UNSHARE_RANGE |	\
+ 				 FALLOC_FL_WRITE_ZEROES)
++#endif
+ 
+ /* on ia32 l_start is on a 32-bit boundary */
+--- a/include/linux/fsnotify_backend.h
++++ b/include/linux/fsnotify_backend.h
+@@ -36,5 +36,5 @@
+ typedef unsigned long fsnotify_selector_t;
+ typedef unsigned long fsnotify_cookie_t;
+-typedef size_t fsnotify_count_t;
++typedef __k3_u54 fsnotify_count_t;
+ #define FS_ACCESS (1UL << 0)
+ #define FS_MODIFY (1UL << 1)
+--- a/fs/Makefile
++++ b/fs/Makefile
+@@ -22,5 +22,5 @@
+ obj-$(CONFIG_PROC_FS)		+= proc_namespace.o
+ obj-$(CONFIG_LEGACY_DIRECT_IO)	+= direct-io.o
+-obj-$(CONFIG_K3) += rw_scalar.o
++obj-$(CONFIG_K3) += rw_scalar.o open_flags.o
+ obj-y				+= notify/
+ obj-$(CONFIG_EPOLL)		+= eventpoll.o
+--- a/fs/rw_scalar.c
++++ b/fs/rw_scalar.c
+@@ -59,5 +59,9 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	return fsnotify_file_area_perm(file, mask, ppos, (fsnotify_count_t){ count, 0 });
++#else
+ 	return fsnotify_file_area_perm(file, mask, ppos, count);
++#endif
+ }
+ EXPORT_SYMBOL(rw_verify_area);
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/string.h>
+ #include <linux/mm.h>
+@@ -12,5 +15,7 @@
+ #include <linux/fsnotify.h>
+ #include <linux/module.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ #include <linux/tty.h>
++#endif
+ #include <linux/namei.h>
+ #include <linux/backing-dev.h>
+@@ -31,9 +36,14 @@
+ #include <linux/fs_struct.h>
+ #include <linux/dnotify.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/mnt_idmapping.h>
+ #include <linux/filelock.h>
+ 
+ #include "internal.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
+ 
+ int do_truncate(struct mnt_idmap *idmap, struct dentry *dentry,
+@@ -44,5 +54,9 @@
+ 
+ 	/* Not pretty: "inode->i_size" shouldn't really be signed. But it is. */
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&length, &(loff_t){ 0, 0 }) < 0)
++#else
+ 	if (length < 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -133,5 +147,9 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&length, &(loff_t){ 0, 0 }) < 0)	/* sorry, but loff_t says... */
++#else
+ 	if (length < 0)	/* sorry, but loff_t says... */
++#endif
+ 		return -EINVAL;
+ 
+@@ -151,5 +169,9 @@
+ SYSCALL_DEFINE2(truncate, const char __user *, path, long, length)
+ {
++#ifdef __K3_NATIVE_T27__
++	return do_sys_truncate(path, (loff_t){ length, 0 });
++#else
+ 	return do_sys_truncate(path, length);
++#endif
+ }
+ 
+@@ -168,14 +190,26 @@
+ 
+ 	/* explicitly opened as large or we are on 64-bit box */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(file->f_flags, O_LARGEFILE))
++#else
+ 	if (file->f_flags & O_LARGEFILE)
++#endif
+ 		small = 0;
+ 
+ 	dentry = file->f_path.dentry;
+ 	inode = dentry->d_inode;
++#ifdef __K3_NATIVE_T27__
++	if (!S_ISREG(inode->i_mode) || !(k3_fmode_has(&file->f_mode, FMODE_WRITE)))
++#else
+ 	if (!S_ISREG(inode->i_mode) || !(file->f_mode & FMODE_WRITE))
++#endif
+ 		return -EINVAL;
+ 
+ 	/* Cannot ftruncate over 2^31 bytes without large file support */
++#ifdef __K3_NATIVE_T27__
++	if (small && k3_s54_compare(&length, &(loff_t){ MAX_NON_LFS, 0 }) > 0)
++#else
+ 	if (small && length > MAX_NON_LFS)
++#endif
+ 		return -EINVAL;
+ 
+@@ -202,5 +236,9 @@
+ int do_sys_ftruncate(unsigned int fd, loff_t length, int small)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&length, &(loff_t){ 0, 0 }) < 0)
++#else
+ 	if (length < 0)
++#endif
+ 		return -EINVAL;
+ 	CLASS(fd, f)(fd);
+@@ -213,5 +251,9 @@
+ SYSCALL_DEFINE2(ftruncate, unsigned int, fd, off_t, length)
+ {
++#ifdef __K3_NATIVE_T27__
++	return do_sys_ftruncate(fd, (loff_t){ length, 0 }, 1);
++#else
+ 	return do_sys_ftruncate(fd, length, 1);
++#endif
+ }
+ 
+@@ -258,8 +300,17 @@
+ 	loff_t sum;
+ 
++#ifdef __K3_NATIVE_T27__
++	loff_t zero = { 0, 0 };
++	if (k3_s54_compare(&offset, &zero) < 0 || k3_s54_compare(&len, &zero) <= 0)
++#else
+ 	if (offset < 0 || len <= 0)
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if ((unsigned int)mode > 255 || k3_abi_has(mode, FALLOC_FL_NO_HIDE_STALE))
++#else
+ 	if (mode & ~(FALLOC_FL_MODE_MASK | FALLOC_FL_KEEP_SIZE))
++#endif
+ 		return -EOPNOTSUPP;
+ 
+@@ -271,5 +322,9 @@
+ 	 * encoded as no bit set.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	switch (k3_abi_drop(mode, FALLOC_FL_KEEP_SIZE)) {
++#else
+ 	switch (mode & FALLOC_FL_MODE_MASK) {
++#endif
+ 	case FALLOC_FL_ALLOCATE_RANGE:
+ 	case FALLOC_FL_UNSHARE_RANGE:
+@@ -277,5 +332,9 @@
+ 		break;
+ 	case FALLOC_FL_PUNCH_HOLE:
++#ifdef __K3_NATIVE_T27__
++		if (!(k3_abi_has(mode, FALLOC_FL_KEEP_SIZE)))
++#else
+ 		if (!(mode & FALLOC_FL_KEEP_SIZE))
++#endif
+ 			return -EOPNOTSUPP;
+ 		break;
+@@ -283,5 +342,9 @@
+ 	case FALLOC_FL_INSERT_RANGE:
+ 	case FALLOC_FL_WRITE_ZEROES:
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(mode, FALLOC_FL_KEEP_SIZE))
++#else
+ 		if (mode & FALLOC_FL_KEEP_SIZE)
++#endif
+ 			return -EOPNOTSUPP;
+ 		break;
+@@ -290,5 +353,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_WRITE)))
++#else
+ 	if (!(file->f_mode & FMODE_WRITE))
++#endif
+ 		return -EBADF;
+ 
+@@ -296,5 +363,9 @@
+ 	 * On append-only files only space preallocation is supported.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_abi_drop(mode, FALLOC_FL_KEEP_SIZE)) && IS_APPEND(inode))
++#else
+ 	if ((mode & ~FALLOC_FL_KEEP_SIZE) && IS_APPEND(inode))
++#endif
+ 		return -EPERM;
+ 
+@@ -316,5 +387,11 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	fsnotify_count_t count;
++	k3_s54_magnitude(&len, &count);
++	ret = fsnotify_file_area_perm(file, MAY_WRITE, &offset, count);
++#else
+ 	ret = fsnotify_file_area_perm(file, MAY_WRITE, &offset, len);
++#endif
+ 	if (ret)
+ 		return ret;
+@@ -330,8 +407,16 @@
+ 
+ 	/* Check for wraparound */
++#ifdef __K3_NATIVE_T27__
++	if (!k3_s54_combine(&offset, &len, false, 0, &sum))
++#else
+ 	if (check_add_overflow(offset, len, &sum))
++#endif
+ 		return -EFBIG;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&sum, &inode->i_sb->s_maxbytes) > 0)
++#else
+ 	if (sum > inode->i_sb->s_maxbytes)
++#endif
+ 		return -EFBIG;
+ 
+@@ -393,5 +478,9 @@
+ 	const struct cred *cred;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_EACCESS))
++#else
+ 	if (flags & AT_EACCESS)
++#endif
+ 		return false;
+ 
+@@ -473,13 +562,33 @@
+ 	const struct cred *old_cred = NULL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((unsigned int)mode > 7)
++#else
+ 	if (mode & ~S_IRWXO)	/* where's F_OK, X_OK, W_OK, R_OK? */
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(flags, true))
++#else
+ 	if (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_SYMLINK_NOFOLLOW))
++#else
+ 	if (flags & AT_SYMLINK_NOFOLLOW)
++#endif
++#ifdef __K3_NATIVE_T27__
++		lookup_flags = k3_flags_word_clear(lookup_flags, LOOKUP_FOLLOW);
++#else
+ 		lookup_flags &= ~LOOKUP_FOLLOW;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_EMPTY_PATH))
++#else
+ 	if (flags & AT_EMPTY_PATH)
++#endif
+ 		lookup_flags |= LOOKUP_EMPTY;
+ 
+@@ -497,5 +606,9 @@
+ 	inode = d_backing_inode(path.dentry);
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((mode % 2) && S_ISREG(inode->i_mode)) {
++#else
+ 	if ((mode & MAY_EXEC) && S_ISREG(inode->i_mode)) {
++#endif
+ 		/*
+ 		 * MAY_EXEC on regular files is denied if the fs is mounted
+@@ -507,7 +620,15 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	res = inode_permission(mnt_idmap(path.mnt), inode, k3_access_mode(mode) | MAY_ACCESS);
++#else
+ 	res = inode_permission(mnt_idmap(path.mnt), inode, mode | MAY_ACCESS);
++#endif
+ 	/* SuS v2 requires we report a read only fs too */
++#ifdef __K3_NATIVE_T27__
++	if (res || !(k3_abi_has(mode, S_IWOTH)) || special_file(inode->i_mode))
++#else
+ 	if (res || !(mode & S_IWOTH) || special_file(inode->i_mode))
++#endif
+ 		goto out_path_release;
+ 	/*
+@@ -646,5 +767,9 @@
+ 	if (error)
+ 		goto out_unlock;
++#ifdef __K3_NATIVE_T27__
++	newattrs.ia_mode = inode->i_mode / 4096 * 4096 + mode % 4096;
++#else
+ 	newattrs.ia_mode = (mode & S_IALLUGO) | (inode->i_mode & ~S_IALLUGO);
++#endif
+ 	newattrs.ia_valid = ATTR_MODE | ATTR_CTIME;
+ 	error = notify_change(mnt_idmap(path->mnt), path->dentry,
+@@ -685,9 +810,21 @@
+ 	unsigned int lookup_flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(flags, false))
++#else
+ 	if (unlikely(flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)))
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	lookup_flags = (k3_abi_has(flags, AT_SYMLINK_NOFOLLOW)) ? 0 : LOOKUP_FOLLOW;
++#else
+ 	lookup_flags = (flags & AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_EMPTY_PATH))
++#else
+ 	if (flags & AT_EMPTY_PATH)
++#endif
+ 		lookup_flags |= LOOKUP_EMPTY;
+ 
+@@ -807,9 +944,21 @@
+ 	int lookup_flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(flag, false))
++#else
+ 	if ((flag & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0)
++#endif
+ 		goto out;
+ 
++#ifdef __K3_NATIVE_T27__
++	lookup_flags = (k3_abi_has(flag, AT_SYMLINK_NOFOLLOW)) ? 0 : LOOKUP_FOLLOW;
++#else
+ 	lookup_flags = (flag & AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flag, AT_EMPTY_PATH))
++#else
+ 	if (flag & AT_EMPTY_PATH)
++#endif
+ 		lookup_flags |= LOOKUP_EMPTY;
+ retry:
+@@ -887,5 +1036,9 @@
+ 	if (unlikely(error))
+ 		goto cleanup_inode;
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&f->f_mode, FMODE_BACKING))) {
++#else
+ 	if (unlikely(f->f_mode & FMODE_BACKING)) {
++#endif
+ 		error = mnt_get_write_access(backing_file_user_path(f)->mnt);
+ 		if (unlikely(error))
+@@ -914,6 +1067,14 @@
+ 	f->f_sb_err = file_sample_sb_err(f);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_abi_has(f->f_flags, O_PATH))) {
++#else
+ 	if (unlikely(f->f_flags & O_PATH)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		f->f_mode = k3_fmode_join(FMODE_PATH, FMODE_OPENED);
++#else
+ 		f->f_mode = FMODE_PATH | FMODE_OPENED;
++#endif
+ 		file_set_fsnotify_mode(f, FMODE_NONOTIFY);
+ 		f->f_op = &empty_fops;
+@@ -921,16 +1082,32 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&f->f_mode, FMODE_READ) && !k3_fmode_has(&f->f_mode, FMODE_WRITE)) {
++#else
+ 	if ((f->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ) {
++#endif
+ 		i_readcount_inc(inode);
++#ifdef __K3_NATIVE_T27__
++	} else if (k3_fmode_has(&f->f_mode, FMODE_WRITE) && !special_file(inode->i_mode)) {
++#else
+ 	} else if (f->f_mode & FMODE_WRITE && !special_file(inode->i_mode)) {
++#endif
+ 		error = file_get_write_access(f);
+ 		if (unlikely(error))
+ 			goto cleanup_file;
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&f->f_mode, (fmode_t){ }, FMODE_WRITER);
++#else
+ 		f->f_mode |= FMODE_WRITER;
++#endif
+ 	}
+ 
+ 	/* POSIX.1-2008/SUSv4 Section XSI 2.9.7 */
+ 	if (S_ISREG(inode->i_mode) || S_ISDIR(inode->i_mode))
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&f->f_mode, (fmode_t){ }, FMODE_ATOMIC_POS);
++#else
+ 		f->f_mode |= FMODE_ATOMIC_POS;
++#endif
+ 
+ 	f->f_op = fops_get(inode->i_fop);
+@@ -959,5 +1136,9 @@
+ 
+ 	/* normally all 3 are set; ->open() can clear them if needed */
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&f->f_mode, (fmode_t){ }, k3_fmode_join(FMODE_LSEEK, k3_fmode_join(FMODE_PREAD, FMODE_PWRITE)));
++#else
+ 	f->f_mode |= FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
++#endif
+ 	if (!open)
+ 		open = f->f_op->open;
+@@ -967,22 +1148,62 @@
+ 			goto cleanup_all;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&f->f_mode, (fmode_t){ }, FMODE_OPENED);
++#else
+ 	f->f_mode |= FMODE_OPENED;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if ((k3_fmode_has(&f->f_mode, FMODE_READ)) &&
++#else
+ 	if ((f->f_mode & FMODE_READ) &&
++#endif
+ 	     likely(f->f_op->read || f->f_op->read_iter))
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&f->f_mode, (fmode_t){ }, FMODE_CAN_READ);
++#else
+ 		f->f_mode |= FMODE_CAN_READ;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if ((k3_fmode_has(&f->f_mode, FMODE_WRITE)) &&
++#else
+ 	if ((f->f_mode & FMODE_WRITE) &&
++#endif
+ 	     likely(f->f_op->write || f->f_op->write_iter))
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&f->f_mode, (fmode_t){ }, FMODE_CAN_WRITE);
++#else
+ 		f->f_mode |= FMODE_CAN_WRITE;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if ((k3_fmode_has(&f->f_mode, FMODE_LSEEK)) && !f->f_op->llseek)
++#else
+ 	if ((f->f_mode & FMODE_LSEEK) && !f->f_op->llseek)
++#endif
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&f->f_mode, FMODE_LSEEK, (fmode_t){ });
++#else
+ 		f->f_mode &= ~FMODE_LSEEK;
++#endif
+ 	if (f->f_mapping->a_ops && f->f_mapping->a_ops->direct_IO)
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&f->f_mode, (fmode_t){ }, FMODE_CAN_ODIRECT);
++#else
+ 		f->f_mode |= FMODE_CAN_ODIRECT;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	f->f_flags = k3_finish_open(f->f_flags);
++#else
+ 	f->f_flags &= ~(O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC);
++#endif
+ 	f->f_iocb_flags = iocb_flags(f);
+ 
+ 	file_ra_state_init(&f->f_ra, f->f_mapping->host->i_mapping);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(f->f_flags, O_DIRECT) && !k3_fmode_has(&f->f_mode, FMODE_CAN_ODIRECT))
++#else
+ 	if ((f->f_flags & O_DIRECT) && !(f->f_mode & FMODE_CAN_ODIRECT))
++#endif
+ 		return -EINVAL;
+ 
+@@ -991,5 +1212,9 @@
+ 	 * cache for this file before processing writes.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&f->f_mode, FMODE_WRITE)) {
++#else
+ 	if (f->f_mode & FMODE_WRITE) {
++#endif
+ 		/*
+ 		 * Depends on full fence from get_write_access() to synchronize
+@@ -1008,6 +1233,14 @@
+ 			 * shared libraries here).
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			unmap_mapping_range(mapping, (loff_t){ 0, 0 }, (loff_t){ 0, 0 }, 0);
++#else
+ 			unmap_mapping_range(mapping, 0, 0, 0);
++#endif
++#ifdef __K3_NATIVE_T27__
++			truncate_inode_pages(mapping, (loff_t){ 0, 0 });
++#else
+ 			truncate_inode_pages(mapping, 0);
++#endif
+ 			filemap_invalidate_unlock(inode->i_mapping);
+ 		}
+@@ -1049,5 +1282,9 @@
+ 		int (*open)(struct inode *, struct file *))
+ {
++#ifdef __K3_NATIVE_T27__
++	BUG_ON(k3_fmode_has(&file->f_mode, FMODE_OPENED)); /* once it's opened, it's opened */
++#else
+ 	BUG_ON(file->f_mode & FMODE_OPENED); /* once it's opened, it's opened */
++#endif
+ 
+ 	file->__f_path.dentry = dentry;
+@@ -1218,4 +1455,5 @@
+ EXPORT_SYMBOL_GPL(kernel_file_open);
+ 
++#ifndef __K3_NATIVE_T27__
+ #define WILL_CREATE(flags)	(flags & (O_CREAT | __O_TMPFILE))
+ #define O_PATH_FLAGS		(O_DIRECTORY | O_NOFOLLOW | O_PATH | O_CLOEXEC)
+@@ -1361,4 +1599,5 @@
+ 	return 0;
+ }
++#endif
+ 
+ /**
+@@ -1434,5 +1673,14 @@
+ 		return PTR_ERR(tmp);
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long raw_flags;
++	if (!k3_open_get(&how->flags, &raw_flags)) {
++		putname(tmp);
++		return -EINVAL;
++	}
++	fd = get_unused_fd_flags(raw_flags);
++#else
+ 	fd = get_unused_fd_flags(how->flags);
++#endif
+ 	if (likely(fd >= 0)) {
+ 		struct file *f = do_filp_open(dfd, tmp, &op);
+@@ -1458,5 +1706,9 @@
+ {
+ 	if (force_o_largefile())
++#ifdef __K3_NATIVE_T27__
++		flags = k3_abi_enable(k3_legacy_flags(flags), O_LARGEFILE);
++#else
+ 		flags |= O_LARGEFILE;
++#endif
+ 	return do_sys_open(AT_FDCWD, filename, flags, mode);
+ }
+@@ -1466,5 +1718,9 @@
+ {
+ 	if (force_o_largefile())
++#ifdef __K3_NATIVE_T27__
++		flags = k3_abi_enable(k3_legacy_flags(flags), O_LARGEFILE);
++#else
+ 		flags |= O_LARGEFILE;
++#endif
+ 	return do_sys_open(dfd, filename, flags, mode);
+ }
+@@ -1491,6 +1747,14 @@
+ 
+ 	/* O_LARGEFILE is only allowed for non-O_PATH. */
++#ifdef __K3_NATIVE_T27__
++	unsigned long raw_flags;
++	if (!k3_open_get(&tmp.flags, &raw_flags))
++		return -EINVAL;
++	if (!k3_abi_has(raw_flags, O_PATH) && force_o_largefile())
++		tmp.flags = k3_open_put(k3_abi_enable(raw_flags, O_LARGEFILE));
++#else
+ 	if (!(tmp.flags & O_PATH) && force_o_largefile())
+ 		tmp.flags |= O_LARGEFILE;
++#endif
+ 
+ 	return do_sys_openat2(dfd, filename, &tmp);
+@@ -1525,8 +1789,16 @@
+ SYSCALL_DEFINE2(creat, const char __user *, pathname, umode_t, mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	int flags = O_CREAT + O_WRONLY + O_TRUNC;
++#else
+ 	int flags = O_CREAT | O_WRONLY | O_TRUNC;
++#endif
+ 
+ 	if (force_o_largefile())
++#ifdef __K3_NATIVE_T27__
++		flags = k3_abi_enable(k3_legacy_flags(flags), O_LARGEFILE);
++#else
+ 		flags |= O_LARGEFILE;
++#endif
+ 	return do_sys_open(AT_FDCWD, pathname, flags, mode);
+ }
+@@ -1544,5 +1816,7 @@
+ {
+ 	if (capable(CAP_SYS_TTY_CONFIG)) {
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ 		tty_vhangup_self();
++#endif
+ 		return 0;
+ 	}
+@@ -1558,5 +1832,11 @@
+ int generic_file_open(struct inode * inode, struct file * filp)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t size = i_size_read(inode);
++	if (!k3_abi_has(filp->f_flags, O_LARGEFILE) &&
++	    k3_s54_compare(&size, &(loff_t){ MAX_NON_LFS, 0 }) > 0)
++#else
+ 	if (!(filp->f_flags & O_LARGEFILE) && i_size_read(inode) > MAX_NON_LFS)
++#endif
+ 		return -EOVERFLOW;
+ 	return 0;
+@@ -1573,5 +1853,9 @@
+ int nonseekable_open(struct inode *inode, struct file *filp)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&filp->f_mode, k3_fmode_join(FMODE_LSEEK, k3_fmode_join(FMODE_PREAD, FMODE_PWRITE)), (fmode_t){ });
++#else
+ 	filp->f_mode &= ~(FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE);
++#endif
+ 	return 0;
+ }
+@@ -1591,6 +1875,14 @@
+ int stream_open(struct inode *inode, struct file *filp)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&filp->f_mode, k3_fmode_join(FMODE_LSEEK, k3_fmode_join(FMODE_PREAD, k3_fmode_join(FMODE_PWRITE, FMODE_ATOMIC_POS))), (fmode_t){ });
++#else
+ 	filp->f_mode &= ~(FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE | FMODE_ATOMIC_POS);
++#endif
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&filp->f_mode, (fmode_t){ }, FMODE_STREAM);
++#else
+ 	filp->f_mode |= FMODE_STREAM;
++#endif
+ 	return 0;
+ }
+diff --git a/fs/open_flags.c b/fs/open_flags.c
+new file mode 100644
+--- /dev/null
++++ b/fs/open_flags.c
+@@ -0,0 +1,135 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Native open flag validation from fs/open.c.
++ * Copyright (C) 1991, 1992 Linus Torvalds
++ */
++#include <linux/fs.h>
++#include <linux/mm.h>
++#include <linux/namei.h>
++#include <asm/k3_open.h>
++#include "internal.h"
++
++struct open_how build_open_how(int raw, umode_t mode)
++{
++	unsigned long flags = k3_legacy_flags(raw);
++	struct open_how how = { };
++
++	if (k3_abi_has(flags, O_PATH))
++		flags = k3_path_flags(flags);
++	how.flags = k3_open_put(flags);
++	if (k3_open_creates(flags))
++		how.mode = k3_open_put(mode % 4096);
++	return how;
++}
++
++int build_open_flags(const struct open_how *how, struct open_flags *op)
++{
++	unsigned long flags, mode, resolve;
++	int lookup_flags = 0;
++	int acc_mode;
++
++	if (!k3_open_get(&how->flags, &flags) || !k3_open_valid(flags) ||
++	    !k3_open_get(&how->mode, &mode) ||
++	    !k3_open_get(&how->resolve, &resolve) || resolve >= 2 * RESOLVE_CACHED)
++		return -EINVAL;
++	acc_mode = ACC_MODE(flags);
++	flags = k3_abi_drop(flags, O_CLOEXEC);
++	/* Scoping flags are mutually exclusive. */
++	if ((k3_abi_has(resolve, RESOLVE_BENEATH)) && (k3_abi_has(resolve, RESOLVE_IN_ROOT)))
++		return -EINVAL;
++
++	/* Deal with the mode. */
++	if (k3_open_creates(flags)) {
++		if (mode > S_IALLUGO)
++			return -EINVAL;
++		op->mode = mode + S_IFREG;
++	} else {
++		if (mode != 0)
++			return -EINVAL;
++		op->mode = 0;
++	}
++
++	/*
++	 * Block bugs where O_DIRECTORY | O_CREAT created regular files.
++	 * Note, that blocking O_DIRECTORY | O_CREAT here also protects
++	 * O_TMPFILE below which requires O_DIRECTORY being raised.
++	 */
++	if (k3_abi_has(flags, O_DIRECTORY) && k3_abi_has(flags, O_CREAT))
++		return -EINVAL;
++
++	/* Now handle the creative implementation of O_TMPFILE. */
++	if (k3_abi_has(flags, __O_TMPFILE)) {
++		/*
++		 * In order to ensure programs get explicit errors when trying
++		 * to use O_TMPFILE on old kernels we enforce that O_DIRECTORY
++		 * is raised alongside __O_TMPFILE.
++		 */
++		if (!(k3_abi_has(flags, O_DIRECTORY)))
++			return -EINVAL;
++		if (!(acc_mode & MAY_WRITE))
++			return -EINVAL;
++	}
++	if (k3_abi_has(flags, O_PATH)) {
++		/* O_PATH only permits certain other flags to be set. */
++		if (flags != k3_path_flags(flags))
++			return -EINVAL;
++		acc_mode = 0;
++	}
++
++	/*
++	 * O_SYNC is implemented as __O_SYNC|O_DSYNC.  As many places only
++	 * check for O_DSYNC if the need any syncing at all we enforce it's
++	 * always set instead of having to deal with possibly weird behaviour
++	 * for malicious applications setting only __O_SYNC.
++	 */
++	if (k3_abi_has(flags, __O_SYNC))
++		flags = k3_abi_enable(flags, O_DSYNC);
++
++	op->open_flag = flags;
++
++	/* O_TRUNC implies we need access checks for write permissions */
++	if (k3_abi_has(flags, O_TRUNC))
++		acc_mode |= MAY_WRITE;
++
++	/* Allow the LSM permission hook to distinguish append
++	   access from general write access. */
++	if (k3_abi_has(flags, O_APPEND))
++		acc_mode |= MAY_APPEND;
++
++	op->acc_mode = acc_mode;
++
++	op->intent = k3_abi_has(flags, O_PATH) ? 0 : LOOKUP_OPEN;
++
++	if (k3_abi_has(flags, O_CREAT)) {
++		op->intent |= LOOKUP_CREATE;
++		if (k3_abi_has(flags, O_EXCL)) {
++			op->intent |= LOOKUP_EXCL;
++			flags = k3_abi_enable(flags, O_NOFOLLOW);
++		}
++	}
++
++	if (k3_abi_has(flags, O_DIRECTORY))
++		lookup_flags |= LOOKUP_DIRECTORY;
++	if (!(k3_abi_has(flags, O_NOFOLLOW)))
++		lookup_flags |= LOOKUP_FOLLOW;
++
++	if (k3_abi_has(resolve, RESOLVE_NO_XDEV))
++		lookup_flags |= LOOKUP_NO_XDEV;
++	if (k3_abi_has(resolve, RESOLVE_NO_MAGICLINKS))
++		lookup_flags |= LOOKUP_NO_MAGICLINKS;
++	if (k3_abi_has(resolve, RESOLVE_NO_SYMLINKS))
++		lookup_flags |= LOOKUP_NO_SYMLINKS;
++	if (k3_abi_has(resolve, RESOLVE_BENEATH))
++		lookup_flags |= LOOKUP_BENEATH;
++	if (k3_abi_has(resolve, RESOLVE_IN_ROOT))
++		lookup_flags |= LOOKUP_IN_ROOT;
++	if (k3_abi_has(resolve, RESOLVE_CACHED)) {
++		/* Don't bother even trying for create/truncate/tmpfile open */
++		if (k3_abi_has(flags, O_TRUNC) || k3_open_creates(flags))
++			return -EAGAIN;
++		lookup_flags |= LOOKUP_CACHED;
++	}
++
++	op->lookup_flags = lookup_flags;
++	return 0;
++}
