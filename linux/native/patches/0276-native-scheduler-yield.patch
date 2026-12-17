@@ -1,0 +1,313 @@
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -38,2 +38,6 @@
+ obj-y += build_policy.o
+ obj-y += build_utility.o
++
++# T27 compiles the yield syscall as a separate scheduler unit.
++obj-$(CONFIG_K3) += yield.o
++obj-$(CONFIG_K3) += rq_lock.o
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -1921,5 +1921,7 @@
+ 	rq->clock_update_flags &= (RQCF_REQ_SKIP|RQCF_ACT_SKIP);
+ 	rf->clock_update_flags = 0;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PROVE_LOCKING)
+ 	assert_balance_callbacks_empty(rq);
++#endif
+ }
+ 
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -135,5 +135,7 @@
+ EXPORT_TRACEPOINT_SYMBOL_GPL(sched_set_need_resched_tp);
+ 
++#ifndef __K3_NATIVE_T27__
+ DEFINE_PER_CPU_SHARED_ALIGNED(struct rq, runqueues);
++#endif
+ DEFINE_PER_CPU(struct rnd_state, sched_rnd_state);
+ 
+@@ -662,57 +664,7 @@
+  */
+ 
+-void raw_spin_rq_lock_nested(struct rq *rq, int subclass)
+-{
+-	raw_spinlock_t *lock;
+-
+-	/* Matches synchronize_rcu() in __sched_core_enable() */
+-	preempt_disable();
+-	if (sched_core_disabled()) {
+-		raw_spin_lock_nested(&rq->__lock, subclass);
+-		/* preempt_count *MUST* be > 1 */
+-		preempt_enable_no_resched();
+-		return;
+-	}
+-
+-	for (;;) {
+-		lock = __rq_lockp(rq);
+-		raw_spin_lock_nested(lock, subclass);
+-		if (likely(lock == __rq_lockp(rq))) {
+-			/* preempt_count *MUST* be > 1 */
+-			preempt_enable_no_resched();
+-			return;
+-		}
+-		raw_spin_unlock(lock);
+-	}
+-}
+-
+-bool raw_spin_rq_trylock(struct rq *rq)
+-{
+-	raw_spinlock_t *lock;
+-	bool ret;
+-
+-	/* Matches synchronize_rcu() in __sched_core_enable() */
+-	preempt_disable();
+-	if (sched_core_disabled()) {
+-		ret = raw_spin_trylock(&rq->__lock);
+-		preempt_enable();
+-		return ret;
+-	}
+-
+-	for (;;) {
+-		lock = __rq_lockp(rq);
+-		ret = raw_spin_trylock(lock);
+-		if (!ret || (likely(lock == __rq_lockp(rq)))) {
+-			preempt_enable();
+-			return ret;
+-		}
+-		raw_spin_unlock(lock);
+-	}
+-}
+-
+-void raw_spin_rq_unlock(struct rq *rq)
+-{
+-	raw_spin_unlock(rq_lockp(rq));
+-}
++#ifndef __K3_NATIVE_T27__
++#include "rq_lock.c"
++#endif
+ 
+ /*
+--- a/kernel/sched/syscalls.c
++++ b/kernel/sched/syscalls.c
+@@ -1332,63 +1332,7 @@
+ }
+ 
+-static void do_sched_yield(void)
+-{
+-	struct rq_flags rf;
+-	struct rq *rq;
+-
+-	rq = this_rq_lock_irq(&rf);
+-
+-	schedstat_inc(rq->yld_count);
+-	rq->donor->sched_class->yield_task(rq);
+-
+-	preempt_disable();
+-	rq_unlock_irq(rq, &rf);
+-	sched_preempt_enable_no_resched();
+-
+-	schedule();
+-}
+-
+-/**
+- * sys_sched_yield - yield the current processor to other threads.
+- *
+- * This function yields the current CPU to other tasks. If there are no
+- * other threads running on this CPU then this function will return.
+- *
+- * Return: 0.
+- */
+-SYSCALL_DEFINE0(sched_yield)
+-{
+-	do_sched_yield();
+-	return 0;
+-}
+-
+-/**
+- * yield - yield the current processor to other threads.
+- *
+- * Do not ever use this function, there's a 99% chance you're doing it wrong.
+- *
+- * The scheduler is at all times free to pick the calling task as the most
+- * eligible task to run, if removing the yield() call from your code breaks
+- * it, it's already broken.
+- *
+- * Typical broken usage is:
+- *
+- * while (!event)
+- *	yield();
+- *
+- * where one assumes that yield() will let 'the other' process run that will
+- * make event true. If the current task is a SCHED_FIFO task that will never
+- * happen. Never use yield() as a progress guarantee!!
+- *
+- * If you want to use yield() to wait for something, use wait_event().
+- * If you want to use yield() to be 'nice' for others, use cond_resched().
+- * If you still want to use yield(), do not!
+- */
+-void __sched yield(void)
+-{
+-	set_current_state(TASK_RUNNING);
+-	do_sched_yield();
+-}
+-EXPORT_SYMBOL(yield);
++#ifndef __K3_NATIVE_T27__
++#include "yield.c"
++#endif
+ 
+ /**
+diff --git a/kernel/sched/yield.c b/kernel/sched/yield.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/sched/yield.c
+@@ -0,0 +1,77 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ *  kernel/sched/yield.c
++ *
++ *  Yield operations shared with the scheduler syscall unit
++ *
++ *  Copyright (C) 1991-2002  Linus Torvalds
++ *  Copyright (C) 1998-2024  Ingo Molnar, Red Hat
++ */
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#include <linux/syscalls.h>
++#include <linux/sched/debug.h>
++#include "sched.h"
++#endif
++
++static void do_sched_yield(void)
++{
++	struct rq_flags rf;
++	struct rq *rq;
++
++	rq = this_rq_lock_irq(&rf);
++
++	schedstat_inc(rq->yld_count);
++	rq->donor->sched_class->yield_task(rq);
++
++	preempt_disable();
++	rq_unlock_irq(rq, &rf);
++	sched_preempt_enable_no_resched();
++
++	schedule();
++}
++
++/**
++ * sys_sched_yield - yield the current processor to other threads.
++ *
++ * This function yields the current CPU to other tasks. If there are no
++ * other threads running on this CPU then this function will return.
++ *
++ * Return: 0.
++ */
++SYSCALL_DEFINE0(sched_yield)
++{
++	do_sched_yield();
++	return 0;
++}
++
++/**
++ * yield - yield the current processor to other threads.
++ *
++ * Do not ever use this function, there's a 99% chance you're doing it wrong.
++ *
++ * The scheduler is at all times free to pick the calling task as the most
++ * eligible task to run, if removing the yield() call from your code breaks
++ * it, it's already broken.
++ *
++ * Typical broken usage is:
++ *
++ * while (!event)
++ *	yield();
++ *
++ * where one assumes that yield() will let 'the other' process run that will
++ * make event true. If the current task is a SCHED_FIFO task that will never
++ * happen. Never use yield() as a progress guarantee!!
++ *
++ * If you want to use yield() to wait for something, use wait_event().
++ * If you want to use yield() to be 'nice' for others, use cond_resched().
++ * If you still want to use yield(), do not!
++ */
++void __sched yield(void)
++{
++	set_current_state(TASK_RUNNING);
++	do_sched_yield();
++}
++EXPORT_SYMBOL(yield);
+diff --git a/kernel/sched/rq_lock.c b/kernel/sched/rq_lock.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/sched/rq_lock.c
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ *  kernel/sched/rq_lock.c
++ *
++ *  Runqueue locking
++ *
++ *  Copyright (C) 1991-2002  Linus Torvalds
++ *  Copyright (C) 1998-2024  Ingo Molnar, Red Hat
++ */
++#ifdef __K3_NATIVE_T27__
++#include "sched.h"
++DEFINE_PER_CPU_SHARED_ALIGNED(struct rq, runqueues);
++#endif
++
++void raw_spin_rq_lock_nested(struct rq *rq, int subclass)
++{
++	raw_spinlock_t *lock;
++
++	/* Matches synchronize_rcu() in __sched_core_enable() */
++	preempt_disable();
++	if (sched_core_disabled()) {
++		raw_spin_lock_nested(&rq->__lock, subclass);
++		/* preempt_count *MUST* be > 1 */
++		preempt_enable_no_resched();
++		return;
++	}
++
++	for (;;) {
++		lock = __rq_lockp(rq);
++		raw_spin_lock_nested(lock, subclass);
++		if (likely(lock == __rq_lockp(rq))) {
++			/* preempt_count *MUST* be > 1 */
++			preempt_enable_no_resched();
++			return;
++		}
++		raw_spin_unlock(lock);
++	}
++}
++
++bool raw_spin_rq_trylock(struct rq *rq)
++{
++	raw_spinlock_t *lock;
++	bool ret;
++
++	/* Matches synchronize_rcu() in __sched_core_enable() */
++	preempt_disable();
++	if (sched_core_disabled()) {
++		ret = raw_spin_trylock(&rq->__lock);
++		preempt_enable();
++		return ret;
++	}
++
++	for (;;) {
++		lock = __rq_lockp(rq);
++		ret = raw_spin_trylock(lock);
++		if (!ret || (likely(lock == __rq_lockp(rq)))) {
++			preempt_enable();
++			return ret;
++		}
++		raw_spin_unlock(lock);
++	}
++}
++
++void raw_spin_rq_unlock(struct rq *rq)
++{
++	raw_spin_unlock(rq_lockp(rq));
++}

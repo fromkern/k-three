@@ -998,6 +998,12 @@ halt
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
              {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
+            ('kernel/sched','yield',{'fn_schedule','fn_raw_spin_rq_lock_nested','fn_raw_spin_rq_unlock',
+                                     'fn_preempt_disable','fn_preempt_enable','fn_arch_local_irq_disable',
+                                     'fn_arch_local_irq_enable','g_runqueues'},
+             {'fn_sys_sched_yield','fn_yield'}),
+            ('kernel/sched','rq_lock',{'fn_preempt_disable','fn_preempt_enable'},
+             {'g_runqueues','fn_raw_spin_rq_lock_nested','fn_raw_spin_rq_unlock','fn_raw_spin_rq_trylock'}),
             ('mm','vmstat',{'fn_alloc_workqueue_noprof','fn_k3_atomic_long_add'},
              {'fn_memmap_boot_pages_add','fn_memmap_pages_add','fn_init_mm_internals',
               'g_vm_zone_stat','g_vm_node_stat','g_mm_percpu_wq'}),
@@ -1050,6 +1056,13 @@ halt
              {'fn_vprintk','fn___printk_safe_enter','fn___printk_safe_exit'})):
             obj=build_unit(directory,unit)
             requires(obj,deps)
+            if unit=='yield':
+                addresses={sym['name']:sym['offset'] for sym in obj['symbols'] if sym['global']}
+                if 'fn_sys_sched_yield' in obj.get('weak',()) or not any(
+                        sec['name']=='.sched.text' and
+                        sec['offset']<=addresses['fn_yield']<sec['offset']+sec['size']
+                        for sec in obj['sections']):
+                    raise ValueError('lost strong sched_yield or scheduler text placement')
             if unit=='reboot' and 'g_pm_power_off' not in obj.get('weak',()):
                 raise ValueError('legacy power-off callback lost weak binding')
             if not providers <= {s['name'] for s in obj['symbols'] if s['global']}:
@@ -1138,6 +1151,11 @@ halt
     # Run the same open flag object used by fs/open.o, with its real wire codecs.
     policy=build_unit('fs','open_flags')
     requires(policy,{'fn_k3_wire_get','fn_k3_wire_put'})
+    (source/'arch/k3/lib/k3-rq-lock-ops.c').write_bytes((ROOT/'tests/linux/k3-rq-lock-ops.c').read_bytes())
+    build_unit('arch/k3/lib','k3-rq-lock-ops')
+    if 'CONFIG_MODULES=y' in (out/'.config').read_text().splitlines():
+        build_unit('kernel/sched','rq_lock')
+    extra.append(('k3-rq-lock',[start,out/'arch/k3/lib/k3-rq-lock-ops.o',out/'kernel/sched/rq_lock.o',*native],2000000))
     (source/'arch/k3/lib/k3-ucount-ops.c').write_bytes((ROOT/'tests/linux/k3-ucount-ops.c').read_bytes())
     build_unit('arch/k3/lib','k3-ucount-ops')
     extra.append(('k3-ucount',[start,out/'arch/k3/lib/k3-ucount-ops.o',*native],2000000))
