@@ -1139,8 +1139,10 @@ halt
     build_unit('lib','ctype')
     user_string=build_unit('lib','strncpy_from_user')
     requires(user_string,{'fn_raw_copy_from_user'})
+    user_length=build_unit('lib','strnlen_user')
+    requires(user_length,{'fn_raw_copy_from_user'})
     build_unit('lib','bsearch')
-    linked=[out/'lib/bsearch.o',out/'lib/ctype.o',out/'lib/strncpy_from_user.o']
+    linked=[out/'lib/bsearch.o',out/'lib/ctype.o',out/'lib/strncpy_from_user.o',out/'lib/strnlen_user.o']
     for i,unit in enumerate(units,171):
         stem='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(stem+'.c')).write_bytes((ROOT/'tests/linux'/(stem+'.c')).read_bytes())

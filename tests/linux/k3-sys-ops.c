@@ -44,6 +44,8 @@ int k3_sys_ops(void)
     char *user = page + PAGE_SIZE - 3;
     char input[3] = { 'a', 'b', 0 };
     char dst[4] = { 7, 7, 7, 7 };
+    if (strnlen_user(user, 3) || strnlen_user(user, -1))
+        return 14;
     if (strncpy_from_user(dst, user, 0) || strncpy_from_user(dst, user, 3) != -EFAULT)
         return 8;
     if (k3t_write(1, 1) != 0 || !k3t_command(4) ||
@@ -51,10 +53,13 @@ int k3_sys_ops(void)
         return 9;
     k3_uaccess_set_asid(1);
     if (raw_copy_to_user(user, input, 3) ||
+        strnlen_user(user, 0) || strnlen_user(user, 1) != 2 ||
+        strnlen_user(user, 3) != 3 || strnlen_user(user, 4) != 3 ||
         strncpy_from_user(dst, user, 1) != 1 || dst[0] != 'a' || dst[1] != 7 ||
         strncpy_from_user(dst, user, 4) != 2 || dst[1] != 'b' || dst[2] || dst[3] != 7)
         return 10;
     if (raw_copy_to_user(user + 2, input, 1) ||
+        strnlen_user(user, 3) != 4 || strnlen_user(user, 4) ||
         strncpy_from_user(dst, user, 4) != -EFAULT || dst[2] != 'a' || dst[3] != 7)
         return 11;
     k3_uaccess_set_asid(0);
