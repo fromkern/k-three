@@ -291,6 +291,46 @@ int main(void) {
                         'int __attribute__((section(".sched.text"))) f(void){return 0;}\n')
         self.run_tool([*cc,unit,'-o',obj],good=False)
 
+    def test_sched_class_tables_are_contiguous_and_ordered(self):
+        cc=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections']
+        objects=[]
+        for name,value in [('idle',2),('rt',40)]:
+            src=self.path/(name+'.c')
+            src.write_text(f"""
+struct sched_class {{int (*pick)(void);int id;}};
+int pick_{name}(void){{return {value};}}
+const struct sched_class {name}_sched_class
+ __attribute__((section("__" "{name}" "_sched_class")))={{pick_{name},{value}}};
+""")
+            obj=src.with_suffix('.o')
+            self.run_tool([*cc,src,'-o',obj])
+            objects.append(obj)
+        src=self.path/'classes.c'
+        src.write_text("""
+struct sched_class {int (*pick)(void);int id;};
+extern const struct sched_class __sched_class_highest[],__sched_class_lowest[];
+extern const struct sched_class rt_sched_class,idle_sched_class;
+int main(void){
+ const struct sched_class *first=__sched_class_highest;
+ if(__sched_class_lowest-first!=2 || first!=&rt_sched_class || first+1!=&idle_sched_class)return 1;
+ if(first[0].id!=40 || first[1].id!=2)return 2;
+ return first[0].pick()+first[1].pick();
+}
+""")
+        obj=src.with_suffix('.o')
+        self.run_tool([*cc,src,'-o',obj])
+        entry=self.path/'entry.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        image=self.path/'classes.k3b'
+        linker=[sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM]
+        for base in (1000000,3**27//2+1000):
+            self.run_tool([*linker,'--base',base,start,*objects,obj,'-o',image])
+            self.assertIn('r0 = 42\n',self.run_tool([VM,'--stack','2000000','-d',image]).stdout)
+        self.run_tool([*linker,start,*objects,objects[0],obj,'-o',image],good=False)
+        src.write_text('const int wrong __attribute__((section("__rt_sched_class")))=1;')
+        self.run_tool([*cc,src,'-o',obj],good=False)
+
     def test_scheduler_text_bounds_and_calls(self):
         objects=[]
         for i in (20,21):

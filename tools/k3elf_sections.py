@@ -15,6 +15,8 @@ PROPERTIES={'.text':(1,6),'.rodata':(1,2),'.data':(1,3),'.bss':(8,3),
 
 INITCALL_LEVELS=('early','0','1','1s','2','2s','3','3s','4','4s','5','5s','rootfs','6','6s','7','7s')
 INITCALLS=tuple('.initcall'+level+'.init' for level in INITCALL_LEVELS)
+SCHED_CLASSES=tuple('__'+name+'_sched_class' for name in ('stop','dl','rt','fair','ext','idle'))
+PROPERTIES.update({name:(1,2) for name in SCHED_CLASSES})
 PROPERTIES.update({name:(1,3) for name in (*INITCALLS,'.con_initcall.init')})
 
 def section_for(obj,offset):

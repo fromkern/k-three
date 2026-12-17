@@ -109,6 +109,10 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 else if(!strcmp(section,".init.data")) contract->init_data=true;
                 else if(!strcmp(section,".data")) contract->explicit_data=true;
                 else if(!strcmp(section,".data..once")) contract->once_data=true;
+                else if(k3_class_index(section)) {
+                    if(contract->sched_class) type_error("multiple scheduler class sections");
+                    contract->sched_class=k3_class_index(section);
+                }
                 else if(k3_initcall_index(section)) {
                     if(contract->initcall) type_error("multiple initcall sections");
                     contract->initcall=k3_initcall_index(section);
@@ -208,7 +212,7 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     old->warn_unused |= contract.warn_unused;
     old->cold |= contract.cold;
     if(contract.retain) type_error("used function emission is unsupported");
-    if(contract.param || contract.linux_notes || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.initcall || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
+    if(contract.param || contract.linux_notes || contract.modinfo || contract.setup || contract.init_rodata || contract.initial_thread || contract.sched_class || contract.initcall || contract.init_data || contract.explicit_data || contract.once_data) type_error("data section on a function");
     old->ref_text |= contract.ref_text;
     old->init_text |= contract.init_text;
     old->cpuidle_text |= contract.cpuidle_text;

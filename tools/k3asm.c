@@ -1282,7 +1282,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             const char *name=in.ops[0];
             if (strcmp(name,".text") && strcmp(name,".rodata") && strcmp(name,".data") && strcmp(name,".bss") &&
                 strcmp(name,".ref.text") && strcmp(name,".init.text") && strcmp(name,".init.data") && strcmp(name,".data..once") &&
-                !k3_initcall_index(name) && strcmp(name,".data..init_thread_info") &&
+                !k3_initcall_index(name) && !k3_class_index(name) && strcmp(name,".data..init_thread_info") &&
                 strcmp(name,".init.rodata") && strcmp(name,".init.setup") &&
                 strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".k3.literals") && strcmp(name,".k3.uword") &&
                 strcmp(name,".k3.arith") && strcmp(name,".k3.linux.notes") && strcmp(name,".softirqentry.text") && strcmp(name,".cpuidle.text") && strcmp(name,".sched.text")) {

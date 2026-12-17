@@ -15,3 +15,16 @@ static int k3_initcall_index(const char *name)
         if(!strcmp(name,k3_initcall_names[i])) return i;
     return 0;
 }
+
+/* Linux SCHED_DATA order, highest priority first. */
+static const char *const k3_class_names[] = {
+    NULL, "__stop_sched_class", "__dl_sched_class", "__rt_sched_class",
+    "__fair_sched_class", "__ext_sched_class", "__idle_sched_class"
+};
+#define K3_CLASS_COUNT ((int)(sizeof(k3_class_names)/sizeof(k3_class_names[0]))-1)
+static int k3_class_index(const char *name)
+{
+    for(int i=1;i<=K3_CLASS_COUNT;i++)
+        if(!strcmp(name,k3_class_names[i])) return i;
+    return 0;
+}

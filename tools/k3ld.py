@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from k3elf_sections import INITCALLS, INITCALL_LEVELS, PROPERTIES, linux_notes
+from k3elf_sections import INITCALLS, INITCALL_LEVELS, SCHED_CLASSES, PROPERTIES, linux_notes
 
 ROOT=Path(__file__).resolve().parents[1]
 R=3**27
@@ -191,13 +191,17 @@ def linker_sets():
         begin='g___initcall_start' if level=='early' else (
             'g___initcall'+level+'_start' if level.isdigit() else None)
         layouts[name]=(1,begin,'g___initcall_end' if name==INITCALLS[-1] else None)
+    for name in SCHED_CLASSES:
+        layouts[name]=(1,'g___sched_class_highest' if name==SCHED_CLASSES[0] else None,
+                       'g___sched_class_lowest' if name==SCHED_CLASSES[-1] else None)
     return layouts
 
 def active_sets(payloads):
+    has_classes=any(payloads.get(name) for name in SCHED_CLASSES)
     has_initcalls=any(payloads.get(name) for name in INITCALLS)
     for name,layout in linker_sets().items():
         # Empty levels share the next boundary, as in the kernel script.
-        if payloads.get(name) or (has_initcalls and name in INITCALLS):
+        if payloads.get(name) or (has_classes and name in SCHED_CLASSES) or (has_initcalls and name in INITCALLS):
             yield name,layout
 
 def plan_sections(objects,base,footprint):
@@ -235,6 +239,12 @@ def plan_sections(objects,base,footprint):
                     'expected complete trailing records in '+name)
             start=section['offset']
             before=len(payloads[name])
+            if name in SCHED_CLASSES:
+                require(not before and all(not payloads[k] or len(payloads[k])==size for k in SCHED_CLASSES),
+                        'duplicate or unequal scheduler class record')
+                public=[(s['name'],s['offset']) for s in obj['symbols']
+                        if s['global'] and start<=s['offset']<end]
+                require(public==[('g_'+name[2:],start)],'invalid scheduler class definition')
             if name in RUNTIME_SETS:
                 position=collect_runtime(obj,start,end,payloads[name],runtimes[name])
             elif name==LITERALS:
@@ -248,7 +258,7 @@ def plan_sections(objects,base,footprint):
         if spans:
             require(all(not sym['global'] for sym in obj['symbols']
                         for first,last,name,_ in spans
-                        if name not in TEXT_SETS and first<=sym['offset']<last),
+                        if name not in TEXT_SETS and name not in SCHED_CLASSES and first<=sym['offset']<last),
                     'linker set records must be private')
         pos=base+placed
         padding=(-pos)%obj['alignment']
