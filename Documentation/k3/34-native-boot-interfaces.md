@@ -179,3 +179,25 @@ provider overrides its weak alias in either link order. A direct guest
 call to fn_sys_io_setup without a provider returned -38 (-ENOSYS) at
 both tested load bases. This tests the fallback function and relocation,
 not a trap, syscall number assignment or userspace ABI.
+
+## VFS, accounting and link boundaries
+
+- The openat2 input contains three eight-octet fields in order (flags,
+  mode, resolve). Each octet occupies one cell. The decoder rejects malformed
+  octets, nonzero upper halves and unsupported combinations. O_*, AT_* and
+  RESOLVE_* retain Linux numeric values. Internal LOOKUP_BENEATH and
+  LOOKUP_IN_ROOT use trit positions 23 and 24. Guest tests execute the
+  actual flag builder without opening a file.
+- strnlen_user counts the terminator, returns count + 1 for an unterminated
+  bounded span and zero on fault. VM tests cover a terminator in the last
+  mapped cell and a fault in the following page. Mapping offsets use
+  729-cell pages and T54 file positions. The tiny shmem configuration
+  still depends on ramfs.
+- Internal async cookies are unsigned T54 values. Native ucounts use
+  seven index trits and ordinary RCU hlists with delayed reclamation.
+  Guest component tests cover cookie arithmetic and reference-state
+  boundaries. Callback dispatch and concurrent reclamation remain untested.
+- The linker places the serialized ELF notes between __start_notes and
+  __stop_notes. The new 3^13-cell tool limit does not move any MMIO device
+  or establish a kernel load address. Use a final link map before assigning
+  addresses to consumers.
