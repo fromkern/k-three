@@ -1,0 +1,218 @@
+--- a/mm/truncate.c
++++ b/mm/truncate.c
+@@ -9,4 +9,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kernel.h>
+ #include <linux/backing-dev.h>
+@@ -22,4 +25,7 @@
+ #include <linux/shmem_fs.h>
+ #include <linux/rmap.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_truncate.h>
++#endif
+ #include "internal.h"
+ 
+@@ -223,4 +229,8 @@
+ 	unsigned int min_order;
+ 
++#ifdef __K3_NATIVE_T27__
++	offset = k3_read_room(pos, start, size);
++	length = k3_truncate_length(pos, end, size, offset);
++#else
+ 	if (pos < start)
+ 		offset = start - pos;
+@@ -231,4 +241,5 @@
+ 	else
+ 		length = end + 1 - pos - offset;
++#endif
+ 
+ 	folio_wait_writeback(folio);
+@@ -272,5 +283,9 @@
+ 		 * validated.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		end_idx = k3_position_index(k3_file_advance(pos, offset + length), false);
++#else
+ 		end_idx = (pos + offset + length) >> PAGE_SHIFT;
++#endif
+ 		folio2 = __filemap_get_folio(folio->mapping, end_idx,
+ 					     FGP_LOCK | FGP_NOWAIT, 0);
+@@ -387,4 +402,8 @@
+ 	 * Note that 'end' is exclusive while 'lend' is inclusive.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	start = k3_position_index(lstart, true);
++	end = k3_truncate_end(lend);
++#else
+ 	start = (lstart + PAGE_SIZE - 1) >> PAGE_SHIFT;
+ 	if (lend == -1)
+@@ -397,4 +416,5 @@
+ 	else
+ 		end = (lend + 1) >> PAGE_SHIFT;
++#endif
+ 
+ 	folio_batch_init(&fbatch);
+@@ -412,8 +432,19 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	pgoff_t first = k3_position_index(lstart, false);
++	pgoff_t last = k3_truncate_eof(lend) ? ULONG_MAX : k3_cache_range_index(lend);
++	same_folio = first == last;
++	folio = __filemap_get_folio(mapping, first, FGP_LOCK, 0);
++#else
+ 	same_folio = (lstart >> PAGE_SHIFT) == (lend >> PAGE_SHIFT);
+ 	folio = __filemap_get_folio(mapping, lstart >> PAGE_SHIFT, FGP_LOCK, 0);
++#endif
+ 	if (!IS_ERR(folio)) {
++#ifdef __K3_NATIVE_T27__
++		same_folio = k3_truncate_eof(lend) || last < folio_next_index(folio);
++#else
+ 		same_folio = lend < folio_pos(folio) + folio_size(folio);
++#endif
+ 		if (!truncate_inode_partial_folio(folio, lstart, lend)) {
+ 			start = folio_next_index(folio);
+@@ -426,7 +457,12 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!same_folio && last != ULONG_MAX) {
++		folio = __filemap_get_folio(mapping, last, FGP_LOCK, 0);
++#else
+ 	if (!same_folio) {
+ 		folio = __filemap_get_folio(mapping, lend >> PAGE_SHIFT,
+ 						FGP_LOCK, 0);
++#endif
+ 		if (!IS_ERR(folio)) {
+ 			if (!truncate_inode_partial_folio(folio, lstart, lend))
+@@ -485,5 +521,9 @@
+ void truncate_inode_pages(struct address_space *mapping, loff_t lstart)
+ {
++#ifdef __K3_NATIVE_T27__
++	truncate_inode_pages_range(mapping, lstart, (loff_t){ -1, 0 });
++#else
+ 	truncate_inode_pages_range(mapping, lstart, (loff_t)-1);
++#endif
+ }
+ EXPORT_SYMBOL(truncate_inode_pages);
+@@ -520,5 +560,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	truncate_inode_pages(mapping, (loff_t){ 0, 0 });
++#else
+ 	truncate_inode_pages(mapping, 0);
++#endif
+ }
+ EXPORT_SYMBOL(truncate_inode_pages_final);
+@@ -786,5 +830,9 @@
+ {
+ 	struct address_space *mapping = inode->i_mapping;
++#ifdef __K3_NATIVE_T27__
++	loff_t holebegin = k3_index_position(k3_position_index(newsize, true));
++#else
+ 	loff_t holebegin = round_up(newsize, PAGE_SIZE);
++#endif
+ 
+ 	/*
+@@ -797,7 +845,15 @@
+ 	 * unmap_mapping_range call must be made for correctness.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	unmap_mapping_range(mapping, holebegin, (loff_t){ 0, 0 }, 1);
++#else
+ 	unmap_mapping_range(mapping, holebegin, 0, 1);
++#endif
+ 	truncate_inode_pages(mapping, newsize);
++#ifdef __K3_NATIVE_T27__
++	unmap_mapping_range(mapping, holebegin, (loff_t){ 0, 0 }, 1);
++#else
+ 	unmap_mapping_range(mapping, holebegin, 0, 1);
++#endif
+ }
+ EXPORT_SYMBOL(truncate_pagecache);
+@@ -821,5 +877,9 @@
+ 
+ 	i_size_write(inode, newsize);
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&newsize, &oldsize) > 0)
++#else
+ 	if (newsize > oldsize)
++#endif
+ 		pagecache_isize_extended(inode, oldsize, newsize);
+ 	truncate_pagecache(inode, newsize);
+@@ -852,14 +912,32 @@
+ 	struct folio *folio;
+ 
++#ifdef __K3_NATIVE_T27__
++	WARN_ON(k3_s54_compare(&to, &inode->i_size) > 0);
++#else
+ 	WARN_ON(to > inode->i_size);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&from, &to) >= 0 || bsize >= PAGE_SIZE)
++#else
+ 	if (from >= to || bsize >= PAGE_SIZE)
++#endif
+ 		return;
+ 	/* Page straddling @from will not have any hole block created? */
++#ifdef __K3_NATIVE_T27__
++	rounded_from = k3_block_ceil(from, bsize);
++	if (k3_s54_compare(&to, &rounded_from) <= 0 ||
++	    k3_position_index(rounded_from, true) == k3_position_index(rounded_from, false))
++#else
+ 	rounded_from = round_up(from, bsize);
+ 	if (to <= rounded_from || !(rounded_from & (PAGE_SIZE - 1)))
++#endif
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	folio = filemap_lock_folio(inode->i_mapping, k3_position_index(from, false));
++#else
+ 	folio = filemap_lock_folio(inode->i_mapping, from / PAGE_SIZE);
++#endif
+ 	/* Folio not cached? Nothing to do */
+ 	if (IS_ERR(folio))
+@@ -880,6 +958,11 @@
+ 		unsigned int offset, end;
+ 
++#ifdef __K3_NATIVE_T27__
++		offset = k3_read_room(folio_pos(folio), from, folio_size(folio));
++		end = k3_read_room(folio_pos(folio), to, folio_size(folio));
++#else
+ 		offset = from - folio_pos(folio);
+ 		end = min_t(loff_t, to - folio_pos(folio), folio_size(folio));
++#endif
+ 		folio_zero_segment(folio, offset, end);
+ 	}
+@@ -906,6 +989,11 @@
+ {
+ 	struct address_space *mapping = inode->i_mapping;
++#ifdef __K3_NATIVE_T27__
++	loff_t unmap_start = k3_index_position(k3_position_index(lstart, true));
++	loff_t unmap_len;
++#else
+ 	loff_t unmap_start = round_up(lstart, PAGE_SIZE);
+ 	loff_t unmap_end = round_down(1 + lend, PAGE_SIZE) - 1;
++#endif
+ 	/*
+ 	 * This rounding is currently just for example: unmap_mapping_range
+@@ -921,7 +1009,12 @@
+ 	 * hole-punching should not remove private COWed pages from the hole.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_unmap_length(unmap_start, lend, &unmap_len))
++		unmap_mapping_range(mapping, unmap_start, unmap_len, 0);
++#else
+ 	if ((u64)unmap_end > (u64)unmap_start)
+ 		unmap_mapping_range(mapping, unmap_start,
+ 				    1 + unmap_end - unmap_start, 0);
++#endif
+ 	truncate_inode_pages_range(mapping, lstart, lend);
+ }
