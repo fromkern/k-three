@@ -256,7 +256,7 @@ int main(void){
         for i in (1,2):
             unit=self.path/f'idle{i}.c'
             unit.write_text(f"""
-int __attribute__((section(".cpuidle.text"))) idle{i}(int);
+int __attribute__((__noinline__)) __attribute__((__no_instrument_function__)) __attribute((__section__(".cpuidle.text"))) idle{i}(int);
 int __attribute__((section(".sched.text"))) sched{i}(int n) {{return n + {i};}}
 int idle{i}(int n) {{return sched{i}(n);}}
 """)

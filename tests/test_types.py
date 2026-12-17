@@ -858,7 +858,9 @@ int main(void){return call_next(41);}
             self.assertIn('fn_'+symbol+':',asm)
         for bad in ('static inline __attribute__((noinline,always_inline)) int f(void){return 1;}',
                     'void f(void){int data __attribute__((noinline));}',
-                    '__attribute__((noinline)) int data;'):
+                    '__attribute__((noinline)) int data;',
+                    'int __attribute((noinline)) data;',
+                    'int __attribute((unknown_tag)) f(void);'):
             unit=self.path/'noinline.c';unit.write_text(bad)
             result=self.run_tool([CC,str(unit),'-o',str(self.path/'noinline.s')])
             self.assertNotEqual(result.returncode,0)

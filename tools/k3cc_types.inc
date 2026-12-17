@@ -250,6 +250,7 @@ static void parse_word_layout_attributes(void)
             const char *name=g_tokens[g_token_pos+3].text;
             if(!strcmp(name,"unused") || !strcmp(name,"__unused__") ||
                !strcmp(name,"weak") || !strcmp(name,"__weak__") ||
+               !strcmp(name,"noinline") || !strcmp(name,"__noinline__") ||
                !strcmp(name,"no_instrument_function") || !strcmp(name,"__no_instrument_function__") ||
                !strcmp(name,"pure") || !strcmp(name,"__pure__") ||
                !strcmp(name,"alloc_size") || !strcmp(name,"__alloc_size__") ||

@@ -40,7 +40,8 @@ static int contract_index(void)
 
 static void parse_attributes(function_contract *contract,bool internal_inline,int *cleanup,bool object)
 {
-    while(cur_tok()->type==TOK_IDENT && !strcmp(cur_tok()->text,"__attribute__")) {
+    while(cur_tok()->type==TOK_IDENT &&
+          (!strcmp(cur_tok()->text,"__attribute__") || !strcmp(cur_tok()->text,"__attribute"))) {
         advance_tok();
         expect_tok(TOK_LPAREN,"'(' after attribute");
         expect_tok(TOK_LPAREN,"'(' before attribute list");
