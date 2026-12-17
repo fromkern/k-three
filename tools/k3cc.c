@@ -1101,17 +1101,18 @@ static void parse_statement_labels(FILE *out)
 #include "k3cc_statement.inc"
 #include "k3cc_asm.inc"
 
-static bool parse_condition(FILE *out,bool *always_true)
+static bool parse_condition(FILE *out,bool *always_true,int label,bool repeat)
 {
     reset_expression_arena();
     int node=parse_comma_node();
     g_last_expression_type=value_type(node);
-    emit_value(out,node);
+    bool unlikely=!always_true && g_nodes[node].unlikely;
+    emit_test_jump(out,node,repeat || unlikely,label);
     if(!type_is_integer(g_last_expression_type) && !type_is_pointer(g_last_expression_type))
         type_error("condition requires a scalar value");
     if(always_true)
         *always_true=g_nodes[node].kind==EX_NUMBER && g_nodes[node].value!=0;
-    return g_nodes[node].unlikely;
+    return unlikely;
 }
 
 /* Restore a loop's expression-entry stack, dropping only temporaries from
@@ -1317,11 +1318,10 @@ static void parse_statement(FILE *out,bool block_item)
         int lbl_end = ++g_label_counter;
 
         expect_tok(TOK_LPAREN, "'(' after if");
-        bool unlikely=parse_condition(out,NULL);
+        bool unlikely=parse_condition(out,NULL,lbl_else,false);
         expect_tok(TOK_RPAREN, "')' after if condition");
 
         /* Keep the predicted path first. Parse both arms in source order. */
-        emit_cond_jump(out,unlikely ? "brnz" : "brz",lbl_else);
         FILE *then_code=unlikely ? compiler_stage() : out;
         parse_statement(then_code,false);
         bool then_falls=g_last_statement_falls;
@@ -1360,11 +1360,10 @@ static void parse_statement(FILE *out,bool block_item)
         expect_tok(TOK_WHILE, "'while' after do body");
         expect_tok(TOK_LPAREN, "'(' after do-while");
         bool forever;
-        parse_condition(out,&forever);
+        parse_condition(out,&forever,lbl_body,true);
         falls=falls || !forever;
         expect_tok(TOK_RPAREN, "')' after do-while condition");
         expect_tok(TOK_SEMI, "';' after do-while");
-        emit_cond_jump(out, "brnz", lbl_body); /* repeat while r0 != 0 */
         fprintf(out, ".L%d:\n", lbl_end);
     } else if (match_tok(TOK_WHILE)) {
         int lbl_loop = ++g_label_counter;
@@ -1373,10 +1372,9 @@ static void parse_statement(FILE *out,bool block_item)
         fprintf(out, ".L%d:\n", lbl_loop);
         expect_tok(TOK_LPAREN, "'(' after while");
         bool forever;
-        parse_condition(out,&forever);
+        parse_condition(out,&forever,lbl_end,false);
         expect_tok(TOK_RPAREN, "')' after while condition");
 
-        emit_cond_jump(out, "brz", lbl_end);
         loop_push(lbl_end, lbl_loop);
         parse_statement(out,false);
         falls=!forever || g_has_break[g_loop_depth-1];
@@ -1407,9 +1405,7 @@ static void parse_statement(FILE *out,bool block_item)
         bool forever=true;
         /* Condition: expression or empty (always true) */
         if (cur_tok()->type != TOK_SEMI) {
-            parse_condition(out,&forever);
-        } else {
-            fprintf(out, "    ldi r0, #1\n");
+            parse_condition(out,&forever,lbl_end,false);
         }
         expect_tok(TOK_SEMI, "';' after for condition");
 
@@ -1428,7 +1424,6 @@ static void parse_statement(FILE *out,bool block_item)
         size_t step_end = g_token_pos;
         expect_tok(TOK_RPAREN, "')' after for step");
 
-        emit_cond_jump(out, "brz", lbl_end);
         int lbl_cont = ++g_label_counter;
         loop_push(lbl_end, lbl_cont);
         parse_statement(out,false);

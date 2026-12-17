@@ -801,6 +801,22 @@ static void diagnose_binary(int n)
     if(diagnostic_literal(e->right,&value) && diagnostic_compare(e->op,min,value)==diagnostic_compare(e->op,max,value))
         native_diagnostic("type-limits",e->line,"comparison has a constant result over the native narrow-type range");
 }
+static void emit_compare(FILE *out,token_type op,bool natural)
+{
+    fprintf(out,"    cmp r2, r0, r1\n");
+    if(natural && op!=TOK_EQ && op!=TOK_NEQ) {
+        int negative=++g_label_counter,done=++g_label_counter;
+        fprintf(out,"    brn r0, .L%d\n    brp r1, .L%d\n    brz r1, .L%d\n    ldi r2, #-1\n" K3_LOCAL_JUMP,negative,done,done,done);
+        fprintf(out,".L%d:\n    brn r1, .L%d\n    ldi r2, #1\n.L%d:\n",negative,done,done);
+    }
+}
+static void emit_compare_jump(FILE *out,token_type op,int yes)
+{
+    if(op==TOK_EQ || op==TOK_LE || op==TOK_GE) fprintf(out,"    brz r2, .L%d\n",yes);
+    if(op==TOK_NEQ) fprintf(out,"    brnz r2, .L%d\n",yes);
+    if(op==TOK_LT || op==TOK_LE) fprintf(out,"    brn r2, .L%d\n",yes);
+    if(op==TOK_GT || op==TOK_GE) fprintf(out,"    brp r2, .L%d\n",yes);
+}
 static void emit_binary_value(FILE *out,token_type op,int left_type,int right_type)
 {
     bool ap=type_is_pointer(left_type),bp=type_is_pointer(right_type);
@@ -833,18 +849,10 @@ static void emit_binary_value(FILE *out,token_type op,int left_type,int right_ty
     }
     else if(op==TOK_SHL || op==TOK_SHR) fprintf(out,"    %s r0, r0, r1\n",op==TOK_SHL ? "shl" : "shr");
     else {
-        fprintf(out,"    cmp r2, r0, r1\n");
-        if((ap || bp || natural) && op!=TOK_EQ && op!=TOK_NEQ) {
-            int negative=++g_label_counter,done=++g_label_counter;
-            fprintf(out,"    brn r0, .L%d\n    brp r1, .L%d\n    brz r1, .L%d\n    ldi r2, #-1\n" K3_LOCAL_JUMP,negative,done,done,done);
-            fprintf(out,".L%d:\n    brn r1, .L%d\n    ldi r2, #1\n.L%d:\n",negative,done,done);
-        }
+        emit_compare(out,op,ap || bp || natural);
         int yes=++g_label_counter;
         fprintf(out,"    ldi r0, #1\n");
-        if(op==TOK_EQ || op==TOK_LE || op==TOK_GE) fprintf(out,"    brz r2, .L%d\n",yes);
-        if(op==TOK_NEQ) fprintf(out,"    brnz r2, .L%d\n",yes);
-        if(op==TOK_LT || op==TOK_LE) fprintf(out,"    brn r2, .L%d\n",yes);
-        if(op==TOK_GT || op==TOK_GE) fprintf(out,"    brp r2, .L%d\n",yes);
+        emit_compare_jump(out,op,yes);
         fprintf(out,"    ldi r0, #0\n.L%d:\n",yes);
     }
 }
@@ -1075,6 +1083,71 @@ static void emit_call_value(FILE *out,expression *e)
     if(e->argc>=5) fprintf(out,"    addi r7, #%d\n",e->argc-4);
     if(aggregate) fprintf(out,"    pop r0\n");
 }
+static void emit_binary_rhs(FILE *out,expression *e)
+{
+    expression *rhs=&g_nodes[e->right];
+    enum type_kind kind=g_types[rhs->type].kind;
+    if(rhs->kind==EX_VARIABLE && (kind==TY_WORD || kind==TY_UNSIGNED_WORD ||
+                                   kind==TY_POINTER || kind==TY_ENUM)) {
+        /* A simple variable address uses r1 alone. Preserve the
+         * left result and perform exactly one (possibly volatile) load. */
+        emit_address(out,e->right);
+        fprintf(out,"    load r1, [r1]\n");
+    } else if(rhs->kind==EX_NUMBER)
+        emit_integer_load(out,1,g_nodes[e->right].value);
+    else {
+        fprintf(out,"    push r0\n");emit_value(out,e->right);fprintf(out,"    mov r1, r0\n    pop r0\n");
+    }
+}
+
+/* Branch-only contexts do not need a materialized C Boolean. Split
+ * short circuits before evaluating the right operand. Preserve the
+ * natural ordering correction across the T27 signed representation cut. */
+static void emit_test_jump(FILE *out,int n,bool when_true,int label)
+{
+    expression *e=&g_nodes[n];
+    token_type op=e->op;
+    if(e->kind==EX_UNARY && op==TOK_NOT) {
+        emit_test_jump(out,e->left,!when_true,label);
+        return;
+    }
+    if(e->kind==EX_BINARY && (op==TOK_ANDAND || op==TOK_OROR)) {
+        bool shortcut=op==TOK_OROR;
+        int skip=shortcut==when_true ? label : ++g_label_counter;
+        emit_test_jump(out,e->left,shortcut,skip);
+        emit_test_jump(out,e->right,when_true,label);
+        if(shortcut!=when_true) fprintf(out,".L%d:\n",skip);
+        return;
+    }
+    if(e->kind==EX_BINARY && (op==TOK_EQ || op==TOK_NEQ || op==TOK_LT ||
+                              op==TOK_LE || op==TOK_GT || op==TOK_GE)) {
+        diagnose_binary(n);
+        emit_value(out,e->left);
+        if(!when_true) {
+            switch(op) {
+            case TOK_EQ: op=TOK_NEQ;break;
+            case TOK_NEQ: op=TOK_EQ;break;
+            case TOK_LT: op=TOK_GE;break;
+            case TOK_LE: op=TOK_GT;break;
+            case TOK_GT: op=TOK_LE;break;
+            default: op=TOK_LT;break;
+            }
+        }
+        expression *rhs=&g_nodes[e->right];
+        if((op==TOK_EQ || op==TOK_NEQ) && rhs->kind==EX_NUMBER && !rhs->value) {
+            emit_cond_jump(out,op==TOK_EQ ? "brz" : "brnz",label);
+            return;
+        }
+        emit_binary_rhs(out,e);
+        int a=value_type(e->left),b=value_type(e->right);
+        emit_compare(out,op,type_is_pointer(a) || type_is_pointer(b) ||
+                     type_is_unsigned_word(a) || type_is_unsigned_word(b));
+        emit_compare_jump(out,op,label);
+        return;
+    }
+    emit_value(out,n);
+    emit_cond_jump(out,when_true ? "brnz" : "brz",label);
+}
 static void emit_value(FILE *out,int n)
 {
     expression *e=&g_nodes[n];
@@ -1193,8 +1266,12 @@ static void emit_value(FILE *out,int n)
             break;
         }
         int no=++g_label_counter,done=++g_label_counter;
-        emit_value(out,e->left);emit_cond_jump(out,"brz",no);
-        if(!e->omitted_middle) emit_value(out,e->right);
+        if(e->omitted_middle) {
+            emit_value(out,e->left);emit_cond_jump(out,"brz",no);
+        } else {
+            emit_test_jump(out,e->left,false,no);
+            emit_value(out,e->right);
+        }
         fprintf(out,K3_LOCAL_JUMP ".L%d:\n",done,no);emit_value(out,e->third);fprintf(out,".L%d:\n",done);break;
     }
     case EX_BINARY:
@@ -1208,19 +1285,7 @@ static void emit_value(FILE *out,int n)
             fprintf(out,".L%d:\n",shortcut);
             emit_truth_value(out);
         } else {
-            expression *rhs=&g_nodes[e->right];
-            enum type_kind kind=g_types[rhs->type].kind;
-            if(rhs->kind==EX_VARIABLE && (kind==TY_WORD || kind==TY_UNSIGNED_WORD ||
-                                           kind==TY_POINTER || kind==TY_ENUM)) {
-                /* A simple variable address uses r1 alone. Preserve the
-                 * left result and perform exactly one (possibly volatile) load. */
-                emit_address(out,e->right);
-                fprintf(out,"    load r1, [r1]\n");
-            } else if(rhs->kind==EX_NUMBER)
-                emit_integer_load(out,1,g_nodes[e->right].value);
-            else {
-                fprintf(out,"    push r0\n");emit_value(out,e->right);fprintf(out,"    mov r1, r0\n    pop r0\n");
-            }
+            emit_binary_rhs(out,e);
             emit_binary_value(out,e->op,value_type(e->left),value_type(e->right));
         }
         break;

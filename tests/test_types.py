@@ -141,6 +141,25 @@ int main(void){
  do {v--;} while(v);
  return v ? 0 : 42;
 }""",base=3812798743493)
+    def test_branch_only_comparisons_and_nested_shortcuts(self):
+        self.execute("""
+volatile int seen;
+int hit(int n){seen=seen*10+n;return n;}
+int main(void){
+ volatile unsigned hi=(unsigned)-1, lo=1;
+ volatile int a=-3812798742493,b=3812798742493;
+ if(!(hi>lo && lo<hi) || hi<=lo || lo>=hi)return 1;
+ if(!(a<b && b>a && b>=b && a<=a) || a==b || b!=b)return 2;
+ if((hi<lo && hit(1)) || !(hit(2) || hit(3)))return 3;
+ if(!(lo==1 && (hit(4) && hi!=0)) || seen!=24)return 4;
+ int i=0;
+ do {i++;} while(i<2 || (i!=3 && hit(5)));
+ for(;i<=5 && hi>lo;i++){}
+ while(i>3 && !(hi==lo))i--;
+ if(i!=3 || seen!=245)return 5;
+ return (hi>=lo && a!=0 ? (hit(6) ?: 9) : 0)*7;
+}""",base=3812798743493)
+
     def test_four_trit_local_and_literal_boundaries(self):
         code="""
 int main(void){
