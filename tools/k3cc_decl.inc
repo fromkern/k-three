@@ -731,7 +731,9 @@ static void parse_external_declaration(FILE *out)
         g_forcing_inline=true;
         g_inline_caller=(int)(symbol-g_functions);
         out=compiler_stage();
-    } else if(inline_hint && !symbol->contract.sched_text && !symbol->contract.softirq_text && !symbol->contract.ref_text && !symbol->contract.init_text) {
+    } else if((inline_hint || (g_sections && g_link_symbols && symbol->internal && !g_parsing_unsigned_runtime)) &&
+              !symbol->contract.sched_text && !symbol->contract.softirq_text &&
+              !symbol->contract.ref_text && !symbol->contract.init_text) {
         if(!g_inline_code) g_inline_code=compiler_stage();
         out=g_inline_code;
         symbol->deferred=true;
@@ -851,12 +853,15 @@ static void parse_external_declaration(FILE *out)
 static void close_compiler_stage(FILE *file);
 static void rewind_compiler_stage(FILE *file);
 
-/* Type-check all bodies, but only emit locally reachable static inline code.
- * Unused Linux header helpers must not import unrelated kernel providers.
- * Keep address-taken definitions and conservatively retain native asm targets. */
+/* Sectioned objects also defer ordinary internal functions. A static
+ * helper in a header can otherwise import providers even if all callers
+ * are unreachable. Keep address-taken definitions, explicit linker sets
+ * and native asm targets. All bodies still undergo type checking. */
 static void emit_reachable_inlines(FILE *out)
 {
     if(!g_inline_code) return;
+    for(size_t i=0;i<g_function_count;i++)
+        if(!strcmp(g_functions[i].name,"main")) g_functions[i].reachable=true;
     for(size_t i=0;i<g_call_count;i++) g_calls[i].callee=find_function(g_calls[i].name);
     bool changed;
     do {
@@ -873,7 +878,7 @@ static void emit_reachable_inlines(FILE *out)
     rewind_compiler_stage(g_inline_code);
     for(size_t i=0;i<g_function_count;i++) {
         function_symbol *f=&g_functions[i];
-        if(!f->deferred || (!f->reachable && !g_asm_function_refs && strcmp(f->name,"main"))) continue;
+        if(!f->deferred || (!f->reachable && !g_asm_function_refs)) continue;
         if(f->contract.cold && !g_cold_code) g_cold_code=compiler_stage();
         FILE *target=f->contract.cold ? g_cold_code : out;
         if(fseek(g_inline_code,f->begin,SEEK_SET)) type_error("cannot seek inline stage");

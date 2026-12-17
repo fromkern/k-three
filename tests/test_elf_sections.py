@@ -23,6 +23,30 @@ class Sections(unittest.TestCase):
         source.write_text('''const int readonly=1;int value=41;int *pointer=&value;int zero[9];
 int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return zero[2];}''')
         self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]);return obj
+    def test_private_call_closure_in_sectioned_objects(self):
+        src=self.path/'closure.c'
+        obj=src.with_suffix('.o')
+        cmd=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',obj]
+        src.write_text('''extern int absent(void);
+static int dead(void){return absent();}
+static inline int unused(void){return dead();}
+static unsigned leaf(unsigned x){return x*7u;}
+static int callback(void){return leaf(6);}
+int (*handler)(void)=callback;
+static int outer(int x){return x ? outer(x-1) : handler();}
+int entry(void){return outer(1);}''')
+        self.run_tool(cmd)
+        native=read_object(obj)
+        names={s['name'] for s in native['symbols']}
+        self.assertTrue({'fn_outer','fn_callback','fn_leaf','fn___k3u_mul'}<=names)
+        self.assertFalse({'fn_dead','fn_unused'} & names)
+        self.assertNotIn('fn_absent',{r['symbol'] for r in native['relocations']})
+        src.write_text('static int hidden(void){return 42;} void root(void){asm("    call fn_hidden");}')
+        self.run_tool(cmd)
+        self.assertIn('fn_hidden',{s['name'] for s in read_object(obj)['symbols']})
+        src.write_text('static int unused(void){return unknown_name;}')
+        self.run_tool(cmd,good=False)
+
     def test_forward_static_table_keeps_local_linkage(self):
         src=self.path/'table.c'
         obj=src.with_suffix('.o')
