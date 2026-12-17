@@ -981,6 +981,12 @@ halt
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        umh=build_unit('kernel','umh')
+        requires(umh,{'fn_kernel_execve','fn_user_mode_thread','fn_queue_work_on',
+                      'fn_wait_for_completion_state','fn_kernel_wait'})
+        if not {'fn___usermodehelper_set_disable_depth','fn_call_usermodehelper_exec',
+                'fn___usermodehelper_disable'} <= {s['name'] for s in umh['symbols'] if s['global']}:
+            raise ValueError('missing usermode helper providers')
         ptrace=build_unit('kernel','ptrace')
         requires(ptrace,{'fn_mutex_lock_interruptible','fn_mutex_unlock','fn_arch_ptrace',
                          'fn_k3_task_flags_test','fn_k3_flags_word_clear','fn_k3_wire_get'})

@@ -1,0 +1,10 @@
+--- a/kernel/umh.c
++++ b/kernel/umh.c
+@@ -3,4 +3,7 @@
+  * umh - the kernel usermode helper
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/module.h>
+ #include <linux/sched.h>
