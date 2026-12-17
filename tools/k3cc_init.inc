@@ -43,7 +43,9 @@ static int initializer_children(int type)
         /* A nested union occupies one initializer position. Only the
          * first alternative is supported, including .startup.single.
          * The next positional value must advance to the enclosing field. */
-        return record->is_union && record->field_count ? 1 : record->field_count;
+        if(record->is_union && record->field_count)
+            return record->first_arm_fields ? record->first_arm_fields : 1;
+        return record->field_count;
     }
     type_error("initializer designator requires an aggregate");return 0;
 }

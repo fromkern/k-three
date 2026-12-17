@@ -418,6 +418,7 @@ typedef struct {
     field_def *fields;
     int       field_capacity;
     int       field_count;
+    int       first_arm_fields; /* flattened extent of first anonymous struct in a union */
     int       total_size;       /* sum of all field sizes */
     bool      complete, is_union;
 } struct_def;

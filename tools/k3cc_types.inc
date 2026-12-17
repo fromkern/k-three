@@ -426,13 +426,20 @@ static int parse_type_specifier(void)
                     if(inner->name[0] || !inner->complete) type_error("anonymous member requires an unnamed definition");
                     int words=type_words(base),origin=outer->is_union ? 0 : outer->total_size;
                     if(words>layout_limit-origin) type_error("anonymous aggregate exceeds compiler capacity");
+                    if(outer->is_union && !outer->field_count && !inner->is_union)
+                        outer->first_arm_fields=inner->field_count;
                     for(int i=0;i<inner->field_count;i++) {
                         field_def field=inner->fields[i];
-                        /* An anonymous union contributes one positional
-                         * initializer. Nested anonymous alternatives have no
-                         * unambiguous flattened first member. */
-                        if(inner->is_union && inner->field_count>1)
-                            field.initializer_span=(!i && !field.promoted) ? inner->field_count : 0;
+                        /* Preserve the complete first anonymous struct when
+                         * promoting a union. Advance over all other arms
+                         * once the last initializable child is consumed. */
+                        if(inner->is_union) {
+                            int first=inner->first_arm_fields ? inner->first_arm_fields : 1;
+                            if(i>=first || (!inner->first_arm_fields && field.promoted))
+                                field.initializer_span=0;
+                            else if(i+field.initializer_span==first)
+                                field.initializer_span=inner->field_count-i;
+                        }
                         field.promoted=true;
                         if(find_field(si,field.name)>=0) type_error("duplicate promoted aggregate field");
                         reserve_field(outer);

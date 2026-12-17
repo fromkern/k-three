@@ -72,6 +72,17 @@ int main(void){struct S value={.head=1,.left=20,.right={22,3},.tail=4};
  if(sizeof(value)!=5 || p->right[1]!=3)return -1;
  return p->left+p->right[0];}
 ''')
+    def test_first_anonymous_struct_preserves_designators_and_skips_aliases(self):
+        prefix="""struct map { union { struct {int ids[2]; int count;};
+                   struct {int *forward;int *reverse;};};int tail;};"""
+        self.run_source(prefix+"""
+static struct map a={.ids[1]=20,.count=10,12};
+int main(void){
+ struct map b={.count=7,.ids[0]=9,.tail=3};
+ if(a.ids[0] || b.count!=7 || b.ids[0]!=9 || b.tail!=3)return -1;
+ return a.ids[1]+a.count+a.tail;
+}""")
+        self.run_source(prefix+'struct map b={.reverse=0};int main(void){return 0;}',False)
     def test_first_promoted_member_static_initializer(self):
         self.run_source('struct S{union{int a;int b;};};struct S value={.a=42};'
                         'int main(void){return value.a==42 ? value.b : 0;}')
