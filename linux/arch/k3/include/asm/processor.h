@@ -32,6 +32,9 @@ struct thread_struct {
     unsigned long pc;            /* Program counter */
     int      mode;          /* Execution mode */
     struct pt_regs *regs;   /* Pointer to user registers on kernel stack */
+#ifdef __K3_NATIVE_T27__
+    unsigned long wait_frame; /* r3 at the context-switch call site */
+#endif
 };
 
 #endif /* _ASM_K3_PROCESSOR_H */

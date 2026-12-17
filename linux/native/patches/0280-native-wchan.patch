@@ -1,0 +1,173 @@
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -44,2 +44,3 @@
+ obj-$(CONFIG_K3) += pelt.o features.o
+ obj-$(CONFIG_K3) += clock.o idle.o
++obj-$(CONFIG_K3) += wchan.o
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -2048,4 +2048,5 @@
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ unsigned long get_wchan(struct task_struct *p)
+ {
+@@ -2066,4 +2067,5 @@
+ 	return ip;
+ }
++#endif
+ 
+ void enqueue_task(struct rq *rq, struct task_struct *p, int flags)
+@@ -2093,5 +2095,9 @@
+  * Must only return false when DEQUEUE_SLEEP.
+  */
++#ifdef __K3_NATIVE_T27__
++bool dequeue_task(struct rq *rq, struct task_struct *p, int flags)
++#else
+ inline bool dequeue_task(struct rq *rq, struct task_struct *p, int flags)
++#endif
+ {
+ 	if (sched_core_enabled(rq))
+@@ -2154,5 +2160,9 @@
+  * Return: 1 if the task is currently executing. 0 otherwise.
+  */
++#ifdef __K3_NATIVE_T27__
++int task_curr(const struct task_struct *p)
++#else
+ inline int task_curr(const struct task_struct *p)
++#endif
+ {
+ 	return cpu_curr(task_cpu(p)) == p;
+@@ -2308,5 +2318,9 @@
+ 		 */
+ 		if (unlikely(queued)) {
++#ifdef __K3_NATIVE_T27__
++			ktime_t to = k3_hrtimer_from_ns((__k3_u54){ NSEC_PER_SEC / HZ, 0 });
++#else
+ 			ktime_t to = NSEC_PER_SEC / HZ;
++#endif
+ 
+ 			set_current_state(TASK_UNINTERRUPTIBLE);
+@@ -2392,5 +2406,9 @@
+ 
+ 	/* Non kernel threads are not allowed during either online or offline. */
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&p->flags, &PF_KTHREAD)))
++#else
+ 	if (!(p->flags & PF_KTHREAD))
++#endif
+ 		return cpu_active(cpu);
+ 
+@@ -3035,5 +3053,9 @@
+ 	const struct cpumask *cpu_allowed_mask = task_cpu_possible_mask(p);
+ 	const struct cpumask *cpu_valid_mask = cpu_active_mask;
++#ifdef __K3_NATIVE_T27__
++	bool kthread = k3_task_flags_test(&p->flags, &PF_KTHREAD);
++#else
+ 	bool kthread = p->flags & PF_KTHREAD;
++#endif
+ 	unsigned int dest_cpu;
+ 	int ret = 0;
+@@ -3064,5 +3086,9 @@
+ 	 * sched_setaffinity() is not guaranteed to observe the flag.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((ctx->flags & SCA_CHECK) && (k3_task_flags_test(&p->flags, &PF_NO_SETAFFINITY))) {
++#else
+ 	if ((ctx->flags & SCA_CHECK) && (p->flags & PF_NO_SETAFFINITY)) {
++#endif
+ 		ret = -EINVAL;
+ 		goto out;
+@@ -5309,4 +5335,7 @@
+ 
+ 	/* Here we just switch the register state and the stack. */
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(prev->thread.wait_frame, (unsigned long)__builtin_frame_address(0));
++#endif
+ 	switch_to(prev, next, prev);
+ 	barrier();
+@@ -8043,5 +8072,10 @@
+ 	 * look like a proper per-CPU kthread.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&idle->flags, &PF_KTHREAD);
++	k3_task_flags_set(&idle->flags, &PF_NO_SETAFFINITY);
++#else
+ 	idle->flags |= PF_KTHREAD | PF_NO_SETAFFINITY;
++#endif
+ 	kthread_set_per_cpu(idle, cpu);
+ 
+@@ -8111,5 +8145,9 @@
+ 	 * before cpus_mask may be changed.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&p->flags, &PF_NO_SETAFFINITY))
++#else
+ 	if (p->flags & PF_NO_SETAFFINITY)
++#endif
+ 		ret = -EINVAL;
+ 
+@@ -8684,4 +8722,5 @@
+ early_initcall(migration_init);
+ 
++#ifndef __K3_NATIVE_T27__
+ int in_sched_functions(unsigned long addr)
+ {
+@@ -8690,4 +8729,5 @@
+ 		&& addr < (unsigned long)__sched_text_end);
+ }
++#endif
+ 
+ #ifdef CONFIG_CGROUP_SCHED
+@@ -9068,5 +9108,9 @@
+ 		 * Only normalize user tasks:
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_task_flags_test(&p->flags, &PF_KTHREAD))
++#else
+ 		if (p->flags & PF_KTHREAD)
++#endif
+ 			continue;
+ 
+diff --git a/kernel/sched/wchan.c b/kernel/sched/wchan.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/sched/wchan.c
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ *  kernel/sched/wchan.c
++ *
++ *  Blocked task wait channels
++ *
++ *  Copyright (C) 1991-2002  Linus Torvalds
++ *  Copyright (C) 1998-2024  Ingo Molnar, Red Hat
++ */
++#include "sched.h"
++#include <asm/k3_wchan.h>
++
++int in_sched_functions(unsigned long addr)
++{
++	return in_lock_functions(addr) ||
++		(addr >= (unsigned long)__sched_text_start
++		&& addr < (unsigned long)__sched_text_end);
++}
++
++unsigned long get_wchan(struct task_struct *p)
++{
++	unsigned long ip = 0;
++	unsigned int state;
++
++	if (!p || p == current)
++		return 0;
++
++	/* Only get wchan if task is blocked and we can keep it that way. */
++	raw_spin_lock_irq(&p->pi_lock);
++	state = READ_ONCE(p->__state);
++	smp_rmb(); /* see try_to_wake_up() */
++	if (state != TASK_RUNNING && state != TASK_WAKING && !p->on_rq)
++		ip = __get_wchan(p);
++	raw_spin_unlock_irq(&p->pi_lock);
++
++	return ip;
++}

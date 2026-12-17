@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include <linux/slab.h>
+#include <asm/k3_large_gfp.h>
 
 int k3_slab_ops(void);
 int k3_slab_ops(void)
@@ -27,5 +28,10 @@ int k3_slab_ops(void)
     if (k3_kmalloc_checked(ZERO_SIZE_PTR, 0) != ZERO_SIZE_PTR) return 8;
     if (k3_kmalloc_checked((void *)27, 9) != (void *)27) return 9;
     if (k3_kmalloc_checked(high_page, 2188) != high_page) return 10;
+    gfp_t valid = GFP_KERNEL | __GFP_COMP | __GFP_ZERO;
+    if (k3_large_gfp(valid | __GFP_DMA32 | __GFP_HIGHMEM) != valid) return 11;
+    if (k3_large_gfp(__GFP_BITS_MASK) !=
+        __GFP_BITS_MASK - __GFP_DMA32 - __GFP_HIGHMEM) return 12;
+    if (get_order(2188) != 2 || get_order(6561) != 2 || get_order(6562) != 3) return 13;
     return 0;
 }
