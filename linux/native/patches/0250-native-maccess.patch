@@ -1,0 +1,166 @@
+--- a/mm/maccess.c
++++ b/mm/maccess.c
+@@ -2,10 +2,16 @@
+ /*
+  * Access kernel or user memory without faulting.
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/mm.h>
+ #include <linux/uaccess.h>
+ #include <asm/tlb.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_nofault.h>
++#endif
+ 
+ bool __weak copy_from_kernel_nofault_allowed(const void *unsafe_src,
+ 		size_t size)
+@@ -28,6 +34,16 @@
+ 
+ long copy_from_kernel_nofault(void *dst, const void *src, size_t size)
+ {
++#ifdef __K3_NATIVE_T27__
++	int error;
++
++	if (!copy_from_kernel_nofault_allowed(src, size))
++		return -ERANGE;
++	pagefault_disable();
++	error = k3_nofault_copy(dst, src, size, 0, 0);
++	pagefault_enable();
++	return error;
++#else
+ 	unsigned long align = 0;
+ 
+ 	if (!IS_ENABLED(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS))
+@@ -49,6 +65,7 @@
+ Efault:
+ 	pagefault_enable();
+ 	return -EFAULT;
++#endif
+ }
+ EXPORT_SYMBOL_GPL(copy_from_kernel_nofault);
+ 
+@@ -63,6 +80,14 @@
+ 
+ long copy_to_kernel_nofault(void *dst, const void *src, size_t size)
+ {
++#ifdef __K3_NATIVE_T27__
++	int error;
++
++	pagefault_disable();
++	error = k3_nofault_copy(dst, src, size, 0, 0);
++	pagefault_enable();
++	return error;
++#else
+ 	unsigned long align = 0;
+ 
+ 	if (!IS_ENABLED(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS))
+@@ -81,6 +106,7 @@
+ Efault:
+ 	pagefault_enable();
+ 	return -EFAULT;
++#endif
+ }
+ 
+ long strncpy_from_kernel_nofault(char *dst, const void *unsafe_addr, long count)
+@@ -94,7 +120,12 @@
+ 
+ 	pagefault_disable();
+ 	do {
++#ifdef __K3_NATIVE_T27__
++		if ((src != unsafe_addr && !src) || k3_nofault_cell(dst, src, 0, 0))
++			goto Efault;
++#else
+ 		__get_kernel_nofault(dst, src, u8, Efault);
++#endif
+ 		dst++;
+ 		src++;
+ 	} while (dst[-1] && src - unsafe_addr < count);
+@@ -121,14 +152,22 @@
+ {
+ 	long ret = -EFAULT;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!access_ok(src, size))
++#else
+ 	if (!__access_ok(src, size))
++#endif
+ 		return ret;
+ 
+ 	if (!nmi_uaccess_okay())
+ 		return ret;
+ 
+ 	pagefault_disable();
++#ifdef __K3_NATIVE_T27__
++	ret = k3_nofault_copy(dst, src, size, 1, 0);
++#else
+ 	ret = __copy_from_user_inatomic(dst, src, size);
++#endif
+ 	pagefault_enable();
+ 
+ 	if (ret)
+@@ -152,7 +191,11 @@
+ 
+ 	if (access_ok(dst, size)) {
+ 		pagefault_disable();
++#ifdef __K3_NATIVE_T27__
++		ret = k3_nofault_copy(dst, src, size, 0, 1);
++#else
+ 		ret = __copy_to_user_inatomic(dst, src, size);
++#endif
+ 		pagefault_enable();
+ 	}
+ 
+@@ -189,7 +232,19 @@
+ 		return 0;
+ 
+ 	pagefault_disable();
++#ifdef __K3_NATIVE_T27__
++	for (ret = 0; ret < count; ret++) {
++		if ((ret && !(unsafe_addr + ret)) ||
++		    k3_nofault_cell(dst + ret, unsafe_addr + ret, 1, 0)) {
++			ret = -EFAULT;
++			break;
++		}
++		if (!dst[ret])
++			break;
++	}
++#else
+ 	ret = strncpy_from_user(dst, unsafe_addr, count);
++#endif
+ 	pagefault_enable();
+ 
+ 	if (ret >= count) {
+@@ -223,7 +278,30 @@
+ 	int ret;
+ 
+ 	pagefault_disable();
++#ifdef __K3_NATIVE_T27__
++	ret = 0;
++	if (count > 0) {
++		int cell;
++		while (ret < count) {
++			if ((ret && !(unsafe_addr + ret)) ||
++			    k3_nofault_cell(&cell, unsafe_addr + ret, 1, 0)) {
++				ret = 0;
++				break;
++			}
++			if (!cell) {
++				ret++;
++				break;
++			}
++			ret++;
++			if (ret == count) {
++				ret = count == LONG_MAX ? 0 : count + 1;
++				break;
++			}
++		}
++	}
++#else
+ 	ret = strnlen_user(unsafe_addr, count);
++#endif
+ 	pagefault_enable();
+ 
+ 	return ret;

@@ -43,7 +43,9 @@ kernel_trap_entry:
     load r0, [r0]
     subi r0, #6
     brz r0, handle_irq
-    addi r0, #1
+    addi r0, #4
+    brz r0, check_store_fault
+    subi r0, #3
     brnz r0, unhandled_trap
 
     ; Supervisor breakpoint. The VM has already advanced saved_pc.
@@ -56,6 +58,25 @@ kernel_trap_entry:
     load r0, [r0]
     subi r0, #3
     brz r0, trap_return
+    jmp unhandled_trap
+
+check_store_fault:
+    ; Only recover the single supervisor store below, in ASID zero.
+    ; Other memory traps retain their original saved PC and fail closed.
+    li r0, #531454
+    load r0, [r0]
+    brnz r0, unhandled_trap
+    li r0, #531453
+    load r0, [r0]
+    brnz r0, unhandled_trap
+    li r0, #531452
+    load r1, [r0]
+    li r2, guarded_store
+    cmp r1, r1, r2
+    brnz r1, unhandled_trap
+    li r1, store_failed
+    store r1, [r0]
+    jmp trap_return
 
 unhandled_trap:
     ; A nested trap stops the VM without returning to a faulting PC.
@@ -86,6 +107,33 @@ trap_return:
 
     ; 4. Atomic return to interrupted mode and saved PC
     eret
+
+    ; r0=translated RAM address, r1=value. Caller excludes IRQs.
+    ; A first write can still fail while allocating the backing frame.
+    ; No nested exception slot exists, so refuse an unsafe attempt.
+.global fn_k3_guarded_store
+fn_k3_guarded_store:
+    li r2, #531472
+    load r2, [r2]
+    brnz r2, store_failed
+    li r2, #531462
+    load r2, [r2]
+    brnz r2, store_failed
+    li r2, #531456
+    load r2, [r2]
+    brz r2, store_failed
+    li r2, #531455
+    load r2, [r2]
+    li r5, kernel_trap_entry
+    cmp r2, r2, r5
+    brnz r2, store_failed
+guarded_store:
+    store r1, [r0]
+    ldi r0, #0
+    ret
+store_failed:
+    ldi r0, #-14
+    ret
 
 .section .data
 irq_handler: .word 0

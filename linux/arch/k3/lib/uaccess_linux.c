@@ -1,9 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include <asm/uaccess.h>
 #include <asm/k3_context.h>
+#include <asm/k3_nofault.h>
 #include <asm/irqflags.h>
 #include <k3/uaccess.h>
 static unsigned long user_asid;
+/* Read with local IRQs excluded throughout the temporary alias lifetime. */
+unsigned long k3_bound_user_asid(void)
+{
+    return user_asid;
+}
 void k3_uaccess_set_asid(unsigned long asid)
 {
     if (asid >= 4294967295UL) __builtin_trap();

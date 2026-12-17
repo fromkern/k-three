@@ -7,6 +7,52 @@ The full prepare exit is reported independently, never converted into success.
 from pathlib import Path
 import argparse,json,os,random,re,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
+def check_store_fixup(trace,layout,entry):
+    """Only a fault at the guarded store may resume at the error return."""
+    offsets={s['name']:s['offset'] for s in entry['symbols']}
+    vector=layout['exports']['kernel_trap_entry']
+    base=vector-offsets['kernel_trap_entry']
+    store=base+offsets['guarded_store']
+    failure=base+offsets['store_failed']
+    instructions=[(int(pc),op) for pc,op in re.findall(
+        r'^pc=(\d+)\s+(\w+).*?; asid=0 mode=kernel$',trace,re.M)]
+    handlers=[i for i,(pc,_) in enumerate(instructions) if pc==vector]
+    returns=[i for i,(_,op) in enumerate(instructions) if op=='ERET']
+    if (len(handlers)!=1 or len(returns)!=1 or not 0<handlers[0]<returns[0]<len(instructions)-1
+            or instructions[handlers[0]-1]!=(store,'STORE')
+            or instructions[returns[0]+1]!=(failure,'LDI')):
+        raise ValueError('missing exact supervisor store fault and ERET recovery path')
+
+def check_unrelated_store(work,out,asm,vm,entry):
+    """A faulting STORE outside the protected site must still be fatal."""
+    src=work/'other-fault.s'
+    src.write_text(""".global _start
+.extern kernel_trap_entry
+_start:
+li r7, #2000000
+li r0, kernel_trap_entry
+setvec r0
+li r0, #4784427
+store r1, [r0]
+halt
+""")
+    obj=src.with_suffix('.o')
+    image=src.with_suffix('.k3b')
+    link_map=src.with_suffix('.json')
+    subprocess.run([asm,'-r',src,'-o',obj],check=True,timeout=180)
+    subprocess.run([sys.executable,ROOT/'tools/k3ld.py','--assembler',asm,
+                    '--base','1000000','--map',link_map,obj,out/'arch/k3/kernel/entry.o',
+                    '-o',image],check=True,timeout=180)
+    vector=json.loads(link_map.read_text())['exports']['kernel_trap_entry']
+    offsets={s['name']:s['offset'] for s in entry['symbols']}
+    fatal=vector-offsets['kernel_trap_entry']+offsets['unhandled_trap']
+    result=subprocess.run([vm,'--control','--stack','2000000','-s','100000000','-t','-d',image],
+                          capture_output=True,text=True,timeout=180)
+    (work/'other-fault.log').write_text(result.stdout+result.stderr)
+    if (result.returncode!=2 or f'pc={fatal} reason=explicit code=-1' not in result.stdout
+            or f'pc={vector} ' not in result.stderr or ' ERET ' in result.stderr):
+        raise ValueError('unrelated supervisor fault did not reach the fatal trap path')
+
 def check_version_timestamp(obj, out):
     """Compare native words with the headers produced by this Kbuild."""
     symbols={s['name']:s for s in obj['symbols'] if s['global']}
@@ -918,6 +964,7 @@ halt
 ''')
     trap_start=work/'trap-entry.o'
     run([asm,'-r',trap_source,'-o',trap_start],'trap-entry')
+    check_unrelated_store(work,out,asm,vm,read_object(out/'arch/k3/kernel/entry.o'))
     # The observer exercises actual hardware delivery through entry.o.
     # Generic Linux IRQ routing is separately checked at the import boundary.
     irq_source=work/'irq-entry.s'
@@ -933,7 +980,28 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        access=build_unit('mm','maccess')
+        requires(access,{'fn_k3_guarded_store','fn_k3t_translate','fn_k3_bound_user_asid',
+                         'fn_arch_local_irq_save','fn_arch_local_irq_restore'})
+        providers={s['name'] for s in access['symbols'] if s['global']}
+        for name in ('copy_from_kernel','copy_to_kernel','strncpy_from_kernel',
+                     'copy_from_user','copy_to_user','strncpy_from_user','strnlen_user'):
+            if 'fn_'+name+'_nofault' not in providers:
+                raise ValueError('missing nofault provider: '+name)
+    nofault_source=work/'nofault-entry.s'
+    nofault_source.write_text(""".global _start
+.extern kernel_trap_entry
+.extern fn_k3_nofault
+_start:
+li r7,#2000000
+li r0,kernel_trap_entry
+setvec r0
+call fn_k3_nofault
+halt
+""")
     for name,src,sp in [('irq-ops',irq_source,2000000),
+                        ('nofault',nofault_source,2000000),
                         ('signal-roundtrip',ROOT/'tests/linux/k3-signal-roundtrip.s',4785156)]:
         stem='k3-'+name
         (source/'arch/k3/lib'/(stem+'.c')).write_bytes((ROOT/'tests/linux'/(stem+'.c')).read_bytes())
@@ -965,10 +1033,16 @@ halt
     for address in [1000000,M+1000]:
         for stem,inputs,sp in extra:
             executable=work/(stem+'.k3b')
+            fault=stem=='k3-nofault'
+            link_map=work/(stem+'-'+str(address)+'.json')
             run([sys.executable,ROOT/'tools/k3ld.py','--assembler',asm,'--base',address,
-                 *inputs,'-o',executable],stem+'-link-'+str(address))
-            result=run([vm,'--control','--stack','2000000','-s','100000000','-d',executable],
+                 *(['--map',link_map] if fault else []),*inputs,'-o',executable],stem+'-link-'+str(address))
+            result=run([vm,'--control','--stack','2000000','-s','100000000','-d',
+                        *(['-t'] if fault else []),executable],
                        stem+'-run-'+str(address))
+            if fault:
+                check_store_fixup(result.stderr,json.loads(link_map.read_text()),
+                                  read_object(out/'arch/k3/kernel/entry.o'))
             if ('r0 = 42\n' not in result.stdout or f'r7 = {sp}\n' not in result.stdout
                     or 'status=halted' not in result.stdout):
                 raise ValueError(stem+' frame/return failure: '+result.stdout)
