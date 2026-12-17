@@ -16,7 +16,7 @@ int k3_wchan_ops(void)
     unsigned long caller = (unsigned long)k3_wchan_ops;
 
     blocked.stack = stack;
-    blocked.thread.wait_frame = (unsigned long)&stack[first];
+    blocked.k3_wait_frame = (unsigned long)&stack[first];
     blocked.__state = TASK_INTERRUPTIBLE;
     raw_spin_lock_init(&blocked.pi_lock);
     stack[first] = (unsigned long)&stack[first + 5];
@@ -36,9 +36,9 @@ int k3_wchan_ops(void)
     blocked.__state = TASK_INTERRUPTIBLE;
     stack[first + 5] = (unsigned long)&stack[first];
     if (get_wchan(&blocked)) return 6;
-    blocked.thread.wait_frame = (unsigned long)&stack[THREAD_SIZE - 1];
+    blocked.k3_wait_frame = (unsigned long)&stack[THREAD_SIZE - 1];
     if (get_wchan(&blocked)) return 7;
-    blocked.thread.wait_frame = (unsigned long)stack;
+    blocked.k3_wait_frame = (unsigned long)stack;
     if (get_wchan(&blocked)) return 8;
     return 0;
 }

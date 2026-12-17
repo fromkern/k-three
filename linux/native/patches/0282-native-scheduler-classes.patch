@@ -1,0 +1,689 @@
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -656,8 +656,24 @@
+ 	struct load_weight		load;
+ 	struct rb_node			run_node;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				deadline;
++#else
+ 	u64				deadline;
++#endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				min_vruntime;
++#else
+ 	u64				min_vruntime;
++#endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				min_slice;
++#else
+ 	u64				min_slice;
++#endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				max_slice;
++#else
+ 	u64				max_slice;
++#endif
+ 
+ 	struct list_head		group_node;
+@@ -668,5 +684,9 @@
+ 					/* hole */
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				exec_start;
++#else
+ 	u64				exec_start;
++#endif
+ #ifdef __K3_NATIVE_T27__
+ 	__k3_u54				sum_exec_runtime;
+@@ -676,12 +696,32 @@
+ 	u64				prev_sum_exec_runtime;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				vruntime;
++#else
+ 	u64				vruntime;
++#endif
+ 	/* Approximated virtual lag: */
++#ifdef __K3_NATIVE_T27__
++	__k3_s54				vlag;
++#else
+ 	s64				vlag;
++#endif
+ 	/* 'Protected' deadline, to give out minimum quantums: */
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				vprot;
++#else
+ 	u64				vprot;
++#endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				slice;
++#else
+ 	u64				slice;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	__k3_u54				nr_migrations;
++#else
+ 	u64				nr_migrations;
++#endif
+ 
+ #ifdef CONFIG_FAIR_GROUP_SCHED
+@@ -1824,4 +1864,7 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long k3_wait_frame; /* r3 saved before switch_to */
++#endif
+ 	/* CPU-specific state of this task: */
+ 	struct thread_struct		thread;
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -45,2 +45,3 @@
+ obj-$(CONFIG_K3) += clock.o idle.o
+ obj-$(CONFIG_K3) += wchan.o
++obj-$(CONFIG_K3) += rt_policy.o stop_task.o
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -451,5 +451,9 @@
+  * workloads from spamming the hrtimer program/cancel paths.
+  */
++#ifdef __K3_NATIVE_T27__
++extern void dl_server_update_idle(struct sched_dl_entity *dl_se, __k3_u54 delta_exec);
++#else
+ extern void dl_server_update_idle(struct sched_dl_entity *dl_se, s64 delta_exec);
++#endif
+ extern void dl_server_update(struct sched_dl_entity *dl_se, s64 delta_exec);
+ extern void dl_server_start(struct sched_dl_entity *dl_se);
+@@ -2212,5 +2216,9 @@
+ static __always_inline bool sched_asym_cpucap_active(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	return static_key_false(&sched_asym_cpucapacity.key);
++#else
+ 	return static_branch_unlikely(&sched_asym_cpucapacity);
++#endif
+ }
+ 
+@@ -2592,5 +2600,9 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++extern __k3_u54 update_curr_common(struct rq *rq);
++#else
+ extern s64 update_curr_common(struct rq *rq);
++#endif
+ 
+ struct sched_class {
+@@ -3296,5 +3308,9 @@
+ extern void print_dl_rq(struct seq_file *m, int cpu, struct dl_rq *dl_rq);
+ 
++#ifdef __K3_NATIVE_T27__
++extern void resched_latency_warn(int cpu, rq_u64_t latency);
++#else
+ extern void resched_latency_warn(int cpu, u64 latency);
++#endif
+ 
+ #ifdef CONFIG_NUMA_BALANCING
+@@ -4040,5 +4056,9 @@
+ #endif /* !CONFIG_SCHED_MM_CID */
+ 
++#ifdef __K3_NATIVE_T27__
++extern rq_u64_t avg_vruntime(struct cfs_rq *cfs_rq);
++#else
+ extern u64 avg_vruntime(struct cfs_rq *cfs_rq);
++#endif
+ extern int entity_eligible(struct cfs_rq *cfs_rq, struct sched_entity *se);
+ static inline
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -3719,4 +3719,16 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (rq->idle_stamp.low || rq->idle_stamp.high) {
++		rq_u64_t delta = k3_rq_sub(rq_clock(rq), rq->idle_stamp);
++		rq_u64_t max = k3_pelt_add(rq->max_idle_balance_cost, rq->max_idle_balance_cost);
++
++		update_avg(&rq->avg_idle, delta);
++		if (rq->avg_idle.high > max.high ||
++		    (rq->avg_idle.high == max.high && rq->avg_idle.low > max.low))
++			rq->avg_idle = max;
++		rq->idle_stamp = (rq_u64_t){};
++	}
++#else
+ 	if (rq->idle_stamp) {
+ 		u64 delta = rq_clock(rq) - rq->idle_stamp;
+@@ -3730,4 +3742,5 @@
+ 		rq->idle_stamp = 0;
+ 	}
++#endif
+ }
+ 
+@@ -3798,5 +3811,10 @@
+ 	llist_for_each_entry_safe(p, t, llist, wake_entry.llist) {
+ 		if (WARN_ON_ONCE(p->on_cpu))
++#ifdef __K3_NATIVE_T27__
++			while (smp_load_acquire(&p->on_cpu))
++				cpu_relax();
++#else
+ 			smp_cond_load_acquire(&p->on_cpu, !VAL);
++#endif
+ 
+ 		if (WARN_ON_ONCE(task_cpu(p) != cpu_of(rq)))
+@@ -4143,5 +4161,9 @@
+ int try_to_wake_up(struct task_struct *p, unsigned int state, int wake_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	preempt_disable();
++#else
+ 	guard(preempt)();
++#endif
+ 	int cpu, success = 0;
+ 
+@@ -4277,5 +4299,10 @@
+ 		 * their previous state and preserve Program Order.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		while (smp_load_acquire(&p->on_cpu))
++			cpu_relax();
++#else
+ 		smp_cond_load_acquire(&p->on_cpu, !VAL);
++#endif
+ 
+ 		cpu = select_task_rq(p, p->wake_cpu, &wake_flags);
+@@ -4297,4 +4324,7 @@
+ 		ttwu_stat(p, task_cpu(p), wake_flags);
+ 
++#ifdef __K3_NATIVE_T27__
++	preempt_enable();
++#endif
+ 	return success;
+ }
+@@ -4327,5 +4357,10 @@
+ 	 */
+ 	smp_rmb();
++#ifdef __K3_NATIVE_T27__
++	while (smp_load_acquire(&p->on_cpu))
++		cpu_relax();
++#else
+ 	smp_cond_load_acquire(&p->on_cpu, !VAL);
++#endif
+ 
+ 	return false;
+@@ -4440,13 +4475,40 @@
+ static void __sched_fork(u64 clone_flags, struct task_struct *p)
+ {
++#ifdef __K3_NATIVE_T27__
++	p->k3_wait_frame = 0;
++#endif
+ 	p->on_rq			= 0;
+ 
+ 	p->se.on_rq			= 0;
++#ifdef __K3_NATIVE_T27__
++	p->se.exec_start		= (rq_u64_t){};
++#else
+ 	p->se.exec_start		= 0;
++#endif
++#ifdef __K3_NATIVE_T27__
++	p->se.sum_exec_runtime		= (rq_u64_t){};
++#else
+ 	p->se.sum_exec_runtime		= 0;
++#endif
++#ifdef __K3_NATIVE_T27__
++	p->se.prev_sum_exec_runtime	= (rq_u64_t){};
++#else
+ 	p->se.prev_sum_exec_runtime	= 0;
++#endif
++#ifdef __K3_NATIVE_T27__
++	p->se.nr_migrations		= (rq_u64_t){};
++#else
+ 	p->se.nr_migrations		= 0;
++#endif
++#ifdef __K3_NATIVE_T27__
++	p->se.vruntime			= (rq_u64_t){};
++#else
+ 	p->se.vruntime			= 0;
++#endif
++#ifdef __K3_NATIVE_T27__
++	p->se.vlag			= (rq_s64_t){};
++#else
+ 	p->se.vlag			= 0;
++#endif
+ 	p->se.rel_deadline		= 0;
+ 	INIT_LIST_HEAD(&p->se.group_node);
+@@ -4709,5 +4771,9 @@
+ 		set_load_weight(p, false);
+ 		p->se.custom_slice = 0;
++#ifdef __K3_NATIVE_T27__
++		p->se.slice = (rq_u64_t){ sysctl_sched_base_slice, 0 };
++#else
+ 		p->se.slice = sysctl_sched_base_slice;
++#endif
+ 
+ 		/*
+@@ -5336,5 +5402,5 @@
+ 	/* Here we just switch the register state and the stack. */
+ #ifdef __K3_NATIVE_T27__
+-	WRITE_ONCE(prev->thread.wait_frame, (unsigned long)__builtin_frame_address(0));
++	WRITE_ONCE(prev->k3_wait_frame, (unsigned long)__builtin_frame_address(0));
+ #endif
+ 	switch_to(prev, next, prev);
+@@ -5494,4 +5560,6 @@
+  * Prefetching this data results in improved performance.
+  */
++/* K3 has no cache-prefetch instruction. */
++#ifndef __K3_NATIVE_T27__
+ static inline void prefetch_curr_exec_start(struct task_struct *p)
+ {
+@@ -5504,4 +5572,5 @@
+ 	prefetch(&curr->exec_start);
+ }
++#endif
+ 
+ /*
+@@ -5545,5 +5614,7 @@
+ 	 */
+ 	if (task_current_donor(rq, p) && task_on_rq_queued(p)) {
++#ifndef __K3_NATIVE_T27__
+ 		prefetch_curr_exec_start(p);
++#endif
+ 		update_rq_clock(rq);
+ 		p->sched_class->update_curr(rq);
+@@ -5562,29 +5633,72 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static rq_u64_t cpu_resched_latency(struct rq *rq)
++#else
+ static u64 cpu_resched_latency(struct rq *rq)
++#endif
+ {
+ 	int latency_warn_ms = READ_ONCE(sysctl_resched_latency_warn_ms);
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t resched_latency, now = rq_clock(rq);
++#else
+ 	u64 resched_latency, now = rq_clock(rq);
++#endif
+ 	static bool warned_once;
+ 
+ 	if (sysctl_resched_latency_warn_once && warned_once)
++#ifdef __K3_NATIVE_T27__
++		return (rq_u64_t){};
++#else
+ 		return 0;
++#endif
+ 
+ 	if (!need_resched() || !latency_warn_ms)
++#ifdef __K3_NATIVE_T27__
++		return (rq_u64_t){};
++#else
+ 		return 0;
++#endif
+ 
+ 	if (system_state == SYSTEM_BOOTING)
++#ifdef __K3_NATIVE_T27__
++		return (rq_u64_t){};
++#else
+ 		return 0;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (!rq->last_seen_need_resched_ns.low && !rq->last_seen_need_resched_ns.high) {
++#else
+ 	if (!rq->last_seen_need_resched_ns) {
++#endif
+ 		rq->last_seen_need_resched_ns = now;
+ 		rq->ticks_without_resched = 0;
++#ifdef __K3_NATIVE_T27__
++		return (rq_u64_t){};
++#else
+ 		return 0;
++#endif
+ 	}
+ 
+ 	rq->ticks_without_resched++;
++#ifdef __K3_NATIVE_T27__
++	resched_latency = k3_rq_sub(now, rq->last_seen_need_resched_ns);
++#else
+ 	resched_latency = now - rq->last_seen_need_resched_ns;
++#endif
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t limit, ms = { latency_warn_ms, 0 }, scale = { NSEC_PER_MSEC, 0 };
++	k3_u54_mul_wrap(&ms, &scale, &limit);
++	if (resched_latency.high < limit.high ||
++	    (resched_latency.high == limit.high && resched_latency.low <= limit.low))
++#else
+ 	if (resched_latency <= latency_warn_ms * NSEC_PER_MSEC)
++#endif
++#ifdef __K3_NATIVE_T27__
++		return (rq_u64_t){};
++#else
+ 		return 0;
++#endif
+ 
+ 	warned_once = true;
+@@ -5619,5 +5733,9 @@
+ 	struct rq_flags rf;
+ 	unsigned long hw_pressure;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t resched_latency = {};
++#else
+ 	u64 resched_latency;
++#endif
+ 
+ 	if (housekeeping_cpu(cpu, HK_TYPE_KERNEL_NOISE))
+@@ -5649,5 +5767,9 @@
+ 	rq_unlock(rq, &rf);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (sched_feat(LATENCY_WARN) && (resched_latency.low || resched_latency.high))
++#else
+ 	if (sched_feat(LATENCY_WARN) && resched_latency)
++#endif
+ 		resched_latency_warn(cpu, resched_latency);
+ 
+@@ -6870,5 +6992,9 @@
+ 
+ 	/* Promote REQ to ACT */
++#ifdef __K3_NATIVE_T27__
++	rq->clock_update_flags = rq->clock_update_flags << 1;
++#else
+ 	rq->clock_update_flags <<= 1;
++#endif
+ 	update_rq_clock(rq);
+ 	rq->clock_update_flags = RQCF_UPDATED;
+@@ -6917,5 +7043,9 @@
+ 	clear_preempt_need_resched();
+ keep_resched:
++#ifdef __K3_NATIVE_T27__
++	rq->last_seen_need_resched_ns = (rq_u64_t){};
++#else
+ 	rq->last_seen_need_resched_ns = 0;
++#endif
+ 
+ 	is_switch = prev != next;
+@@ -7880,4 +8010,5 @@
+ const char *preempt_model_str(void)
+ {
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_PREEMPT_BUILD)
+ 	bool brace = IS_ENABLED(CONFIG_PREEMPT_RT) &&
+ 		(IS_ENABLED(CONFIG_PREEMPT_DYNAMIC) ||
+@@ -7912,4 +8043,5 @@
+ 		return seq_buf_str(&s);
+ 	}
++#endif
+ 
+ 	if (IS_ENABLED(CONFIG_PREEMPT_VOLUNTARY_BUILD))
+@@ -7980,7 +8112,13 @@
+ 		ppid = task_pid_nr(rcu_dereference(p->real_parent));
+ 	rcu_read_unlock();
++#ifdef __K3_NATIVE_T27__
++	pr_cont(" stack:%-5lu pid:%-5d tgid:%-5d ppid:%-6d task_flags:%lu/%lu flags:0x%08lx\n",
++		free, task_pid_nr(p), task_tgid_nr(p),
++		ppid, READ_ONCE(p->flags.words[1]), READ_ONCE(p->flags.words[0]), read_task_thread_flags(p));
++#else
+ 	pr_cont(" stack:%-5lu pid:%-5d tgid:%-5d ppid:%-6d task_flags:0x%04x flags:0x%08lx\n",
+ 		free, task_pid_nr(p), task_tgid_nr(p),
+ 		ppid, p->flags, read_task_thread_flags(p));
++#endif
+ 
+ 	print_worker_info(KERN_INFO, p);
+@@ -8862,7 +9000,13 @@
+ 		rq->cpu = i;
+ 		rq->online = 0;
++#ifdef __K3_NATIVE_T27__
++		rq->idle_stamp = (rq_u64_t){};
++		rq->max_idle_balance_cost = (rq_u64_t){ sysctl_sched_migration_cost, 0 };
++		rq->avg_idle = k3_pelt_add(rq->max_idle_balance_cost, rq->max_idle_balance_cost);
++#else
+ 		rq->idle_stamp = 0;
+ 		rq->avg_idle = 2*sysctl_sched_migration_cost;
+ 		rq->max_idle_balance_cost = sysctl_sched_migration_cost;
++#endif
+ 
+ 		INIT_LIST_HEAD(&rq->cfs_tasks);
+@@ -8899,5 +9043,9 @@
+ 
+ 	set_load_weight(&init_task, false);
++#ifdef __K3_NATIVE_T27__
++	init_task.se.slice = (rq_u64_t){ sysctl_sched_base_slice, 0 },
++#else
+ 	init_task.se.slice = sysctl_sched_base_slice,
++#endif
+ 
+ 	/*
+@@ -8921,5 +9069,10 @@
+ 	 * when this runqueue becomes "idle".
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* The clone3 selector record is empty for the initial task. */
++	__sched_fork((u64){}, current);
++#else
+ 	__sched_fork(0, current);
++#endif
+ 	init_idle(current, smp_processor_id());
+ 
+@@ -9115,5 +9268,9 @@
+ 			continue;
+ 
++#ifdef __K3_NATIVE_T27__
++		p->se.exec_start = (rq_u64_t){};
++#else
+ 		p->se.exec_start = 0;
++#endif
+ 		schedstat_set(p->stats.wait_start,  0);
+ 		schedstat_set(p->stats.sleep_start, 0);
+--- a/kernel/sched/debug.c
++++ b/kernel/sched/debug.c
+@@ -1297,5 +1297,10 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_scale.h>
++void resched_latency_warn(int cpu, rq_u64_t latency)
++#else
+ void resched_latency_warn(int cpu, u64 latency)
++#endif
+ {
+ 	static DEFINE_RATELIMIT_STATE(latency_check_ratelimit, 60 * 60 * HZ, 1);
+@@ -1304,6 +1309,13 @@
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	char ns[27];
++	ns[k3_num_to_str54(ns, 26, &latency, 0)] = 0;
++	pr_err("sched: CPU %d need_resched set for > %s ns (%d ticks) without schedule\n",
++	       cpu, ns, cpu_rq(cpu)->ticks_without_resched);
++#else
+ 	pr_err("sched: CPU %d need_resched set for > %llu ns (%d ticks) without schedule\n",
+ 	       cpu, latency, cpu_rq(cpu)->ticks_without_resched);
++#endif
+ 	dump_stack();
+ }
+--- a/kernel/sched/idle.c
++++ b/kernel/sched/idle.c
+@@ -19,5 +19,8 @@
+ #endif
+ #include "smp.h"
+-#ifndef K3_IDLE_POLICY
++#ifdef __K3_NATIVE_T27__
++#include "pelt.h"
++#include "stats.h"
++#endif
+ 
+ /* Linker adds these: start and end of __cpuidle functions */
+@@ -502,6 +505,4 @@
+ 		do_idle();
+ }
+-#endif
+-#if !defined(__K3_NATIVE_T27__) || defined(K3_IDLE_POLICY)
+ 
+ /*
+@@ -598,4 +599,12 @@
+ {
+ 	struct sched_entity *se = &rq->idle->se;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t now = rq_clock_task(rq);
++	rq_u64_t delta_exec = k3_rq_sub(now, se->exec_start);
++
++	if ((!delta_exec.low && !delta_exec.high) || delta_exec.high > LONG_MAX ||
++	    (delta_exec.high == LONG_MAX && delta_exec.low > LONG_MAX))
++		return;
++#else
+ 	u64 now = rq_clock_task(rq);
+ 	s64 delta_exec;
+@@ -604,4 +613,5 @@
+ 	if (unlikely(delta_exec <= 0))
+ 		return;
++#endif
+ 
+ 	se->exec_start = now;
+@@ -636,3 +646,2 @@
+ 	.update_curr		= update_curr_idle,
+ };
+-#endif
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -980,5 +980,9 @@
+ {
+ 	struct task_struct *donor = rq->donor;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 delta_exec;
++#else
+ 	s64 delta_exec;
++#endif
+ 
+ 	if (donor->sched_class != &rt_sched_class)
+@@ -986,5 +990,9 @@
+ 
+ 	delta_exec = update_curr_common(rq);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!delta_exec.low && !delta_exec.high))
++#else
+ 	if (unlikely(delta_exec <= 0))
++#endif
+ 		return;
+ 
+@@ -1110,5 +1118,9 @@
+ 
+ 			rt_rq->highest_prio.curr =
++#ifdef __K3_NATIVE_T27__
++				find_first_bit(array->bitmap, MAX_RT_PRIO + 1);
++#else
+ 				sched_find_first_bit(array->bitmap);
++#endif
+ 		}
+ 
+@@ -1681,5 +1693,9 @@
+ 	int idx;
+ 
++#ifdef __K3_NATIVE_T27__
++	idx = find_first_bit(array->bitmap, MAX_RT_PRIO + 1);
++#else
+ 	idx = sched_find_first_bit(array->bitmap);
++#endif
+ 	BUG_ON(idx >= MAX_RT_PRIO);
+ 
+diff --git a/kernel/sched/rt_policy.c b/kernel/sched/rt_policy.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/sched/rt_policy.c
+@@ -0,0 +1,55 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * These are the scheduling policy related scheduler files, built
++ * in a single compilation unit for build efficiency reasons.
++ *
++ * ( Incidentally, the size of the compilation unit is roughly
++ *   comparable to core.c and fair.c, the other two big
++ *   compilation units. This helps balance build time, while
++ *   coalescing source files to amortize header inclusion
++ *   cost. )
++ *
++ * core.c and fair.c are built separately.
++ */
++
++/* Headers: */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
++#include <linux/sched/clock.h>
++#include <linux/sched/cputime.h>
++#include <linux/sched/hotplug.h>
++#include <linux/sched/isolation.h>
++#include <linux/sched/posix-timers.h>
++#include <linux/sched/rt.h>
++
++#include <linux/cpuidle.h>
++#include <linux/jiffies.h>
++#include <linux/kobject.h>
++#include <linux/livepatch.h>
++#include <linux/pm.h>
++#include <linux/psi.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_SCHED_CLASS_EXT)
++#include <linux/rhashtable.h>
++#endif
++#include <linux/seq_buf.h>
++#include <linux/seqlock_api.h>
++#include <linux/slab.h>
++#include <linux/suspend.h>
++#include <linux/tsacct_kern.h>
++#include <linux/vtime.h>
++#include <linux/sysrq.h>
++#include <linux/percpu-rwsem.h>
++
++#include <uapi/linux/sched/types.h>
++
++#include "sched.h"
++#include "smp.h"
++
++#include "autogroup.h"
++#include "stats.h"
++#include "pelt.h"
++
++/* Source code modules: */
++
++#include "rt.c"
+--- a/kernel/sched/build_policy.c
++++ b/kernel/sched/build_policy.c
+@@ -53,13 +53,11 @@
+ /* Source code modules: */
+ 
+-#ifdef __K3_NATIVE_T27__
+-#define K3_IDLE_POLICY
+-#endif
++#ifndef __K3_NATIVE_T27__
+ #include "idle.c"
+-#ifdef __K3_NATIVE_T27__
+-#undef K3_IDLE_POLICY
+ #endif
+ 
++#ifndef __K3_NATIVE_T27__
+ #include "rt.c"
++#endif
+ #include "cpudeadline.c"
+ 
+--- a/kernel/sched/build_utility.c
++++ b/kernel/sched/build_utility.c
+@@ -89,5 +89,7 @@
+ 
+ #include "cpupri.c"
++#ifndef __K3_NATIVE_T27__
+ #include "stop_task.c"
++#endif
+ 
+ #include "topology.c"
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -1588,5 +1588,9 @@
+  * rt scheduler that did not consumed that time.
+  */
++#ifdef __K3_NATIVE_T27__
++void dl_server_update_idle(struct sched_dl_entity *dl_se, __k3_u54 delta_exec)
++#else
+ void dl_server_update_idle(struct sched_dl_entity *dl_se, s64 delta_exec)
++#endif
+ {
+ 	if (dl_se->dl_server_active && dl_se->dl_runtime && dl_se->dl_defer)

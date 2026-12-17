@@ -14,7 +14,7 @@ static inline unsigned long __get_wchan(struct task_struct *task)
     unsigned long pc = 0;
     if (!base)
         return 0;
-    unsigned long slot = READ_ONCE(task->thread.wait_frame) - (unsigned long)base;
+    unsigned long slot = READ_ONCE(task->k3_wait_frame) - (unsigned long)base;
     while (slot >= sizeof(struct thread_info) && slot <= THREAD_SIZE - 2) {
         unsigned long next = READ_ONCE(base[slot]) - (unsigned long)base;
         unsigned long link = READ_ONCE(base[slot + 1]);

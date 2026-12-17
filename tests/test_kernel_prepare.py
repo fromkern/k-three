@@ -1007,6 +1007,18 @@ halt
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        # One contiguous callback table per built-in scheduling class.
+        stride=None
+        for name,unit in [('idle','idle'),('rt','rt_policy'),('stop','stop_task')]:
+            table=idle if unit=='idle' else build_unit('kernel/sched',unit)
+            record=next(sec for sec in table['sections'] if sec['name']=='__'+name+'_sched_class')
+            if stride is None:stride=record['size']
+            if not stride or stride!=record['size'] or not any(
+                    sym['global'] and sym['name']=='g_'+name+'_sched_class' and
+                    sym['offset']==record['offset'] for sym in table['symbols']):
+                raise ValueError('inconsistent scheduler class '+name)
+            if unit!='idle':requires(table,{'fn_update_curr_common'})
+            if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
              {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
@@ -1018,6 +1030,10 @@ halt
                                      'fn_preempt_disable','fn_preempt_enable','fn_arch_local_irq_disable',
                                      'fn_arch_local_irq_enable','g_runqueues'},
              {'fn_sys_sched_yield','fn_yield'}),
+            ('kernel/sched','core',{'fn___switch_to','fn_update_rq_clock','g___sched_class_highest',
+                                     'g___sched_class_lowest','g_dl_sched_class','g_fair_sched_class',
+                                     'g_stop_sched_class','g_idle_sched_class','g_rt_sched_class'},
+             {'fn_sched_init','fn_schedule','fn_schedule_idle','fn_try_to_wake_up'}),
             ('kernel/sched','wchan',{'g___sched_text_start','g___sched_text_end',
                                       'fn_arch_local_irq_disable','fn_arch_local_irq_enable'},
              {'fn_get_wchan','fn_in_sched_functions'}),
