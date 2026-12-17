@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from k3elf_sections import INITCALLS, INITCALL_LEVELS, PROPERTIES
+from k3elf_sections import INITCALLS, INITCALL_LEVELS, PROPERTIES, linux_notes
 
 ROOT=Path(__file__).resolve().parents[1]
 R=3**27
@@ -182,6 +182,7 @@ def linker_sets():
     layouts={LITERALS:(1,None,None),UWORD:(1,None,None),ARITH:(1,None,None),
              '.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
              '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
+             '.k3.linux.notes':(1,'g___start_notes','g___stop_notes'),
              '__param':(7,'g___start___param','g___stop___param'),
              '.init.setup':(3,'g___setup_start','g___setup_end')}
     layouts['.con_initcall.init']=(1,'g___con_initcall_start','g___con_initcall_end')
@@ -217,9 +218,14 @@ def plan_sections(objects,base,footprint):
         stack=initial_stack(obj)
         end=len(obj['words'])
         spans=[]
+        # /sys/kernel/notes is an ELF octet stream, not the private T27
+        # build record. Keep the original in place for native references.
+        notes = linux_notes(obj) if obj.get('sections') else b''
+        payloads['.k3.linux.notes'].extend(notes)
+        collected += len(notes)
         for section in reversed(obj.get('sections',())):
             name=section['name']
-            if name not in layouts:continue
+            if name not in layouts or name=='.k3.linux.notes':continue
             if name in TEXT_SETS:
                 require(all(later in TEXT_SETS and TEXT_SETS.index(later)>TEXT_SETS.index(name)
                             for _,_,later,_ in spans),'invalid trailing text set order')
@@ -262,7 +268,8 @@ def plan_sections(objects,base,footprint):
             unique=collected-collected_before
             growth=THREAD_WORDS-stack['size'] if stack else 0
             contributions.append(dict(input_cells=len(obj['words']),
-                                      pooled_savings_cells=len(obj['words'])-end-unique,
+                                      pooled_savings_cells=len(obj['words'])-end-unique+len(notes),
+                                      note_octets=len(notes),
                                       padding_cells=padding,stack_growth_cells=growth,
                                       required_cells=end+unique+padding+growth))
         require(base+placed+collected<=R,'linked image exceeds architectural namespace')
@@ -275,12 +282,14 @@ def plan_sections(objects,base,footprint):
         padding_cells=sum(item[3] for item in plan)
         stack_cells=sum(THREAD_WORDS-stack['size'] for stack,_,_,_ in plan if stack)
         saved=sum(last-first for _,_,spans,_ in plan for first,last,_,_ in spans)-collected
-        require(raw+padding_cells+stack_cells-saved==total,'inconsistent image accounting')
+        note_cells=len(payloads['.k3.linux.notes'])
+        saved+=note_cells
+        require(raw+padding_cells+stack_cells+note_cells-saved==total,'inconsistent image accounting')
         require(sum(row['required_cells'] for row in contributions)==total,
                 'inconsistent per-input accounting')
         footprint['contributions']=contributions
         footprint.update(required_cells=total,capacity_cells=WORDS,
-                         input_cells=raw,padding_cells=padding_cells,stack_growth_cells=stack_cells,
+                         input_cells=raw,note_octets=note_cells,padding_cells=padding_cells,stack_growth_cells=stack_cells,
                          pooled_savings_cells=saved,excess_cells=max(0,total-WORDS),
                          literal_cells=len(payloads[LITERALS]),distinct_literals=len(literals),
                          runtime_cells=sum(len(payloads[key]) for key in RUNTIME_SETS),

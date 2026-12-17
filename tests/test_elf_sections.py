@@ -500,6 +500,16 @@ int main(void){return 42;}
             expected=(struct.pack('<III8s8s',6,6,256,b'Linux',b'salt!')+
                       struct.pack('<III8sI',6,4,257,b'Linux',lto))
             self.assertEqual(raw.count(expected),1)
+            for base in (1000000, (3**27-1)//2-4):
+                footprint={}
+                words,_,layout=link([native],base,'fn_main',footprint=footprint)
+                start=layout['exports']['g___start_notes']-base
+                stop=layout['exports']['g___stop_notes']-base
+                self.assertEqual(bytes(words[start:stop]),expected)
+                self.assertEqual(footprint['note_octets'],len(expected))
+                self.assertEqual(footprint['required_cells'],len(words))
+                self.assertEqual(footprint['input_cells']-footprint['pooled_savings_cells']+
+                                 footprint['padding_cells']+len(expected),len(words))
             self.assertIn('.note.Linux',self.run_tool(['readelf','-n',obj]).stdout)
             obj.write_bytes(raw.replace(expected,expected[:-1]+b'X'))
             with self.assertRaises(ValueError):read_object(obj)
