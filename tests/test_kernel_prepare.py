@@ -685,6 +685,10 @@ int k3_verify_mm_inherit(void)
         requires(file_unit,{'fn_fput_close','fn_fput_close_sync'})
         if not {'fn_sys_close','fn_filp_close'}<={s['name'] for s in file_unit['symbols'] if s['global']}:
             raise ValueError('missing file close providers')
+        advice=build_unit('mm','fadvise')
+        requires(advice,{'fn___filemap_fdatawrite_range','fn_force_page_cache_ra','fn_invalidate_mapping_pages','fn_k3_s54_combine'})
+        if not {'fn_generic_fadvise','fn_vfs_fadvise'}<={s['name'] for s in advice['symbols'] if s['global']}:
+            raise ValueError('missing page-cache advice providers')
         parser=build_unit('lib','parser')
         requires(parser,{'fn_kstrtou64','fn_simple_strtoul'})
         if not {'fn_match_token','fn_match_u64'}<={s['name'] for s in parser['symbols'] if s['global']}:
@@ -914,7 +918,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell')
     imports=[]
     body=[]
     build_unit('lib','ctype')

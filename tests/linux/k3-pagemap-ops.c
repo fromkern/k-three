@@ -3,6 +3,7 @@
 #include <linux/async.h>
 #include <linux/fs_context.h>
 #include <linux/writeback.h>
+#include <asm/k3_fadvise.h>
 
 int k3_pagemap_ops(void);
 int k3_pagemap_ops(void)
@@ -31,5 +32,21 @@ int k3_pagemap_ops(void)
     pos.low = -1;
     if (k3_position_index(pos, true) != 10460353203UL ||
         k3_position_index(pos, false) != 10460353202UL) return 7;
+    loff_t zero = { 0 }, neg = { -1, 0 }, one = { 1, 0 }, two = { 2, 0 };
+    loff_t full = { 729, 0 }, max = K3_OFFSET_MAX, end = one;
+    if (k3_advice_end(neg, one, &end) || k3_advice_end(one, neg, &end) ||
+        end.low != 1 || end.high) return 8;
+    if (!k3_advice_end(zero, zero, &end) || k3_s54_compare(&end, &max) ||
+        !k3_advice_end(max, two, &end) || k3_s54_compare(&end, &max) ||
+        k3_advice_preserve_last(end, full)) return 9;
+    if (!k3_advice_end(zero, full, &end) || end.low != 728 || end.high ||
+        k3_advice_preserve_last(end, max)) return 10;
+    if (!k3_advice_end(one, full, &end) || end.low != 729 || end.high ||
+        !k3_advice_preserve_last(end, max)) return 11;
+    loff_t eof = { 730, 0 };
+    if (k3_advice_preserve_last(end, eof)) return 12;
+    loff_t midpoint = { LONG_MAX, 0 };
+    if (!k3_advice_end(midpoint, two, &end) ||
+        end.low != LONG_MIN || end.high != 1) return 13;
     return 0;
 }

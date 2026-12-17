@@ -1,0 +1,151 @@
+--- a/mm/fadvise.c
++++ b/mm/fadvise.c
+@@ -8,6 +8,9 @@
+  *		Initial version.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kernel.h>
+ #include <linux/file.h>
+ #include <linux/fs.h>
+@@ -22,6 +25,10 @@
+ #include <asm/unistd.h>
+ 
+ #include "internal.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_fadvise.h>
++#include <asm/k3_fmode.h>
++#endif
+ 
+ /*
+  * POSIX_FADV_WILLNEED could set PG_Referenced, and POSIX_FADV_NOREUSE could
+@@ -37,13 +44,21 @@
+ 	pgoff_t start_index;
+ 	pgoff_t end_index;
+ 	unsigned long nrpages;
++#ifdef __K3_NATIVE_T27__
++	const fmode_t none = { };
++	const loff_t cache_limit = K3_PAGE_CACHE_LIMIT;
++#endif
+ 
+ 	inode = file_inode(file);
+ 	if (S_ISFIFO(inode->i_mode))
+ 		return -ESPIPE;
+ 
+ 	mapping = file->f_mapping;
++#ifdef __K3_NATIVE_T27__
++	if (!mapping || !k3_advice_end(offset, len, &endbyte))
++#else
+ 	if (!mapping || len < 0)
++#endif
+ 		return -EINVAL;
+ 
+ 	bdi = inode_to_bdi(mapping->host);
+@@ -64,6 +79,7 @@
+ 		return 0;
+ 	}
+ 
++#ifndef __K3_NATIVE_T27__
+ 	/*
+ 	 * Careful about overflows. Len == 0 means "as much as possible".  Use
+ 	 * unsigned math because signed overflows are undefined and UBSan
+@@ -74,40 +90,68 @@
+ 		endbyte = LLONG_MAX;
+ 	else
+ 		endbyte--;		/* inclusive */
++#endif
+ 
+ 	switch (advice) {
+ 	case POSIX_FADV_NORMAL:
+ 		file->f_ra.ra_pages = bdi->ra_pages;
+ 		spin_lock(&file->f_lock);
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&file->f_mode, k3_fmode_join(FMODE_RANDOM, FMODE_NOREUSE), none);
++#else
+ 		file->f_mode &= ~(FMODE_RANDOM | FMODE_NOREUSE);
++#endif
+ 		spin_unlock(&file->f_lock);
+ 		break;
+ 	case POSIX_FADV_RANDOM:
+ 		spin_lock(&file->f_lock);
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&file->f_mode, none, FMODE_RANDOM);
++#else
+ 		file->f_mode |= FMODE_RANDOM;
++#endif
+ 		spin_unlock(&file->f_lock);
+ 		break;
+ 	case POSIX_FADV_SEQUENTIAL:
+ 		file->f_ra.ra_pages = bdi->ra_pages * 2;
+ 		spin_lock(&file->f_lock);
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&file->f_mode, FMODE_RANDOM, none);
++#else
+ 		file->f_mode &= ~FMODE_RANDOM;
++#endif
+ 		spin_unlock(&file->f_lock);
+ 		break;
+ 	case POSIX_FADV_WILLNEED:
+ 		/* First and last PARTIAL page! */
++#ifdef __K3_NATIVE_T27__
++		start_index = k3_cache_range_index(offset);
++		if (start_index == ULONG_MAX)
++			break;
++		end_index = k3_cache_range_index(endbyte);
++#else
+ 		start_index = offset >> PAGE_SHIFT;
+ 		end_index = endbyte >> PAGE_SHIFT;
++#endif
+ 
+ 		/* Careful about overflow on the "+1" */
+ 		nrpages = end_index - start_index + 1;
+ 		if (!nrpages)
++#ifdef __K3_NATIVE_T27__
++			nrpages = ULONG_MAX;
++#else
+ 			nrpages = ~0UL;
++#endif
+ 
+ 		force_page_cache_readahead(mapping, file, start_index, nrpages);
+ 		break;
+ 	case POSIX_FADV_NOREUSE:
+ 		spin_lock(&file->f_lock);
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&file->f_mode, none, FMODE_NOREUSE);
++#else
+ 		file->f_mode |= FMODE_NOREUSE;
++#endif
+ 		spin_unlock(&file->f_lock);
+ 		break;
+ 	case POSIX_FADV_DONTNEED:
+@@ -119,8 +163,15 @@
+ 		 * preserved on the expectation that it is better to preserve
+ 		 * needed memory than to discard unneeded memory.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_compare(&offset, &cache_limit) >= 0)
++			break;
++		start_index = k3_position_index(offset, true);
++		end_index = k3_cache_range_index(endbyte);
++#else
+ 		start_index = (offset+(PAGE_SIZE-1)) >> PAGE_SHIFT;
+ 		end_index = (endbyte >> PAGE_SHIFT);
++#endif
+ 		/*
+ 		 * The page at end_index will be inclusively discarded according
+ 		 * by invalidate_mapping_pages(), so subtracting 1 from
+@@ -128,8 +179,12 @@
+ 		 * is page aligned or is at the end of file, we should not skip
+ 		 * that page - discarding the last page is safe enough.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_advice_preserve_last(endbyte, i_size_read(inode))) {
++#else
+ 		if ((endbyte & ~PAGE_MASK) != ~PAGE_MASK &&
+ 				endbyte != inode->i_size - 1) {
++#endif
+ 			/* First page is tricky as 0 - 1 = -1, but pgoff_t
+ 			 * is unsigned, so the end_index >= start_index
+ 			 * check below would be true and we'll discard the whole
