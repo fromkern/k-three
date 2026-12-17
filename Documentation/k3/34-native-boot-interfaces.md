@@ -27,6 +27,33 @@ retain the generic raw versus IRQ-protected access rules. The compiled
 IRQ setup references chip assignment and handler selection before vector
 installation. Timer delivery and scheduler startup remain unverified.
 
+## Fault recovery
+
+The UP nofault path checks each native cell with the RAM-only MMU command
+under local IRQ exclusion. User access requires a bound ASID and a temporary
+supervisor alias. MMIO, address-space wrap and permission failures are
+rejected. A partial copy can precede an error.
+
+Translation alone cannot guarantee that a first write has backing storage.
+The trap vector accepts a memory fault only at the guarded store PC in
+supervisor ASID zero. It redirects the saved PC to the error return.
+Without the installed vector or with a trap already active, the guarded
+store returns `-EFAULT` before writing. This is a single recovery site.
+General exception tables and nested fault recovery remain unsupported.
+
+The guest tests exhaust the allocation budget after mapping a page and
+compare the fault and ERET trace with the component link map. A separate
+unprotected store still takes the fatal path. Kbuild compiles the upstream
+`mm/maccess.o` callers. The tests execute their underlying copy primitives.
+
+## Scheduler units
+
+Deadline bandwidth uses 3^20 units and CPU capacity uses 3^10. Scaling a
+54-trit value divides by 3^10 before narrowing. A high quotient limb rules
+out a fit in any one-cell capacity. Scheduler feature switches occupy
+individual Boolean cells in upstream feature order. The decimal debug
+report reconstructs the Linux feature number only when read.
+
 ## Addresses and data
 
 - A base page spans 729 cells. Round down using unsigned division followed
@@ -36,6 +63,10 @@ installation. Timer delivery and scheduler startup remain unverified.
 - An order-N page block contains 3^N pages. `k3_buddy_pfns` returns the two
   other aligned PFNs in ascending order. The allocator still needs to
   validate and merge both siblings under the zone lock.
+- Linux block requests count 512-octet sectors using natural 54-trit
+  offsets. There is no integral sectors-per-page shift for 729 cells.
+  The BIO iterator and partition-flag tests cover arithmetic and metadata.
+  They do not establish block device I/O or filesystem support.
 - Character classification uses the upstream 256-entry table with one
   trit per class. Wider native values do not index that table. The guest
   checks ASCII classes, high cells and per-CPU exchange operations.
