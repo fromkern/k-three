@@ -77,17 +77,29 @@ installation. Timer delivery and scheduler startup remain unverified.
   the generation on replacement. These are internal representations, not
   disk, wire or userspace layouts.
 
-## Process exit and file operations
+## Process state and file operations
 
 - The upstream exit and wait object exports `sys_exit`, `do_exit` and
   `kernel_wait4`. Native wait selectors use one Boolean trit per option.
   A digit of two is invalid. The numeric Linux exit status is the least
   nonnegative residue of the argument modulo 256, multiplied by 256.
   This remains true for negative arguments.
-- On the single executor, entering lazy TLB mode clears the user-copy
-  binding. The supervisor stays in ASID zero and the saved trap ASID
-  survives. This does not implement allocation, switching or teardown
-  of a user address space.
+- Kbuild compiles upstream fork and CPU initialization. On the single
+  executor, a new mm owns a nonzero ASID. A copied context cannot drop
+  its parent's ASID. Creation and destruction exclude IRQs. A refused
+  create returns `-ENOMEM`. A refused destroy traps because the kernel
+  interface cannot report failure. Deferred teardown of an ASID saved
+  by a trap remains open.
+- The supervisor stays in ASID zero. Switching the mm selects the user
+  copy binding. Lazy TLB entry clears it. Release retains access through
+  the final child TID clear and futex wake. VM tests distinguish the same
+  virtual address in two address spaces. Return to a scheduled user task
+  remains unverified.
+- The initial UID, GID and project maps exclude the native unsigned
+  sentinel `-1`. Kernel capability sets hold 41 Boolean trits. The
+  capget/capset boundary converts each set to two UAPI u32 fields and
+  rejects non-octet cells on import. Tests cover the conversion and the
+  upstream objects. Syscall dispatch and credential changes remain untested.
 - Kbuild produces upstream scalar read/write, close, file release and
   PID query objects. File positions use signed 54-trit values. File table
   sizing scales the page budget by 729/10240 with wide intermediates.
