@@ -1,0 +1,256 @@
+--- a/kernel/task_work.c
++++ b/kernel/task_work.c
+@@ -212,5 +212,9 @@
+ 			head = NULL;
+ 			if (!work) {
++#ifdef __K3_NATIVE_T27__
++				if (k3_task_flags_test(&task->flags, &PF_EXITING))
++#else
+ 				if (task->flags & PF_EXITING)
++#endif
+ 					head = &work_exited;
+ 				else
+--- a/kernel/extable.c
++++ b/kernel/extable.c
+@@ -11,6 +11,10 @@
+ #include <linux/mutex.h>
+ #include <linux/init.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KPROBES)
+ #include <linux/kprobes.h>
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BPF_JIT)
+ #include <linux/filter.h>
++#endif
+ 
+ #include <asm/sections.h>
+@@ -31,5 +35,9 @@
+ 
+ /* Cleared by build time tools if the table is already sorted. */
++#ifdef __K3_NATIVE_T27__
++unsigned int __initdata __visible main_extable_sort_needed = 1;
++#else
+ u32 __initdata __visible main_extable_sort_needed = 1;
++#endif
+ 
+ /* Sort the kernel's built-in exception table */
+@@ -121,8 +129,12 @@
+ 	if (is_ftrace_trampoline(addr))
+ 		goto out;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KPROBES)
+ 	if (is_kprobe_optinsn_slot(addr) || is_kprobe_insn_slot(addr))
+ 		goto out;
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_BPF_JIT)
+ 	if (is_bpf_text_address(addr))
+ 		goto out;
++#endif
+ 	ret = 0;
+ out:
+--- a/include/linux/uaccess.h
++++ b/include/linux/uaccess.h
+@@ -11,4 +11,7 @@
+ 
+ #include <asm/uaccess.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/extable.h>
++#endif
+ #ifdef __K3_NATIVE_T27__
+ #include <linux/string.h>
+--- a/include/linux/bsearch.h
++++ b/include/linux/bsearch.h
+@@ -12,5 +12,9 @@
+ 
+ 	while (num > 0) {
++#ifdef __K3_NATIVE_T27__
++		pivot = base + (num / 2) * size;
++#else
+ 		pivot = base + (num >> 1) * size;
++#endif
+ 		result = cmp(key, pivot);
+ 
+@@ -22,5 +26,9 @@
+ 			num--;
+ 		}
++#ifdef __K3_NATIVE_T27__
++		num /= 2;
++#else
+ 		num >>= 1;
++#endif
+ 	}
+ 
+--- a/lib/bsearch.c
++++ b/lib/bsearch.c
+@@ -7,7 +7,14 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/bsearch.h>
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_KPROBES)
++#include <asm-generic/kprobes.h>
++#else
+ #include <linux/kprobes.h>
++#endif
+ 
+ /*
+--- a/lib/sort.c
++++ b/lib/sort.c
+@@ -11,8 +11,12 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/types.h>
+ #include <linux/export.h>
+ #include <linux/sort.h>
+ 
++#ifndef __K3_NATIVE_T27__
+ /**
+  * is_aligned - is this pointer & size okay for word-wide copying?
+@@ -98,4 +102,5 @@
+ 	} while (n);
+ }
++#endif
+ 
+ /**
+@@ -110,10 +115,16 @@
+ {
+ 	do {
++#ifdef __K3_NATIVE_T27__
++		unsigned long t = ((unsigned long *)a)[--n];
++		((unsigned long *)a)[n] = ((unsigned long *)b)[n];
++		((unsigned long *)b)[n] = t;
++#else
+ 		char t = ((char *)a)[--n];
+ 		((char *)a)[n] = ((char *)b)[n];
+ 		((char *)b)[n] = t;
++#endif
+ 	} while (n);
+ }
+-
++#ifndef __K3_NATIVE_T27__
+ /*
+  * The values are arbitrary as long as they can't be confused with
+@@ -125,4 +136,5 @@
+ #define SWAP_BYTES    (swap_r_func_t)2
+ #define SWAP_WRAPPER  (swap_r_func_t)3
++#endif
+ 
+ struct wrapper {
+@@ -135,4 +147,34 @@
+  * compiler decides not to inline this function.
+  */
++#ifdef __K3_NATIVE_T27__
++/* T27 has no spare function pointer tags. Adapt plain callbacks
++ * with real functions and reserve NULL for the default cell swap. */
++static void k3_swap_wrapper(void *a, void *b, int size, const void *priv)
++{
++	const struct wrapper *w = priv;
++	if (w->swap)
++		w->swap(a, b, size);
++	else
++		swap_bytes(a, b, size);
++}
++
++static int k3_cmp_wrapper(const void *a, const void *b, const void *priv)
++{
++	const struct wrapper *w = priv;
++	return w->cmp(a, b);
++}
++
++static void do_swap(void *a, void *b, size_t size, swap_r_func_t fn, const void *priv)
++{
++	if (fn)
++		fn(a, b, (int)size, priv);
++	else
++		swap_bytes(a, b, size);
++}
++
++#define _CMP_WRAPPER k3_cmp_wrapper
++#define SWAP_WRAPPER k3_swap_wrapper
++#define do_cmp(a, b, fn, priv) fn(a, b, priv)
++#else
+ static void do_swap(void *a, void *b, size_t size, swap_r_func_t swap_func, const void *priv)
+ {
+@@ -160,4 +202,5 @@
+ 	return cmp(a, b, priv);
+ }
++#endif
+ 
+ /**
+@@ -179,4 +222,10 @@
+  * code instead.
+  */
++#ifdef __K3_NATIVE_T27__
++static inline size_t k3_parent(size_t offset, size_t size)
++{
++	return ((offset / size - 1) / 2) * size;
++}
++#else
+ __attribute_const__ __always_inline
+ static size_t parent(size_t i, unsigned int lsbit, size_t size)
+@@ -186,4 +235,5 @@
+ 	return i / 2;
+ }
++#endif
+ 
+ #include <linux/sched.h>
+@@ -197,5 +247,7 @@
+ 	/* pre-scale counters for performance */
+ 	size_t n = num * size, a = (num/2) * size;
++#ifndef __K3_NATIVE_T27__
+ 	const unsigned int lsbit = size & -size;  /* Used to find parent */
++#endif
+ 	size_t shift = 0;
+ 
+@@ -203,4 +255,5 @@
+ 		return;
+ 
++#ifndef __K3_NATIVE_T27__
+ 	/* called from 'sort' without swap function, let's pick the default */
+ 	if (swap_func == SWAP_WRAPPER && !((struct wrapper *)priv)->swap)
+@@ -215,4 +268,5 @@
+ 			swap_func = SWAP_BYTES;
+ 	}
++#endif
+ 
+ 	/*
+@@ -227,10 +281,18 @@
+ 
+ 		if (a)			/* Building heap: sift down a */
++#ifdef __K3_NATIVE_T27__
++			a -= size * (1 + shift);
++#else
+ 			a -= size << shift;
++#endif
+ 		else if (n > 3 * size) { /* Sorting: Extract two largest elements */
+ 			n -= size;
+ 			do_swap(base, base + n, size, swap_func, priv);
+ 			shift = do_cmp(base + size, base + 2 * size, cmp_func, priv) <= 0;
++#ifdef __K3_NATIVE_T27__
++			a = size * (1 + shift);
++#else
+ 			a = size << shift;
++#endif
+ 			n -= size;
+ 			do_swap(base + a, base + n, size, swap_func, priv);
+@@ -258,8 +320,16 @@
+ 		/* Now backtrack from "b" to the correct location for "a" */
+ 		while (b != a && do_cmp(base + a, base + b, cmp_func, priv) >= 0)
++#ifdef __K3_NATIVE_T27__
++			b = k3_parent(b, size);
++#else
+ 			b = parent(b, lsbit, size);
++#endif
+ 		c = b;			/* Where "a" belongs */
+ 		while (b != a) {	/* Shift it into place */
++#ifdef __K3_NATIVE_T27__
++			b = k3_parent(b, size);
++#else
+ 			b = parent(b, lsbit, size);
++#endif
+ 			do_swap(base + b, base + c, size, swap_func, priv);
+ 		}

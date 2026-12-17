@@ -665,7 +665,7 @@ int k3_verify_mm_inherit(void)
     def build_unit(directory,unit):
         path=directory+'/'+unit+'.o'
         cmd=[('obj='+directory if arg.startswith('obj=') else arg) for arg in base]
-        run([*cmd,path],unit+'-kbuild')
+        run([*cmd,path],(directory+'-' if unit=='extable' else '')+unit+'-kbuild')
         return read_object(out/path)
     def requires(obj,names):
         refs={r['symbol'] for r in obj['relocations']}-{s['name'] for s in obj['symbols']}
@@ -982,6 +982,13 @@ halt
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
         for directory, unit, deps, providers in (
+            ('kernel','task_work',{'fn_k3_task_flags_test','fn_irq_work_queue','fn_kick_process'},
+             {'fn_task_work_add','fn_task_work_run','fn_task_work_cancel'}),
+            ('kernel','extable',{'fn_sort_extable','fn_search_extable','g___start___ex_table','g___stop___ex_table'},
+             {'fn_sort_main_extable','fn_search_exception_tables'}),
+            ('lib','extable',{'fn_sort','fn_bsearch'},{'fn_sort_extable','fn_search_extable'}),
+            ('lib','sort',{'fn___cond_resched'},
+             {'fn_sort','fn_sort_r','fn_sort_nonatomic','fn_sort_r_nonatomic'}),
             ('kernel','workqueue',{'fn_hash_long','fn_k3_hash_word','fn_k3_u54_div_word',
                                    'fn_kthread_create_on_node','fn_kthread_stop'},
              {'fn_queue_work_on','fn_workqueue_init','fn_workqueue_init_early','g_system_wq'}),
@@ -1074,13 +1081,14 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch')
     imports=[]
     body=[]
     build_unit('lib','ctype')
     user_string=build_unit('lib','strncpy_from_user')
     requires(user_string,{'fn_raw_copy_from_user'})
-    linked=[out/'lib/ctype.o',out/'lib/strncpy_from_user.o']
+    build_unit('lib','bsearch')
+    linked=[out/'lib/bsearch.o',out/'lib/ctype.o',out/'lib/strncpy_from_user.o']
     for i,unit in enumerate(units,171):
         stem='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(stem+'.c')).write_bytes((ROOT/'tests/linux'/(stem+'.c')).read_bytes())
