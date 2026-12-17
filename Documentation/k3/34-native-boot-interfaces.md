@@ -150,3 +150,32 @@ alignment nor reserved address bits. SMP and NMI observers are unsupported.
 The upstream mutex object compiles. VM checks cover the pair operations
 at the negative address endpoint and an unaligned owner value. They do
 not exercise a contended sleep or a scheduler context switch.
+
+## Process and file interfaces (component tests)
+
+- Ptrace option and access-mode masks use trit positions. PEEKSIGINFO
+  selectors cross a separate octet decoding boundary. The ptrace and
+  usermode-helper objects compile, but process launch is unverified.
+- The prlimit64 codec accepts eight little-endian octets per limit. It
+  rejects malformed octets and saturates values beyond the native range
+  to RLIM_INFINITY. Infinity encodes as eight 255s. Native sysinfo uses
+  unsigned cell counts for procs and mem_unit.
+- Upstream strncpy_from_user stops at NUL at the end of a mapped page.
+  Continuing into an unmapped page returns -EFAULT. Truncation uses
+  signed T54 offsets, an inclusive last position and -1 for EOF.
+- Native command-line byte, short and ushort parameters have 9, 18 and
+  18 trits respectively. The ullong parameter uses two unsigned T27
+  limbs. The decimal getter appends a newline and NUL, counting only
+  the former. Numeric helper tests cover overflow without mutation.
+
+The VM tests call components directly. They do not establish syscall
+dispatch, an init process, working file descriptors or a guest console.
+
+## Conditional syscalls
+
+In the pinned boot configuration, kernel/sys_ni.o defines 279 weak
+function aliases at the address of upstream sys_ni_syscall. A strong
+provider overrides its weak alias in either link order. A direct guest
+call to fn_sys_io_setup without a provider returned -38 (-ENOSYS) at
+both tested load bases. This tests the fallback function and relocation,
+not a trap, syscall number assignment or userspace ABI.
