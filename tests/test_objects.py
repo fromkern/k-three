@@ -38,7 +38,7 @@ class NativeObjects(unittest.TestCase):
         assembly.write_text(source)
         self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
         return obj
-    def execute(self,objects,base=2**32+3):
+    def execute(self,objects,base=2**32+3,expected=42):
         image=self.path/'linked.k3b'; mapping=self.path/'linked.json'
         command=LINK+['--base',str(base),'--map',str(mapping),'-o',str(image)]+list(map(str,objects))
         self.run_tool(command)
@@ -51,9 +51,27 @@ class NativeObjects(unittest.TestCase):
         self.assertEqual((header[3],header[4],header[5]),
                          (metadata['entry'],base,metadata['word_count']))
         result=self.run_tool([VM,'--stack','2000000','-d',str(image)])
-        self.assertIn('r0 = 42\n',result.stdout)
+        self.assertIn(f'r0 = {expected}\n',result.stdout)
         self.assertIn('r7 = 2000000\n',result.stdout)
         return metadata
+
+    def test_weak_set_alias(self):
+        main=self.assemble('entry', '.section .text\n.global _start\n.extern selected\n_start: call selected\n halt\n')
+        fallback=self.assemble('fallback', '.section .text\n halt\nbase: li r0,#17\n ret\n.weak selected\n.set selected,base\n')
+        override=self.assemble('override', '.section .text\n.global selected\nselected: li r0,#42\n ret\n')
+        data=ld.read_object(fallback)
+        self.assertEqual(data['weak'],['selected'])
+        self.assertEqual({s['name']:s['offset'] for s in data['symbols']},{'selected':1,'base':1})
+        self.execute([main,fallback],expected=17)
+        strong=self.execute([main,override])['exports']['selected']
+        for order in ([fallback,override],[override,fallback]):
+            mapping=self.execute([main,*order])
+            self.assertEqual(mapping['exports']['selected'],strong +
+                             (len(data['words']) if order[0]==fallback else 0))
+        for directive in ('.set alias,missing', '.set base,base', '.set 1,base'):
+            src=self.path/'invalid.s'
+            src.write_text('.section .text\nbase: halt\n'+directive+'\n')
+            self.run_tool([ASM,'-r',str(src),'-o',str(self.path/'bad.o')],False)
 
     def test_current_ip_tracks_relocated_instruction(self):
         source=self.path/'ip.c'

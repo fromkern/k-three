@@ -6,7 +6,7 @@
  *   .string "..."     emit null-terminated ASCII string words
  *   .ascii "..."      emit ASCII string words without null terminator
  *   .space N          emit N zero words (.zero N is an alias)
- *   .equ NAME, VAL    define a symbolic constant (.set is an alias)
+ *   .equ NAME, VAL    define a symbolic constant (.set also accepts a prior label in object mode)
  *   .include "path"   include another assembly source file
  *
  * Literals:
@@ -1180,6 +1180,42 @@ static void assemble_instruction(assembler_t *as, int line,
 
 static bool run_pass(assembler_t *as, const char *filepath, int pass, int64_t *pc_out, int depth);
 
+static void define_label(assembler_t *as, int lineno, const char *name, int64_t pc)
+{
+    if (g_object_mode && !object_symbol_valid(name)) {
+        report(as, lineno, "invalid object symbol");
+        return;
+    }
+    if (find_label(as, name) >= 0) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "duplicate label '%.63s'", name);
+        report(as, lineno, msg);
+        return;
+    }
+    if (as->nlabels >= K3_MAX_LABELS) {
+        report(as, lineno, "too many labels");
+        return;
+    }
+    if ((size_t)as->nlabels == as->label_capacity) {
+        size_t capacity = as->label_capacity ? as->label_capacity * 2 : 128;
+        if (capacity > K3_MAX_LABELS) capacity = K3_MAX_LABELS;
+        if (capacity > SIZE_MAX / sizeof(*as->labels)) {
+            report(as, lineno, "label allocation size overflow");
+            return;
+        }
+        label_t *labels = realloc(as->labels, capacity * sizeof(*labels));
+        if (!labels) {
+            report(as, lineno, "cannot allocate labels");
+            return;
+        }
+        as->labels = labels;
+        as->label_capacity = capacity;
+    }
+    safe_strcpy(as->labels[as->nlabels].name, name, sizeof(as->labels[0].name));
+    as->labels[as->nlabels].addr = pc;
+    as->nlabels++;
+}
+
 static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pass, int64_t *pc_out, int depth)
 {
     char line[1024];
@@ -1209,39 +1245,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
         rest = buf;
         while (take_label(rest, name, sizeof(name), &rest)) {
             if (pass == 1) {
-                if (g_object_mode && !object_symbol_valid(name)) {
-                    report(as, lineno, "invalid object symbol");
-                    continue;
-                }
-                if (find_label(as, name) >= 0) {
-                    char msg[96];
-                    snprintf(msg, sizeof(msg), "duplicate label '%s'", name);
-                    report(as, lineno, msg);
-                    continue;
-                }
-                if (as->nlabels >= K3_MAX_LABELS) {
-                    report(as, lineno, "too many labels");
-                    continue;
-                }
-                if ((size_t)as->nlabels == as->label_capacity) {
-                    size_t capacity = as->label_capacity ? as->label_capacity * 2 : 128;
-                    if (capacity > K3_MAX_LABELS) capacity = K3_MAX_LABELS;
-                    if (capacity > SIZE_MAX / sizeof(*as->labels)) {
-                        report(as, lineno, "label allocation size overflow");
-                        continue;
-                    }
-                    label_t *labels = realloc(as->labels, capacity * sizeof(*labels));
-                    if (!labels) {
-                        report(as, lineno, "cannot allocate labels");
-                        continue;
-                    }
-                    as->labels = labels;
-                    as->label_capacity = capacity;
-                }
-                snprintf(as->labels[as->nlabels].name,
-                         sizeof(as->labels[0].name), "%s", name);
-                as->labels[as->nlabels].addr = pc;
-                as->nlabels++;
+                define_label(as, lineno, name, pc);
             }
         }
 
@@ -1301,7 +1305,21 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
         if (strcmp(in.mnem, ".EQU") == 0 || strcmp(in.mnem, ".SET") == 0) {
             if (in.nops == 2) {
                 int64_t val = 0;
-                if (parse_integer(as, in.ops[1], &val)) {
+                bool numeric = parse_integer(as, in.ops[1], &val);
+                /* A section-relative alias inherits the label offset, not
+                 * its binding. Only already defined targets are supported. */
+                if (g_object_mode && !strcmp(in.mnem, ".SET") &&
+                    !numeric && object_symbol_valid(in.ops[1])) {
+                    if (pass == 1) {
+                        int target = find_label(as, in.ops[1]);
+                        if (target < 0 || find_equ(as, in.ops[0]) >= 0)
+                            report(as, lineno, "invalid or undefined .set alias");
+                        else
+                            define_label(as, lineno, in.ops[0], as->labels[target].addr);
+                    }
+                    continue;
+                }
+                if (numeric) {
                     if (pass == 1) {
                         int eq = find_equ(as, in.ops[0]);
                         if (eq < 0 && as->nequs < K3_MAX_EQUS) {
