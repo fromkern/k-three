@@ -982,6 +982,8 @@ halt
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
         for directory, unit, deps, providers in (
+            ('kernel','params',{'fn_k3_num_to_str54','fn_kstrtoull','fn_kstrtouint','fn_kstrtoint'},
+             {'fn_parse_args','fn_param_set_ullong','fn_param_get_ullong','g_param_ops_ullong'}),
             ('kernel','task_work',{'fn_k3_task_flags_test','fn_irq_work_queue','fn_kick_process'},
              {'fn_task_work_add','fn_task_work_run','fn_task_work_cancel'}),
             ('kernel','extable',{'fn_sort_extable','fn_search_extable','g___start___ex_table','g___stop___ex_table'},
@@ -1081,7 +1083,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params')
     imports=[]
     body=[]
     build_unit('lib','ctype')

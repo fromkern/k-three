@@ -1,0 +1,74 @@
+--- a/kernel/params.c
++++ b/kernel/params.c
+@@ -4,4 +4,7 @@
+  * Copyright (C) 2001 Rusty Russell.
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/ctype.h>
+ #include <linux/device.h>
+@@ -232,12 +235,37 @@
+ 
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_params.h>
++STANDARD_PARAM_DEF(byte, unsigned char, "%i", k3_param_byte);
++STANDARD_PARAM_DEF(short, short, "%i", k3_param_short);
++STANDARD_PARAM_DEF(ushort, unsigned short, "%i", k3_param_ushort);
++#else
+ STANDARD_PARAM_DEF(byte,	unsigned char,		"%hhu",		kstrtou8);
+ STANDARD_PARAM_DEF(short,	short,			"%hi",		kstrtos16);
+ STANDARD_PARAM_DEF(ushort,	unsigned short,		"%hu",		kstrtou16);
++#endif
+ STANDARD_PARAM_DEF(int,		int,			"%i",		kstrtoint);
+ STANDARD_PARAM_DEF(uint,	unsigned int,		"%u",		kstrtouint);
+ STANDARD_PARAM_DEF(long,	long,			"%li",		kstrtol);
+ STANDARD_PARAM_DEF(ulong,	unsigned long,		"%lu",		kstrtoul);
++#ifdef __K3_NATIVE_T27__
++int param_set_ullong(const char *val, const struct kernel_param *kp)
++{
++	return kstrtoull(val, 0, kp->arg);
++}
++int param_get_ullong(char *buffer, const struct kernel_param *kp)
++{
++	return k3_param_format54(buffer, kp->arg);
++}
++const struct kernel_param_ops param_ops_ullong = {
++	.set = param_set_ullong,
++	.get = param_get_ullong,
++};
++EXPORT_SYMBOL(param_set_ullong);
++EXPORT_SYMBOL(param_get_ullong);
++EXPORT_SYMBOL(param_ops_ullong);
++#else
+ STANDARD_PARAM_DEF(ullong,	unsigned long long,	"%llu",		kstrtoull);
++#endif
+ STANDARD_PARAM_DEF(hexint,	unsigned int,		"%#08x", 	kstrtouint);
+ 
+@@ -440,5 +468,5 @@
+ 
+ 		if (*num == max) {
+-			pr_err("%s: can only take %i arguments\n", name, max);
++			pr_err("%s: can only take %u arguments\n", name, max);
+ 			return -EINVAL;
+ 		}
+@@ -459,5 +487,5 @@
+ 
+ 	if (*num < min) {
+-		pr_err("%s: needs at least %i arguments\n", name, min);
++		pr_err("%s: needs at least %u arguments\n", name, min);
+ 		return -EINVAL;
+ 	}
+--- a/include/linux/moduleparam.h
++++ b/include/linux/moduleparam.h
+@@ -479,5 +479,9 @@
+ extern int param_set_ullong(const char *val, const struct kernel_param *kp);
+ extern int param_get_ullong(char *buffer, const struct kernel_param *kp);
++#ifdef __K3_NATIVE_T27__
++#define param_check_ullong(name, p) __param_check(name, p, __k3_u54)
++#else
+ #define param_check_ullong(name, p) __param_check(name, p, unsigned long long)
++#endif
+ 
+ extern const struct kernel_param_ops param_ops_hexint;
