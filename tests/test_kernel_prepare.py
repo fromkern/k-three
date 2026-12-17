@@ -998,6 +998,11 @@ halt
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
              {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
+            ('kernel','ucount',{'fn_rcuref_get_slowpath','fn_rcuref_put_slowpath','fn_kvfree_call_rcu',
+                                 'fn_hash_long','fn_k3_atomic_long_dec_if_positive'},
+             {'fn_alloc_ucounts','fn_put_ucounts','fn_dec_ucount','g_init_ucounts'}),
+            ('lib','rcuref',{'fn_warn_slowpath_fmt','fn_k3_atomic_try_cmpxchg'},
+             {'fn_rcuref_get_slowpath','fn_rcuref_put_slowpath'}),
             ('kernel','async',{'fn_ktime_get','fn_queue_work_node','fn_alloc_workqueue_noprof'},
              {'fn_async_init','fn_async_synchronize_full','fn_async_schedule_node_domain'}),
             ('kernel','smpboot',{'fn_kthread_create_on_cpu','fn_kthread_park'},
@@ -1122,6 +1127,9 @@ halt
     # Run the same open flag object used by fs/open.o, with its real wire codecs.
     policy=build_unit('fs','open_flags')
     requires(policy,{'fn_k3_wire_get','fn_k3_wire_put'})
+    (source/'arch/k3/lib/k3-ucount-ops.c').write_bytes((ROOT/'tests/linux/k3-ucount-ops.c').read_bytes())
+    build_unit('arch/k3/lib','k3-ucount-ops')
+    extra.append(('k3-ucount',[start,out/'arch/k3/lib/k3-ucount-ops.o',*native],2000000))
     (source/'arch/k3/lib/k3-open-ops.c').write_bytes((ROOT/'tests/linux/k3-open-ops.c').read_bytes())
     build_unit('arch/k3/lib','k3-open-ops')
     extra.append(('k3-open',[start,out/'arch/k3/lib/k3-open-ops.o',out/'fs/open_flags.o',*native],2000000))

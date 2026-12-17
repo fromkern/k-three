@@ -57,3 +57,15 @@ _Bool k3_atomic_long_dec_and_test(atomic_long_t *v){return k3_atomic_dec_and_tes
 _Bool k3_atomic_long_inc_and_test(atomic_long_t *v){return k3_atomic_inc_and_test(v);}
 _Bool k3_atomic_long_sub_and_test(long value,atomic_long_t *v){return k3_atomic_sub_and_test(value,v);}
 _Bool k3_atomic_long_add_negative(long value,atomic_long_t *v){return k3_atomic_add_negative(value,v);}
+
+long k3_atomic_long_dec_if_positive(atomic_long_t *v)
+{
+    long old = atomic_long_read(v);
+    while (old > 0) {
+        long next = old - 1;
+        if (atomic_long_try_cmpxchg(v, &old, next))
+            return next;
+    }
+    /* Linux returns the prospective value even when no store occurs. */
+    return old - 1;
+}

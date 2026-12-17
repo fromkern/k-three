@@ -1,0 +1,157 @@
+--- a/include/linux/user_namespace.h
++++ b/include/linux/user_namespace.h
+@@ -9,5 +9,9 @@
+ #include <linux/nsproxy.h>
+ #include <linux/ns_common.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/rculist.h>
++#else
+ #include <linux/rculist_nulls.h>
++#endif
+ #include <linux/sched.h>
+ #include <linux/workqueue.h>
+@@ -142,5 +146,9 @@
+ 
+ struct ucounts {
++#ifdef __K3_NATIVE_T27__
++	struct hlist_node node;
++#else
+ 	struct hlist_nulls_node node;
++#endif
+ 	struct user_namespace *ns;
+ 	kuid_t uid;
+--- a/include/linux/rcuref.h
++++ b/include/linux/rcuref.h
+@@ -10,4 +10,16 @@
+ #include <linux/rcupdate.h>
+ 
++#ifdef __K3_NATIVE_T27__
++/* The negative half of a balanced atomic word follows INT_MAX in
++ * unsigned order. Split it into saturation and release zones and
++ * keep the two reset points away from either edge of each zone.
++ */
++#define RCUREF_ONEREF     0U
++#define RCUREF_MAXREF     ((unsigned int)INT_MAX)
++#define RCUREF_SATURATED  (RCUREF_MAXREF + INT_MAX / 4U)
++#define RCUREF_RELEASED   (UINT_MAX - INT_MAX / 2U)
++#define RCUREF_DEAD       (UINT_MAX - INT_MAX / 4U)
++#define RCUREF_NOREF      UINT_MAX
++#else
+ #define RCUREF_ONEREF		0x00000000U
+ #define RCUREF_MAXREF		0x7FFFFFFFU
+@@ -16,4 +28,5 @@
+ #define RCUREF_DEAD		0xE0000000U
+ #define RCUREF_NOREF		0xFFFFFFFFU
++#endif
+ 
+ /**
+--- a/kernel/ucount.c
++++ b/kernel/ucount.c
+@@ -15,4 +15,13 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++/* No bucket migration or immediate node reuse: kfree_rcu delays
++ * reclamation. A normal RCU hlist needs no tagged end pointer.
++ * Seven index trits cover at least the upstream 1024 buckets.
++ */
++#define UCOUNTS_HASHTABLE_BITS 7
++#define UCOUNTS_HASHTABLE_ENTRIES (1UL << UCOUNTS_HASHTABLE_BITS)
++static struct hlist_head ucounts_hashtable[UCOUNTS_HASHTABLE_ENTRIES];
++#else
+ #define UCOUNTS_HASHTABLE_BITS 10
+ #define UCOUNTS_HASHTABLE_ENTRIES (1 << UCOUNTS_HASHTABLE_BITS)
+@@ -20,4 +29,5 @@
+ 	[0 ... UCOUNTS_HASHTABLE_ENTRIES - 1] = HLIST_NULLS_HEAD_INIT(0)
+ };
++#endif
+ static DEFINE_SPINLOCK(ucounts_lock);
+ 
+@@ -131,7 +141,25 @@
+ 
+ static struct ucounts *find_ucounts(struct user_namespace *ns, kuid_t uid,
++#ifdef __K3_NATIVE_T27__
++				    struct hlist_head *hashent)
++#else
+ 				    struct hlist_nulls_head *hashent)
++#endif
+ {
+ 	struct ucounts *ucounts;
++#ifdef __K3_NATIVE_T27__
++	struct ucounts *found = NULL;
++
++	rcu_read_lock();
++	hlist_for_each_entry_rcu(ucounts, hashent, node) {
++		if (uid_eq(ucounts->uid, uid) && ucounts->ns == ns &&
++		    rcuref_get(&ucounts->count)) {
++			found = ucounts;
++			break;
++		}
++	}
++	rcu_read_unlock();
++	return found;
++#else
+ 	struct hlist_nulls_node *pos;
+ 
+@@ -144,12 +172,21 @@
+ 	}
+ 	return NULL;
++#endif
+ }
+ 
+ static void hlist_add_ucounts(struct ucounts *ucounts)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct hlist_head *hashent = ucounts_hashentry(ucounts->ns, ucounts->uid);
++#else
+ 	struct hlist_nulls_head *hashent = ucounts_hashentry(ucounts->ns, ucounts->uid);
++#endif
+ 
+ 	spin_lock_irq(&ucounts_lock);
++#ifdef __K3_NATIVE_T27__
++	hlist_add_head_rcu(&ucounts->node, hashent);
++#else
+ 	hlist_nulls_add_head_rcu(&ucounts->node, hashent);
++#endif
+ 	spin_unlock_irq(&ucounts_lock);
+ }
+@@ -157,5 +194,9 @@
+ struct ucounts *alloc_ucounts(struct user_namespace *ns, kuid_t uid)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct hlist_head *hashent = ucounts_hashentry(ns, uid);
++#else
+ 	struct hlist_nulls_head *hashent = ucounts_hashentry(ns, uid);
++#endif
+ 	struct ucounts *ucounts, *new;
+ 
+@@ -180,5 +221,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	hlist_add_head_rcu(&new->node, hashent);
++#else
+ 	hlist_nulls_add_head_rcu(&new->node, hashent);
++#endif
+ 	get_user_ns(new->ns);
+ 	spin_unlock_irq(&ucounts_lock);
+@@ -192,5 +237,9 @@
+ 	if (rcuref_put(&ucounts->count)) {
+ 		spin_lock_irqsave(&ucounts_lock, flags);
++#ifdef __K3_NATIVE_T27__
++		hlist_del_rcu(&ucounts->node);
++#else
+ 		hlist_nulls_del_rcu(&ucounts->node);
++#endif
+ 		spin_unlock_irqrestore(&ucounts_lock, flags);
+ 
+--- a/lib/rcuref.c
++++ b/lib/rcuref.c
+@@ -175,4 +175,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/rcuref.h>

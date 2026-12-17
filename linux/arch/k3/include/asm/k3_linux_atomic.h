@@ -112,6 +112,8 @@ long k3_atomic_long_inc_return(atomic_long_t *v);
 #define atomic_dec_return_release k3_atomic_dec_return
 long k3_atomic_long_dec_return(atomic_long_t *v);
 #define atomic_long_dec_return k3_atomic_long_dec_return
+long k3_atomic_long_dec_if_positive(atomic_long_t *v);
+#define atomic_long_dec_if_positive k3_atomic_long_dec_if_positive
 #define atomic_long_dec_return_relaxed k3_atomic_long_dec_return
 #define atomic_long_dec_return_acquire k3_atomic_long_dec_return
 #define atomic_long_dec_return_release k3_atomic_long_dec_return
