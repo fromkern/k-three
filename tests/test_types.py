@@ -404,6 +404,8 @@ int main(void){struct Entry entries[3];struct Entry *p=&entries[0];
           'range_down':'int a[4]={[2 ... 0]=3};',
           'range_end':'int a[4]={[2 ... 4]=3};',
           'range_local':'int f(void){int a[3]={[0 ... 2]=3};return a[0];}',
+          'frame_deep':'void *f(void){return __builtin_frame_address(1);}',
+          'frame_dynamic':'void *f(int x){return __builtin_frame_address(x);}',
           'return_deep':'void *f(void){return __builtin_return_address(1);}',
           'return_dynamic':'void *f(int x){return __builtin_return_address(x);}',
           'jump_unknown':'int f(void){goto missing;}',
@@ -635,6 +637,17 @@ int main(void){return *h.lock.rlock.p+h.lock.rlock.n+*first.p+h.a[1].n;}''')
             return n;
         }""",base=(3**27-1)//2-100)
 
+    def test_frame_address_exposes_saved_frame_and_link(self):
+        self.execute("""
+        int inner(void *frame, void *link, int a, int b, int c){
+            void **fp=__builtin_frame_address(0);
+            return fp[0]==frame && fp[1]==link ? a+b+c : 0;
+        }
+        int outer(void){
+            return inner(__builtin_frame_address(0),__builtin_return_address(0),10,12,20);
+        }
+        int main(void){return outer();}
+        """)
     def test_return_address_is_call_site_specific_and_restored(self):
         self.execute("""
         void *nested(void){return __builtin_return_address(0);}

@@ -389,10 +389,10 @@ direct_call:
                 g_nodes[n].arguments[g_nodes[n].argc++]=arg;
             } while(match_tok(TOK_COMMA));
             expect_tok(TOK_RPAREN,"')' after function arguments");
-            if(!strcmp(name,"__builtin_return_address")) {
+            if(!strcmp(name,"__builtin_return_address") || !strcmp(name,"__builtin_frame_address")) {
                 int64_t level;
                 if(g_nodes[n].argc!=1 || !evaluate_constant(g_nodes[n].arguments[0],&level) || level!=0)
-                    type_error("native return address requires constant level zero");
+                    type_error("native frame and return addresses require constant level zero");
                 g_nodes[n].type=pointer_type(2);
             } else if(strcmp(name,"print")==0 || strcmp(name,"putc")==0 || strcmp(name,"puts")==0 || strcmp(name,"halt")==0 || strcmp(name,"__builtin_trap")==0 || strcmp(name,"__builtin_k3_compiler_barrier")==0 || strcmp(name,"__builtin_constant_p")==0) {
                 int count=(strcmp(name,"print")==0 || strcmp(name,"putc")==0 || strcmp(name,"puts")==0 || strcmp(name,"__builtin_constant_p")==0) ? 1 : 0;
@@ -1023,6 +1023,10 @@ static void emit_direct_argument(FILE *out,int n,int reg)
 }
 static void emit_call_value(FILE *out,expression *e)
 {
+    if(!strcmp(e->name,"__builtin_frame_address")) {
+        /* r3 points at the caller frame and link saved at function entry. */
+        fprintf(out,"    mov r0, r3\n");return;
+    }
     if(!strcmp(e->name,"__builtin_return_address")) {
         /* T27 callers save and restore the link register around nested calls. */
         fprintf(out,"    mov r0, r6\n");return;
