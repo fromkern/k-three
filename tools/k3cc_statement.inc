@@ -60,6 +60,15 @@ static bool expression_statement_start(void)
     default:return true;
     }
 }
+/* A normal expression balances its temporaries. Only transfers back to
+ * an enclosing loop/switch need that expression's entry SP. Keep the
+ * original save and restore around opaque native assembly as well. */
+struct expression_stack_scope {
+    struct expression_stack_scope *outer;
+    int marker;
+    bool needed;
+};
+static struct expression_stack_scope *g_expression_stack;
 static int parse_statement_expression(void)
 {
     if(!g_in_function) type_error("statement expression requires a function scope");
@@ -70,8 +79,10 @@ static int parse_statement_expression(void)
     int marker=(int)g_frame_words++;
     if(g_frame_words>g_frame_max) g_frame_max=g_frame_words;
     g_statement_marker=marker;g_statement_parse_depth++;g_scope_local_start=g_local_count;
+    struct expression_stack_scope scope={g_expression_stack,marker,false};
+    g_expression_stack=&scope;
     FILE *body=compiler_stage();
-    fprintf(body,"    li r1, #%d\n    add r1, r3, r1\n    store r7, [r1]\n",-marker-1);
+
     expect_tok(TOK_LBRACE,"'{' in statement expression");
     int first=g_target_count,count=declare_local_labels();
     int type=2,last=-1;bool lvalue=false;
@@ -105,8 +116,17 @@ static int parse_statement_expression(void)
     expect_tok(TOK_RBRACE,"'}' in statement expression");
     expire_local_labels(first,count);
     emit_cleanups(body,saved_locals);
-    /* r1 may hold the final lvalue address. Do not clobber it or r0. */
-    fprintf(body,"    li r2, #%d\n    add r2, r3, r2\n    load r7, [r2]\n",-marker-1);
+    g_expression_stack=scope.outer;
+    if(scope.needed) {
+        FILE *wrapped=compiler_stage();
+        emit_integer_load(wrapped,1,-marker-1);
+        fprintf(wrapped,"    add r1, r3, r1\n    store r7, [r1]\n");
+        compiler_copy_stage(wrapped,body);
+        body=wrapped;
+        /* Preserve a final scalar in r0 or lvalue address in r1. */
+        emit_integer_load(body,2,-marker-1);
+        fprintf(body,"    add r2, r3, r2\n    load r7, [r2]\n");
+    }
     int fragment=retain_statement_fragment(body);
     g_statement_parse_depth--;g_statement_marker=saved_marker;
     g_scope_local_start=saved_scope;g_local_count=saved_locals;g_frame_words=saved_words;

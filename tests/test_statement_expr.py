@@ -33,6 +33,15 @@ class StatementExpressions(unittest.TestCase):
             self.assertIn('r0 = 42\n',result.stdout)
             self.assertIn('r7 = 2000000\n',result.stdout)
             self.assertIn('status=halted',result.stdout)
+    def test_save_stack_only_when_needed(self):
+        self.execute("int main(void){return 2+({int x=39;x+({1;});});}")
+        code=(self.path/'unit.s').read_text()
+        self.assertNotIn('store r7, [r1]',code)
+        self.execute('int main(void){return 2+({asm("push r0");40;});}')
+        code=(self.path/'unit.s').read_text()
+        self.assertIn('store r7, [r1]',code)
+        self.assertIn('load r7, [r2]',code)
+
     def test_cleanup_reverse_order_and_return_snapshot(self):
         self.execute("""
         int trace;

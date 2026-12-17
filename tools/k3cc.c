@@ -1119,7 +1119,14 @@ static bool parse_condition(FILE *out,bool *always_true,int label,bool repeat)
  * scopes exited by break/continue. The fixed local frame is reserved once. */
 static void emit_control_stack_restore(FILE *out,int marker)
 {
-    if(marker>=0) fprintf(out,"    li r1, #%d\n    add r1, r3, r1\n    load r7, [r1]\n",-marker-1);
+    if(marker>=0) {
+        struct expression_stack_scope *scope=g_expression_stack;
+        while(scope && scope->marker!=marker) scope=scope->outer;
+        if(!scope) type_error("missing expression stack marker");
+        scope->needed=true;
+        emit_integer_load(out,1,-marker-1);
+        fprintf(out,"    add r1, r3, r1\n    load r7, [r1]\n");
+    }
     else fprintf(out,"    li r1, __frame_%d\n    sub r7, r3, r1\n",g_frame_label);
 }
 
