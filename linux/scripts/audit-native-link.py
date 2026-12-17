@@ -22,12 +22,12 @@ TARGETS = [
     'arch/k3/kernel/time.o', 'arch/k3/kernel/sys_k3.o',
     'arch/k3/kernel/ptrace.o',
     'init/main.o', 'init/do_mounts.o', 'init/version.o', 'init/version-timestamp.o', 'init/init_task.o', 'kernel/sched/core.o', 'kernel/sched/build_utility.o',
-    'mm/init-mm.o', 'mm/maccess.o', 'mm/filemap.o', 'mm/readahead.o', 'mm/fadvise.o', 'mm/oom_kill.o', 'kernel/resource.o', 'kernel/user.o', 'kernel/sysctl.o', 'kernel/capability.o', 'lib/errseq.o', 'kernel/nsproxy.o', 'kernel/nscommon.o', 'kernel/nstree.o', 'lib/rbtree.o', 'kernel/pid.o', 'kernel/cred.o',
+    'mm/init-mm.o', 'mm/maccess.o', 'mm/filemap.o', 'mm/swap.o', 'mm/readahead.o', 'mm/fadvise.o', 'mm/oom_kill.o', 'kernel/resource.o', 'kernel/user.o', 'kernel/sysctl.o', 'kernel/capability.o', 'lib/errseq.o', 'kernel/nsproxy.o', 'kernel/nscommon.o', 'kernel/nstree.o', 'lib/rbtree.o', 'kernel/pid.o', 'kernel/cred.o',
     'fs/file.o', 'kernel/fork.o', 'kernel/cpu.o', 'lib/parser.o', 'kernel/locking/mutex.o', 'fs/rw_scalar.o', 'fs/file_table.o', 'fs/fs_struct.o', 'kernel/signal.o', 'kernel/ptrace.o', 'kernel/umh.o', 'kernel/sys.o', 'lib/strncpy_from_user.o', 'mm/page-writeback.o', 'mm/backing-dev.o', 'kernel/restart_syscall.o', 'kernel/exit.o', 'kernel/time/sleep_timeout.o', 'kernel/irq/dummychip.o',
     'kernel/irq/irqdesc.o', 'kernel/irq/chip.o', 'kernel/softirq.o',
     'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o', 'kernel/printk/nbcon.o',
     'kernel/panic.o', 'lib/cmdline.o', 'lib/find_bit.o',
-    'lib/irq_regs.o', 'lib/ctype.o', 'lib/string.o', 'lib/ratelimit.o', 'mm/mempool.o',
+    'kernel/printk/printk_safe.o', 'lib/refcount.o', 'lib/dump_stack.o', 'lib/irq_regs.o', 'lib/ctype.o', 'lib/string.o', 'lib/ratelimit.o', 'mm/mempool.o',
     'drivers/char/random.o', 'arch/k3/lib/random_linux.o',
 ]
 

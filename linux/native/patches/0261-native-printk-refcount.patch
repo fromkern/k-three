@@ -1,0 +1,66 @@
+--- a/lib/refcount.c
++++ b/lib/refcount.c
+@@ -4,4 +4,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mutex.h>
+ #include <linux/refcount.h>
+--- a/lib/dump_stack.c
++++ b/lib/dump_stack.c
+@@ -5,12 +5,20 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kernel.h>
+ #include <linux/buildid.h>
+ #include <linux/export.h>
+ #include <linux/sched.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/cred.h>
++#endif
+ #include <linux/sched/debug.h>
+ #include <linux/smp.h>
+ #include <linux/atomic.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KEXEC_CORE)
+ #include <linux/kexec.h>
++#endif
+ #include <linux/utsname.h>
+ #include <linux/stop_machine.h>
+@@ -59,5 +67,9 @@
+ 	       __kuid_val(current_real_cred()->euid),
+ 	       current->pid, current->comm,
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KEXEC_CORE)
+ 	       kexec_crash_loaded() ? "Kdump: loaded " : "",
++#else
++	       "",
++#endif
+ 	       print_tainted(),
+ 	       init_utsname()->release,
+--- a/kernel/printk/printk_safe.c
++++ b/kernel/printk/printk_safe.c
+@@ -4,10 +4,20 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <linux/string.h>
++#endif
+ #include <linux/preempt.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KGDB_KDB)
+ #include <linux/kdb.h>
++#endif
+ #include <linux/smp.h>
+ #include <linux/cpumask.h>
+ #include <linux/printk.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KPROBES)
+ #include <linux/kprobes.h>
++#endif
+ 
+ #include "internal.h"

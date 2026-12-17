@@ -1,0 +1,57 @@
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -85,6 +85,12 @@
+  * So (20 - PAGE_SHIFT) converts between pages and MB
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_page_units.h>
++#define PAGES_TO_MB(pages) (k3_pages_to_kib(pages) / 1024UL)
++#define MB_TO_PAGES(mb) k3_mib_to_pages(mb)
++#else
+ #define PAGES_TO_MB(pages) ((pages) >> (20 - PAGE_SHIFT))
+ #define MB_TO_PAGES(mb)    ((mb) << (20 - PAGE_SHIFT))
++#endif
+ 
+ #ifdef CONFIG_SYSCTL
+--- a/mm/swap.c
++++ b/mm/swap.c
+@@ -15,4 +15,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mm.h>
+ #include <linux/sched.h>
+@@ -120,5 +123,9 @@
+ 		goto over_limit;
+ 	/* Background threads must not consume admin reserves. */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->flags, &PF_KTHREAD))
++#else
+ 	if (current->flags & PF_KTHREAD)
++#endif
+ 		goto over_limit;
+ 	/* Neither must interrupt contexts on behalf of the interrupted task. */
+@@ -532,5 +539,9 @@
+ 	/* see the comment in lru_gen_folio_seq() */
+ 	if (lru_gen_enabled() && !folio_test_unevictable(folio) &&
++#ifdef __K3_NATIVE_T27__
++	    lru_gen_in_fault() && !k3_task_flags_test(&current->flags, &PF_MEMALLOC))
++#else
+ 	    lru_gen_in_fault() && !(current->flags & PF_MEMALLOC))
++#endif
+ 		folio_set_active(folio);
+ 
+@@ -551,5 +562,11 @@
+ 	VM_BUG_ON_FOLIO(folio_test_lru(folio), folio);
+ 
++#ifdef __K3_NATIVE_T27__
++	vm_flags_t flags = k3_vm_intersection(&vma->vm_flags,
++					      k3_vm_join(VM_LOCKED, VM_SPECIAL));
++	if (unlikely(k3_vm_any(&flags, VM_LOCKED) && !k3_vm_any(&flags, VM_SPECIAL)))
++#else
+ 	if (unlikely((vma->vm_flags & (VM_LOCKED | VM_SPECIAL)) == VM_LOCKED))
++#endif
+ 		mlock_new_folio(folio);
+ 	else

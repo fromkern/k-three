@@ -12,15 +12,31 @@ static inline unsigned long k3_pages_to_kib(unsigned long pages)
            ((pages % 1024UL) * PAGE_SIZE) / 1024UL;
 }
 
-/* Parse a KiB limit into whole pages. Leave the old limit untouched
- * when the result cannot be represented in a native page count. */
+/* Both supported units fit in a word even when multiplied by the
+ * largest remainder (PAGE_SIZE - 1). Keep output intact on overflow. */
+static inline _Bool k3_units_to_pages(unsigned long count, unsigned long unit,
+                                      unsigned long *pages)
+{
+    if (unit != 1024UL && unit != 1024UL * 1024UL)
+        __builtin_trap();
+    unsigned long whole = count / PAGE_SIZE;
+    unsigned long tail = (count % PAGE_SIZE) * unit / PAGE_SIZE;
+    if (whole > (0UL - 1UL - tail) / unit)
+        return 0;
+    *pages = whole * unit + tail;
+    return 1;
+}
+
 static inline _Bool k3_kib_to_pages(unsigned long kib, unsigned long *pages)
 {
-    unsigned long whole = kib / PAGE_SIZE;
-    unsigned long tail = (kib % PAGE_SIZE) * 1024UL / PAGE_SIZE;
-    if (whole > (0UL - 1UL - tail) / 1024UL)
-        return 0;
-    *pages = whole * 1024UL + tail;
-    return 1;
+    return k3_units_to_pages(kib, 1024UL, pages);
+}
+
+static inline unsigned long k3_mib_to_pages(unsigned long mib)
+{
+    unsigned long pages;
+    if (!k3_units_to_pages(mib, 1024UL * 1024UL, &pages))
+        __builtin_trap();
+    return pages;
 }
 #endif
