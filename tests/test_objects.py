@@ -561,6 +561,8 @@ data: .word 0
         self.assertEqual(info['pooled_savings_cells'],0)
         self.assertEqual(info['stack_growth_cells'],0)
         self.assertEqual(info['excess_cells'],28)
+        self.assertEqual([r['required_cells'] for r in info['contributions']],[ld.WORDS,1,27])
+        self.assertEqual(info['contributions'][2]['padding_cells'],26)
         self.assertNotIn('placed_cells',info)
     def test_large_image_capacity_and_full_width_placement(self):
         # Keep every format/tool at the same declared bound, without weakening

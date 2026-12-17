@@ -100,6 +100,12 @@ def audit(work, build):
     except ValueError as exc:
         error = str(exc)
         layout = None
+    if 'contributions' in footprint:
+        # Names follow the same input order used for relocation and pooling.
+        rows = footprint.pop('contributions')
+        if len(rows) != len(inputs):
+            raise ValueError('incomplete input accounting')
+        footprint['by_object'] = dict(zip(inputs, rows))
     summary = dict(scope='selected upstream boot dependencies', kbuild_exit=status,
                    objects=list(inputs), missing_objects=missing, section_cells=sections,
                    unresolved=unresolved, duplicate_strong=conflicts, exports=exports,

@@ -211,7 +211,9 @@ def plan_sections(objects,base,footprint):
     literals={}
     runtimes={name:{} for name in RUNTIME_SETS}
     collected=0
+    contributions=[]
     for obj in objects:
+        collected_before=collected
         stack=initial_stack(obj)
         end=len(obj['words'])
         spans=[]
@@ -254,6 +256,15 @@ def plan_sections(objects,base,footprint):
             placed+=THREAD_WORDS-stack['size']
         if footprint is None:
             require(placed+collected<=WORDS,'linked image exceeds tool word capacity')
+        else:
+            # Charge shared records to their first input in link order.
+            # This measures layout cost, not savings from removing an input.
+            unique=collected-collected_before
+            growth=THREAD_WORDS-stack['size'] if stack else 0
+            contributions.append(dict(input_cells=len(obj['words']),
+                                      pooled_savings_cells=len(obj['words'])-end-unique,
+                                      padding_cells=padding,stack_growth_cells=growth,
+                                      required_cells=end+unique+padding+growth))
         require(base+placed+collected<=R,'linked image exceeds architectural namespace')
         plan.append((stack,end,spans,padding))
     total=placed+collected
@@ -265,6 +276,9 @@ def plan_sections(objects,base,footprint):
         stack_cells=sum(THREAD_WORDS-stack['size'] for stack,_,_,_ in plan if stack)
         saved=sum(last-first for _,_,spans,_ in plan for first,last,_,_ in spans)-collected
         require(raw+padding_cells+stack_cells-saved==total,'inconsistent image accounting')
+        require(sum(row['required_cells'] for row in contributions)==total,
+                'inconsistent per-input accounting')
+        footprint['contributions']=contributions
         footprint.update(required_cells=total,capacity_cells=WORDS,
                          input_cells=raw,padding_cells=padding_cells,stack_growth_cells=stack_cells,
                          pooled_savings_cells=saved,excess_cells=max(0,total-WORDS),

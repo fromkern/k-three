@@ -298,6 +298,9 @@ int f(int n){return "actual"[n]+key[n];}
             words,_,layout=link(inputs,base,'_start',footprint=info)
             self.assertEqual(info['distinct_runtimes'],1)
             self.assertEqual(info['pooled_savings_cells'],section['size'])
+            self.assertEqual([r['pooled_savings_cells'] for r in info['contributions']],
+                             [0,0,section['size'],0])
+            self.assertEqual(sum(r['required_cells'] for r in info['contributions']),len(words))
             self.assertNotIn('__k3_divmod',layout['exports'])
             image=self.path/'signed.k3b'
             self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,*objects,'-o',image])
