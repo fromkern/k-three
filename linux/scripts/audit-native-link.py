@@ -23,7 +23,7 @@ TARGETS = [
     'arch/k3/kernel/ptrace.o',
     'init/main.o', 'init/do_mounts.o', 'init/version.o', 'init/version-timestamp.o', 'init/init_task.o',
     # K3 builds the upstream yield operations and runqueue locks separately.
-    'kernel/sched/yield.o', 'kernel/sched/rq_lock.o',
+    'kernel/sched/pelt.o', 'kernel/sched/features.o', 'kernel/sched/yield.o', 'kernel/sched/rq_lock.o',
     'kernel/sched/core.o', 'kernel/sched/fair.o',
     'kernel/sched/build_policy.o', 'kernel/sched/build_utility.o',
     'mm/init-mm.o', 'mm/maccess.o', 'mm/filemap.o', 'mm/swap.o', 'mm/truncate.o', 'mm/readahead.o', 'mm/fadvise.o', 'mm/oom_kill.o', 'kernel/resource.o', 'kernel/user.o', 'kernel/sysctl.o', 'kernel/capability.o', 'lib/errseq.o', 'kernel/nsproxy.o', 'kernel/nscommon.o', 'kernel/nstree.o', 'lib/rbtree.o', 'kernel/pid.o', 'kernel/cred.o',

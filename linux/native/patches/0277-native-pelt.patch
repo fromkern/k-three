@@ -1,0 +1,534 @@
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -569,4 +569,8 @@
+  */
+ struct sched_avg {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 last_update_time, load_sum, runnable_sum;
++	unsigned long util_sum, period_contrib;
++#else
+ 	u64				last_update_time;
+ 	u64				load_sum;
+@@ -574,4 +578,5 @@
+ 	u32				util_sum;
+ 	u32				period_contrib;
++#endif
+ 	unsigned long			load_avg;
+ 	unsigned long			runnable_avg;
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -42,2 +42,3 @@
+ obj-$(CONFIG_K3) += yield.o
+ obj-$(CONFIG_K3) += rq_lock.o
++obj-$(CONFIG_K3) += pelt.o features.o
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -1234,5 +1234,9 @@
+ 	rq_u64_t			clock_task ____cacheline_aligned;
+ 	rq_u64_t			clock_pelt;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t		lost_idle_time;
++#else
+ 	unsigned long		lost_idle_time;
++#endif
+ 	rq_u64_t			clock_pelt_idle;
+ 	rq_u64_t			clock_idle;
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -8,4 +8,7 @@
+  *  Copyright (C) 1998-2024  Ingo Molnar, Red Hat
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #define INSTANTIATE_EXPORTED_MIGRATE_DISABLE
+ #include <linux/sched.h>
+@@ -176,10 +179,5 @@
+  * at compile time and compiler optimization based on features default.
+  */
+-#ifdef __K3_NATIVE_T27__
+-#define SCHED_FEAT(name, enabled) enabled,
+-__read_mostly struct k3_sched_features sysctl_sched_features = {{
+-#include "features.h"
+-}};
+-#else
++#ifndef __K3_NATIVE_T27__
+ #define SCHED_FEAT(name, enabled)	\
+ 	(1UL << __SCHED_FEAT_##name) * enabled |
+--- a/kernel/sched/sched-pelt.h
++++ b/kernel/sched/sched-pelt.h
+@@ -3,5 +3,9 @@
+ #include <linux/types.h>
+ 
++#ifdef __K3_NATIVE_T27__
++static const unsigned long runnable_avg_yN_inv[] __maybe_unused = {
++#else
+ static const u32 runnable_avg_yN_inv[] __maybe_unused = {
++#endif
+ 	0xffffffff, 0xfa83b2da, 0xf5257d14, 0xefe4b99a, 0xeac0c6e6, 0xe5b906e6,
+ 	0xe0ccdeeb, 0xdbfbb796, 0xd744fcc9, 0xd2a81d91, 0xce248c14, 0xc9b9bd85,
+--- a/kernel/sched/pelt.h
++++ b/kernel/sched/pelt.h
+@@ -5,5 +5,18 @@
+ 
+ #include "sched-pelt.h"
+-
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_pelt.h>
++#if defined(CONFIG_CFS_BANDWIDTH) || defined(CONFIG_SCHED_HW_PRESSURE) || defined(CONFIG_HAVE_SCHED_AVG_IRQ)
++#error T27 PELT needs native bandwidth, pressure and IRQ time accounting for these configurations
++#endif
++#endif
++
++#ifdef __K3_NATIVE_T27__
++int __update_load_avg_blocked_se(rq_u64_t now, struct sched_entity *se);
++int __update_load_avg_se(rq_u64_t now, struct cfs_rq *cfs_rq, struct sched_entity *se);
++int __update_load_avg_cfs_rq(rq_u64_t now, struct cfs_rq *cfs_rq);
++int update_rt_rq_load_avg(rq_u64_t now, struct rq *rq, int running);
++int update_dl_rq_load_avg(rq_u64_t now, struct rq *rq, int running);
++#else
+ int __update_load_avg_blocked_se(u64 now, struct sched_entity *se);
+ int __update_load_avg_se(u64 now, struct cfs_rq *cfs_rq, struct sched_entity *se);
+@@ -11,4 +24,5 @@
+ int update_rt_rq_load_avg(u64 now, struct rq *rq, int running);
+ int update_dl_rq_load_avg(u64 now, struct rq *rq, int running);
++#endif
+ bool update_other_load_avgs(struct rq *rq);
+ 
+@@ -22,10 +36,18 @@
+ #else /* !CONFIG_SCHED_HW_PRESSURE: */
+ static inline int
++#ifdef __K3_NATIVE_T27__
++update_hw_load_avg(rq_u64_t now, struct rq *rq, unsigned long capacity)
++#else
+ update_hw_load_avg(u64 now, struct rq *rq, u64 capacity)
++#endif
+ {
+ 	return 0;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned long hw_load_avg(struct rq *rq)
++#else
+ static inline u64 hw_load_avg(struct rq *rq)
++#endif
+ {
+ 	return 0;
+@@ -37,5 +59,9 @@
+ #else
+ static inline int
++#ifdef __K3_NATIVE_T27__
++update_irq_load_avg(struct rq *rq, unsigned long running)
++#else
+ update_irq_load_avg(struct rq *rq, u64 running)
++#endif
+ {
+ 	return 0;
+@@ -45,5 +71,9 @@
+ #define PELT_MIN_DIVIDER	(LOAD_AVG_MAX - 1024)
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned long get_pelt_divider(struct sched_avg *avg)
++#else
+ static inline u32 get_pelt_divider(struct sched_avg *avg)
++#endif
+ {
+ 	return PELT_MIN_DIVIDER + avg->period_contrib;
+@@ -75,10 +105,18 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline rq_u64_t rq_clock_pelt(struct rq *rq)
++#else
+ static inline u64 rq_clock_pelt(struct rq *rq)
++#endif
+ {
+ 	lockdep_assert_rq_held(rq);
+ 	assert_clock_updated(rq);
+ 
++#ifdef __K3_NATIVE_T27__
++	return k3_rq_sub(rq->clock_pelt, rq->lost_idle_time);
++#else
+ 	return rq->clock_pelt - rq->lost_idle_time;
++#endif
+ }
+ 
+@@ -106,5 +144,9 @@
+  *
+  */
++#ifdef __K3_NATIVE_T27__
++static inline void update_rq_clock_pelt(struct rq *rq, rq_u64_t delta)
++#else
+ static inline void update_rq_clock_pelt(struct rq *rq, s64 delta)
++#endif
+ {
+ 	if (unlikely(is_idle_task(rq->curr))) {
+@@ -129,8 +171,14 @@
+ 	 * computation
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	delta = k3_pelt_ratio(delta, arch_scale_cpu_capacity(cpu_of(rq)), SCHED_CAPACITY_SCALE);
++	delta = k3_pelt_ratio(delta, arch_scale_freq_capacity(cpu_of(rq)), SCHED_CAPACITY_SCALE);
++	rq->clock_pelt = k3_pelt_add(rq->clock_pelt, delta);
++#else
+ 	delta = cap_scale(delta, arch_scale_cpu_capacity(cpu_of(rq)));
+ 	delta = cap_scale(delta, arch_scale_freq_capacity(cpu_of(rq)));
+ 
+ 	rq->clock_pelt += delta;
++#endif
+ }
+ 
+@@ -146,6 +194,14 @@
+ static inline void update_idle_rq_clock_pelt(struct rq *rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long divider = ((LOAD_AVG_MAX - 1024) << SCHED_CAPACITY_SHIFT) - LOAD_AVG_MAX;
++#else
+ 	u32 divider = ((LOAD_AVG_MAX - 1024) << SCHED_CAPACITY_SHIFT) - LOAD_AVG_MAX;
++#endif
++#ifdef __K3_NATIVE_T27__
++	unsigned long util_sum = rq->cfs.avg.util_sum;
++#else
+ 	u32 util_sum = rq->cfs.avg.util_sum;
++#endif
+ 	util_sum += rq->avg_rt.util_sum;
+ 	util_sum += rq->avg_dl.util_sum;
+@@ -161,5 +217,10 @@
+ 	 */
+ 	if (util_sum >= divider)
++#ifdef __K3_NATIVE_T27__
++		rq->lost_idle_time = k3_pelt_add(rq->lost_idle_time,
++			k3_rq_sub(rq_clock_task(rq), rq->clock_pelt));
++#else
+ 		rq->lost_idle_time += rq_clock_task(rq) - rq->clock_pelt;
++#endif
+ 
+ 	_update_idle_rq_clock_pelt(rq);
+@@ -189,5 +250,9 @@
+ #else /* !CONFIG_CFS_BANDWIDTH: */
+ static inline void update_idle_cfs_rq_clock_pelt(struct cfs_rq *cfs_rq) { }
++#ifdef __K3_NATIVE_T27__
++static inline rq_u64_t cfs_rq_clock_pelt(struct cfs_rq *cfs_rq)
++#else
+ static inline u64 cfs_rq_clock_pelt(struct cfs_rq *cfs_rq)
++#endif
+ {
+ 	return rq_clock_pelt(rq_of(cfs_rq));
+--- a/kernel/sched/pelt.c
++++ b/kernel/sched/pelt.c
+@@ -25,4 +25,5 @@
+  */
+ #include "pelt.h"
++#ifndef K3_PELT_POLICY
+ 
+ /*
+@@ -30,4 +31,18 @@
+  *   val * y^n,    where y^32 ~= 0.5 (~1 scheduling period)
+  */
++#ifdef __K3_NATIVE_T27__
++_Static_assert(LOAD_AVG_PERIOD == 32 && ARRAY_SIZE(runnable_avg_yN_inv) == 32);
++static rq_u64_t decay_load(rq_u64_t val, unsigned long n)
++{
++	return k3_pelt_decay(val, n, runnable_avg_yN_inv);
++}
++
++static unsigned long decay_word(unsigned long val, unsigned long n)
++{
++	rq_u64_t wide = { val, 0 };
++
++	return k3_pelt_word(decay_load(wide, n));
++}
++#else
+ static u64 decay_load(u64 val, u64 n)
+ {
+@@ -55,13 +70,26 @@
+ 	return val;
+ }
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++static unsigned long __accumulate_pelt_segments(unsigned long periods, unsigned long d1, unsigned long d3)
++#else
+ static u32 __accumulate_pelt_segments(u64 periods, u32 d1, u32 d3)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	unsigned long c1, c2, c3 = d3; /* y^0 == 1 */
++#else
+ 	u32 c1, c2, c3 = d3; /* y^0 == 1 */
++#endif
+ 
+ 	/*
+ 	 * c1 = d1 y^p
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	c1 = decay_word(d1, periods);
++#else
+ 	c1 = decay_load((u64)d1, periods);
++#endif
+ 
+ 	/*
+@@ -74,5 +102,9 @@
+ 	 *              n=0        n=p
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	c2 = LOAD_AVG_MAX - decay_word(LOAD_AVG_MAX, periods) - 1024;
++#else
+ 	c2 = LOAD_AVG_MAX - decay_load(LOAD_AVG_MAX, periods) - 1024;
++#endif
+ 
+ 	return c1 + c2 + c3;
+@@ -100,8 +132,22 @@
+  *                     n=1
+  */
++#ifdef __K3_NATIVE_T27__
++static __always_inline bool
++accumulate_sum(rq_u64_t delta, struct sched_avg *sa,
++#else
+ static __always_inline u64
+ accumulate_sum(u64 delta, struct sched_avg *sa,
++#endif
+ 	       unsigned long load, unsigned long runnable, int running)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long contrib = delta.low;
++	rq_u64_t phase = { sa->period_contrib, 0 };
++	rq_u64_t elapsed = k3_pelt_add(delta, phase);
++	unsigned long tail = k3_u54_div_word(&elapsed, 1024);
++	/* Longer gaps have identical zero decay. Keep the exact phase. */
++	unsigned long periods = elapsed.high || elapsed.low > LOAD_AVG_PERIOD * 63 ?
++		LOAD_AVG_PERIOD * 63 + 1 : elapsed.low;
++#else
+ 	u32 contrib = (u32)delta; /* p == 0 -> delta < 1024 */
+ 	u64 periods;
+@@ -109,4 +155,5 @@
+ 	delta += sa->period_contrib;
+ 	periods = delta / 1024; /* A period is 1024us (~1ms) */
++#endif
+ 
+ 	/*
+@@ -117,10 +164,18 @@
+ 		sa->runnable_sum =
+ 			decay_load(sa->runnable_sum, periods);
++#ifdef __K3_NATIVE_T27__
++		sa->util_sum = decay_word((sa->util_sum), periods);
++#else
+ 		sa->util_sum = decay_load((u64)(sa->util_sum), periods);
++#endif
+ 
+ 		/*
+ 		 * Step 2
+ 		 */
++#ifdef __K3_NATIVE_T27__
++
++#else
+ 		delta %= 1024;
++#endif
+ 		if (load) {
+ 			/*
+@@ -135,7 +190,26 @@
+ 			 */
+ 			contrib = __accumulate_pelt_segments(periods,
++#ifdef __K3_NATIVE_T27__
++					1024 - sa->period_contrib, tail);
++#else
+ 					1024 - sa->period_contrib, delta);
++#endif
+ 		}
+ 	}
++#ifdef __K3_NATIVE_T27__
++	sa->period_contrib = tail;
++	rq_u64_t contribution = { contrib, 0 };
++
++	if (load)
++		sa->load_sum = k3_pelt_add(sa->load_sum, k3_pelt_ratio(contribution, load, 1));
++	if (runnable) {
++		contribution.low *= SCHED_CAPACITY_SCALE;
++		sa->runnable_sum = k3_pelt_add(sa->runnable_sum,
++				k3_pelt_ratio(contribution, runnable, 1));
++	}
++	if (running)
++		sa->util_sum += contrib * SCHED_CAPACITY_SCALE;
++	return periods != 0;
++#else
+ 	sa->period_contrib = delta;
+ 
+@@ -148,4 +222,5 @@
+ 
+ 	return periods;
++#endif
+ }
+ 
+@@ -179,7 +254,17 @@
+  */
+ static __always_inline int
++#ifdef __K3_NATIVE_T27__
++___update_load_sum(rq_u64_t now, struct sched_avg *sa,
++#else
+ ___update_load_sum(u64 now, struct sched_avg *sa,
++#endif
+ 		  unsigned long load, unsigned long runnable, int running)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t delta = k3_pelt_ticks(now, &sa->last_update_time);
++
++	if (!delta.low && !delta.high)
++		return 0;
++#else
+ 	u64 delta;
+ 
+@@ -203,4 +288,5 @@
+ 
+ 	sa->last_update_time += delta << 10;
++#endif
+ 
+ 	/*
+@@ -258,11 +344,20 @@
+ ___update_load_avg(struct sched_avg *sa, unsigned long load)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long divider = get_pelt_divider(sa);
++#else
+ 	u32 divider = get_pelt_divider(sa);
++#endif
+ 
+ 	/*
+ 	 * Step 2: update *_avg.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	sa->load_avg = k3_pelt_word(k3_pelt_ratio(sa->load_sum, load, divider));
++	sa->runnable_avg = k3_pelt_word(k3_pelt_ratio(sa->runnable_sum, 1, divider));
++#else
+ 	sa->load_avg = div_u64(load * sa->load_sum, divider);
+ 	sa->runnable_avg = div_u64(sa->runnable_sum, divider);
++#endif
+ 	WRITE_ONCE(sa->util_avg, sa->util_sum / divider);
+ }
+@@ -294,5 +389,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++int __update_load_avg_blocked_se(rq_u64_t now, struct sched_entity *se)
++#else
+ int __update_load_avg_blocked_se(u64 now, struct sched_entity *se)
++#endif
+ {
+ 	if (___update_load_sum(now, &se->avg, 0, 0, 0)) {
+@@ -305,5 +404,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++int __update_load_avg_se(rq_u64_t now, struct cfs_rq *cfs_rq, struct sched_entity *se)
++#else
+ int __update_load_avg_se(u64 now, struct cfs_rq *cfs_rq, struct sched_entity *se)
++#endif
+ {
+ 	if (___update_load_sum(now, &se->avg, !!se->on_rq, se_runnable(se),
+@@ -319,5 +422,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++int __update_load_avg_cfs_rq(rq_u64_t now, struct cfs_rq *cfs_rq)
++#else
+ int __update_load_avg_cfs_rq(u64 now, struct cfs_rq *cfs_rq)
++#endif
+ {
+ 	if (___update_load_sum(now, &cfs_rq->avg,
+@@ -345,5 +452,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++int update_rt_rq_load_avg(rq_u64_t now, struct rq *rq, int running)
++#else
+ int update_rt_rq_load_avg(u64 now, struct rq *rq, int running)
++#endif
+ {
+ 	if (___update_load_sum(now, &rq->avg_rt,
+@@ -371,5 +482,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++int update_dl_rq_load_avg(rq_u64_t now, struct rq *rq, int running)
++#else
+ int update_dl_rq_load_avg(u64 now, struct rq *rq, int running)
++#endif
+ {
+ 	if (___update_load_sum(now, &rq->avg_dl,
+@@ -470,4 +585,7 @@
+ #endif /* CONFIG_HAVE_SCHED_AVG_IRQ */
+ 
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(K3_PELT_POLICY)
+ /*
+  * Load avg and utiliztion metrics need to be updated periodically and before
+@@ -477,5 +595,9 @@
+ bool update_other_load_avgs(struct rq *rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t now = rq_clock_pelt(rq);
++#else
+ 	u64 now = rq_clock_pelt(rq);
++#endif
+ 	const struct sched_class *curr_class = rq->donor->sched_class;
+ 	unsigned long hw_pressure = arch_scale_hw_pressure(cpu_of(rq));
+@@ -489,2 +611,3 @@
+ 		update_irq_load_avg(rq, 0);
+ }
++#endif
+--- a/kernel/sched/build_policy.c
++++ b/kernel/sched/build_policy.c
+@@ -27,5 +27,7 @@
+ #include <linux/pm.h>
+ #include <linux/psi.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_SCHED_CLASS_EXT)
+ #include <linux/rhashtable.h>
++#endif
+ #include <linux/seq_buf.h>
+ #include <linux/seqlock_api.h>
+@@ -53,5 +55,12 @@
+ #include "cpudeadline.c"
+ 
++#ifdef __K3_NATIVE_T27__
++/* The class-independent PELT updates live in pelt.o on K3. */
++#define K3_PELT_POLICY
++#endif
+ #include "pelt.c"
++#ifdef __K3_NATIVE_T27__
++#undef K3_PELT_POLICY
++#endif
+ 
+ #include "cputime.c"
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -40,5 +40,7 @@
+ #include <linux/sched/prio.h>
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_CPU_IDLE)
+ #include <linux/cpuidle.h>
++#endif
+ #include <linux/interrupt.h>
+ #include <linux/memory-tiers.h>
+diff --git a/kernel/sched/features.c b/kernel/sched/features.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/sched/features.c
+@@ -0,0 +1,16 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ *  kernel/sched/features.c
++ *
++ *  Scheduler feature defaults
++ *
++ *  Copyright (C) 1991-2002  Linus Torvalds
++ *  Copyright (C) 1998-2024  Ingo Molnar, Red Hat
++ */
++#include "sched.h"
++
++#define SCHED_FEAT(name, enabled) enabled,
++__read_mostly struct k3_sched_features sysctl_sched_features = {{
++#include "features.h"
++}};
++#undef SCHED_FEAT

@@ -998,6 +998,10 @@ halt
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
              {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
+            ('kernel/sched','pelt',{'fn_k3_u54_div_word','fn_k3_u54_muldiv','g_sysctl_sched_features'},
+             {'fn___update_load_avg_blocked_se','fn___update_load_avg_se','fn___update_load_avg_cfs_rq',
+              'fn_update_rt_rq_load_avg','fn_update_dl_rq_load_avg'}),
+            ('kernel/sched','features',set(),{'g_sysctl_sched_features'}),
             ('kernel/sched','yield',{'fn_schedule','fn_raw_spin_rq_lock_nested','fn_raw_spin_rq_unlock',
                                      'fn_preempt_disable','fn_preempt_enable','fn_arch_local_irq_disable',
                                      'fn_arch_local_irq_enable','g_runqueues'},
@@ -1151,6 +1155,13 @@ halt
     # Run the same open flag object used by fs/open.o, with its real wire codecs.
     policy=build_unit('fs','open_flags')
     requires(policy,{'fn_k3_wire_get','fn_k3_wire_put'})
+    (source/'arch/k3/lib/k3-pelt-ops.c').write_bytes((ROOT/'tests/linux/k3-pelt-ops.c').read_bytes())
+    build_unit('arch/k3/lib','k3-pelt-ops')
+    if 'CONFIG_MODULES=y' in (out/'.config').read_text().splitlines():
+        build_unit('kernel/sched','features')
+        build_unit('kernel/sched','pelt')
+    extra.append(('k3-pelt',[start,out/'arch/k3/lib/k3-pelt-ops.o',out/'kernel/sched/pelt.o',
+                             out/'kernel/sched/features.o',*native],2000000))
     (source/'arch/k3/lib/k3-rq-lock-ops.c').write_bytes((ROOT/'tests/linux/k3-rq-lock-ops.c').read_bytes())
     build_unit('arch/k3/lib','k3-rq-lock-ops')
     if 'CONFIG_MODULES=y' in (out/'.config').read_text().splitlines():
