@@ -981,6 +981,12 @@ halt
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        ra=build_unit('mm','readahead')
+        requires(ra,{'fn_fdget','fn_vfs_fadvise','fn_k3_s54_combine','fn_k3_s54_from_magnitude'})
+        if not {'fn_file_ra_state_init','fn_page_cache_sync_ra','fn_page_cache_async_ra',
+                'fn_sys_readahead','fn_force_page_cache_ra'} <= {
+                s['name'] for s in ra['symbols'] if s['global']}:
+            raise ValueError('missing readahead providers')
         wb=build_unit('mm','page-writeback')
         requires(wb,{'fn_k3_u54_muldiv','fn_k3_u54_muladd_shr','fn_k3_u54_div_word',
                      'fn_k3_task_flags_test','g_bdi_lock'})
@@ -1044,7 +1050,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead')
     imports=[]
     body=[]
     build_unit('lib','ctype')
