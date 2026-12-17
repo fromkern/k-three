@@ -1,0 +1,188 @@
+--- a/kernel/reboot.c
++++ b/kernel/reboot.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #define pr_fmt(fmt)	"reboot: " fmt
+ 
+@@ -12,5 +15,10 @@
+ #include <linux/ctype.h>
+ #include <linux/export.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KEXEC_CORE)
+ #include <linux/kexec.h>
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <linux/pid_namespace.h>
++#endif
+ #include <linux/kmod.h>
+ #include <linux/kmsg_dump.h>
+@@ -75,5 +83,9 @@
+  * of removing all uses of legacy pm_power_off() around the kernel.
+  */
++#ifdef __K3_NATIVE_T27__
++void (*pm_power_off)(void) __weak = NULL;
++#else
+ void __weak (*pm_power_off)(void);
++#endif
+ 
+ /*
+@@ -270,5 +282,9 @@
+ 
+ 	/* Prevent races with other tasks migrating this task */
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_set(&current->flags, &PF_NO_SETAFFINITY);
++#else
+ 	current->flags |= PF_NO_SETAFFINITY;
++#endif
+ 
+ 	/* Make certain I only run on the appropriate processor */
+@@ -1150,5 +1166,9 @@
+ 					pr_err("Ignoring the CPU number in reboot= option. "
+ 					"CPU %d exceeds possible cpu number %d\n",
++#ifdef __K3_NATIVE_T27__
++					cpu, (int)num_possible_cpus());
++#else
+ 					cpu, num_possible_cpus());
++#endif
+ 					break;
+ 				}
+--- a/mm/shrinker.c
++++ b/mm/shrinker.c
+@@ -1,3 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/memcontrol.h>
+ #include <linux/rwsem.h>
+@@ -7,4 +10,7 @@
+ 
+ #include "internal.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_reclaim.h>
++#endif
+ 
+ LIST_HEAD(shrinker_list);
+@@ -386,5 +392,9 @@
+ {
+ 	unsigned long freed = 0;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 delta;
++#else
+ 	unsigned long long delta;
++#endif
+ 	long total_scan;
+ 	long freeable;
+@@ -406,4 +416,8 @@
+ 	nr = xchg_nr_deferred(shrinker, shrinkctl);
+ 
++#ifdef __K3_NATIVE_T27__
++	delta = k3_slab_delta(freeable, priority, shrinker->seeks);
++	total_scan = k3_slab_budget(freeable, nr >> priority, &delta, 0);
++#else
+ 	if (shrinker->seeks) {
+ 		delta = freeable >> priority;
+@@ -422,4 +436,5 @@
+ 	total_scan += delta;
+ 	total_scan = min(total_scan, (2 * freeable));
++#endif
+ 
+ 	trace_mm_shrink_slab_start(shrinker, shrinkctl, nr,
+@@ -466,6 +481,10 @@
+ 	 * And it is capped to two times of the freeable items.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	next_deferred = k3_slab_budget(freeable, nr, &delta, scanned);
++#else
+ 	next_deferred = max_t(long, (nr + delta - scanned), 0);
+ 	next_deferred = min(next_deferred, (2 * freeable));
++#endif
+ 
+ 	/*
+@@ -713,5 +732,9 @@
+ 		if (err == -ENOSYS) {
+ 			/* Memcg is not supported, fallback to non-memcg-aware shrinker. */
++#ifdef __K3_NATIVE_T27__
++			shrinker->flags = k3_flags_word_clear(shrinker->flags, SHRINKER_MEMCG_AWARE);
++#else
+ 			shrinker->flags &= ~SHRINKER_MEMCG_AWARE;
++#endif
+ 			goto non_memcg;
+ 		}
+@@ -808,5 +831,9 @@
+ 		list_del_rcu(&shrinker->list);
+ 		debugfs_entry = shrinker_debugfs_detach(shrinker, &debugfs_id);
++#ifdef __K3_NATIVE_T27__
++		shrinker->flags = k3_flags_word_clear(shrinker->flags, SHRINKER_REGISTERED);
++#else
+ 		shrinker->flags &= ~SHRINKER_REGISTERED;
++#endif
+ 	}
+ 
+--- a/include/trace/events/vmscan.h
++++ b/include/trace/events/vmscan.h
+@@ -197,8 +197,25 @@
+ #endif /* CONFIG_MEMCG */
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_scale.h>
++#define K3_SHRINK_DELTA __k3_u54
++#define K3_DELTA_FIELD __array(char, delta_text, 27)
++#define K3_DELTA_SAVE(entry, value) do { \
++	int n = k3_num_to_str54((entry)->delta_text, 26, &(value), 0); \
++	(entry)->delta_text[n] = 0; \
++} while (0)
++#define K3_DELTA_FORMAT "%s"
++#define K3_DELTA_VALUE(entry) ((entry)->delta_text)
++#else
++#define K3_SHRINK_DELTA unsigned long long
++#define K3_DELTA_FIELD __field(unsigned long long, delta)
++#define K3_DELTA_SAVE(entry, value) ((entry)->delta = (value))
++#define K3_DELTA_FORMAT "%lld"
++#define K3_DELTA_VALUE(entry) ((entry)->delta)
++#endif
+ TRACE_EVENT(mm_shrink_slab_start,
+ 	TP_PROTO(struct shrinker *shr, struct shrink_control *sc,
+ 		long nr_objects_to_shrink, unsigned long cache_items,
+-		unsigned long long delta, unsigned long total_scan,
++		K3_SHRINK_DELTA delta, unsigned long total_scan,
+ 		int priority),
+ 
+@@ -213,5 +230,5 @@
+ 		__field(unsigned long, gfp_flags)
+ 		__field(unsigned long, cache_items)
+-		__field(unsigned long long, delta)
++		K3_DELTA_FIELD
+ 		__field(unsigned long, total_scan)
+ 		__field(int, priority)
+@@ -225,10 +242,10 @@
+ 		__entry->gfp_flags = (__force unsigned long)sc->gfp_mask;
+ 		__entry->cache_items = cache_items;
+-		__entry->delta = delta;
++		K3_DELTA_SAVE(__entry, delta);
+ 		__entry->total_scan = total_scan;
+ 		__entry->priority = priority;
+ 	),
+ 
+-	TP_printk("%pS %p: nid: %d objects to shrink %ld gfp_flags %s cache items %ld delta %lld total_scan %ld priority %d",
++	TP_printk("%pS %p: nid: %d objects to shrink %ld gfp_flags %s cache items %ld delta " K3_DELTA_FORMAT " total_scan %ld priority %d",
+ 		__entry->shrink,
+ 		__entry->shr,
+@@ -237,8 +254,13 @@
+ 		show_gfp_flags(__entry->gfp_flags),
+ 		__entry->cache_items,
+-		__entry->delta,
++		K3_DELTA_VALUE(__entry),
+ 		__entry->total_scan,
+ 		__entry->priority)
+ );
++#undef K3_SHRINK_DELTA
++#undef K3_DELTA_FIELD
++#undef K3_DELTA_SAVE
++#undef K3_DELTA_FORMAT
++#undef K3_DELTA_VALUE
+ 
+ TRACE_EVENT(mm_shrink_slab_end,

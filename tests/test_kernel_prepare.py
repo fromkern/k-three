@@ -990,6 +990,10 @@ halt
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
         for directory, unit, deps, providers in (
+            ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
+             {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
+            ('mm','shrinker',{'fn_k3_u54_muldiv','fn_k3_u54_add','fn_k3_flags_word_clear','fn_call_rcu'},
+             {'fn_shrink_slab','fn_shrinker_alloc','fn_shrinker_register','fn_shrinker_free'}),
             ('kernel','notifier',{'fn_synchronize_rcu','fn_synchronize_srcu','fn_arch_local_irq_save'},
              {'fn_atomic_notifier_call_chain','fn_blocking_notifier_call_chain_robust','fn_notify_die'}),
             ('kernel','ksysfs',{'fn_kobject_create_and_add','g___start_notes','g___stop_notes'},
@@ -1018,6 +1022,8 @@ halt
              {'fn_vprintk','fn___printk_safe_enter','fn___printk_safe_exit'})):
             obj=build_unit(directory,unit)
             requires(obj,deps)
+            if unit=='reboot' and 'g_pm_power_off' not in obj.get('weak',()):
+                raise ValueError('legacy power-off callback lost weak binding')
             if not providers <= {s['name'] for s in obj['symbols'] if s['global']}:
                 raise ValueError('missing providers in '+unit)
         sys_unit=build_unit('kernel','sys')
@@ -1095,7 +1101,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim')
     imports=[]
     body=[]
     build_unit('lib','ctype')
