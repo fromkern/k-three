@@ -51,11 +51,11 @@ visited invalid logical flag digits also trap. Clump8 and random-bit selection
 are not implemented. The common `linux/bitmap.h` operations still need native
 adaptation; scan support alone does not complete that subsystem.
 
-Assembler, linker, ELF transport and image readers now share a bounded image
-capacity of 531441 words (3^12), increased from 65536. Large CLI buffers avoid
-host stack allocation. This tool resource limit does not constrain the 3^27
-architectural address namespace. Tests execute an entry beyond the old limit
-in both halves of that namespace and retain over-capacity rejection checks.
+Assembler, linker, ELF transport and image readers accept up to 1,594,323
+words (3^13). A single C type in section mode still has a 531,441-word
+layout limit. The image bound leaves the 3^27 address space and device
+addresses unchanged. The full-capacity VM test enters near the end of the
+image and calls back to its first object. Oversize inputs are rejected.
 
 ## Verified state and limits
 

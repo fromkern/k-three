@@ -602,6 +602,20 @@ data: .word 0
         large=ld.read_object(padding)
         self.assertEqual(k3elf.decode(k3elf.encode(large))['words'],large['words'])
 
+    def test_full_image_crosses_old_limit_with_backward_call(self):
+        target=self.assemble('far-target','.global answer\nanswer: li r0,#42\n ret\n')
+        start=self.assemble('far-start','.global _start\n.extern answer\n_start: call answer\n halt\n')
+        gap=ld.WORDS-sum(len(ld.read_object(obj)['words']) for obj in (target,start))
+        self.assertGreater(gap,3**12)
+        padding=self.assemble('gap',f'.space {gap}\n')
+        base=MAX+1000
+        meta=self.execute([target,padding,start],base)
+        self.assertEqual(meta['word_count'],ld.WORDS)
+        self.assertEqual(meta['entry'],base+gap+len(ld.read_object(target)['words']))
+        over=self.path/'over.s'
+        over.write_text(f'.space {ld.WORDS}\nhalt\n')
+        self.run_tool([ASM,'-b',str(over),'-o',str(self.path/'over.k3b')],False)
+
     def test_output_input_collision_is_rejected(self):
         obj=self.assemble('entry','.global _start\n_start: halt\n')
         original=obj.read_bytes()

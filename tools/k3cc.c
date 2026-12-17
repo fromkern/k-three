@@ -57,6 +57,8 @@ static FILE *compiler_temporary_file(void)
 #define MAX_FUNCTIONS 1024
 #define MAX_ARGS 16 /* r0/r1/r2/r4, followed by native stack words */
 #define K3_MAX_WORDS 6561 /* aggregate/initializer resource cap, not an address limit */
+#define K3_STATIC_LAYOUT_WORDS 531441 /* per-type section layout, independent of linked images */
+_Static_assert(K3_STATIC_LAYOUT_WORDS <= K3_IMAGE_MAX_WORDS, "static layout must fit an image");
 #define MAX_STRINGS 2048 /* kernel offset templates contain hundreds of literals */
 #define MAX_STR 1024 /* native character units, including the terminator */
 #define MAX_SWITCH_CASES 128
