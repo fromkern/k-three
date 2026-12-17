@@ -981,6 +981,18 @@ halt
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        wb=build_unit('mm','page-writeback')
+        requires(wb,{'fn_k3_u54_muldiv','fn_k3_u54_muladd_shr','fn_k3_u54_div_word',
+                     'fn_k3_task_flags_test','g_bdi_lock'})
+        if not {'fn_page_writeback_init','fn_balance_dirty_pages_ratelimited',
+                'fn___folio_end_writeback'} <= {s['name'] for s in wb['symbols'] if s['global']}:
+            raise ValueError('missing writeback providers')
+        bdi=build_unit('mm','backing-dev')
+        requires(bdi,{'fn_k3_num_to_str54','fn_kstrtoull','fn_bdi_set_max_bytes',
+                      'fn_bdi_get_min_bytes'})
+        if not {'fn_bdi_get_by_id','fn_bdi_register','g_bdi_lock','g_bdi_wq'} <= {
+                s['name'] for s in bdi['symbols'] if s['global']}:
+            raise ValueError('missing backing device providers')
         umh=build_unit('kernel','umh')
         requires(umh,{'fn_kernel_execve','fn_user_mode_thread','fn_queue_work_on',
                       'fn_wait_for_completion_state','fn_kernel_wait'})
@@ -1032,7 +1044,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback')
     imports=[]
     body=[]
     build_unit('lib','ctype')

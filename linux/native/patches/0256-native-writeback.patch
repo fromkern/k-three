@@ -1,0 +1,839 @@
+--- a/include/linux/backing-dev.h
++++ b/include/linux/backing-dev.h
+@@ -24,5 +24,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++struct backing_dev_info *bdi_get_by_id(__k3_u54 id);
++#else
+ struct backing_dev_info *bdi_get_by_id(u64 id);
++#endif
+ void bdi_put(struct backing_dev_info *bdi);
+ 
+@@ -106,12 +110,28 @@
+ #define BDI_RATIO_SCALE 10000
+ 
++#ifdef __K3_NATIVE_T27__
++__k3_u54 bdi_get_min_bytes(struct backing_dev_info *bdi);
++#else
+ u64 bdi_get_min_bytes(struct backing_dev_info *bdi);
++#endif
++#ifdef __K3_NATIVE_T27__
++__k3_u54 bdi_get_max_bytes(struct backing_dev_info *bdi);
++#else
+ u64 bdi_get_max_bytes(struct backing_dev_info *bdi);
++#endif
+ int bdi_set_min_ratio(struct backing_dev_info *bdi, unsigned int min_ratio);
+ int bdi_set_max_ratio(struct backing_dev_info *bdi, unsigned int max_ratio);
+ int bdi_set_min_ratio_no_scale(struct backing_dev_info *bdi, unsigned int min_ratio);
+ int bdi_set_max_ratio_no_scale(struct backing_dev_info *bdi, unsigned int max_ratio);
++#ifdef __K3_NATIVE_T27__
++int bdi_set_min_bytes(struct backing_dev_info *bdi, __k3_u54 min_bytes);
++#else
+ int bdi_set_min_bytes(struct backing_dev_info *bdi, u64 min_bytes);
++#endif
++#ifdef __K3_NATIVE_T27__
++int bdi_set_max_bytes(struct backing_dev_info *bdi, __k3_u54 max_bytes);
++#else
+ int bdi_set_max_bytes(struct backing_dev_info *bdi, u64 max_bytes);
++#endif
+ int bdi_set_strict_limit(struct backing_dev_info *bdi, unsigned int strict_limit);
+ 
+--- a/include/linux/backing-dev-defs.h
++++ b/include/linux/backing-dev-defs.h
+@@ -166,5 +166,9 @@
+ 
+ struct backing_dev_info {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 id;
++#else
+ 	u64 id;
++#endif
+ 	struct rb_node rb_node; /* keyed by ->id */
+ 	struct list_head bdi_list;
+--- a/mm/backing-dev.c
++++ b/mm/backing-dev.c
+@@ -1,4 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/blkdev.h>
+ #include <linux/wait.h>
+@@ -6,4 +9,8 @@
+ #include <linux/kthread.h>
+ #include <linux/backing-dev.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_scale.h>
++#include <asm/k3_writeback.h>
++#endif
+ #include <linux/blk-cgroup.h>
+ #include <linux/freezer.h>
+@@ -29,5 +36,9 @@
+  */
+ DEFINE_SPINLOCK(bdi_lock);
++#ifdef __K3_NATIVE_T27__
++static __k3_u54 bdi_id_cursor;
++#else
+ static u64 bdi_id_cursor;
++#endif
+ static struct rb_root bdi_tree = RB_ROOT;
+ LIST_HEAD(bdi_list);
+@@ -77,8 +88,24 @@
+ 	spin_unlock(&wb->list_lock);
+ 
++#ifdef __K3_NATIVE_T27__
++	stats->nr_writeback += (unsigned long)wb_stat(wb, WB_WRITEBACK).low;
++#else
+ 	stats->nr_writeback += wb_stat(wb, WB_WRITEBACK);
++#endif
++#ifdef __K3_NATIVE_T27__
++	stats->nr_reclaimable += (unsigned long)wb_stat(wb, WB_RECLAIMABLE).low;
++#else
+ 	stats->nr_reclaimable += wb_stat(wb, WB_RECLAIMABLE);
++#endif
++#ifdef __K3_NATIVE_T27__
++	stats->nr_dirtied += (unsigned long)wb_stat(wb, WB_DIRTIED).low;
++#else
+ 	stats->nr_dirtied += wb_stat(wb, WB_DIRTIED);
++#endif
++#ifdef __K3_NATIVE_T27__
++	stats->nr_written += (unsigned long)wb_stat(wb, WB_WRITTEN).low;
++#else
+ 	stats->nr_written += wb_stat(wb, WB_WRITTEN);
++#endif
+ 	stats->wb_thresh += wb_calc_thresh(wb, stats->dirty_thresh);
+ }
+@@ -270,9 +297,25 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_kib_to_pages(read_ahead_kb, &bdi->ra_pages))
++		return -ERANGE;
++#else
+ 	bdi->ra_pages = read_ahead_kb >> (PAGE_SHIFT - 10);
++#endif
+ 
+ 	return count;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#define BDI_SHOW(name, expr)						\
++static ssize_t name##_show(struct device *dev,				\
++			   struct device_attribute *attr, char *buf)	\
++{									\
++	struct backing_dev_info *bdi = dev_get_drvdata(dev);		\
++									\
++	return sysfs_emit(buf, "%lu\n", (unsigned long)(expr));		\
++}									\
++static DEVICE_ATTR_RW(name);
++#else
+ #define BDI_SHOW(name, expr)						\
+ static ssize_t name##_show(struct device *dev,				\
+@@ -284,4 +327,5 @@
+ }									\
+ static DEVICE_ATTR_RW(name);
++#endif
+ 
+ BDI_SHOW(read_ahead_kb, K(bdi->ra_pages))
+@@ -369,5 +413,14 @@
+ 	struct backing_dev_info *bdi = dev_get_drvdata(dev);
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 bytes = bdi_get_min_bytes(bdi);
++	char text[27];
++	int n = k3_num_to_str54(text, 26, &bytes, 0);
++
++	text[n] = 0;
++	return sysfs_emit(buf, "%s\n", text);
++#else
+ 	return sysfs_emit(buf, "%llu\n", bdi_get_min_bytes(bdi));
++#endif
+ }
+ 
+@@ -376,5 +429,9 @@
+ {
+ 	struct backing_dev_info *bdi = dev_get_drvdata(dev);
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 bytes;
++#else
+ 	u64 bytes;
++#endif
+ 	ssize_t ret;
+ 
+@@ -397,5 +454,14 @@
+ 	struct backing_dev_info *bdi = dev_get_drvdata(dev);
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 bytes = bdi_get_max_bytes(bdi);
++	char text[27];
++	int n = k3_num_to_str54(text, 26, &bytes, 0);
++
++	text[n] = 0;
++	return sysfs_emit(buf, "%s\n", text);
++#else
+ 	return sysfs_emit(buf, "%llu\n", bdi_get_max_bytes(bdi));
++#endif
+ }
+ 
+@@ -404,5 +470,9 @@
+ {
+ 	struct backing_dev_info *bdi = dev_get_drvdata(dev);
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 bytes;
++#else
+ 	u64 bytes;
++#endif
+ 	ssize_t ret;
+ 
+@@ -511,5 +581,9 @@
+  * Initial write bandwidth: 100 MB/s
+  */
++#ifdef __K3_NATIVE_T27__
++#define INIT_BW (100UL * 1024 * 1024 / PAGE_SIZE)
++#else
+ #define INIT_BW		MB_TO_PAGES(100)
++#endif
+ 
+ static int wb_init(struct bdi_writeback *wb, struct backing_dev_info *bdi,
+@@ -544,5 +618,9 @@
+ 		return err;
+ 
++#ifdef __K3_NATIVE_T27__
++	err = percpu_counter_init_many(wb->stat, (__k3_s54){ 0, 0 }, gfp, NR_WB_STAT_ITEMS);
++#else
+ 	err = percpu_counter_init_many(wb->stat, 0, gfp, NR_WB_STAT_ITEMS);
++#endif
+ 	if (err)
+ 		fprop_local_destroy_percpu(&wb->completions);
+@@ -1042,5 +1120,9 @@
+ EXPORT_SYMBOL(bdi_alloc);
+ 
++#ifdef __K3_NATIVE_T27__
++static struct rb_node **bdi_lookup_rb_node(__k3_u54 id, struct rb_node **parentp)
++#else
+ static struct rb_node **bdi_lookup_rb_node(u64 id, struct rb_node **parentp)
++#endif
+ {
+ 	struct rb_node **p = &bdi_tree.rb_node;
+@@ -1054,7 +1136,15 @@
+ 		bdi = rb_entry(parent, struct backing_dev_info, rb_node);
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_bdi_compare(bdi->id, id) > 0)
++#else
+ 		if (bdi->id > id)
++#endif
+ 			p = &(*p)->rb_left;
++#ifdef __K3_NATIVE_T27__
++		else if (k3_bdi_compare(bdi->id, id) < 0)
++#else
+ 		else if (bdi->id < id)
++#endif
+ 			p = &(*p)->rb_right;
+ 		else
+@@ -1074,5 +1164,9 @@
+  * doesn't exist or is already unregistered.
+  */
++#ifdef __K3_NATIVE_T27__
++struct backing_dev_info *bdi_get_by_id(__k3_u54 id)
++#else
+ struct backing_dev_info *bdi_get_by_id(u64 id)
++#endif
+ {
+ 	struct backing_dev_info *bdi = NULL;
+@@ -1111,5 +1205,9 @@
+ 	spin_lock_bh(&bdi_lock);
+ 
++#ifdef __K3_NATIVE_T27__
++	bdi->id = k3_bdi_next_id(&bdi_id_cursor);
++#else
+ 	bdi->id = ++bdi_id_cursor;
++#endif
+ 
+ 	p = bdi_lookup_rb_node(bdi->id, &parent);
+--- a/mm/page-writeback.c
++++ b/mm/page-writeback.c
+@@ -56,5 +56,10 @@
+  * by raising pause time to max_pause when falls below it.
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_writeback.h>
++#define DIRTY_POLL_THRESH (128UL * 1024 / PAGE_SIZE)
++#else
+ #define DIRTY_POLL_THRESH	(128 >> (PAGE_SHIFT - 10))
++#endif
+ 
+ /*
+@@ -170,6 +175,11 @@
+ 	unsigned long this_bw = READ_ONCE(wb->avg_write_bandwidth);
+ 	unsigned long tot_bw = atomic_long_read(&wb->bdi->tot_write_bandwidth);
++#ifdef __K3_NATIVE_T27__
++	unsigned long min = wb->bdi->min_ratio;
++	unsigned long max = wb->bdi->max_ratio;
++#else
+ 	unsigned long long min = wb->bdi->min_ratio;
+ 	unsigned long long max = wb->bdi->max_ratio;
++#endif
+ 
+ 	/*
+@@ -179,10 +189,18 @@
+ 	if (this_bw < tot_bw) {
+ 		if (min) {
++#ifdef __K3_NATIVE_T27__
++			min = k3_wb_scale(min, this_bw, tot_bw, 0);
++#else
+ 			min *= this_bw;
+ 			min = div64_ul(min, tot_bw);
++#endif
+ 		}
+ 		if (max < 100 * BDI_RATIO_SCALE) {
++#ifdef __K3_NATIVE_T27__
++			max = k3_wb_scale(max, this_bw, tot_bw, 0);
++#else
+ 			max *= this_bw;
+ 			max = div64_ul(max, tot_bw);
++#endif
+ 		}
+ 	}
+@@ -586,5 +604,9 @@
+ 	struct wb_domain *cgdom;
+ 
++#ifdef __K3_NATIVE_T27__
++	wb_stat_mod(wb, WB_WRITTEN, (__k3_s54){ nr, 0 });
++#else
+ 	wb_stat_mod(wb, WB_WRITTEN, nr);
++#endif
+ 	wb_domain_writeout_add(&global_wb_domain, &wb->completions,
+ 			       wb->bdi->max_prop_frac, nr);
+@@ -676,17 +698,35 @@
+ 	if (!dirty_thresh)
+ 		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	ratio = k3_wb_scale(pages, 100UL * BDI_RATIO_SCALE, dirty_thresh, 0);
++#else
+ 	ratio = div64_u64(pages * 100ULL * BDI_RATIO_SCALE, dirty_thresh);
++#endif
+ 
+ 	return ratio;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static __k3_u54 bdi_get_bytes(unsigned int ratio)
++#else
+ static u64 bdi_get_bytes(unsigned int ratio)
++#endif
+ {
+ 	unsigned long background_thresh;
+ 	unsigned long dirty_thresh;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 pages, factor = { PAGE_SIZE * ratio, 0 };
++	__k3_u54 divisor = { 100 * BDI_RATIO_SCALE, 0 }, bytes;
++
++	global_dirty_limits(&background_thresh, &dirty_thresh);
++	pages = (__k3_u54){ dirty_thresh, 0 };
++	if (!k3_u54_muldiv(&pages, &factor, &divisor, &bytes))
++		__builtin_trap();
++#else
+ 	u64 bytes;
+ 
+ 	global_dirty_limits(&background_thresh, &dirty_thresh);
+ 	bytes = (dirty_thresh * PAGE_SIZE * ratio) / BDI_RATIO_SCALE / 100;
++#endif
+ 
+ 	return bytes;
+@@ -765,13 +805,29 @@
+ EXPORT_SYMBOL(bdi_set_max_ratio);
+ 
++#ifdef __K3_NATIVE_T27__
++__k3_u54 bdi_get_min_bytes(struct backing_dev_info *bdi)
++#else
+ u64 bdi_get_min_bytes(struct backing_dev_info *bdi)
++#endif
+ {
+ 	return bdi_get_bytes(bdi->min_ratio);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++int bdi_set_min_bytes(struct backing_dev_info *bdi, __k3_u54 min_bytes)
++#else
+ int bdi_set_min_bytes(struct backing_dev_info *bdi, u64 min_bytes)
++#endif
+ {
+ 	int ret;
++#ifdef __K3_NATIVE_T27__
++	unsigned long pages;
++	k3_u54_div_word(&min_bytes, PAGE_SIZE);
++	if (min_bytes.high)
++		return -EINVAL;
++	pages = min_bytes.low;
++#else
+ 	unsigned long pages = min_bytes >> PAGE_SHIFT;
++#endif
+ 	long min_ratio;
+ 
+@@ -786,13 +842,29 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++__k3_u54 bdi_get_max_bytes(struct backing_dev_info *bdi)
++#else
+ u64 bdi_get_max_bytes(struct backing_dev_info *bdi)
++#endif
+ {
+ 	return bdi_get_bytes(bdi->max_ratio);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++int bdi_set_max_bytes(struct backing_dev_info *bdi, __k3_u54 max_bytes)
++#else
+ int bdi_set_max_bytes(struct backing_dev_info *bdi, u64 max_bytes)
++#endif
+ {
+ 	int ret;
++#ifdef __K3_NATIVE_T27__
++	unsigned long pages;
++	k3_u54_div_word(&max_bytes, PAGE_SIZE);
++	if (max_bytes.high)
++		return -EINVAL;
++	pages = max_bytes.low;
++#else
+ 	unsigned long pages = max_bytes >> PAGE_SHIFT;
++#endif
+ 	long max_ratio;
+ 
+@@ -910,7 +982,11 @@
+ 	struct wb_domain *dom = dtc_dom(dtc);
+ 	struct bdi_writeback *wb = dtc->wb;
++#ifdef __K3_NATIVE_T27__
++	unsigned long threshold = thresh, wb_thresh, wb_max_thresh;
++#else
+ 	u64 threshold = thresh;
+ 	u64 wb_thresh;
+ 	u64 wb_max_thresh;
++#endif
+ 	unsigned long numerator, denominator;
+ 	unsigned long wb_min_ratio, wb_max_ratio;
+@@ -922,12 +998,22 @@
+ 			      &numerator, &denominator);
+ 
++#ifdef __K3_NATIVE_T27__
++	wb_thresh = k3_wb_scale(threshold, 100 * BDI_RATIO_SCALE - bdi_min_ratio,
++				100 * BDI_RATIO_SCALE, 0);
++	wb_thresh = k3_wb_scale(wb_thresh, numerator, denominator, 0);
++#else
+ 	wb_thresh = div_u64(threshold * (100 * BDI_RATIO_SCALE - bdi_min_ratio),
+ 			    100 * BDI_RATIO_SCALE);
+ 	wb_thresh *= numerator;
+ 	wb_thresh = div64_ul(wb_thresh, denominator);
++#endif
+ 
+ 	wb_min_max_ratio(wb, &wb_min_ratio, &wb_max_ratio);
+ 
++#ifdef __K3_NATIVE_T27__
++	wb_thresh += k3_wb_scale(threshold, wb_min_ratio, 100 * BDI_RATIO_SCALE, 0);
++#else
+ 	wb_thresh += div_u64(threshold * wb_min_ratio, 100 * BDI_RATIO_SCALE);
++#endif
+ 
+ 	/*
+@@ -945,5 +1031,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	wb_max_thresh = k3_wb_scale(threshold, wb_max_ratio, 100 * BDI_RATIO_SCALE, 0);
++#else
+ 	wb_max_thresh = div_u64(threshold * wb_max_ratio, 100 * BDI_RATIO_SCALE);
++#endif
+ 	if (wb_thresh > wb_max_thresh)
+ 		wb_thresh = wb_max_thresh;
+@@ -986,4 +1076,8 @@
+  *     => fast response on large errors; small oscillation near setpoint
+  */
++#ifdef __K3_NATIVE_T27__
++static_assert(K3_WB_UNIT == (1UL << RATELIMIT_CALC_SHIFT));
++#define pos_ratio_polynom k3_wb_position
++#else
+ static long long pos_ratio_polynom(unsigned long setpoint,
+ 					  unsigned long dirty,
+@@ -1002,4 +1096,5 @@
+ 	return clamp(pos_ratio, 0LL, 2LL << RATELIMIT_CALC_SHIFT);
+ }
++#endif
+ 
+ /*
+@@ -1089,6 +1184,10 @@
+ 	unsigned long wb_setpoint;
+ 	unsigned long span;
++#ifdef __K3_NATIVE_T27__
++	unsigned long pos_ratio, x;
++#else
+ 	long long pos_ratio;		/* for scaling up/down the rate limit */
+ 	long x;
++#endif
+ 
+ 	dtc->pos_ratio = 0;
+@@ -1129,5 +1228,9 @@
+ 	 */
+ 	if (unlikely(wb->bdi->capabilities & BDI_CAP_STRICTLIMIT)) {
++#ifdef __K3_NATIVE_T27__
++		unsigned long wb_pos_ratio;
++#else
+ 		long long wb_pos_ratio;
++#endif
+ 
+ 		if (dtc->wb_dirty >= wb_thresh)
+@@ -1205,6 +1308,11 @@
+ 	 *	wb_setpoint = setpoint * wb_thresh / thresh
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	x = k3_wb_scale(wb_thresh, 1UL << 16, dtc->thresh, 1);
++	wb_setpoint = k3_wb_scale(setpoint, x, 1UL << 16, 0);
++#else
+ 	x = div_u64((u64)wb_thresh << 16, dtc->thresh | 1);
+ 	wb_setpoint = setpoint * (u64)x >> 16;
++#endif
+ 	/*
+ 	 * Use span=(8*write_bw) in single wb case as indicated by
+@@ -1215,10 +1323,18 @@
+ 	 *         thresh                           thresh
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	span = k3_wb_scale(dtc->thresh - wb_thresh + 8 * write_bw, x, 1UL << 16, 0);
++#else
+ 	span = (dtc->thresh - wb_thresh + 8 * write_bw) * (u64)x >> 16;
++#endif
+ 	x_intercept = wb_setpoint + span;
+ 
+ 	if (dtc->wb_dirty < x_intercept - span / 4) {
++#ifdef __K3_NATIVE_T27__
++		pos_ratio = k3_wb_scale(pos_ratio, x_intercept - dtc->wb_dirty, span, 1);
++#else
+ 		pos_ratio = div64_u64(pos_ratio * (x_intercept - dtc->wb_dirty),
+ 				      (x_intercept - wb_setpoint) | 1);
++#endif
+ 	} else
+ 		pos_ratio /= 4;
+@@ -1232,6 +1348,10 @@
+ 	if (dtc->wb_dirty < x_intercept) {
+ 		if (dtc->wb_dirty > x_intercept / 8)
++#ifdef __K3_NATIVE_T27__
++			pos_ratio = k3_wb_scale(pos_ratio, x_intercept, dtc->wb_dirty, 0);
++#else
+ 			pos_ratio = div_u64(pos_ratio * x_intercept,
+ 					    dtc->wb_dirty);
++#endif
+ 		else
+ 			pos_ratio *= 8;
+@@ -1248,5 +1368,9 @@
+ 	unsigned long avg = wb->avg_write_bandwidth;
+ 	unsigned long old = wb->write_bandwidth;
++#ifdef __K3_NATIVE_T27__
++	unsigned long bw;
++#else
+ 	u64 bw;
++#endif
+ 
+ 	/*
+@@ -1261,4 +1385,12 @@
+ 	 */
+ 	bw = written - min(written, wb->written_stamp);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(elapsed > period)) {
++		bw = k3_wb_scale(bw, HZ, elapsed, 0);
++		avg = bw;
++		goto out;
++	}
++	bw = k3_wb_average(bw, HZ, old, period - elapsed, period);
++#else
+ 	bw *= HZ;
+ 	if (unlikely(elapsed > period)) {
+@@ -1269,4 +1401,5 @@
+ 	bw += (u64)wb->write_bandwidth * (period - elapsed);
+ 	bw >>= ilog2(period);
++#endif
+ 
+ 	/*
+@@ -1274,8 +1407,16 @@
+ 	 */
+ 	if (avg > old && old >= (unsigned long)bw)
++#ifdef __K3_NATIVE_T27__
++		avg -= (avg - old) / 8;
++#else
+ 		avg -= (avg - old) >> 3;
++#endif
+ 
+ 	if (avg < old && old <= (unsigned long)bw)
++#ifdef __K3_NATIVE_T27__
++		avg += (old - avg) / 8;
++#else
+ 		avg += (old - avg) >> 3;
++#endif
+ 
+ out:
+@@ -1312,5 +1453,9 @@
+ 	thresh = max(thresh, dtc->dirty);
+ 	if (limit > thresh) {
++#ifdef __K3_NATIVE_T27__
++		limit -= (limit - thresh) / 32;
++#else
+ 		limit -= (limit - thresh) >> 5;
++#endif
+ 		goto update;
+ 	}
+@@ -1367,11 +1512,19 @@
+ 	 * when dirty pages are truncated by userspace or re-dirtied by FS.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	dirty_rate = k3_wb_scale(dirtied - wb->dirtied_stamp, HZ, elapsed, 0);
++#else
+ 	dirty_rate = (dirtied - wb->dirtied_stamp) * HZ / elapsed;
++#endif
+ 
+ 	/*
+ 	 * task_ratelimit reflects each dd's dirty rate for the past 200ms.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	task_ratelimit = k3_wb_scale(dirty_ratelimit, dtc->pos_ratio, K3_WB_UNIT, 0);
++#else
+ 	task_ratelimit = (u64)dirty_ratelimit *
+ 					dtc->pos_ratio >> RATELIMIT_CALC_SHIFT;
++#endif
+ 	task_ratelimit++; /* it helps rampup dirty_ratelimit from tiny values */
+ 
+@@ -1406,6 +1559,11 @@
+ 	 * pos_ratio is most flat and hence task_ratelimit is least fluctuated.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	balanced_dirty_ratelimit = task_ratelimit > dirty_rate ? write_bw :
++		k3_wb_scale(task_ratelimit, write_bw, dirty_rate, 1);
++#else
+ 	balanced_dirty_ratelimit = div_u64((u64)task_ratelimit * write_bw,
+ 					   dirty_rate | 1);
++#endif
+ 	/*
+ 	 * balanced_dirty_ratelimit ~= (write_bw / N) <= write_bw
+@@ -1480,8 +1638,16 @@
+ 	 */
+ 	shift = dirty_ratelimit / (2 * step + 1);
++#ifdef __K3_NATIVE_T27__
++	while (shift && step) {
++		step /= 2;
++		shift--;
++	}
++	step = DIV_ROUND_UP(step, 8);
++#else
+ 	if (shift < BITS_PER_LONG)
+ 		step = DIV_ROUND_UP(step >> shift, 8);
+ 	else
+ 		step = 0;
++#endif
+ 
+ 	if (dirty_ratelimit < balanced_dirty_ratelimit)
+@@ -1515,6 +1681,12 @@
+ 	 */
+ 	elapsed = max(now - wb->bw_time_stamp, 1UL);
++#ifdef __K3_NATIVE_T27__
++	/* Stamps intentionally wrap modulo the native unsigned word. */
++	dirtied = (unsigned long)percpu_counter_read(&wb->stat[WB_DIRTIED]).low;
++	written = (unsigned long)percpu_counter_read(&wb->stat[WB_WRITTEN]).low;
++#else
+ 	dirtied = percpu_counter_read(&wb->stat[WB_DIRTIED]);
+ 	written = percpu_counter_read(&wb->stat[WB_WRITTEN]);
++#endif
+ 
+ 	if (update_ratelimit) {
+@@ -1557,6 +1729,14 @@
+ 	    !atomic_read(&wb->writeback_inodes)) {
+ 		spin_lock(&wb->list_lock);
++#ifdef __K3_NATIVE_T27__
++		wb->dirtied_stamp = (unsigned long)wb_stat(wb, WB_DIRTIED).low;
++#else
+ 		wb->dirtied_stamp = wb_stat(wb, WB_DIRTIED);
++#endif
++#ifdef __K3_NATIVE_T27__
++		wb->written_stamp = (unsigned long)wb_stat(wb, WB_WRITTEN).low;
++#else
+ 		wb->written_stamp = wb_stat(wb, WB_WRITTEN);
++#endif
+ 		WRITE_ONCE(wb->bw_time_stamp, now);
+ 		spin_unlock(&wb->list_lock);
+@@ -1576,5 +1756,9 @@
+ {
+ 	if (thresh > dirty)
++#ifdef __K3_NATIVE_T27__
++		return k3_wb_poll(thresh - dirty);
++#else
+ 		return 1UL << (ilog2(thresh - dirty) >> 1);
++#endif
+ 
+ 	return 1;
+@@ -1695,5 +1879,9 @@
+ 	dtc->wb_thresh = __wb_calc_thresh(dtc, dtc->thresh);
+ 	dtc->wb_bg_thresh = dtc->thresh ?
++#ifdef __K3_NATIVE_T27__
++		k3_wb_scale(dtc->wb_thresh, dtc->bg_thresh, dtc->thresh, 0) : 0;
++#else
+ 		div_u64((u64)dtc->wb_thresh * dtc->bg_thresh, dtc->thresh) : 0;
++#endif
+ 
+ 	/*
+@@ -1708,9 +1896,25 @@
+ 	 */
+ 	if (dtc->wb_thresh < 2 * wb_stat_error()) {
++#ifdef __K3_NATIVE_T27__
++		wb_reclaimable = (unsigned long)wb_stat_sum(wb, WB_RECLAIMABLE).low;
++#else
+ 		wb_reclaimable = wb_stat_sum(wb, WB_RECLAIMABLE);
++#endif
++#ifdef __K3_NATIVE_T27__
++		dtc->wb_dirty = wb_reclaimable + (unsigned long)wb_stat_sum(wb, WB_WRITEBACK).low;
++#else
+ 		dtc->wb_dirty = wb_reclaimable + wb_stat_sum(wb, WB_WRITEBACK);
++#endif
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		wb_reclaimable = (unsigned long)wb_stat(wb, WB_RECLAIMABLE).low;
++#else
+ 		wb_reclaimable = wb_stat(wb, WB_RECLAIMABLE);
++#endif
++#ifdef __K3_NATIVE_T27__
++		dtc->wb_dirty = wb_reclaimable + (unsigned long)wb_stat(wb, WB_WRITEBACK).low;
++#else
+ 		dtc->wb_dirty = wb_reclaimable + wb_stat(wb, WB_WRITEBACK);
++#endif
+ 	}
+ }
+@@ -1781,5 +1985,9 @@
+ 	 * freerun ceiling.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!k3_task_flags_test(&current->flags, &PF_LOCAL_THROTTLE))
++#else
+ 	if (!(current->flags & PF_LOCAL_THROTTLE))
++#endif
+ 		return;
+ 
+@@ -1923,6 +2131,10 @@
+ 		/* throttle according to the chosen dtc */
+ 		dirty_ratelimit = READ_ONCE(wb->dirty_ratelimit);
++#ifdef __K3_NATIVE_T27__
++		task_ratelimit = k3_wb_scale(dirty_ratelimit, sdtc->pos_ratio, K3_WB_UNIT, 0);
++#else
+ 		task_ratelimit = ((u64)dirty_ratelimit * sdtc->pos_ratio) >>
+ 							RATELIMIT_CALC_SHIFT;
++#endif
+ 		max_pause = wb_max_pause(wb, sdtc->wb_dirty);
+ 		min_pause = wb_min_pause(wb, max_pause,
+@@ -2073,5 +2285,9 @@
+ 	ratelimit = current->nr_dirtied_pause;
+ 	if (wb->dirty_exceeded)
++#ifdef __K3_NATIVE_T27__
++		ratelimit = min(ratelimit, 32UL * 1024 / PAGE_SIZE);
++#else
+ 		ratelimit = min(ratelimit, 32 >> (PAGE_SHIFT - 10));
++#endif
+ 
+ 	preempt_disable();
+@@ -2139,7 +2355,15 @@
+ 	dtc->wb_bg_thresh = __wb_calc_thresh(dtc, dtc->bg_thresh);
+ 	if (dtc->wb_bg_thresh < 2 * wb_stat_error())
++#ifdef __K3_NATIVE_T27__
++		dtc->wb_dirty = (unsigned long)wb_stat_sum(wb, WB_RECLAIMABLE).low;
++#else
+ 		dtc->wb_dirty = wb_stat_sum(wb, WB_RECLAIMABLE);
++#endif
+ 	else
++#ifdef __K3_NATIVE_T27__
++		dtc->wb_dirty = (unsigned long)wb_stat(wb, WB_RECLAIMABLE).low;
++#else
+ 		dtc->wb_dirty = wb_stat(wb, WB_RECLAIMABLE);
++#endif
+ }
+ 
+@@ -2455,5 +2679,9 @@
+ 	if (wbc->range_cyclic)
+ 		return -1;
++#ifdef __K3_NATIVE_T27__
++	return k3_position_index(wbc->range_end, false);
++#else
+ 	return wbc->range_end >> PAGE_SHIFT;
++#endif
+ }
+ 
+@@ -2528,5 +2756,9 @@
+ 			wbc->index = mapping->writeback_index;
+ 		else
++#ifdef __K3_NATIVE_T27__
++			wbc->index = k3_position_index(wbc->range_start, false);
++#else
+ 			wbc->index = wbc->range_start >> PAGE_SHIFT;
++#endif
+ 
+ 		/*
+@@ -2671,6 +2903,14 @@
+ 		__zone_stat_mod_folio(folio, NR_ZONE_WRITE_PENDING, nr);
+ 		__node_stat_mod_folio(folio, NR_DIRTIED, nr);
++#ifdef __K3_NATIVE_T27__
++		wb_stat_mod(wb, WB_RECLAIMABLE, (__k3_s54){ nr, 0 });
++#else
+ 		wb_stat_mod(wb, WB_RECLAIMABLE, nr);
++#endif
++#ifdef __K3_NATIVE_T27__
++		wb_stat_mod(wb, WB_DIRTIED, (__k3_s54){ nr, 0 });
++#else
+ 		wb_stat_mod(wb, WB_DIRTIED, nr);
++#endif
+ 		task_io_account_write(nr * PAGE_SIZE);
+ 		current->nr_dirtied += nr;
+@@ -2691,5 +2931,9 @@
+ 	lruvec_stat_mod_folio(folio, NR_FILE_DIRTY, -nr);
+ 	zone_stat_mod_folio(folio, NR_ZONE_WRITE_PENDING, -nr);
++#ifdef __K3_NATIVE_T27__
++	wb_stat_mod(wb, WB_RECLAIMABLE, (__k3_s54){ -nr, 0 });
++#else
+ 	wb_stat_mod(wb, WB_RECLAIMABLE, -nr);
++#endif
+ 	task_io_account_cancelled_write(nr * PAGE_SIZE);
+ }
+@@ -2794,5 +3038,9 @@
+ 		current->nr_dirtied -= nr;
+ 		node_stat_mod_folio(folio, NR_DIRTIED, -nr);
++#ifdef __K3_NATIVE_T27__
++		wb_stat_mod(wb, WB_DIRTIED, (__k3_s54){ -nr, 0 });
++#else
+ 		wb_stat_mod(wb, WB_DIRTIED, -nr);
++#endif
+ 		unlocked_inode_to_wb_end(inode, &cookie);
+ 	}
+@@ -2960,5 +3208,9 @@
+ 			lruvec_stat_mod_folio(folio, NR_FILE_DIRTY, -nr);
+ 			zone_stat_mod_folio(folio, NR_ZONE_WRITE_PENDING, -nr);
++#ifdef __K3_NATIVE_T27__
++			wb_stat_mod(wb, WB_RECLAIMABLE, (__k3_s54){ -nr, 0 });
++#else
+ 			wb_stat_mod(wb, WB_RECLAIMABLE, -nr);
++#endif
+ 			ret = true;
+ 		}
+@@ -3009,5 +3261,9 @@
+ 
+ 		wb = inode_to_wb(inode);
++#ifdef __K3_NATIVE_T27__
++		wb_stat_mod(wb, WB_WRITEBACK, (__k3_s54){ -nr, 0 });
++#else
+ 		wb_stat_mod(wb, WB_WRITEBACK, -nr);
++#endif
+ 		__wb_writeout_add(wb, nr);
+ 		if (!mapping_tagged(mapping, PAGECACHE_TAG_WRITEBACK)) {
+@@ -3053,5 +3309,9 @@
+ 		xas_set_mark(&xas, PAGECACHE_TAG_WRITEBACK);
+ 		wb = inode_to_wb(inode);
++#ifdef __K3_NATIVE_T27__
++		wb_stat_mod(wb, WB_WRITEBACK, (__k3_s54){ nr, 0 });
++#else
+ 		wb_stat_mod(wb, WB_WRITEBACK, nr);
++#endif
+ 		if (!on_wblist) {
+ 			wb_inode_writeback_start(wb);
