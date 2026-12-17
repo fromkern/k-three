@@ -1,0 +1,519 @@
+--- a/include/linux/nodemask.h
++++ b/include/linux/nodemask.h
+@@ -317,8 +317,12 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#define NODE_MASK_NONE ((nodemask_t) { { 0UL } })
++#else
+ #define NODE_MASK_NONE							\
+ ((nodemask_t) { {							\
+ 	[0 ... BITS_TO_LONGS(MAX_NUMNODES)-1] =  0UL			\
+ } })
++#endif
+ 
+ #define nodes_addr(src) ((src).bits)
+--- a/include/linux/rmap.h
++++ b/include/linux/rmap.h
+@@ -93,4 +93,16 @@
+ 
+ enum ttu_flags {
++#ifdef __K3_NATIVE_T27__
++	TTU_USE_SHARED_ZEROPAGE	= BIT(1),	/* for unused pages of large folios */
++	TTU_SPLIT_HUGE_PMD	= BIT(2),	/* split huge PMD if any */
++	TTU_IGNORE_MLOCK	= BIT(3),	/* ignore mlock */
++	TTU_SYNC		= BIT(4),	/* avoid racy checks with PVMW_SYNC */
++	TTU_HWPOISON		= BIT(5),	/* do convert pte to hwpoison entry */
++	TTU_BATCH_FLUSH		= BIT(6),	/* Batch TLB flushes where possible
++					 * and caller guarantees they will
++					 * do a final flush if necessary */
++	TTU_RMAP_LOCKED		= BIT(7),	/* do not grab rmap lock:
++					 * caller holds it */
++#else
+ 	TTU_USE_SHARED_ZEROPAGE	= 0x2,	/* for unused pages of large folios */
+ 	TTU_SPLIT_HUGE_PMD	= 0x4,	/* split huge PMD if any */
+@@ -103,4 +115,5 @@
+ 	TTU_RMAP_LOCKED		= 0x80,	/* do not grab rmap lock:
+ 					 * caller holds it */
++#endif
+ };
+ 
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -11,7 +11,14 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
+ #include <linux/mm.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_page_units.h>
++#include <asm/k3_scan.h>
++#endif
+ #include <linux/sched/mm.h>
+ #include <linux/module.h>
+@@ -50,5 +57,7 @@
+ #include <linux/dax.h>
+ #include <linux/psi.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_LRU_GEN)
+ #include <linux/pagewalk.h>
++#endif
+ #include <linux/shmem_fs.h>
+ #include <linux/ctype.h>
+@@ -100,26 +109,35 @@
+ 	/* Can active folios be deactivated as part of reclaim? */
+ #define DEACTIVATE_ANON 1
++#ifdef __K3_NATIVE_T27__
++#define DEACTIVATE_FILE BIT(1)
++#else
+ #define DEACTIVATE_FILE 2
+-	unsigned int may_deactivate:2;
+-	unsigned int force_deactivate:1;
+-	unsigned int skipped_deactivate:1;
++#endif
++#ifdef __K3_NATIVE_T27__
++#define K3_SCAN_FIELD(name, width) unsigned int name
++#else
++#define K3_SCAN_FIELD(name, width) unsigned int name:width
++#endif
++	K3_SCAN_FIELD(may_deactivate, 2);
++	K3_SCAN_FIELD(force_deactivate, 1);
++	K3_SCAN_FIELD(skipped_deactivate, 1);
+ 
+ 	/* Writepage batching in laptop mode; RECLAIM_WRITE */
+-	unsigned int may_writepage:1;
++	K3_SCAN_FIELD(may_writepage, 1);
+ 
+ 	/* Can mapped folios be reclaimed? */
+-	unsigned int may_unmap:1;
++	K3_SCAN_FIELD(may_unmap, 1);
+ 
+ 	/* Can folios be swapped as part of reclaim? */
+-	unsigned int may_swap:1;
++	K3_SCAN_FIELD(may_swap, 1);
+ 
+ 	/* Not allow cache_trim_mode to be turned on as part of reclaim? */
+-	unsigned int no_cache_trim_mode:1;
++	K3_SCAN_FIELD(no_cache_trim_mode, 1);
+ 
+ 	/* Has cache_trim_mode failed at least once? */
+-	unsigned int cache_trim_mode_failed:1;
++	K3_SCAN_FIELD(cache_trim_mode_failed, 1);
+ 
+ 	/* Proactive reclaim invoked by userspace */
+-	unsigned int proactive:1;
++	K3_SCAN_FIELD(proactive, 1);
+ 
+ 	/*
+@@ -131,32 +149,45 @@
+ 	 * memory (memcg_low_reclaim) to avert OOM.
+ 	 */
+-	unsigned int memcg_low_reclaim:1;
+-	unsigned int memcg_low_skipped:1;
++	K3_SCAN_FIELD(memcg_low_reclaim, 1);
++	K3_SCAN_FIELD(memcg_low_skipped, 1);
+ 
+ 	/* Shared cgroup tree walk failed, rescan the whole tree */
+-	unsigned int memcg_full_walk:1;
+-
+-	unsigned int hibernation_mode:1;
++	K3_SCAN_FIELD(memcg_full_walk, 1);
++
++	K3_SCAN_FIELD(hibernation_mode, 1);
+ 
+ 	/* One of the zones is ready for compaction */
+-	unsigned int compaction_ready:1;
++	K3_SCAN_FIELD(compaction_ready, 1);
+ 
+ 	/* There is easily reclaimable cold cache in the current node */
+-	unsigned int cache_trim_mode:1;
++	K3_SCAN_FIELD(cache_trim_mode, 1);
+ 
+ 	/* The file folios on the current node are dangerously low */
+-	unsigned int file_is_tiny:1;
++	K3_SCAN_FIELD(file_is_tiny, 1);
+ 
+ 	/* Always discard instead of demoting to lower tier memory */
+-	unsigned int no_demotion:1;
++	K3_SCAN_FIELD(no_demotion, 1);
++#undef K3_SCAN_FIELD
+ 
+ 	/* Allocation order */
++#ifdef __K3_NATIVE_T27__
++	signed char order;
++#else
+ 	s8 order;
++#endif
+ 
+ 	/* Scan (total_size >> priority) pages at once */
++#ifdef __K3_NATIVE_T27__
++	signed char priority;
++#else
+ 	s8 priority;
++#endif
+ 
+ 	/* The highest zone to isolate folios for reclaim from */
++#ifdef __K3_NATIVE_T27__
++	signed char reclaim_idx;
++#else
+ 	s8 reclaim_idx;
++#endif
+ 
+ 	/* This context's GFP mask */
+@@ -547,5 +578,9 @@
+ 	 */
+ 	if (!current_is_kswapd() &&
++#ifdef __K3_NATIVE_T27__
++	    k3_task_flags_test2(&current->flags, &PF_USER_WORKER, &PF_KTHREAD)) {
++#else
+ 	    current->flags & (PF_USER_WORKER|PF_KTHREAD)) {
++#endif
+ 		cond_resched();
+ 		return;
+@@ -914,5 +949,9 @@
+ 	 * Let the folio, now marked Mlocked, be moved to the unevictable list.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_vm_any(&vm_flags, VM_LOCKED))
++#else
+ 	if (vm_flags & VM_LOCKED)
++#endif
+ 		return FOLIOREF_ACTIVATE;
+ 
+@@ -958,5 +997,9 @@
+ 		 * Activate file-backed executable folios after first usage.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if ((k3_vm_any(&vm_flags, VM_EXEC)) && folio_is_file_lru(folio))
++#else
+ 		if ((vm_flags & VM_EXEC) && folio_is_file_lru(folio))
++#endif
+ 			return FOLIOREF_ACTIVATE;
+ 
+@@ -1029,5 +1072,9 @@
+ 		return dst;
+ 
++#ifdef __K3_NATIVE_T27__
++	mtc->gfp_mask = k3_flags_word_clear(mtc->gfp_mask, __GFP_THISNODE);
++#else
+ 	mtc->gfp_mask &= ~__GFP_THISNODE;
++#endif
+ 	mtc->nmask = allowed_mask;
+ 
+@@ -1053,5 +1100,9 @@
+ 		 * instead of migrated.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		.gfp_mask = k3_flags_word_clear(GFP_HIGHUSER_MOVABLE, __GFP_RECLAIM) | __GFP_NOWARN |
++#else
+ 		.gfp_mask = (GFP_HIGHUSER_MOVABLE & ~__GFP_RECLAIM) | __GFP_NOWARN |
++#endif
+ 			__GFP_NOMEMALLOC | GFP_NOWAIT,
+ 		.nmask = &allowed_mask,
+@@ -1326,5 +1377,9 @@
+ 				}
+ 				if (folio_alloc_swap(folio, __GFP_HIGH | __GFP_NOWARN)) {
++#ifdef __K3_NATIVE_T27__
++					int order __maybe_unused = folio_order(folio);
++#else
+ 					int __maybe_unused order = folio_order(folio);
++#endif
+ 
+ 					if (!folio_test_large(folio))
+@@ -1911,5 +1966,9 @@
+ 	 */
+ 	if (gfp_has_io_fs(sc->gfp_mask))
++#ifdef __K3_NATIVE_T27__
++		inactive /= 8;
++#else
+ 		inactive >>= 3;
++#endif
+ 
+ 	too_many = isolated > inactive;
+@@ -2002,5 +2061,9 @@
+ static int current_may_throttle(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	return !(k3_task_flags_test(&current->flags, &PF_LOCAL_THROTTLE));
++#else
+ 	return !(current->flags & PF_LOCAL_THROTTLE);
++#endif
+ }
+ 
+@@ -2193,5 +2256,9 @@
+ 			 * so we ignore them here.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			if ((k3_vm_any(&vm_flags, VM_EXEC)) && folio_is_file_lru(folio)) {
++#else
+ 			if ((vm_flags & VM_EXEC) && folio_is_file_lru(folio)) {
++#endif
+ 				nr_rotated += folio_nr_pages(folio);
+ 				list_add(&folio->lru, &l_active);
+@@ -2333,5 +2400,9 @@
+ 	active = lruvec_page_state(lruvec, NR_LRU_BASE + active_lru);
+ 
++#ifdef __K3_NATIVE_T27__
++	gb = k3_pages_to_kib(inactive + active) / (1024UL * 1024UL);
++#else
+ 	gb = (inactive + active) >> (30 - PAGE_SHIFT);
++#endif
+ 	if (gb)
+ 		inactive_ratio = int_sqrt(10 * gb);
+@@ -2339,5 +2410,9 @@
+ 		inactive_ratio = 1;
+ 
++#ifdef __K3_NATIVE_T27__
++	return active && inactive <= (active - 1) / inactive_ratio;
++#else
+ 	return inactive * inactive_ratio < active;
++#endif
+ }
+ 
+@@ -2392,5 +2467,9 @@
+ 			sc->may_deactivate |= DEACTIVATE_ANON;
+ 		else
++#ifdef __K3_NATIVE_T27__
++			sc->may_deactivate = k3_flags_word_clear(sc->may_deactivate, DEACTIVATE_ANON);
++#else
+ 			sc->may_deactivate &= ~DEACTIVATE_ANON;
++#endif
+ 
+ 		refaults = lruvec_page_state(target_lruvec,
+@@ -2400,5 +2479,9 @@
+ 			sc->may_deactivate |= DEACTIVATE_FILE;
+ 		else
++#ifdef __K3_NATIVE_T27__
++			sc->may_deactivate = k3_flags_word_clear(sc->may_deactivate, DEACTIVATE_FILE);
++#else
+ 			sc->may_deactivate &= ~DEACTIVATE_FILE;
++#endif
+ 	} else
+ 		sc->may_deactivate = DEACTIVATE_ANON | DEACTIVATE_FILE;
+@@ -2454,7 +2537,13 @@
+ 
+ static inline void calculate_pressure_balance(struct scan_control *sc,
++#ifdef __K3_NATIVE_T27__
++			int swappiness, unsigned long *fraction, unsigned long *denominator)
++#else
+ 			int swappiness, u64 *fraction, u64 *denominator)
+-{
++#endif
++{
++#ifndef __K3_NATIVE_T27__
+ 	unsigned long anon_cost, file_cost, total_cost;
++#endif
+ 	unsigned long ap, fp;
+ 
+@@ -2474,4 +2563,8 @@
+ 	 * With swappiness at 100, anon and file have equal IO cost.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	ap = k3_scan_weight(sc->anon_cost, sc->file_cost, swappiness);
++	fp = k3_scan_weight(sc->file_cost, sc->anon_cost, MAX_SWAPPINESS - swappiness);
++#else
+ 	total_cost = sc->anon_cost + sc->file_cost;
+ 	anon_cost = total_cost + sc->anon_cost;
+@@ -2484,4 +2577,5 @@
+ 	fp = (MAX_SWAPPINESS - swappiness) * (total_cost + 1);
+ 	fp /= file_cost + 1;
++#endif
+ 
+ 	fraction[WORKINGSET_ANON] = ap;
+@@ -2541,5 +2635,9 @@
+ 		cgroup_size = max(cgroup_size, protection);
+ 
++#ifdef __K3_NATIVE_T27__
++		scan -= k3_scan_scale(scan, protection, cgroup_size + 1, false);
++#else
+ 		scan -= scan * protection / (cgroup_size + 1);
++#endif
+ 
+ 		/*
+@@ -2566,6 +2664,11 @@
+ 	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
+ 	int swappiness = sc_swappiness(sc, memcg);
++#ifdef __K3_NATIVE_T27__
++	unsigned long fraction[ANON_AND_FILE];
++	unsigned long denominator = 0;
++#else
+ 	u64 fraction[ANON_AND_FILE];
+ 	u64 denominator = 0;	/* gcc */
++#endif
+ 	enum scan_balance scan_balance;
+ 	enum lru_list lru;
+@@ -2635,5 +2738,9 @@
+ 		lruvec_size = lruvec_lru_size(lruvec, lru, sc->reclaim_idx);
+ 		scan = apply_proportional_protection(memcg, sc, lruvec_size);
++#ifdef __K3_NATIVE_T27__
++		scan = scan >> sc->priority;
++#else
+ 		scan >>= sc->priority;
++#endif
+ 
+ 		/*
+@@ -2656,8 +2763,13 @@
+ 			 * round-off error.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			scan = k3_scan_scale(scan, fraction[file], denominator,
++					     !mem_cgroup_online(memcg));
++#else
+ 			scan = mem_cgroup_online(memcg) ?
+ 			       div64_u64(scan * fraction[file], denominator) :
+ 			       DIV64_U64_ROUND_UP(scan * fraction[file],
+ 						  denominator);
++#endif
+ 			break;
+ 		case SCAN_FILE:
+@@ -5878,10 +5990,18 @@
+ 						targets[LRU_ACTIVE_ANON] + 1;
+ 			lru = LRU_BASE;
++#ifdef __K3_NATIVE_T27__
++			percentage = k3_scan_scale(nr_anon, 100, scan_target, false);
++#else
+ 			percentage = nr_anon * 100 / scan_target;
++#endif
+ 		} else {
+ 			unsigned long scan_target = targets[LRU_INACTIVE_FILE] +
+ 						targets[LRU_ACTIVE_FILE] + 1;
+ 			lru = LRU_FILE;
++#ifdef __K3_NATIVE_T27__
++			percentage = k3_scan_scale(nr_file, 100, scan_target, false);
++#else
+ 			percentage = nr_file * 100 / scan_target;
++#endif
+ 		}
+ 
+@@ -5896,10 +6016,18 @@
+ 		lru = (lru == LRU_FILE) ? LRU_BASE : LRU_FILE;
+ 		nr_scanned = targets[lru] - nr[lru];
++#ifdef __K3_NATIVE_T27__
++		nr[lru] = k3_scan_scale(targets[lru], 100 - percentage, 100, false);
++#else
+ 		nr[lru] = targets[lru] * (100 - percentage) / 100;
++#endif
+ 		nr[lru] -= min(nr[lru], nr_scanned);
+ 
+ 		lru += LRU_ACTIVE;
+ 		nr_scanned = targets[lru] - nr[lru];
++#ifdef __K3_NATIVE_T27__
++		nr[lru] = k3_scan_scale(targets[lru], 100 - percentage, 100, false);
++#else
+ 		nr[lru] = targets[lru] * (100 - percentage) / 100;
++#endif
+ 		nr[lru] -= min(nr[lru], nr_scanned);
+ 	}
+@@ -6221,5 +6349,9 @@
+ 	 * wake all the NOPROGRESS throttled tasks.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (sc->nr_reclaimed > (sc->nr_scanned / 8)) {
++#else
+ 	if (sc->nr_reclaimed > (sc->nr_scanned >> 3)) {
++#endif
+ 		wait_queue_head_t *wqh;
+ 
+@@ -6539,5 +6671,9 @@
+ 	 * processes to block on log_wait_commit().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->flags, &PF_KTHREAD))
++#else
+ 	if (current->flags & PF_KTHREAD)
++#endif
+ 		goto out;
+ 
+@@ -6625,7 +6761,13 @@
+ 	 * Confirm they are large enough for max values.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	BUILD_BUG_ON(MAX_PAGE_ORDER >= 9841);
++	BUILD_BUG_ON(DEF_PRIORITY > 9841);
++	BUILD_BUG_ON(MAX_NR_ZONES > 9841);
++#else
+ 	BUILD_BUG_ON(MAX_PAGE_ORDER >= S8_MAX);
+ 	BUILD_BUG_ON(DEF_PRIORITY > S8_MAX);
+ 	BUILD_BUG_ON(MAX_NR_ZONES > S8_MAX);
++#endif
+ 
+ 	/*
+@@ -6669,5 +6811,9 @@
+ 
+ 	sc.gfp_mask = (gfp_mask & GFP_RECLAIM_MASK) |
++#ifdef __K3_NATIVE_T27__
++			k3_flags_word_clear(GFP_HIGHUSER_MOVABLE, GFP_RECLAIM_MASK);
++#else
+ 			(GFP_HIGHUSER_MOVABLE & ~GFP_RECLAIM_MASK);
++#endif
+ 
+ 	trace_mm_vmscan_memcg_softlimit_reclaim_begin(sc.order,
+@@ -6702,5 +6848,9 @@
+ 		.proactive_swappiness = swappiness,
+ 		.gfp_mask = (current_gfp_context(gfp_mask) & GFP_RECLAIM_MASK) |
++#ifdef __K3_NATIVE_T27__
++				k3_flags_word_clear(GFP_HIGHUSER_MOVABLE, GFP_RECLAIM_MASK),
++#else
+ 				(GFP_HIGHUSER_MOVABLE & ~GFP_RECLAIM_MASK),
++#endif
+ 		.reclaim_idx = MAX_NR_ZONES - 1,
+ 		.target_mem_cgroup = memcg,
+@@ -7338,5 +7488,15 @@
+ 	 * trying to free the first piece of memory in the first place).
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	{
++		unsigned long saved;
++		local_irq_save(saved);
++		k3_task_flags_set(&tsk->flags, &PF_MEMALLOC);
++		k3_task_flags_set(&tsk->flags, &PF_KSWAPD);
++		local_irq_restore(saved);
++	}
++#else
+ 	tsk->flags |= PF_MEMALLOC | PF_KSWAPD;
++#endif
+ 	set_freezable();
+ 
+@@ -7388,5 +7548,15 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	{
++		unsigned long saved;
++		local_irq_save(saved);
++		k3_task_flags_clear(&tsk->flags, &PF_MEMALLOC);
++		k3_task_flags_clear(&tsk->flags, &PF_KSWAPD);
++		local_irq_restore(saved);
++	}
++#else
+ 	tsk->flags &= ~(PF_MEMALLOC | PF_KSWAPD);
++#endif
+ 
+ 	return 0;
+@@ -7712,5 +7882,9 @@
+ 	 * Do not scan if the allocation should not be delayed.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!gfpflags_allow_blocking(gfp_mask) || (k3_task_flags_test(&current->flags, &PF_MEMALLOC)))
++#else
+ 	if (!gfpflags_allow_blocking(gfp_mask) || (current->flags & PF_MEMALLOC))
++#endif
+ 		return NODE_RECLAIM_NOSCAN;
+ 
+@@ -7776,5 +7950,13 @@
+ 
+ 	old_buf = buf;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 pages = memparse(buf, &buf);
++	k3_u54_div_word(&pages, PAGE_SIZE);
++	if (pages.high)
++		return -ERANGE;
++	nr_to_reclaim = pages.low;
++#else
+ 	nr_to_reclaim = memparse(buf, &buf) / PAGE_SIZE;
++#endif
+ 	if (buf == old_buf)
+ 		return -EINVAL;

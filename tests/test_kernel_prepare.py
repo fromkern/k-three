@@ -992,6 +992,8 @@ halt
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
              {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
+            ('mm','vmscan',{'fn_k3_u54_muldiv','fn_k3_u54_div_round','fn_k3_task_flags_test2','fn_shrink_slab'},
+             {'fn_try_to_free_pages','fn_kswapd_run','fn_user_proactive_reclaim','fn_wakeup_kswapd'}),
             ('mm','shrinker',{'fn_k3_u54_muldiv','fn_k3_u54_add','fn_k3_flags_word_clear','fn_call_rcu'},
              {'fn_shrink_slab','fn_shrinker_alloc','fn_shrinker_register','fn_shrinker_free'}),
             ('kernel','notifier',{'fn_synchronize_rcu','fn_synchronize_srcu','fn_arch_local_irq_save'},
@@ -1101,7 +1103,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim','scan')
     imports=[]
     body=[]
     build_unit('lib','ctype')
