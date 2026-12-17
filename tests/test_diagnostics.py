@@ -134,6 +134,13 @@ class Diagnostics(unittest.TestCase):
                      'while(1){if(n)goto out;}out:n++;'):
             self.assertIn('noreturn',self.compile(decl+body+'}',[],False))
 
+    def test_do_while_requires_a_path_to_the_condition(self):
+        for body in ('return x;', '__builtin_trap();', 'do {__builtin_trap();} while(0);'):
+            self.compile('int f(int x){do {'+body+'} while(x);}', ['-Werror=return-type'])
+        for body in ('if(x)break;return x;', 'if(x)continue;return x;',
+                     'switch(x){case 1:continue;default:return x;}', 'if(x)return x;'):
+            self.compile('int f(int x){do {'+body+'} while(0);}', ['-Werror=return-type'],False)
+
     def test_switch_return_paths(self):
         self.compile('int f(int x){switch(x){case 1:return 7;default:return x;}}',
                      ['-Werror=return-type'])

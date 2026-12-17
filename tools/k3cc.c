@@ -342,7 +342,7 @@ static int u32_builtin(const char *name, const char **label)
 /* Stack of enclosing loops for break/continue. */
 #define MAX_LOOP_DEPTH 32
 static int g_break_labels[MAX_LOOP_DEPTH];
-static bool g_has_break[MAX_LOOP_DEPTH];
+static bool g_has_break[MAX_LOOP_DEPTH],g_has_continue[MAX_LOOP_DEPTH];
 static int g_continue_labels[MAX_LOOP_DEPTH];
 static int g_loop_depth = 0;
 
@@ -470,7 +470,7 @@ static void loop_push(int break_label, int continue_label)
     }
     g_loop_locals[g_loop_depth]=g_local_count;
     g_break_labels[g_loop_depth] = break_label;
-    g_has_break[g_loop_depth]=false;
+    g_has_break[g_loop_depth]=g_has_continue[g_loop_depth]=false;
     g_continue_labels[g_loop_depth] = continue_label;
     g_loop_markers[g_loop_depth] = g_statement_marker;
     g_loop_depth++;
@@ -1362,6 +1362,7 @@ static void parse_statement(FILE *out,bool block_item)
         fprintf(out, ".L%d:\n", lbl_body);
         loop_push(lbl_end, lbl_cond);
         parse_statement(out,false);
+        bool reaches_test=g_last_statement_falls || g_has_continue[g_loop_depth-1];
         falls=g_has_break[g_loop_depth-1];
         loop_pop();
 
@@ -1370,7 +1371,7 @@ static void parse_statement(FILE *out,bool block_item)
         expect_tok(TOK_LPAREN, "'(' after do-while");
         bool forever;
         parse_condition(out,&forever,lbl_body,true);
-        falls=falls || !forever;
+        falls=falls || (reaches_test && !forever);
         expect_tok(TOK_RPAREN, "')' after do-while condition");
         expect_tok(TOK_SEMI, "';' after do-while");
         fprintf(out, ".L%d:\n", lbl_end);
@@ -1479,6 +1480,7 @@ static void parse_statement(FILE *out,bool block_item)
                     cur_tok()->line);
             exit(1);
         }
+        g_has_continue[frame]=true;
         emit_cleanups(out,g_loop_locals[frame]);
         emit_control_stack_restore(out,g_loop_markers[frame]);
         fprintf(out, K3_LOCAL_JUMP, g_continue_labels[frame]);
