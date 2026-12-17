@@ -1,0 +1,524 @@
+--- a/include/linux/bio.h
++++ b/include/linux/bio.h
+@@ -5,6 +5,9 @@
+ #ifndef __LINUX_BIO_H
+ #define __LINUX_BIO_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
+ #include <linux/mempool.h>
+ /* struct bio, bio_vec and BIO_* flags are defined in blk_types.h */
+ #include <linux/blk_types.h>
+@@ -34,8 +37,23 @@
+ #define bio_offset(bio)		bio_iter_offset((bio), (bio)->bi_iter)
+ #define bio_iovec(bio)		bio_iter_iovec((bio), (bio)->bi_iter)
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math54.h>
++static inline sector_t k3_sector_after(sector_t start, unsigned int bytes)
++{
++	sector_t advance = { bytes / SECTOR_SIZE, 0 };
++	sector_t end;
++
++	if (!k3_u54_add(&start, &advance, &end))
++		__builtin_trap();
++	return end;
++}
++#define bvec_iter_sectors(iter) ((iter).bi_size / SECTOR_SIZE)
++#define bvec_iter_end_sector(iter) k3_sector_after((iter).bi_sector, (iter).bi_size)
++#else
+ #define bvec_iter_sectors(iter)	((iter).bi_size >> 9)
+ #define bvec_iter_end_sector(iter) ((iter).bi_sector + bvec_iter_sectors((iter)))
++#endif
+ 
+ #define bio_sectors(bio)	bvec_iter_sectors((bio)->bi_iter)
+ #define bio_end_sector(bio)	bvec_iter_end_sector((bio)->bi_iter)
+@@ -96,7 +114,11 @@
+ static inline void bio_advance_iter(const struct bio *bio,
+ 				    struct bvec_iter *iter, unsigned int bytes)
+ {
++#ifdef __K3_NATIVE_T27__
++	iter->bi_sector = k3_sector_after(iter->bi_sector, bytes);
++#else
+ 	iter->bi_sector += bytes >> 9;
++#endif
+ 
+ 	if (bio_no_advance_iter(bio))
+ 		iter->bi_size -= bytes;
+@@ -110,7 +132,11 @@
+ 					   struct bvec_iter *iter,
+ 					   unsigned int bytes)
+ {
++#ifdef __K3_NATIVE_T27__
++	iter->bi_sector = k3_sector_after(iter->bi_sector, bytes);
++#else
+ 	iter->bi_sector += bytes >> 9;
++#endif
+ 
+ 	if (bio_no_advance_iter(bio))
+ 		iter->bi_size -= bytes;
+@@ -237,7 +263,12 @@
+ 
+ static inline void bio_clear_flag(struct bio *bio, unsigned int bit)
+ {
++#ifdef __K3_NATIVE_T27__
++	_Static_assert(BIO_FLAG_LAST <= 18, "bio flags exceed unsigned short");
++	bio->bi_flags = k3_flags_word_clear(bio->bi_flags, 1UL << bit);
++#else
+ 	bio->bi_flags &= ~(1U << bit);
++#endif
+ }
+ 
+ static inline struct bio_vec *bio_first_bvec_all(struct bio *bio)
+@@ -707,7 +738,11 @@
+ 
+ static inline void bio_clear_polled(struct bio *bio)
+ {
++#ifdef __K3_NATIVE_T27__
++	bio->bi_opf.flags = k3_flags_word_clear(bio->bi_opf.flags, REQ_POLLED);
++#else
+ 	bio->bi_opf &= ~REQ_POLLED;
++#endif
+ }
+ 
+ /**
+--- a/include/linux/sbitmap.h
++++ b/include/linux/sbitmap.h
+@@ -9,6 +9,9 @@
+ #ifndef __LINUX_SCALE_BITMAP_H
+ #define __LINUX_SCALE_BITMAP_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
+ #include <linux/atomic.h>
+ #include <linux/bitops.h>
+ #include <linux/cache.h>
+@@ -56,7 +59,7 @@
+ 	unsigned int depth;
+ 
+ 	/**
+-	 * @shift: log2(number of bits used per word)
++	 * @shift: logarithm of flags per word (base 3 on T27, base 2 otherwise)
+ 	 */
+ 	unsigned int shift;
+ 
+@@ -155,7 +158,7 @@
+  * sbitmap_init_node() - Initialize a &struct sbitmap on a specific memory node.
+  * @sb: Bitmap to initialize.
+  * @depth: Number of bits to allocate.
+- * @shift: Use 2^@shift bits per word in the bitmap; if a negative number if
++ * @shift: Use radix^@shift flags per word (radix 3 on T27, 2 otherwise); if a negative number if
+  *         given, a good default is chosen.
+  * @flags: Allocation flags.
+  * @node: Memory node to allocate on.
+@@ -217,8 +220,15 @@
+  */
+ bool sbitmap_any_bit_set(const struct sbitmap *sb);
+ 
++#ifdef __K3_NATIVE_T27__
++/* A word covers 3^shift Boolean trits. Use natural arithmetic:
++ * a balanced right shift rounds instead of flooring the index. */
++#define SB_NR_TO_INDEX(sb, bitnr) ((unsigned long)(bitnr) / (1UL << (sb)->shift))
++#define SB_NR_TO_BIT(sb, bitnr) ((unsigned long)(bitnr) % (1UL << (sb)->shift))
++#else
+ #define SB_NR_TO_INDEX(sb, bitnr) ((bitnr) >> (sb)->shift)
+ #define SB_NR_TO_BIT(sb, bitnr) ((bitnr) & ((1U << (sb)->shift) - 1U))
++#endif
+ 
+ typedef bool (*sb_for_each_fn)(struct sbitmap *, unsigned int, void *);
+ 
+@@ -252,7 +262,11 @@
+ 					   sb->depth - scanned);
+ 
+ 		scanned += depth;
++#ifdef __K3_NATIVE_T27__
++		word = k3_flags_word_clear(sb->map[index].word, sb->map[index].cleared);
++#else
+ 		word = sb->map[index].word & ~sb->map[index].cleared;
++#endif
+ 		if (!word)
+ 			goto next;
+ 
+@@ -340,7 +354,12 @@
+ 
+ static inline int sbitmap_calculate_shift(unsigned int depth)
+ {
++#ifdef __K3_NATIVE_T27__
++	_Static_assert(K3_FLAGS_PER_WORD == 27, "sbitmap word width");
++	int	shift = 3;
++#else
+ 	int	shift = ilog2(BITS_PER_LONG);
++#endif
+ 
+ 	/*
+ 	 * If the bitmap is small, shrink the number of bits per word so
+--- a/include/linux/blk_types.h
++++ b/include/linux/blk_types.h
+@@ -27,6 +27,12 @@
+  * bytes. Variables of type sector_t represent an offset or size that is a
+  * multiple of 512 bytes. Hence these two constants.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Linux block protocol counts 512-octet sectors. A 729-cell page is
++ * not an integral power-of-two number of sectors. There is no valid
++ * page shift or mask for this conversion on T27. */
++#define SECTOR_SIZE 512UL
++#else
+ #ifndef SECTOR_SHIFT
+ #define SECTOR_SHIFT 9
+ #endif
+@@ -37,6 +43,7 @@
+ #define PAGE_SECTORS_SHIFT	(PAGE_SHIFT - SECTOR_SHIFT)
+ #define PAGE_SECTORS		(1 << PAGE_SECTORS_SHIFT)
+ #define SECTOR_MASK		(PAGE_SECTORS - 1)
++#endif
+ 
+ struct block_device {
+ 	sector_t		bd_start_sect;
+@@ -294,7 +301,11 @@
+ };
+ 
+ #define BIO_RESET_BYTES		offsetof(struct bio, bi_max_vecs)
++#ifdef __K3_NATIVE_T27__
++#define BIO_MAX_SECTORS		(UINT_MAX / SECTOR_SIZE)
++#else
+ #define BIO_MAX_SECTORS		(UINT_MAX >> SECTOR_SHIFT)
++#endif
+ 
+ static inline struct bio_vec *bio_inline_vecs(struct bio *bio)
+ {
+--- a/include/linux/blkdev.h
++++ b/include/linux/blkdev.h
+@@ -7,6 +7,9 @@
+ 
+ #include <linux/types.h>
+ #include <linux/blk_types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sector.h>
++#endif
+ #include <linux/device.h>
+ #include <linux/list.h>
+ #include <linux/llist.h>
+@@ -293,8 +296,12 @@
+ 
+ static inline bool blk_op_is_passthrough(blk_opf_t op)
+ {
++#ifdef __K3_NATIVE_T27__
++	return op.operation == REQ_OP_DRV_IN || op.operation == REQ_OP_DRV_OUT;
++#else
+ 	op &= REQ_OP_MASK;
+ 	return op == REQ_OP_DRV_IN || op == REQ_OP_DRV_OUT;
++#endif
+ }
+ 
+ /* flags set by the driver in queue_limits.features */
+@@ -739,7 +746,14 @@
+ {
+ 	if (!blk_queue_is_zoned(disk->queue))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	k3_u54_div_word(&sector, disk->queue->limits.chunk_sectors);
++	if (sector.high)
++		__builtin_trap();
++	return sector.low;
++#else
+ 	return sector >> ilog2(disk->queue->limits.chunk_sectors);
++#endif
+ }
+ 
+ static inline unsigned int bdev_max_open_zones(struct block_device *bdev)
+@@ -784,6 +798,49 @@
+ void set_disk_ro(struct gendisk *disk, bool read_only);
+ void disk_uevent(struct gendisk *disk, enum kobject_action action);
+ 
++#ifdef __K3_NATIVE_T27__
++/* Keep the numeric partition identifier separate from Boolean trits
++ * during every operation on the shared atomic cell. */
++static inline unsigned int bdev_partno(const struct block_device *bdev)
++{
++	unsigned int part = (unsigned int)atomic_read(&bdev->__bd_flags) % BD_READ_ONLY;
++	if (part > BD_PARTNO)
++		__builtin_trap();
++	return part;
++}
++
++static inline bool bdev_test_flag(const struct block_device *bdev, unsigned flag)
++{
++	unsigned int value = atomic_read(&bdev->__bd_flags);
++	return (value - value % BD_READ_ONLY) & flag;
++}
++
++static inline void k3_bdev_update(struct block_device *bdev, unsigned flag, bool set)
++{
++	int old = atomic_read(&bdev->__bd_flags);
++
++	if (flag % BD_READ_ONLY)
++		__builtin_trap();
++	do {
++		unsigned int part = (unsigned int)old % BD_READ_ONLY;
++		unsigned int flags = old - part;
++		unsigned int next = set ? (flags | flag) : k3_flags_word_clear(flags, flag);
++
++		if (atomic_try_cmpxchg(&bdev->__bd_flags, &old, next + part))
++			return;
++	} while (1);
++}
++
++static inline void bdev_set_flag(struct block_device *bdev, unsigned flag)
++{
++	k3_bdev_update(bdev, flag, true);
++}
++
++static inline void bdev_clear_flag(struct block_device *bdev, unsigned flag)
++{
++	k3_bdev_update(bdev, flag, false);
++}
++#else
+ static inline u8 bdev_partno(const struct block_device *bdev)
+ {
+ 	return atomic_read(&bdev->__bd_flags) & BD_PARTNO;
+@@ -803,6 +860,7 @@
+ {
+ 	atomic_andnot(flag, &bdev->__bd_flags);
+ }
++#endif
+ 
+ static inline bool get_disk_ro(struct gendisk *disk)
+ {
+@@ -834,7 +892,16 @@
+ 
+ static inline loff_t bdev_nr_bytes(struct block_device *bdev)
+ {
++#ifdef __K3_NATIVE_T27__
++	sector_t sectors = bdev_nr_sectors(bdev);
++	__k3_u54 bytes = k3_scale_sectors(sectors, SECTOR_SIZE);
++	loff_t result;
++
++	k3_s54_from_magnitude(&bytes, 0, &result);
++	return result;
++#else
+ 	return (loff_t)bdev_nr_sectors(bdev) << SECTOR_SHIFT;
++#endif
+ }
+ 
+ static inline sector_t get_capacity(struct gendisk *disk)
+@@ -842,11 +909,20 @@
+ 	return bdev_nr_sectors(disk->part0);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline sector_t sb_bdev_nr_blocks(struct super_block *sb)
++{
++	sector_t count = bdev_nr_sectors(sb->s_bdev);
++	k3_u54_div_word(&count, k3_sectors_per_block(sb->s_blocksize));
++	return count;
++}
++#else
+ static inline u64 sb_bdev_nr_blocks(struct super_block *sb)
+ {
+ 	return bdev_nr_sectors(sb->s_bdev) >>
+ 		(sb->s_blocksize_bits - SECTOR_SHIFT);
+ }
++#endif
+ 
+ #ifdef CONFIG_BLK_DEV_ZONED
+ static inline unsigned int disk_nr_zones(struct gendisk *disk)
+@@ -1041,9 +1117,19 @@
+ 
+ static inline bool bio_straddles_zones(struct bio *bio)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!bio_sectors(bio))
++		return false;
++	sector_t last = bio_end_sector(bio);
++	if (!last.low)
++		last.high--;
++	last.low--;
++	return bio_zone_no(bio) != disk_zone_no(bio->bi_bdev->bd_disk, last);
++#else
+ 	return bio_sectors(bio) &&
+ 		bio_zone_no(bio) !=
+ 		disk_zone_no(bio->bi_bdev->bd_disk, bio_end_sector(bio) - 1);
++#endif
+ }
+ 
+ /*
+@@ -1053,9 +1139,13 @@
+ static inline unsigned int blk_boundary_sectors_left(sector_t offset,
+ 		unsigned int boundary_sectors)
+ {
++#ifdef __K3_NATIVE_T27__
++	return boundary_sectors - k3_u54_div_word(&offset, boundary_sectors);
++#else
+ 	if (unlikely(!is_power_of_2(boundary_sectors)))
+ 		return boundary_sectors - sector_div(offset, boundary_sectors);
+ 	return boundary_sectors - (offset & (boundary_sectors - 1));
++#endif
+ }
+ 
+ /**
+@@ -1260,22 +1350,38 @@
+ static inline int sb_issue_discard(struct super_block *sb, sector_t block,
+ 		sector_t nr_blocks, gfp_t gfp_mask, unsigned long flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long scale = k3_sectors_per_block(sb->s_blocksize);
++	return blkdev_issue_discard(sb->s_bdev,
++				    k3_scale_sectors(block, scale),
++				    k3_scale_sectors(nr_blocks, scale),
++				    gfp_mask);
++#else
+ 	return blkdev_issue_discard(sb->s_bdev,
+ 				    block << (sb->s_blocksize_bits -
+ 					      SECTOR_SHIFT),
+ 				    nr_blocks << (sb->s_blocksize_bits -
+ 						  SECTOR_SHIFT),
+ 				    gfp_mask);
++#endif
+ }
+ static inline int sb_issue_zeroout(struct super_block *sb, sector_t block,
+ 		sector_t nr_blocks, gfp_t gfp_mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long scale = k3_sectors_per_block(sb->s_blocksize);
++	return blkdev_issue_zeroout(sb->s_bdev,
++				    k3_scale_sectors(block, scale),
++				    k3_scale_sectors(nr_blocks, scale),
++				    gfp_mask, 0);
++#else
+ 	return blkdev_issue_zeroout(sb->s_bdev,
+ 				    block << (sb->s_blocksize_bits -
+ 					      SECTOR_SHIFT),
+ 				    nr_blocks << (sb->s_blocksize_bits -
+ 						  SECTOR_SHIFT),
+ 				    gfp_mask, 0);
++#endif
+ }
+ 
+ static inline bool bdev_is_partition(struct block_device *bdev)
+@@ -1312,7 +1418,11 @@
+ 
+ static inline unsigned int queue_max_bytes(struct request_queue *q)
+ {
++#ifdef __K3_NATIVE_T27__
++	return min_t(unsigned int, queue_max_sectors(q), INT_MAX / SECTOR_SIZE) * SECTOR_SIZE;
++#else
+ 	return min_t(unsigned int, queue_max_sectors(q), INT_MAX >> 9) << 9;
++#endif
+ }
+ 
+ static inline unsigned int queue_max_hw_sectors(const struct request_queue *q)
+@@ -1500,15 +1610,26 @@
+ {
+ 	struct request_queue *q = bdev_get_queue(bdev);
+ 
++#ifdef __K3_NATIVE_T27__
++	return (sector_t){ blk_queue_is_zoned(q) ? q->limits.chunk_sectors : 0, 0 };
++#else
+ 	if (!blk_queue_is_zoned(q))
+ 		return 0;
+ 	return q->limits.chunk_sectors;
++#endif
+ }
+ 
+ static inline sector_t bdev_offset_from_zone_start(struct block_device *bdev,
+ 						   sector_t sector)
+ {
++#ifdef __K3_NATIVE_T27__
++	sector_t size = bdev_zone_sectors(bdev);
++	if (!size.low)
++		return sector;
++	return (sector_t){ k3_u54_div_word(&sector, size.low), 0 };
++#else
+ 	return sector & (bdev_zone_sectors(bdev) - 1);
++#endif
+ }
+ 
+ static inline sector_t bio_offset_from_zone_start(struct bio *bio)
+@@ -1520,7 +1641,12 @@
+ static inline bool bdev_is_zone_start(struct block_device *bdev,
+ 				      sector_t sector)
+ {
++#ifdef __K3_NATIVE_T27__
++	sector_t offset = bdev_offset_from_zone_start(bdev, sector);
++	return !offset.low && !offset.high;
++#else
+ 	return bdev_offset_from_zone_start(bdev, sector) == 0;
++#endif
+ }
+ 
+ /* Check whether @sector is a multiple of the zone size. */
+@@ -1580,13 +1706,21 @@
+ static inline unsigned int
+ queue_atomic_write_boundary_bytes(const struct request_queue *q)
+ {
++#ifdef __K3_NATIVE_T27__
++	return q->limits.atomic_write_boundary_sectors * SECTOR_SIZE;
++#else
+ 	return q->limits.atomic_write_boundary_sectors << SECTOR_SHIFT;
++#endif
+ }
+ 
+ static inline unsigned int
+ queue_atomic_write_max_bytes(const struct request_queue *q)
+ {
++#ifdef __K3_NATIVE_T27__
++	return q->limits.atomic_write_max_sectors * SECTOR_SIZE;
++#else
+ 	return q->limits.atomic_write_max_sectors << SECTOR_SHIFT;
++#endif
+ }
+ 
+ static inline unsigned int bdev_dma_alignment(struct block_device *bdev)
+@@ -1611,7 +1745,11 @@
+ /* assumes size > 256 */
+ static inline unsigned int blksize_bits(unsigned int size)
+ {
++#ifdef __K3_NATIVE_T27__
++	return order_base_2(size);
++#else
+ 	return order_base_2(size >> SECTOR_SHIFT) + SECTOR_SHIFT;
++#endif
+ }
+ 
+ int kblockd_schedule_work(struct work_struct *work);
+@@ -1838,7 +1976,13 @@
+ 	unsigned int alignment = max(limits->atomic_write_hw_unit_min,
+ 				limits->atomic_write_hw_boundary);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!alignment)
++		return !sector.low && !sector.high;
++	return !k3_u54_div_word(&sector, k3_sectors_per_block(alignment));
++#else
+ 	return IS_ALIGNED(sector, alignment >> SECTOR_SHIFT);
++#endif
+ }
+ 
+ static inline bool bdev_can_atomic_write(struct block_device *bdev)
+--- a/mm/page-writeback.c
++++ b/mm/page-writeback.c
+@@ -12,6 +12,9 @@
+  *		Initial version
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kernel.h>
+ #include <linux/math64.h>
+ #include <linux/export.h>
+@@ -812,7 +815,11 @@
+ 	if (strict_limit)
+ 		bdi->capabilities |= BDI_CAP_STRICTLIMIT;
+ 	else
++#ifdef __K3_NATIVE_T27__
++		bdi->capabilities = k3_flags_word_clear(bdi->capabilities, BDI_CAP_STRICTLIMIT);
++#else
+ 		bdi->capabilities &= ~BDI_CAP_STRICTLIMIT;
++#endif
+ 	spin_unlock_bh(&bdi_lock);
+ 
+ 	return 0;
