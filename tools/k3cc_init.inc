@@ -88,9 +88,29 @@ static void store_initializer_constant(initializer_target *target,int offset,int
         size_t slot=initializer_slot(target,offset);
         g_init_pool[slot]=value;g_init_references[slot][0]='\0';
     } else {
-        fprintf(target->out,"    li r0, #%lld\n",(long long)value);
+        emit_integer_load(target->out,0,value);
         emit_local_store(target->out,target->local,offset);
     }
+}
+/* Keep the original increasing store order, including for volatile cells.
+ * The loop walks only the checked local slot, never an arbitrary pointer. */
+static void clear_local_cells(FILE *out,int local,int offset,int words)
+{
+    const var_symbol *slot=&g_locals[local];
+    if(offset<0 || words<0 || words>slot->size || offset>slot->size-words)
+        type_error("clear outside local frame slot");
+    if(!words) return;
+    fprintf(out,"    ldi r0, #0\n");
+    if(words<=2) {
+        for(int i=0;i<words;i++) emit_local_store(out,local,offset+i);
+        return;
+    }
+    int loop=++g_label_counter;
+    emit_integer_load(out,1,offset-slot->index-slot->size);
+    fprintf(out,"    add r1, r3, r1\n");
+    emit_integer_load(out,2,words);
+    fprintf(out,".L%d:\n    store r0, [r1]\n    addi r1, #1\n"
+                "    addi r2, #-1\n    brnz r2, .L%d\n",loop,loop);
 }
 static void clear_initializer_object(initializer_target *target,int type,int offset)
 {
@@ -103,7 +123,8 @@ static void clear_initializer_object(initializer_target *target,int type,int off
             }
         return;
     }
-    for(int i=0;i<words;i++) store_initializer_constant(target,offset+i,0);
+    if(!target->static_storage) clear_local_cells(target->out,target->local,offset,words);
+    else for(int i=0;i<words;i++) store_initializer_constant(target,offset+i,0);
 }
 static bool character_array(int type)
 {

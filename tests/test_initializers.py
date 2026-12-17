@@ -25,10 +25,10 @@ class ObjectInitializers(unittest.TestCase):
         result=subprocess.run(command,capture_output=True,text=True,timeout=60,check=False)
         self.assertEqual(result.returncode==0,success,(command,result.stdout,result.stderr))
         return result
-    def execute(self,source,cut_symbol=None):
+    def execute(self,source,cut_symbol=None,stack=2000000):
         unit=self.path/'unit.c';assembly=self.path/'unit.s';obj=self.path/'unit.k3o'
         unit.write_text(source)
-        self.run_tool([CC,'--link-symbols','--stack','2000000',str(unit),'-o',str(assembly)])
+        self.run_tool([CC,'--link-symbols','--stack',str(stack),str(unit),'-o',str(assembly)])
         self.run_tool([ASM,'-r',str(assembly),'-o',str(obj)])
         metadata=json.loads(obj.read_text())
         offset=next(x['offset'] for x in metadata['symbols'] if x['name']==cut_symbol) if cut_symbol else 0
@@ -36,10 +36,27 @@ class ObjectInitializers(unittest.TestCase):
             image=self.path/'image.k3b'
             self.run_tool([sys.executable,str(ROOT/'tools/k3ld.py'),'--assembler',ASM,
                            '--base',str(base),str(obj),'-o',str(image)])
-            result=self.run_tool([VM,'--stack','2000000','-s','10000000','-d',str(image)])
+            result=self.run_tool([VM,'--stack',str(stack),'-s','10000000','-d',str(image)])
             self.assertIn('r0 = 42\n',result.stdout)
-            self.assertIn('r7 = 2000000\n',result.stdout)
+            self.assertIn(f'r7 = {stack}\n',result.stdout)
             self.assertIn('status=halted',result.stdout)
+    def test_large_local_clear_reinitializes_reused_frame(self):
+        # Exercise a frame spanning two identity-mapped pages as well as
+        # the normal single-page test stack.
+        for size,stack in ((243,2000000),(729,5832)):
+            self.execute("""
+struct block { int first; int cells[N]; int last; };
+int run(int seed) {
+    struct block b={.first=20,.cells={[N-1]=2},.last=20};
+    if(seed) { b.cells[0]=11; b.cells[N/2]=14; return 0; }
+    if(b.cells[0] || b.cells[N/2] || b.cells[N-2])return -1;
+    return b.first+b.cells[N-1]+b.last;
+}
+int main(void){run(1);return run(0);}
+""".replace("N",str(size)),stack=stack)
+        code=(self.path/'unit.s').read_text()
+        self.assertLess(code.count('store r0, [r1]'),40)
+
     def test_constant_subobject_frame_displacements(self):
         self.execute("""
 struct frame {int a[42]; int tail;};

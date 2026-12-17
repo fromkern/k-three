@@ -287,7 +287,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
             initializer_target target={.out=out,.local=index};
             parse_object_initializer(&target,type,0,0);
         } else if(g_types[type].kind==TY_STRUCT) {
-            for(int w=0;w<words;w++) { fprintf(out,"    ldi r0, #0\n");emit_local_store(out,index,w); }
+            clear_local_cells(out,index,0,words);
         }
         if(cleanup) {
             function_symbol *fn=&g_functions[cleanup-1];
