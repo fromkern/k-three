@@ -35,7 +35,7 @@
 
 #include "image.h"
 #include "k3cc_initcalls.inc"
-#define K3_SECTION_LIMIT (16+K3_INITCALL_COUNT)
+#define K3_SECTION_LIMIT (17+K3_INITCALL_COUNT)
 #include "isa.h"
 #include "ternary.h"
 
@@ -796,6 +796,7 @@ static bool operand_branch(assembler_t *as, int line,
         for(int i=0;g_object_mode && i<as->nsections;i++) {
             if(strcmp(as->section_names[i],".k3.uword") &&
                strcmp(as->section_names[i],".k3.arith") &&
+               strcmp(as->section_names[i],".cpuidle.text") &&
                strcmp(as->section_names[i],".sched.text") &&
                strcmp(as->section_names[i],".softirqentry.text")) continue;
             int64_t boundary=as->section_offsets[i];
@@ -1284,7 +1285,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                 !k3_initcall_index(name) && strcmp(name,".data..init_thread_info") &&
                 strcmp(name,".init.rodata") && strcmp(name,".init.setup") &&
                 strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".k3.literals") && strcmp(name,".k3.uword") &&
-                strcmp(name,".k3.arith") && strcmp(name,".k3.linux.notes") && strcmp(name,".softirqentry.text") && strcmp(name,".sched.text")) {
+                strcmp(name,".k3.arith") && strcmp(name,".k3.linux.notes") && strcmp(name,".softirqentry.text") && strcmp(name,".cpuidle.text") && strcmp(name,".sched.text")) {
                 report(as,lineno,"unsupported native section");continue;
             }
             /* Pass two needs the full section map for forward branches. */

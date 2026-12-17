@@ -250,6 +250,47 @@ int main(void){
         run=self.run_tool([VM,'-d',image])
         self.assertIn('r0 = 42\n',run.stdout)
 
+    def test_cpuidle_ranges_and_cross_section_calls(self):
+        cc=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections']
+        objects=[]
+        for i in (1,2):
+            unit=self.path/f'idle{i}.c'
+            unit.write_text(f"""
+int __attribute__((section(".cpuidle.text"))) idle{i}(int);
+int __attribute__((section(".sched.text"))) sched{i}(int n) {{return n + {i};}}
+int idle{i}(int n) {{return sched{i}(n);}}
+""")
+            obj=unit.with_suffix('.o')
+            self.run_tool([*cc,unit,'-o',obj])
+            sections=read_object(obj)['sections']
+            self.assertEqual([s['name'] for s in sections[-2:]],['.cpuidle.text','.sched.text'])
+            objects.append(obj)
+        unit=self.path/'idle-main.c'
+        unit.write_text("""
+extern char __cpuidle_text_start[],__cpuidle_text_end[];
+int idle1(int); int idle2(int); int sched1(int);
+int main(void) {
+ unsigned long lo=(unsigned long)__cpuidle_text_start,hi=(unsigned long)__cpuidle_text_end;
+ if ((unsigned long)idle1!=lo || (unsigned long)idle2<=lo || (unsigned long)idle2>=hi) return -1;
+ if ((unsigned long)sched1!=hi) return -2;
+ return idle2(idle1(39));
+}
+""")
+        obj=unit.with_suffix('.o')
+        self.run_tool([*cc,unit,'-o',obj])
+        entry=self.path/'start.s'; start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        for base in (1000000,3**27//2+1000):
+            image=self.path/'idle.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,*objects,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+        unit.write_text('int __attribute__((section(".cpuidle.text"))) f(void);\n'
+                        'int __attribute__((section(".sched.text"))) f(void){return 0;}\n')
+        self.run_tool([*cc,unit,'-o',obj],good=False)
+
     def test_scheduler_text_bounds_and_calls(self):
         objects=[]
         for i in (20,21):

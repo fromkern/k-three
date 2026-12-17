@@ -127,7 +127,7 @@ def initial_stack(obj):
         return section
     return None
 
-TEXT_SETS=('.softirqentry.text','.sched.text')
+TEXT_SETS=('.cpuidle.text','.softirqentry.text','.sched.text')
 
 LITERALS='.k3.literals'
 UWORD='.k3.uword'
@@ -180,6 +180,7 @@ def linker_sets():
     # Collected linker sets are a contiguous suffix in each input. Keep
     # original coordinates until final addresses for all sets are known.
     layouts={LITERALS:(1,None,None),UWORD:(1,None,None),ARITH:(1,None,None),
+             '.cpuidle.text':(1,'g___cpuidle_text_start','g___cpuidle_text_end'),
              '.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
              '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
              '.k3.linux.notes':(1,'g___start_notes','g___stop_notes'),
