@@ -32,6 +32,7 @@
     arch_local_irq_restore(__k3_cirq); \
     __k3_equal; \
 })
+#define cmpxchg_relaxed cmpxchg
 #define cmpxchg(ptr, expected, desired) ({ \
     __typeof__(*(ptr)) __k3_seen = (expected); \
     try_cmpxchg((ptr), &__k3_seen, (desired)); \

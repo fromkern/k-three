@@ -23,5 +23,20 @@ int k3_sched_capacity_ops(void)
     if (k3_sched_feat_report(&features) != initial - 1) return 6;
     k3_sched_feat_set(&features, __SCHED_FEAT_PLACE_LAG, true);
     if (k3_sched_feat_report(&features) != initial) return 7;
+    __k3_u54 period = {0, 2}, runtime = {0, 1}, zero = {};
+    __k3_u54 value = to_ratio(period, runtime);
+    if (value.high || value.low != BW_UNIT / 2) return 8;
+    value = to_ratio(zero, runtime);
+    if (value.high || value.low) return 9;
+    value = to_ratio(zero, RUNTIME_INF);
+    if (value.high || value.low != BW_UNIT) return 10;
+    struct load_weight lw = { .weight = 15 };
+    __k3_u54 delta = {123, 1};
+    if (scale_load(1024UL) != NICE_0_LOAD) return 11;
+    value = k3_fair_delta(delta, NICE_0_LOAD, &lw);
+    if (lw.inv_weight != 286331153UL || value.high != 68 ||
+        value.low != 2033492549854UL) return 12;
+    value = k3_fair_delta(delta, 15, &lw);
+    if (value.high || value.low != 7625597483334UL) return 13;
     return 0;
 }

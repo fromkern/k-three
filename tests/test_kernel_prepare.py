@@ -873,6 +873,18 @@ int k3_verify_mm_inherit(void)
         raise ValueError('missing upstream initial address space definitions')
     clock=build_unit('kernel/sched','clock')
     requires(clock,{'g_jiffies','g_static_key_initialized','fn_warn_slowpath_fmt'})
+    if not {'fn_sched_clock_init','fn_sched_clock_cpu'} <= {
+            sym['name'] for sym in clock['symbols'] if sym['global']}:
+        raise ValueError('missing scheduler clock providers')
+    idle=build_unit('kernel/sched','idle')
+    requires(idle,{'fn_schedule_idle','g_runqueues','fn_k3_task_flags_set',
+                   'g___cpuidle_text_start','g___cpuidle_text_end'})
+    entries={sym['name']:sym['offset'] for sym in idle['symbols'] if sym['global']}
+    if 'fn_cpu_startup_entry' not in entries or not any(
+            sec['name']=='.cpuidle.text' and sec['offset'] <=
+            entries.get('fn_default_idle_call',-1) < sec['offset']+sec['size']
+            for sec in idle['sections']):
+        raise ValueError('missing idle startup entry or misplaced default_idle_call')
     dispatch=build_unit('arch/k3/kernel','sys_k3')
     requires(dispatch,{'fn_sys_exit','fn_sys_read','fn_sys_write','fn_sys_getpid',
                        'fn_sys_sched_yield','fn_sys_restart_syscall'})

@@ -21,6 +21,13 @@
 #define __no_sanitize_address
 #endif
 
+#if defined(CONFIG_KCOV) || defined(CONFIG_KMSAN)
+#error K3 needs real instrumentation exclusions for coverage and memory sanitizers
+#else
+#define __no_sanitize_coverage
+#define __no_sanitize_memory
+#endif
+
 #define __compiler_offsetof(type, member) __builtin_offsetof(type, member)
 
 #endif
