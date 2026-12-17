@@ -1,0 +1,12 @@
+--- a/mm/folio-compat.c
++++ b/mm/folio-compat.c
+@@ -4,6 +4,9 @@
+  * eventually.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/migrate.h>
+ #include <linux/pagemap.h>
+ #include <linux/rmap.h>

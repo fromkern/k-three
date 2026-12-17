@@ -981,6 +981,13 @@ halt
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        compat=build_unit('mm','folio-compat')
+        requires(compat,{'fn_folio_unlock','fn_folio_wait_writeback','fn_folio_mark_dirty',
+                         'fn_filemap_add_folio','fn___filemap_get_folio','fn_IS_ERR'})
+        if not {'fn_unlock_page','fn_wait_on_page_writeback','fn_set_page_dirty',
+                'fn_add_to_page_cache_lru','fn_pagecache_get_page'} <= {
+                s['name'] for s in compat['symbols'] if s['global']}:
+            raise ValueError('missing upstream page-to-folio wrappers')
         access=build_unit('mm','maccess')
         requires(access,{'fn_k3_guarded_store','fn_k3t_translate','fn_k3_bound_user_asid',
                          'fn_arch_local_irq_save','fn_arch_local_irq_restore'})
