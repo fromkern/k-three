@@ -685,6 +685,17 @@ int k3_verify_mm_inherit(void)
         requires(file_unit,{'fn_fput_close','fn_fput_close_sync'})
         if not {'fn_sys_close','fn_filp_close'}<={s['name'] for s in file_unit['symbols'] if s['global']}:
             raise ValueError('missing file close providers')
+        resource=build_unit('kernel','resource')
+        requires(resource,{'fn_k3_task_flags_copy','fn_k3_task_flags_set','fn_k3_pfn_up'})
+        if not {'g_iomem_resource','g_ioport_resource','fn_request_resource','fn_walk_system_ram_range','fn_iomem_is_exclusive'}<={s['name'] for s in resource['symbols'] if s['global']}:
+            raise ValueError('missing resource tree providers')
+        oom=build_unit('mm','oom_kill')
+        requires(oom,{'fn_k3_task_flags_test','fn_k3_atomic_dec_and_test'})
+        for name in ('fn_k3_rss_pages','fn_k3_pages_to_kib'):
+            if not any(s['name']==name and not s['global'] for s in oom['symbols']) or not any(r['symbol']==name for r in oom['relocations']):
+                raise ValueError('missing local OOM accounting call: '+name)
+        if not {'fn_oom_badness','fn_out_of_memory','fn_exit_oom_victim'}<={s['name'] for s in oom['symbols'] if s['global']}:
+            raise ValueError('missing OOM providers')
         advice=build_unit('mm','fadvise')
         requires(advice,{'fn___filemap_fdatawrite_range','fn_force_page_cache_ra','fn_invalidate_mapping_pages','fn_k3_s54_combine'})
         if not {'fn_generic_fadvise','fn_vfs_fadvise'}<={s['name'] for s in advice['symbols'] if s['global']}:

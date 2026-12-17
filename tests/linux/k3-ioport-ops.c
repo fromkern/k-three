@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include <linux/ioport.h>
+#include <asm/k3_resource_range.h>
+#include <asm/k3_page_units.h>
 
 _Static_assert(sizeof(((struct resource *)0)->flags) == 2);
 _Static_assert(!__builtin_types_compatible_p(typeof(((struct resource *)0)->flags), unsigned long));
@@ -64,5 +66,18 @@ int k3_ioport_ops(void)
     if (resource_type(&dma) != IORESOURCE_DMA) return 18;
     if (k3_resource_select(&dma.flags, IORESOURCE_DMA_SPEED_MASK) != IORESOURCE_DMA_TYPEB) return 19;
     if (k3_resource_select(&dma.flags, IORESOURCE_DMA_TYPE_MASK) != IORESOURCE_DMA_16BIT) return 20;
+    unsigned long start=0, end=0;
+    if (!k3_resource_pages(0,10460353203UL,&start,&end) || start || end!=ULONG_MAX) return 21;
+    if (!k3_resource_pages(10460353202UL,1,&start,&end) ||
+        start!=7625597484258UL || end!=ULONG_MAX) return 22;
+    if (k3_resource_pages(10,0,&start,&end) ||
+        k3_resource_pages(10460353202UL,2,&start,&end) ||
+        k3_resource_pages(10460353203UL,1,&start,&end) ||
+        start!=7625597484258UL || end!=ULONG_MAX) return 23;
+    k3_resource_flags_t both=k3_resource_join(k3_resource_low(IORESOURCE_SYSTEM_RAM),IORESOURCE_BUSY);
+    if (!k3_resource_all(&both,both) || k3_resource_all(&both,IORESOURCE_EXCLUSIVE) ||
+        k3_resource_all(&both,k3_resource_low(IORESOURCE_IO))) return 24;
+    if (k3_pages_to_kib(1) || k3_pages_to_kib(2)!=1 ||
+        k3_pages_to_kib(1024)!=729 || k3_pages_to_kib(ULONG_MAX)!=5428770084526UL) return 25;
     return 0;
 }

@@ -1,0 +1,592 @@
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -1305,8 +1305,14 @@
+ 	REGION_MIXED,
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_ioport.h>
++int region_intersects(resource_size_t offset, size_t size, k3_resource_flags_t flags,
++		      unsigned long desc);
++#else
+ int region_intersects(resource_size_t offset, size_t size, unsigned long flags,
+ 		      unsigned long desc);
++#endif
+ 
+ /* Support for virtually mapped pages */
+ struct page *vmalloc_to_page(const void *addr);
+--- a/kernel/resource.c
++++ b/kernel/resource.c
+@@ -10,9 +10,17 @@
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/export.h>
+ #include <linux/errno.h>
+ #include <linux/ioport.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_resource_range.h>
++#endif
+ #include <linux/init.h>
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
+@@ -33,18 +41,35 @@
+ 
+ 
+ struct resource ioport_resource = {
++#ifdef __K3_NATIVE_T27__
++	/* No separate I/O ports, including port zero. An empty inclusive
++	 * interval rejects even a one-cell request through this root. */
++	.name	= "IO ports",
++	.start	= 1,
++	.end	= 0,
++	.flags	= K3_RESOURCE_INIT(IORESOURCE_IO, 0),
++#else
+ 	.name	= "PCI IO",
+ 	.start	= 0,
+ 	.end	= IO_SPACE_LIMIT,
+ 	.flags	= IORESOURCE_IO,
++#endif
+ };
+ EXPORT_SYMBOL(ioport_resource);
+ 
+ struct resource iomem_resource = {
++#ifdef __K3_NATIVE_T27__
++	.name	= "MMIO",
++#else
+ 	.name	= "PCI mem",
++#endif
+ 	.start	= 0,
+ 	.end	= -1,
++#ifdef __K3_NATIVE_T27__
++	.flags	= K3_RESOURCE_INIT(IORESOURCE_MEM, 0),
++#else
+ 	.flags	= IORESOURCE_MEM,
++#endif
+ };
+ EXPORT_SYMBOL(iomem_resource);
+ 
+@@ -315,9 +340,17 @@
+ 
+ EXPORT_SYMBOL(release_resource);
+ 
++#ifdef __K3_NATIVE_T27__
++static bool is_type_match(struct resource *p, k3_resource_flags_t flags, unsigned long desc)
++#else
+ static bool is_type_match(struct resource *p, unsigned long flags, unsigned long desc)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	return k3_resource_all(&p->flags, flags) && (desc == IORES_DESC_NONE || desc == p->desc);
++#else
+ 	return (p->flags & flags) == flags && (desc == IORES_DESC_NONE || desc == p->desc);
++#endif
+ }
+ 
+ /**
+@@ -338,7 +371,11 @@
+  * (which may be IORES_DESC_NONE).
+  */
+ static int find_next_iomem_res(resource_size_t start, resource_size_t end,
++#ifdef __K3_NATIVE_T27__
++			       k3_resource_flags_t flags, unsigned long desc,
++#else
+ 			       unsigned long flags, unsigned long desc,
++#endif
+ 			       struct resource *res)
+ {
+ 	/* Skip children until we find a top level range that matches */
+@@ -391,7 +428,11 @@
+ }
+ 
+ static int __walk_iomem_res_desc(resource_size_t start, resource_size_t end,
++#ifdef __K3_NATIVE_T27__
++				 k3_resource_flags_t flags, unsigned long desc,
++#else
+ 				 unsigned long flags, unsigned long desc,
++#endif
+ 				 void *arg,
+ 				 int (*func)(struct resource *, void *))
+ {
+@@ -404,6 +445,10 @@
+ 		if (ret)
+ 			break;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (res.end == end)
++			break;
++#endif
+ 		start = res.end + 1;
+ 	}
+ 
+@@ -427,8 +472,13 @@
+  * NOTE: For a new descriptor search, define a new IORES_DESC in
+  * <linux/ioport.h> and set it in 'desc' of a target resource entry.
+  */
++#ifdef __K3_NATIVE_T27__
++int walk_iomem_res_desc(unsigned long desc, k3_resource_flags_t flags, resource_size_t start,
++		resource_size_t end, void *arg, int (*func)(struct resource *, void *))
++#else
+ int walk_iomem_res_desc(unsigned long desc, unsigned long flags, u64 start,
+ 		u64 end, void *arg, int (*func)(struct resource *, void *))
++#endif
+ {
+ 	return __walk_iomem_res_desc(start, end, flags, desc, arg, func);
+ }
+@@ -441,10 +491,18 @@
+  * not PFNs. If resources are not PFN-aligned, dealing with PFNs can truncate
+  * ranges.
+  */
++#ifdef __K3_NATIVE_T27__
++int walk_system_ram_res(resource_size_t start, resource_size_t end, void *arg,
++#else
+ int walk_system_ram_res(u64 start, u64 end, void *arg,
++#endif
+ 			int (*func)(struct resource *, void *))
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_resource_flags_t flags = k3_resource_join(k3_resource_low(IORESOURCE_SYSTEM_RAM), IORESOURCE_BUSY);
++#else
+ 	unsigned long flags = IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY;
++#endif
+ 
+ 	return __walk_iomem_res_desc(start, end, flags, IORES_DESC_NONE, arg,
+ 				     func);
+@@ -456,12 +514,20 @@
+  * IORESOURCE_SYSTEM_RAM and IORESOUCE_BUSY in reversed order, i.e., from
+  * higher to lower.
+  */
++#ifdef __K3_NATIVE_T27__
++int walk_system_ram_res_rev(resource_size_t start, resource_size_t end, void *arg,
++#else
+ int walk_system_ram_res_rev(u64 start, u64 end, void *arg,
++#endif
+ 				int (*func)(struct resource *, void *))
+ {
+ 	struct resource res, *rams;
+ 	int rams_size = 16, i;
++#ifdef __K3_NATIVE_T27__
++	k3_resource_flags_t flags;
++#else
+ 	unsigned long flags;
++#endif
+ 	int ret = -1;
+ 
+ 	/* create a list */
+@@ -469,7 +535,11 @@
+ 	if (!rams)
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	flags = k3_resource_join(k3_resource_low(IORESOURCE_SYSTEM_RAM), IORESOURCE_BUSY);
++#else
+ 	flags = IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY;
++#endif
+ 	i = 0;
+ 	while ((start < end) &&
+ 		(!find_next_iomem_res(start, end, flags, IORES_DESC_NONE, &res))) {
+@@ -487,6 +557,10 @@
+ 		}
+ 
+ 		rams[i++] = res;
++#ifdef __K3_NATIVE_T27__
++		if (res.end == end)
++			break;
++#endif
+ 		start = res.end + 1;
+ 	}
+ 
+@@ -506,10 +580,18 @@
+  * This function calls the @func callback against all memory ranges, which
+  * are ranges marked as IORESOURCE_MEM and IORESOUCE_BUSY.
+  */
++#ifdef __K3_NATIVE_T27__
++int walk_mem_res(resource_size_t start, resource_size_t end, void *arg,
++#else
+ int walk_mem_res(u64 start, u64 end, void *arg,
++#endif
+ 		 int (*func)(struct resource *, void *))
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_resource_flags_t flags = k3_resource_join(k3_resource_low(IORESOURCE_MEM), IORESOURCE_BUSY);
++#else
+ 	unsigned long flags = IORESOURCE_MEM | IORESOURCE_BUSY;
++#endif
+ 
+ 	return __walk_iomem_res_desc(start, end, flags, IORES_DESC_NONE, arg,
+ 				     func);
+@@ -524,21 +606,39 @@
+ 			  void *arg, int (*func)(unsigned long, unsigned long, void *))
+ {
+ 	resource_size_t start, end;
++#ifdef __K3_NATIVE_T27__
++	k3_resource_flags_t flags;
++#else
+ 	unsigned long flags;
++#endif
+ 	struct resource res;
+ 	unsigned long pfn, end_pfn;
+ 	int ret = -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_resource_pages(start_pfn, nr_pages, &start, &end))
++		return -EINVAL;
++	flags = k3_resource_join(k3_resource_low(IORESOURCE_SYSTEM_RAM), IORESOURCE_BUSY);
++#else
+ 	start = (u64) start_pfn << PAGE_SHIFT;
+ 	end = ((u64)(start_pfn + nr_pages) << PAGE_SHIFT) - 1;
+ 	flags = IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY;
++#endif
+ 	while (start < end &&
+ 	       !find_next_iomem_res(start, end, flags, IORES_DESC_NONE, &res)) {
+ 		pfn = PFN_UP(res.start);
++#ifdef __K3_NATIVE_T27__
++		end_pfn = res.end / PAGE_SIZE + (res.end % PAGE_SIZE == PAGE_SIZE - 1);
++#else
+ 		end_pfn = PFN_DOWN(res.end + 1);
++#endif
+ 		if (end_pfn > pfn)
+ 			ret = (*func)(pfn, end_pfn - pfn, arg);
+ 		if (ret)
++#ifdef __K3_NATIVE_T27__
++			break;
++		if (res.end == end)
++#endif
+ 			break;
+ 		start = res.end + 1;
+ 	}
+@@ -561,7 +661,11 @@
+ EXPORT_SYMBOL_GPL(page_is_ram);
+ 
+ static int __region_intersects(struct resource *parent, resource_size_t start,
++#ifdef __K3_NATIVE_T27__
++			       size_t size, k3_resource_flags_t flags,
++#else
+ 			       size_t size, unsigned long flags,
++#endif
+ 			       unsigned long desc)
+ {
+ 	int type = 0; int other = 0;
+@@ -643,7 +747,11 @@
+  * the user is not remapping RAM and is a vast speed up over walking
+  * through the resource table page by page.
+  */
++#ifdef __K3_NATIVE_T27__
++int region_intersects(resource_size_t start, size_t size, k3_resource_flags_t flags,
++#else
+ int region_intersects(resource_size_t start, size_t size, unsigned long flags,
++#endif
+ 		      unsigned long desc)
+ {
+ 	int ret;
+@@ -687,6 +795,10 @@
+ 	 * of this->start - 1 to tmp->end below would cause an underflow.
+ 	 */
+ 	if (this && this->start == root->start) {
++#ifdef __K3_NATIVE_T27__
++		if (this != old && this->end == root->end)
++			return -EBUSY;
++#endif
+ 		tmp.start = (this == old) ? old->start : this->end + 1;
+ 		this = this->sibling;
+ 	}
+@@ -1108,7 +1220,11 @@
+ 	res->name = name;
+ 	res->start = start;
+ 	res->end = end;
++#ifdef __K3_NATIVE_T27__
++	res->flags = k3_resource_join(k3_resource_low(type), IORESOURCE_BUSY);
++#else
+ 	res->flags = type | IORESOURCE_BUSY;
++#endif
+ 	res->desc = IORES_DESC_NONE;
+ 
+ 	while (1) {
+@@ -1143,7 +1259,11 @@
+ 				next_res->name = name;
+ 				next_res->start = conflict->end + 1;
+ 				next_res->end = end;
++#ifdef __K3_NATIVE_T27__
++				next_res->flags = k3_resource_join(k3_resource_low(type), IORESOURCE_BUSY);
++#else
+ 				next_res->flags = type | IORESOURCE_BUSY;
++#endif
+ 				next_res->desc = IORES_DESC_NONE;
+ 			}
+ 		} else {
+@@ -1161,8 +1281,13 @@
+ 
+ 	write_lock(&resource_lock);
+ 	if (root->start > start || root->end < end) {
++#ifdef __K3_NATIVE_T27__
++		pr_err("requested range [0x%lx-0x%lx] not in root %pr\n",
++		       (unsigned long)start, (unsigned long)end,
++#else
+ 		pr_err("requested range [0x%llx-0x%llx] not in root %pr\n",
+ 		       (unsigned long long)start, (unsigned long long)end,
++#endif
+ 		       root);
+ 		if (start > root->end || end < root->start)
+ 			abort = 1;
+@@ -1171,9 +1296,15 @@
+ 				end = root->end;
+ 			if (start < root->start)
+ 				start = root->start;
++#ifdef __K3_NATIVE_T27__
++			pr_err("fixing request to [0x%lx-0x%lx]\n",
++			       (unsigned long)start,
++			       (unsigned long)end);
++#else
+ 			pr_err("fixing request to [0x%llx-0x%llx]\n",
+ 			       (unsigned long long)start,
+ 			       (unsigned long long)end);
++#endif
+ 		}
+ 		dump_stack();
+ 	}
+@@ -1190,7 +1321,11 @@
+  */
+ resource_size_t resource_alignment(struct resource *res)
+ {
++#ifdef __K3_NATIVE_T27__
++	switch (k3_resource_select(&res->flags, IORESOURCE_SIZEALIGN | IORESOURCE_STARTALIGN)) {
++#else
+ 	switch (res->flags & (IORESOURCE_SIZEALIGN | IORESOURCE_STARTALIGN)) {
++#endif
+ 	case IORESOURCE_SIZEALIGN:
+ 		return resource_size(res);
+ 	case IORESOURCE_STARTALIGN:
+@@ -1264,19 +1399,36 @@
+ 
+ static int __request_region_locked(struct resource *res, struct resource *parent,
+ 				   resource_size_t start, resource_size_t n,
++#ifdef __K3_NATIVE_T27__
++				   const char *name, k3_resource_flags_t flags)
++#else
+ 				   const char *name, int flags)
++#endif
+ {
+ 	DECLARE_WAITQUEUE(wait, current);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!n || n - 1 > ULONG_MAX - start)
++		return -EINVAL;
++#endif
+ 	res->name = name;
+ 	res->start = start;
++#ifdef __K3_NATIVE_T27__
++	res->end = start + (n - 1);
++#else
+ 	res->end = start + n - 1;
++#endif
+ 
+ 	for (;;) {
+ 		struct resource *conflict;
+ 
++#ifdef __K3_NATIVE_T27__
++		res->flags = k3_resource_low(resource_type(parent) | resource_ext_type(parent));
++		k3_resource_set(&res->flags, k3_resource_join(IORESOURCE_BUSY, flags));
++#else
+ 		res->flags = resource_type(parent) | resource_ext_type(parent);
+ 		res->flags |= IORESOURCE_BUSY | flags;
++#endif
+ 		res->desc = parent->desc;
+ 
+ 		conflict = __request_resource(parent, res);
+@@ -1293,12 +1445,21 @@
+ 				conflict->name, conflict, res);
+ 		}
+ 		if (conflict != parent) {
++#ifdef __K3_NATIVE_T27__
++			if (!k3_resource_any(&conflict->flags, IORESOURCE_BUSY)) {
++#else
+ 			if (!(conflict->flags & IORESOURCE_BUSY)) {
++#endif
+ 				parent = conflict;
+ 				continue;
+ 			}
+ 		}
++#ifdef __K3_NATIVE_T27__
++		if (k3_resource_select(&conflict->flags, IORESOURCE_MUXED) &&
++		    k3_resource_select(&flags, IORESOURCE_MUXED)) {
++#else
+ 		if (conflict->flags & flags & IORESOURCE_MUXED) {
++#endif
+ 			add_wait_queue(&muxed_resource_wait, &wait);
+ 			set_current_state(TASK_UNINTERRUPTIBLE);
+ 			write_unlock(&resource_lock);
+@@ -1324,7 +1485,11 @@
+  */
+ struct resource *__request_region(struct resource *parent,
+ 				  resource_size_t start, resource_size_t n,
++#ifdef __K3_NATIVE_T27__
++				  const char *name, k3_resource_flags_t flags)
++#else
+ 				  const char *name, int flags)
++#endif
+ {
+ 	struct resource *res = alloc_resource(GFP_KERNEL);
+ 	int ret;
+@@ -1373,7 +1538,11 @@
+ 		if (!res)
+ 			break;
+ 		if (res->start <= start && res->end >= end) {
++#ifdef __K3_NATIVE_T27__
++			if (!k3_resource_any(&res->flags, IORESOURCE_BUSY)) {
++#else
+ 			if (!(res->flags & IORESOURCE_BUSY)) {
++#endif
+ 				p = &res->child;
+ 				continue;
+ 			}
+@@ -1381,7 +1550,11 @@
+ 				break;
+ 			*p = res->sibling;
+ 			write_unlock(&resource_lock);
++#ifdef __K3_NATIVE_T27__
++			if (k3_resource_select(&res->flags, IORESOURCE_MUXED))
++#else
+ 			if (res->flags & IORESOURCE_MUXED)
++#endif
+ 				wake_up(&muxed_resource_wait);
+ 			free_resource(res);
+ 			return;
+@@ -1721,7 +1894,11 @@
+ 	dr->start = start;
+ 	dr->n = n;
+ 
++#ifdef __K3_NATIVE_T27__
++	res = __request_region(parent, start, n, name, k3_resource_low(0));
++#else
+ 	res = __request_region(parent, start, n, name, 0);
++#endif
+ 	if (res)
+ 		devres_add(dev, dr);
+ 	else
+@@ -1759,9 +1936,19 @@
+ 			break;
+ 		if (get_option(&str, &io_num) == 0)
+ 			break;
++#ifdef __K3_NATIVE_T27__
++		if (x < MAXRESERVE && io_num && io_num - 1 <= ULONG_MAX - io_start) {
++#else
+ 		if (x < MAXRESERVE) {
++#endif
+ 			struct resource *res = reserve + x;
+ 
++#ifdef __K3_NATIVE_T27__
++			/* A low address on K3 is still a memory address. */
++			*res = DEFINE_RES_MEM_NAMED(io_start, io_num, "reserved");
++			parent = &iomem_resource;
++			k3_resource_set(&res->flags, IORESOURCE_BUSY);
++#else
+ 			/*
+ 			 * If the region starts below 0x10000, we assume it's
+ 			 * I/O port space; otherwise assume it's memory.
+@@ -1774,6 +1961,7 @@
+ 				parent = &iomem_resource;
+ 			}
+ 			res->flags |= IORESOURCE_BUSY;
++#endif
+ 			if (request_resource(parent, res) == 0)
+ 				reserved = x+1;
+ 		}
+@@ -1811,7 +1999,11 @@
+ 		 * to warn for those; some drivers legitimately map only
+ 		 * partial hardware resources. (example: vesafb)
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_resource_any(&p->flags, IORESOURCE_BUSY))
++#else
+ 		if (p->flags & IORESOURCE_BUSY)
++#endif
+ 			continue;
+ 
+ 		pr_warn("resource sanity check: requesting [mem %pa-%pa], which spans more than %s %pR\n",
+@@ -1836,16 +2028,29 @@
+  *
+  * Returns true if exclusive to the kernel, otherwise returns false.
+  */
++#ifdef __K3_NATIVE_T27__
++bool resource_is_exclusive(struct resource *root, resource_size_t addr, resource_size_t size)
++#else
+ bool resource_is_exclusive(struct resource *root, u64 addr, resource_size_t size)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	k3_resource_flags_t exclusive_system_ram =
++		k3_resource_join(k3_resource_low(IORESOURCE_SYSTEM_RAM), IORESOURCE_EXCLUSIVE);
++#else
+ 	const unsigned int exclusive_system_ram = IORESOURCE_SYSTEM_RAM |
+ 						  IORESOURCE_EXCLUSIVE;
++#endif
+ 	bool skip_children = false, err = false;
+ 	struct resource *p;
+ 
+ 	read_lock(&resource_lock);
+ 	for_each_resource(root, p, skip_children) {
++#ifdef __K3_NATIVE_T27__
++		if (p->start >= addr && p->start - addr >= size)
++#else
+ 		if (p->start >= addr + size)
++#endif
+ 			break;
+ 		if (p->end < addr) {
+ 			skip_children = true;
+@@ -1860,7 +2065,11 @@
+ 		 * responsible driver dynamically adds/removes system RAM within
+ 		 * such an area and uncontrolled access is dangerous.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_resource_all(&p->flags, exclusive_system_ram)) {
++#else
+ 		if ((p->flags & exclusive_system_ram) == exclusive_system_ram) {
++#endif
+ 			err = true;
+ 			break;
+ 		}
+@@ -1870,10 +2079,18 @@
+ 		 * or CONFIG_IO_STRICT_DEVMEM is enabled and the
+ 		 * resource is busy.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!strict_iomem_checks || !k3_resource_any(&p->flags, IORESOURCE_BUSY))
++#else
+ 		if (!strict_iomem_checks || !(p->flags & IORESOURCE_BUSY))
++#endif
+ 			continue;
+ 		if (IS_ENABLED(CONFIG_IO_STRICT_DEVMEM)
++#ifdef __K3_NATIVE_T27__
++				|| k3_resource_any(&p->flags, IORESOURCE_EXCLUSIVE)) {
++#else
+ 				|| p->flags & IORESOURCE_EXCLUSIVE) {
++#endif
+ 			err = true;
+ 			break;
+ 		}
+@@ -1883,9 +2100,17 @@
+ 	return err;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++bool iomem_is_exclusive(resource_size_t addr)
++#else
+ bool iomem_is_exclusive(u64 addr)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	return resource_is_exclusive(&iomem_resource, addr - addr % PAGE_SIZE,
++#else
+ 	return resource_is_exclusive(&iomem_resource, addr & PAGE_MASK,
++#endif
+ 				     PAGE_SIZE);
+ }
+ 

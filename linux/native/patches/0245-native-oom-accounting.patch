@@ -1,0 +1,131 @@
+--- a/include/linux/compaction.h
++++ b/include/linux/compaction.h
+@@ -83,7 +83,11 @@
+ 
+ static inline int current_is_kcompactd(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_task_flags_test(&current->flags, &PF_KCOMPACTD);
++#else
+ 	return current->flags & PF_KCOMPACTD;
++#endif
+ }
+ 
+ #ifdef CONFIG_COMPACTION
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -587,7 +587,12 @@
+ /*
+  * in mm/page_alloc.c
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_page_units.h>
++#define K(x) k3_pages_to_kib(x)
++#else
+ #define K(x) ((x) << (PAGE_SHIFT-10))
++#endif
+ 
+ extern char * const zone_names[MAX_NR_ZONES];
+ 
+--- a/mm/slab.h
++++ b/mm/slab.h
+@@ -625,13 +625,7 @@
+ 	return s->size;
+ }
+ 
+-#ifdef CONFIG_SLUB_DEBUG
+-void dump_unreclaimable_slab(void);
+-#else
+-static inline void dump_unreclaimable_slab(void)
+-{
+-}
+-#endif
++#include "slab_report.h"
+ 
+ void ___cache_free(struct kmem_cache *cache, void *x, unsigned long addr);
+ 
+diff --git a/mm/slab_report.h b/mm/slab_report.h
+new file mode 100644
+--- /dev/null
++++ b/mm/slab_report.h
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef MM_SLAB_REPORT_H
++#define MM_SLAB_REPORT_H
++#ifdef CONFIG_SLUB_DEBUG
++void dump_unreclaimable_slab(void);
++#else
++static inline void dump_unreclaimable_slab(void)
++{
++}
++#endif
++#endif
+--- a/mm/oom_kill.c
++++ b/mm/oom_kill.c
+@@ -18,6 +18,9 @@
+  *  kernel subsystems and hints as to where to find out what things do.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/oom.h>
+ #include <linux/mm.h>
+ #include <linux/err.h>
+@@ -48,7 +51,7 @@
+ 
+ #include <asm/tlb.h>
+ #include "internal.h"
+-#include "slab.h"
++#include "slab_report.h"
+ 
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/oom.h>
+@@ -164,7 +167,11 @@
+ {
+ 	if (is_global_init(p))
+ 		return true;
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&p->flags, &PF_KTHREAD))
++#else
+ 	if (p->flags & PF_KTHREAD)
++#endif
+ 		return true;
+ 	return false;
+ }
+@@ -864,7 +871,11 @@
+ 	if (sig->flags & SIGNAL_GROUP_EXIT)
+ 		return true;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (thread_group_empty(task) && (k3_task_flags_test(&task->flags, &PF_EXITING)))
++#else
+ 	if (thread_group_empty(task) && (task->flags & PF_EXITING))
++#endif
+ 		return true;
+ 
+ 	return false;
+@@ -963,7 +974,11 @@
+ 		K(get_mm_counter_sum(mm, MM_FILEPAGES)),
+ 		K(get_mm_counter_sum(mm, MM_SHMEMPAGES)),
+ 		from_kuid(&init_user_ns, task_uid(victim)),
++#ifdef __K3_NATIVE_T27__
++		mm_pgtables_bytes(mm) / 1024, victim->signal->oom_score_adj);
++#else
+ 		mm_pgtables_bytes(mm) >> 10, victim->signal->oom_score_adj);
++#endif
+ 	task_unlock(victim);
+ 
+ 	/*
+@@ -993,7 +1008,11 @@
+ 		 * No kthread_use_mm() user needs to read from the userspace so
+ 		 * we are ok to reap it.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_task_flags_test(&p->flags, &PF_KTHREAD)))
++#else
+ 		if (unlikely(p->flags & PF_KTHREAD))
++#endif
+ 			continue;
+ 		do_send_sig_info(SIGKILL, SEND_SIG_PRIV, p, PIDTYPE_TGID);
+ 	}
