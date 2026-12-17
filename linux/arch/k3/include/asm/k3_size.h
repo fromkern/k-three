@@ -21,6 +21,6 @@ unsigned long size_sub(unsigned long a,unsigned long b);
 unsigned long size_mul(unsigned long a,unsigned long b);
 #define array_size(a,b) size_mul(a,b)
 #define array3_size(a,b,c) size_mul(size_mul(a,b),c)
-/* Mixed/signed builtins, flexible arrays and generic wrapping operators remain
+/* Mixed/signed builtins and generic wrapping operators remain
  * unsupported. No untyped fallback or binary type-width computation is used. */
 #endif
