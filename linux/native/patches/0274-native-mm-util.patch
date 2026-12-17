@@ -1,0 +1,300 @@
+--- a/mm/util.c
++++ b/mm/util.c
+@@ -1,4 +1,11 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mm.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_signal_entry.h>
++#include <asm/k3_page_units.h>
++#endif
+ #include <linux/slab.h>
+ #include <linux/string.h>
+@@ -24,5 +31,7 @@
+ #include <linux/processor.h>
+ #include <linux/sizes.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/fsnotify.h>
+ #include <linux/page_idle.h>
+@@ -33,4 +42,7 @@
+ 
+ #include "internal.h"
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MMU)
++#include "vma.h"
++#endif
+ #include "swap.h"
+ 
+@@ -318,7 +330,15 @@
+ int vma_is_stack_for_current(const struct vm_area_struct *vma)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long sp;
++
++	if (k3_signal_user_sp(&sp))
++		return 0;
++	return vma->vm_start <= sp && vma->vm_end >= sp;
++#else
+ 	struct task_struct * __maybe_unused t = current;
+ 
+ 	return (vma->vm_start <= KSTK_ESP(t) && vma->vm_end >= KSTK_ESP(t));
++#endif
+ }
+ 
+@@ -335,7 +355,9 @@
+ EXPORT_SYMBOL(vma_set_file);
+ 
++#ifndef __K3_NATIVE_T27__
+ #ifndef STACK_RND_MASK
+ #define STACK_RND_MASK (0x7ff >> (PAGE_SHIFT - 12))     /* 8MB of VA */
+ #endif
++#endif
+ 
+ unsigned long randomize_stack_top(unsigned long stack_top)
+@@ -343,4 +365,9 @@
+ 	unsigned long random_variable = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* Preserve the 8 Mi-cell window using whole pages and rejection sampling. */
++	if (k3_task_flags_test(&current->flags, &PF_RANDOMIZE))
++		random_variable = k3_get_random_below(8388608UL / PAGE_SIZE) * PAGE_SIZE;
++#else
+ 	if (current->flags & PF_RANDOMIZE) {
+ 		random_variable = get_random_long();
+@@ -348,4 +375,5 @@
+ 		random_variable <<= PAGE_SHIFT;
+ 	}
++#endif
+ #ifdef CONFIG_STACK_GROWSUP
+ 	return PAGE_ALIGN(stack_top) + random_variable;
+@@ -371,4 +399,9 @@
+ unsigned long randomize_page(unsigned long start, unsigned long range)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long pages = k3_random_page_count(&start, range);
++
++	return pages ? start + k3_get_random_below(pages) * PAGE_SIZE : start;
++#else
+ 	if (!PAGE_ALIGNED(start)) {
+ 		range -= PAGE_ALIGN(start) - start;
+@@ -385,4 +418,5 @@
+ 
+ 	return start + (get_random_long() % range << PAGE_SHIFT);
++#endif
+ }
+ 
+@@ -515,6 +549,14 @@
+ 	if (inc) {
+ 		if (!bypass_rlim) {
++#ifdef __K3_NATIVE_T27__
++			limit = task_rlimit(task, RLIMIT_MEMLOCK) / PAGE_SIZE;
++#else
+ 			limit = task_rlimit(task, RLIMIT_MEMLOCK) >> PAGE_SHIFT;
++#endif
++#ifdef __K3_NATIVE_T27__
++			if (locked_vm > limit || pages > limit - locked_vm)
++#else
+ 			if (locked_vm + pages > limit)
++#endif
+ 				ret = -ENOMEM;
+ 		}
+@@ -526,8 +568,15 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	pr_debug("%s: [%d] caller %ps %c%lu %lu/%lu%s\n", __func__, task->pid,
++		 (void *)_RET_IP_, (inc) ? '+' : '-', pages * PAGE_SIZE,
++		 locked_vm * PAGE_SIZE, task_rlimit(task, RLIMIT_MEMLOCK),
++		 ret ? " - exceeded" : "");
++#else
+ 	pr_debug("%s: [%d] caller %ps %c%lu %lu/%lu%s\n", __func__, task->pid,
+ 		 (void *)_RET_IP_, (inc) ? '+' : '-', pages << PAGE_SHIFT,
+ 		 locked_vm << PAGE_SHIFT, task_rlimit(task, RLIMIT_MEMLOCK),
+ 		 ret ? " - exceeded" : "");
++#endif
+ 
+ 	return ret;
+@@ -567,5 +616,9 @@
+ 	unsigned long flag, unsigned long pgoff)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t off = k3_index_position(pgoff);
++#else
+ 	loff_t off = (loff_t)pgoff << PAGE_SHIFT;
++#endif
+ 	unsigned long ret;
+ 	struct mm_struct *mm = current->mm;
+@@ -579,5 +632,9 @@
+ 		if (mmap_write_lock_killable(mm))
+ 			return -EINTR;
++#ifdef __K3_NATIVE_T27__
++		ret = do_mmap(file, addr, len, prot, flag, VM_NONE, pgoff, &populate,
++#else
+ 		ret = do_mmap(file, addr, len, prot, flag, 0, pgoff, &populate,
++#endif
+ 			      &uf);
+ 		mmap_write_unlock(mm);
+@@ -610,10 +667,18 @@
+ 	unsigned long flag, unsigned long offset)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (len > ULONG_MAX - (PAGE_SIZE - 1) || PAGE_ALIGN(len) > ULONG_MAX - offset)
++#else
+ 	if (unlikely(offset + PAGE_ALIGN(len) < offset))
++#endif
+ 		return -EINVAL;
+ 	if (unlikely(offset_in_page(offset)))
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	return vm_mmap_pgoff(file, addr, len, prot, flag, offset / PAGE_SIZE);
++#else
+ 	return vm_mmap_pgoff(file, addr, len, prot, flag, offset >> PAGE_SHIFT);
++#endif
+ }
+ EXPORT_SYMBOL(vm_mmap);
+@@ -894,4 +959,14 @@
+  * Committed memory limit enforced when OVERCOMMIT_NEVER policy is used
+  */
++#ifdef __K3_NATIVE_T27__
++static unsigned long k3_commit_pages(unsigned long kib)
++{
++	unsigned long pages;
++
++	if (!k3_kib_to_pages(kib, &pages))
++		return LONG_MAX;
++	return min_t(unsigned long, LONG_MAX, pages);
++}
++#endif
+ unsigned long vm_commit_limit(void)
+ {
+@@ -899,5 +974,9 @@
+ 
+ 	if (sysctl_overcommit_kbytes)
++#ifdef __K3_NATIVE_T27__
++		allowed = k3_commit_pages(sysctl_overcommit_kbytes);
++#else
+ 		allowed = sysctl_overcommit_kbytes >> (PAGE_SHIFT - 10);
++#endif
+ 	else
+ 		allowed = ((totalram_pages() - hugetlb_total_pages())
+@@ -929,5 +1008,13 @@
+ unsigned long vm_memory_committed(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 count = percpu_counter_sum_positive(&vm_committed_as);
++	__k3_u54 pages;
++
++	k3_s54_magnitude(&count, &pages);
++	return pages.low;
++#else
+ 	return percpu_counter_sum_positive(&vm_committed_as);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(vm_memory_committed);
+@@ -968,24 +1055,51 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	allowed = min_t(unsigned long, vm_commit_limit(), LONG_MAX);
++#else
+ 	allowed = vm_commit_limit();
++#endif
+ 	/*
+ 	 * Reserve some for root
+ 	 */
+ 	if (!cap_sys_admin)
++#ifdef __K3_NATIVE_T27__
++		allowed -= k3_commit_pages(sysctl_admin_reserve_kbytes);
++#else
+ 		allowed -= sysctl_admin_reserve_kbytes >> (PAGE_SHIFT - 10);
++#endif
+ 
+ 	/*
+ 	 * Don't let a single process grow so big a user can't recover
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (mm && allowed > 0) {
++#else
+ 	if (mm) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		long reserve = k3_commit_pages(sysctl_user_reserve_kbytes);
++#else
+ 		long reserve = sysctl_user_reserve_kbytes >> (PAGE_SHIFT - 10);
++#endif
+ 
+ 		allowed -= min_t(long, mm->total_vm / 32, reserve);
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 charged = percpu_counter_read_positive(&vm_committed_as);
++	__k3_s54 limit = { allowed, 0 };
++
++	if (k3_s54_compare(&charged, &limit) < 0)
++#else
+ 	if (percpu_counter_read_positive(&vm_committed_as) < allowed)
++#endif
+ 		return 0;
+ error:
++#ifdef __K3_NATIVE_T27__
++	bytes_failed = (unsigned long)pages * PAGE_SIZE;
++#else
+ 	bytes_failed = pages << PAGE_SHIFT;
++#endif
+ 	pr_warn_ratelimited("%s: pid: %d, comm: %s, bytes: %lu not enough memory for the allocation\n",
+ 			    __func__, current->pid, current->comm, bytes_failed);
+@@ -1091,5 +1205,9 @@
+ 	if (is_vmalloc_addr(object))
+ 		type = "vmalloc memory";
++#ifdef __K3_NATIVE_T27__
++	else if (pfn_valid(__pa(object) / PAGE_SIZE))
++#else
+ 	else if (virt_addr_valid(object))
++#endif
+ 		type = "non-slab/vmalloc memory";
+ 	else if (object == NULL)
+--- a/mm/vma.h
++++ b/mm/vma.h
+@@ -8,4 +8,5 @@
+ #define __MM_VMA_H
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ /*
+  * VMA lock generalization
+@@ -226,4 +227,6 @@
+ }
+ 
++#endif
++
+ /*
+  * Temporary helper function for stacked mmap handlers which specify
+@@ -244,5 +247,13 @@
+ 	if (desc->vm_file != vma->vm_file)
+ 		vma_set_file(vma, desc->vm_file);
++#ifdef __K3_NATIVE_T27__
++	vm_flags_t old;
++
++	k3_task_flags_copy(&old.bits, &vma->vm_flags.bits);
++	if (desc->vm_flags.bits.words[0] != old.bits.words[0] ||
++	    desc->vm_flags.bits.words[1] != old.bits.words[1])
++#else
+ 	if (desc->vm_flags != vma->vm_flags)
++#endif
+ 		vm_flags_set(vma, desc->vm_flags);
+ 	vma->vm_page_prot = desc->page_prot;
+@@ -253,4 +264,5 @@
+ }
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ int
+ do_vmi_align_munmap(struct vma_iterator *vmi, struct vm_area_struct *vma,
+@@ -648,3 +660,5 @@
+ #endif
+ 
++#endif
++
+ #endif	/* __MM_VMA_H */

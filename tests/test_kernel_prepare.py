@@ -998,6 +998,12 @@ halt
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
              {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
+            ('mm','util',{'fn_strnlen_user','fn_k3_signal_user_sp','fn_k3_get_random_below',
+                          'fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_task_flags_test'},
+             {'fn_vm_mmap','fn_vm_commit_limit','fn_vm_memory_committed','fn_randomize_page',
+              'fn___compat_vma_mmap_prepare','g_vm_committed_as'}),
+            ('kernel','regset',{'fn__copy_to_user','fn_kvfree'},
+             {'fn_regset_get','fn_regset_get_alloc','fn_copy_regset_to_user'}),
             ('kernel','ucount',{'fn_rcuref_get_slowpath','fn_rcuref_put_slowpath','fn_kvfree_call_rcu',
                                  'fn_hash_long','fn_k3_atomic_long_dec_if_positive'},
              {'fn_alloc_ucounts','fn_put_ucounts','fn_dec_ucount','g_init_ucounts'}),

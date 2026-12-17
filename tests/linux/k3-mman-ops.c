@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 #include <linux/string.h>
+#include <asm/k3_page_units.h>
 #include <linux/sched.h>
 #include <linux/mman.h>
 #include <linux/mm_inline.h>
@@ -10,6 +11,16 @@
 int k3_mman_ops(void);
 int k3_mman_ops(void)
 {
+    unsigned long start = 1;
+    if (k3_random_page_count(&start, 727) || start != 1 ||
+        k3_random_page_count(&start, 728 + 2 * PAGE_SIZE) != 2 || start != PAGE_SIZE)
+        return 20;
+    start = ULONG_MAX;
+    if (k3_random_page_count(&start, ULONG_MAX) || start != ULONG_MAX)
+        return 21;
+    start = ULONG_MAX - 2 * PAGE_SIZE;
+    if (k3_random_page_count(&start, ULONG_MAX) != 1 || start != ULONG_MAX - 1457)
+        return 22;
     static struct folio f;
     unsigned long left, right;
     f.mapping = (struct address_space *)1UL;

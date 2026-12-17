@@ -39,4 +39,19 @@ static inline unsigned long k3_mib_to_pages(unsigned long mib)
         __builtin_trap();
     return pages;
 }
+
+/* Count complete pages after alignment, capping the exclusive end
+ * before it would wrap. Leave start intact if alignment is impossible.
+ */
+static inline unsigned long k3_random_page_count(unsigned long *start, unsigned long range)
+{
+    unsigned long gap = (PAGE_SIZE - *start % PAGE_SIZE) % PAGE_SIZE;
+    if (gap > 0UL - 1UL - *start || gap > range)
+        return 0;
+    *start += gap;
+    range -= gap;
+    if (range > 0UL - 1UL - *start)
+        range = 0UL - 1UL - *start;
+    return range / PAGE_SIZE;
+}
 #endif

@@ -24,7 +24,7 @@ TARGETS = [
     'init/main.o', 'init/do_mounts.o', 'init/version.o', 'init/version-timestamp.o', 'init/init_task.o', 'kernel/sched/core.o', 'kernel/sched/build_utility.o',
     'mm/init-mm.o', 'mm/maccess.o', 'mm/filemap.o', 'mm/swap.o', 'mm/truncate.o', 'mm/readahead.o', 'mm/fadvise.o', 'mm/oom_kill.o', 'kernel/resource.o', 'kernel/user.o', 'kernel/sysctl.o', 'kernel/capability.o', 'lib/errseq.o', 'kernel/nsproxy.o', 'kernel/nscommon.o', 'kernel/nstree.o', 'lib/rbtree.o', 'kernel/pid.o', 'kernel/cred.o',
     'fs/file.o', 'kernel/fork.o', 'kernel/cpu.o', 'lib/parser.o', 'kernel/locking/mutex.o', 'fs/rw_scalar.o', 'fs/open.o', 'fs/open_flags.o', 'fs/file_table.o', 'fs/fs_struct.o', 'kernel/signal.o', 'kernel/ptrace.o', 'kernel/umh.o', 'kernel/workqueue.o',
-    'kernel/ucount.o', 'lib/rcuref.o', 'kernel/async.o', 'kernel/smpboot.o', 'mm/shmem.o', 'mm/vmscan.o', 'mm/shrinker.o', 'kernel/reboot.o', 'kernel/notifier.o', 'kernel/ksysfs.o', 'kernel/sys_ni.o', 'kernel/params.o', 'kernel/task_work.o', 'kernel/extable.o', 'lib/extable.o', 'lib/bsearch.o', 'lib/sort.o', 'kernel/sys.o', 'lib/strncpy_from_user.o', 'lib/strnlen_user.o', 'kernel/regset.o', 'mm/page-writeback.o', 'mm/backing-dev.o', 'kernel/restart_syscall.o', 'kernel/exit.o', 'kernel/time/sleep_timeout.o', 'kernel/irq/dummychip.o',
+    'kernel/ucount.o', 'lib/rcuref.o', 'kernel/async.o', 'kernel/smpboot.o', 'mm/util.o', 'mm/shmem.o', 'mm/vmscan.o', 'mm/shrinker.o', 'kernel/reboot.o', 'kernel/notifier.o', 'kernel/ksysfs.o', 'kernel/sys_ni.o', 'kernel/params.o', 'kernel/task_work.o', 'kernel/extable.o', 'lib/extable.o', 'lib/bsearch.o', 'lib/sort.o', 'kernel/sys.o', 'lib/strncpy_from_user.o', 'lib/strnlen_user.o', 'kernel/regset.o', 'mm/page-writeback.o', 'mm/backing-dev.o', 'kernel/restart_syscall.o', 'kernel/exit.o', 'kernel/time/sleep_timeout.o', 'kernel/irq/dummychip.o',
     'kernel/irq/irqdesc.o', 'kernel/irq/chip.o', 'kernel/softirq.o',
     'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o', 'kernel/printk/nbcon.o',
     'kernel/panic.o', 'lib/cmdline.o', 'lib/find_bit.o',
@@ -49,8 +49,7 @@ def audit(work, build):
         if command[-1] != 'vmlinux' or Path(command[2]).resolve() != work / 'source':
             raise ValueError('unexpected Kbuild directory or target')
         # Do not replay arbitrary command lines from a report.
-        # The generic build and explicit single-object goals can both
-        # invoke arch/k3. Serialize to avoid racing fixdep on the same .d.
+        # Keep the diagnostic build serial for reproducible failure logs.
         command = ['make', '-C', str(work/'source'), 'O='+str(out), 'ARCH=k3',
                    'CC='+str(ROOT/'tools/k3-linux-cc'), 'LD='+str(ROOT/'tools/k3-linux-ld'),
                    '-j1', '-k', *targets]
