@@ -1,0 +1,120 @@
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -2354,7 +2354,38 @@
+  * To support run-time toggling of sched features, all the translation units
+  * (but core.c) reference the sysctl_sched_features defined in core.c.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Independent one-cell settings permit READ_ONCE without a multiword
++ * snapshot. Keep feature order and defaults in upstream features.h. */
++struct k3_sched_features {
++	bool enabled[__SCHED_FEAT_NR];
++};
++extern struct k3_sched_features sysctl_sched_features;
++
++static inline bool k3_sched_feat_test(struct k3_sched_features *set, int i)
++{
++	return READ_ONCE(set->enabled[i]);
++}
++
++static inline void k3_sched_feat_set(struct k3_sched_features *set, int i, bool on)
++{
++	WRITE_ONCE(set->enabled[i], on);
++}
++
++/* Preserve the externally visible decimal mask in sched/debug. */
++static inline unsigned long k3_sched_feat_report(struct k3_sched_features *set)
++{
++	unsigned long value = 0;
++	int i;
++
++	_Static_assert(__SCHED_FEAT_NR <= 42, "scheduler debug value exceeds a native word");
++	for (i = __SCHED_FEAT_NR; i > 0; --i)
++		value = value * 2UL + k3_sched_feat_test(set, i - 1);
++	return value;
++}
++#else
+ extern __read_mostly unsigned int sysctl_sched_features;
++#endif
+ 
+ #ifdef CONFIG_JUMP_LABEL
+ 
+@@ -2372,7 +2403,11 @@
+ 
+ #else /* !CONFIG_JUMP_LABEL: */
+ 
++#ifdef __K3_NATIVE_T27__
++#define sched_feat(x) k3_sched_feat_test(&sysctl_sched_features, __SCHED_FEAT_##x)
++#else
+ #define sched_feat(x) (sysctl_sched_features & (1UL << __SCHED_FEAT_##x))
++#endif
+ 
+ #endif /* !CONFIG_JUMP_LABEL */
+ 
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -173,11 +173,18 @@
+  * sysctl_sched_features, defined in sched.h, to allow constants propagation
+  * at compile time and compiler optimization based on features default.
+  */
++#ifdef __K3_NATIVE_T27__
++#define SCHED_FEAT(name, enabled) enabled,
++__read_mostly struct k3_sched_features sysctl_sched_features = {{
++#include "features.h"
++}};
++#else
+ #define SCHED_FEAT(name, enabled)	\
+ 	(1UL << __SCHED_FEAT_##name) * enabled |
+ __read_mostly unsigned int sysctl_sched_features =
+ #include "features.h"
+ 	0;
++#endif
+ #undef SCHED_FEAT
+ 
+ /*
+--- a/kernel/sched/debug.c
++++ b/kernel/sched/debug.c
+@@ -61,7 +61,11 @@
+ 	int i;
+ 
+ 	for (i = 0; i < __SCHED_FEAT_NR; i++) {
++#ifdef __K3_NATIVE_T27__
++		if (!k3_sched_feat_test(&sysctl_sched_features, i))
++#else
+ 		if (!(sysctl_sched_features & (1UL << i)))
++#endif
+ 			seq_puts(m, "NO_");
+ 		seq_printf(m, "%s ", sched_feat_names[i]);
+ 	}
+@@ -113,10 +117,18 @@
+ 		return i;
+ 
+ 	if (neg) {
++#ifdef __K3_NATIVE_T27__
++		k3_sched_feat_set(&sysctl_sched_features, i, false);
++#else
+ 		sysctl_sched_features &= ~(1UL << i);
++#endif
+ 		sched_feat_disable(i);
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		k3_sched_feat_set(&sysctl_sched_features, i, true);
++#else
+ 		sysctl_sched_features |= (1UL << i);
++#endif
+ 		sched_feat_enable(i);
+ 	}
+ 
+@@ -1028,7 +1040,12 @@
+ #define PN(x) \
+ 	SEQ_printf(m, "  .%-40s: %Ld.%06ld\n", #x, SPLIT_NS(x))
+ 	PN(sysctl_sched_base_slice);
++#ifdef __K3_NATIVE_T27__
++	SEQ_printf(m, "  .%-40s: %lu\n", "sysctl_sched_features",
++		   k3_sched_feat_report(&sysctl_sched_features));
++#else
+ 	P(sysctl_sched_features);
++#endif
+ #undef PN
+ #undef P
+ 

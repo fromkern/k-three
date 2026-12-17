@@ -1,0 +1,98 @@
+--- a/kernel/sched/stats.h
++++ b/kernel/sched/stats.h
+@@ -69,9 +69,9 @@
+ 
+ #else /* !CONFIG_SCHEDSTATS: */
+ 
+-static inline void rq_sched_info_arrive  (struct rq *rq, unsigned long long delta) { }
+-static inline void rq_sched_info_dequeue(struct rq *rq, unsigned long long delta) { }
+-static inline void rq_sched_info_depart  (struct rq *rq, unsigned long long delta) { }
++static inline void rq_sched_info_arrive  (struct rq *rq, rq_u64_t delta) { }
++static inline void rq_sched_info_dequeue(struct rq *rq, rq_u64_t delta) { }
++static inline void rq_sched_info_depart  (struct rq *rq, rq_u64_t delta) { }
+ # define   schedstat_enabled()		0
+ # define __schedstat_inc(var)		do { } while (0)
+ # define   schedstat_inc(var)		do { } while (0)
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -834,7 +834,11 @@
+ 	struct list_head	ddsp_deferred_locals;	/* deferred ddsps from enq */
+ 	u64			extra_enq_flags;	/* see move_task_to_local_dsq() */
+ 	u32			nr_running;
++#ifdef __K3_NATIVE_T27__
++	unsigned int		cpuperf_target;		/* [0, SCHED_CAPACITY_SCALE] */
++#else
+ 	u32			cpuperf_target;		/* [0, SCHED_CAPACITY_SCALE] */
++#endif
+ 	bool			cpu_released;
+ 	u32			flags;
+ 	u64			clock;			/* current per-rq clock -- see scx_bpf_now() */
+@@ -2831,7 +2835,12 @@
+ extern void init_cfs_throttle_work(struct task_struct *p);
+ 
+ #define BW_SHIFT		20
++#ifdef __K3_NATIVE_T27__
++#define BW_UNIT			(1UL << BW_SHIFT)
++#include <asm/k3_sched_bw.h>
++#else
+ #define BW_UNIT			(1 << BW_SHIFT)
++#endif
+ #define RATIO_SHIFT		8
+ #define MAX_BW_BITS		(64 - BW_SHIFT)
+ #define MAX_BW			((1ULL << MAX_BW_BITS) - 1)
+@@ -3416,12 +3425,20 @@
+ {
+ 	unsigned long cap = arch_scale_cpu_capacity(cpu);
+ 
++#ifdef __K3_NATIVE_T27__
++	return k3_dl_capacity_fits(p->dl.dl_density, cap);
++#else
+ 	return cap >= p->dl.dl_density >> (BW_SHIFT - SCHED_CAPACITY_SHIFT);
++#endif
+ }
+ 
+ static inline unsigned long cpu_bw_dl(struct rq *rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_dl_capacity(rq->dl.running_bw);
++#else
+ 	return (rq->dl.running_bw * SCHED_CAPACITY_SCALE) >> BW_SHIFT;
++#endif
+ }
+ 
+ static inline unsigned long cpu_util_dl(struct rq *rq)
+--- a/kernel/sched/ext.h
++++ b/kernel/sched/ext.h
+@@ -6,6 +6,14 @@
+  * Copyright (c) 2022 Tejun Heo <tj@kernel.org>
+  * Copyright (c) 2022 David Vernet <dvernet@meta.com>
+  */
++#ifdef __K3_NATIVE_T27__
++typedef unsigned int scx_perf_t;
++typedef int scx_cpu_t;
++#else
++typedef u32 scx_perf_t;
++typedef s32 scx_cpu_t;
++#endif
++
+ #ifdef CONFIG_SCHED_CLASS_EXT
+ 
+ void scx_tick(struct rq *rq);
+@@ -22,7 +30,7 @@
+ bool scx_allow_ttwu_queue(const struct task_struct *p);
+ void init_sched_ext_class(void);
+ 
+-static inline u32 scx_cpuperf_target(s32 cpu)
++static inline scx_perf_t scx_cpuperf_target(scx_cpu_t cpu)
+ {
+ 	if (scx_enabled())
+ 		return cpu_rq(cpu)->scx.cpuperf_target;
+@@ -47,7 +55,7 @@
+ static inline int scx_fork(struct task_struct *p) { return 0; }
+ static inline void scx_post_fork(struct task_struct *p) {}
+ static inline void scx_cancel_fork(struct task_struct *p) {}
+-static inline u32 scx_cpuperf_target(s32 cpu) { return 0; }
++static inline scx_perf_t scx_cpuperf_target(scx_cpu_t cpu) { return 0; }
+ static inline bool scx_can_stop_tick(struct rq *rq) { return true; }
+ static inline void scx_rq_activate(struct rq *rq) {}
+ static inline void scx_rq_deactivate(struct rq *rq) {}
