@@ -981,6 +981,12 @@ halt
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        sys_unit=build_unit('kernel','sys')
+        requires(sys_unit,{'fn_k3_u54_add','fn_k3_wire_get','fn_k3_wire_put',
+                           'fn_strncpy_from_user','fn_k3_task_flags_assign','fn_k3_task_flags_copy'})
+        if not {'fn_sys_prctl','fn_sys_prlimit64','fn_getrusage','fn_sys_sysinfo'} <= {
+                s['name'] for s in sys_unit['symbols'] if s['global']}:
+            raise ValueError('missing process control providers')
         ra=build_unit('mm','readahead')
         requires(ra,{'fn_fdget','fn_vfs_fadvise','fn_k3_s54_combine','fn_k3_s54_from_magnitude'})
         if not {'fn_file_ra_state_init','fn_page_cache_sync_ra','fn_page_cache_async_ra',
@@ -1050,11 +1056,13 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys')
     imports=[]
     body=[]
     build_unit('lib','ctype')
-    linked=[out/'lib/ctype.o']
+    user_string=build_unit('lib','strncpy_from_user')
+    requires(user_string,{'fn_raw_copy_from_user'})
+    linked=[out/'lib/ctype.o',out/'lib/strncpy_from_user.o']
     for i,unit in enumerate(units,171):
         stem='k3-'+unit+'-ops'
         (source/'arch/k3/lib'/(stem+'.c')).write_bytes((ROOT/'tests/linux'/(stem+'.c')).read_bytes())

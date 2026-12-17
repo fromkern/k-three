@@ -53,5 +53,8 @@ int k3_epoll_ops(void)
     k3_uaccess_set_asid(0);
     if (!k3t_unmap(1, (int)user))
         return 10;
+    /* Unmapping leaves the address space allocated. Drop it as well. */
+    if (k3t_write(1, 1) || !k3t_command(6))
+        return 11;
     return 0;
 }

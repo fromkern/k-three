@@ -1,0 +1,482 @@
+--- a/include/uapi/linux/prctl.h
++++ b/include/uapi/linux/prctl.h
+@@ -133,4 +133,20 @@
+  */
+ struct prctl_mm_map {
++#ifdef __K3_NATIVE_T27__
++	unsigned long	start_code;		/* code section bounds */
++	unsigned long	end_code;
++	unsigned long	start_data;		/* data section bounds */
++	unsigned long	end_data;
++	unsigned long	start_brk;		/* heap for brk() syscall */
++	unsigned long	brk;
++	unsigned long	start_stack;		/* stack starts at */
++	unsigned long	arg_start;		/* command line arguments bounds */
++	unsigned long	arg_end;
++	unsigned long	env_start;		/* environment variables bounds */
++	unsigned long	env_end;
++	unsigned long	*auxv;			/* auxiliary vector */
++	unsigned int	auxv_size;		/* vector size */
++	unsigned int	exe_fd;			/* /proc/$pid/exe link file */
++#else
+ 	__u64	start_code;		/* code section bounds */
+ 	__u64	end_code;
+@@ -147,4 +163,5 @@
+ 	__u32	auxv_size;		/* vector size */
+ 	__u32	exe_fd;			/* /proc/$pid/exe link file */
++#endif
+ };
+ 
+--- a/include/uapi/linux/resource.h
++++ b/include/uapi/linux/resource.h
+@@ -46,5 +46,9 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#define RLIM64_INFINITY ((__u64){ .octets = { 255, 255, 255, 255, 255, 255, 255, 255 } })
++#else
+ #define RLIM64_INFINITY		(~0ULL)
++#endif
+ 
+ struct rlimit64 {
+--- a/include/uapi/linux/sysinfo.h
++++ b/include/uapi/linux/sysinfo.h
+@@ -15,10 +15,18 @@
+ 	__kernel_ulong_t totalswap;	/* Total swap space size */
+ 	__kernel_ulong_t freeswap;	/* swap space still available */
++#ifdef __K3_NATIVE_T27__
++	unsigned int procs;		/* Native process count */
++#else
+ 	__u16 procs;		   	/* Number of current processes */
+ 	__u16 pad;		   	/* Explicit padding for m68k */
++#endif
+ 	__kernel_ulong_t totalhigh;	/* Total high memory size */
+ 	__kernel_ulong_t freehigh;	/* Available high memory size */
++#ifdef __K3_NATIVE_T27__
++	unsigned int mem_unit;		/* Cells per memory unit */
++#else
+ 	__u32 mem_unit;			/* Memory unit size in bytes */
+ 	char _f[20-2*sizeof(__kernel_ulong_t)-sizeof(__u32)];	/* Padding: libc5 uses this.. */
++#endif
+ };
+ 
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/mm.h>
+@@ -29,5 +32,7 @@
+ #include <linux/random.h>
+ #include <linux/suspend.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ #include <linux/tty.h>
++#endif
+ #include <linux/signal.h>
+ #include <linux/cn_proc.h>
+@@ -47,7 +52,11 @@
+ #include <linux/syscall_user_dispatch.h>
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/syscalls.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KPROBES)
+ #include <linux/kprobes.h>
++#endif
+ #include <linux/user_namespace.h>
+ #include <linux/time_namespace.h>
+@@ -548,7 +557,15 @@
+ 	if (is_rlimit_overlimit(new->ucounts, UCOUNT_RLIMIT_NPROC, rlimit(RLIMIT_NPROC)) &&
+ 			new->user != INIT_USER)
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&current->flags, &PF_NPROC_EXCEEDED);
++#else
+ 		current->flags |= PF_NPROC_EXCEEDED;
++#endif
+ 	else
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_clear(&current->flags, &PF_NPROC_EXCEEDED);
++#else
+ 		current->flags &= ~PF_NPROC_EXCEEDED;
++#endif
+ }
+ 
+@@ -1018,13 +1035,24 @@
+ static void do_sys_times(struct tms *tms)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 tgutime, tgstime, cutime, cstime;
++#else
+ 	u64 tgutime, tgstime, cutime, cstime;
++#endif
+ 
+ 	thread_group_cputime_adjusted(current, &tgutime, &tgstime);
+ 	cutime = current->signal->cutime;
+ 	cstime = current->signal->cstime;
++#ifdef __K3_NATIVE_T27__
++	tms->tms_utime = (long)nsec_to_clock_t(tgutime).low;
++	tms->tms_stime = (long)nsec_to_clock_t(tgstime).low;
++	tms->tms_cutime = (long)nsec_to_clock_t(cutime).low;
++	tms->tms_cstime = (long)nsec_to_clock_t(cstime).low;
++#else
+ 	tms->tms_utime = nsec_to_clock_t(tgutime);
+ 	tms->tms_stime = nsec_to_clock_t(tgstime);
+ 	tms->tms_cutime = nsec_to_clock_t(cutime);
+ 	tms->tms_cstime = nsec_to_clock_t(cstime);
++#endif
+ }
+ 
+@@ -1039,5 +1067,9 @@
+ 	}
+ 	force_successful_syscall_return();
++#ifdef __K3_NATIVE_T27__
++	return (long) jiffies_64_to_clock_t(get_jiffies_64()).low;
++#else
+ 	return (long) jiffies_64_to_clock_t(get_jiffies_64());
++#endif
+ }
+ 
+@@ -1117,5 +1149,9 @@
+ 			goto out;
+ 		err = -EACCES;
++#ifdef __K3_NATIVE_T27__
++		if (!k3_task_flags_test(&p->flags, &PF_FORKNOEXEC))
++#else
+ 		if (!(p->flags & PF_FORKNOEXEC))
++#endif
+ 			goto out;
+ 	} else {
+@@ -1258,5 +1294,7 @@
+ 	set_special_pids(pids, sid);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ 	proc_clear_tty(group_leader);
++#endif
+ 
+ 	err = session;
+@@ -1641,4 +1679,12 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_prlimit.h>
++static void rlim_to_rlim64(const struct rlimit *rlim, struct rlimit64 *rlim64)
++{
++	k3_rlimit_encode(rlim->rlim_cur, &rlim64->rlim_cur);
++	k3_rlimit_encode(rlim->rlim_max, &rlim64->rlim_max);
++}
++#else
+ static inline bool rlim64_is_infinity(__u64 rlim64)
+ {
+@@ -1673,4 +1719,5 @@
+ 		rlim->rlim_max = (unsigned long)rlim64->rlim_max;
+ }
++#endif
+ 
+ /* rcu lock must be held */
+@@ -1714,5 +1761,11 @@
+ 		if (copy_from_user(&new64, new_rlim, sizeof(new64)))
+ 			return -EFAULT;
++#ifdef __K3_NATIVE_T27__
++		if (!k3_rlimit_decode(&new64.rlim_cur, &new.rlim_cur) ||
++		    !k3_rlimit_decode(&new64.rlim_max, &new.rlim_max))
++			return -EINVAL;
++#else
+ 		rlim64_to_rlim(&new64, &new);
++#endif
+ 		checkflags |= LSM_PRLIMIT_WRITE;
+ 	}
+@@ -1818,5 +1871,9 @@
+ 	struct task_struct *t;
+ 	unsigned long flags;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 tgutime, tgstime, utime, stime;
++#else
+ 	u64 tgutime, tgstime, utime, stime;
++#endif
+ 	unsigned long maxrss;
+ 	struct mm_struct *mm;
+@@ -1826,5 +1883,9 @@
+ retry:
+ 	memset(r, 0, sizeof(*r));
++#ifdef __K3_NATIVE_T27__
++	utime = stime = (__k3_u54){ 0, 0 };
++#else
+ 	utime = stime = 0;
++#endif
+ 	maxrss = 0;
+ 
+@@ -1886,6 +1947,12 @@
+ 
+ 	thread_group_cputime_adjusted(p, &tgutime, &tgstime);
++#ifdef __K3_NATIVE_T27__
++	if (!k3_u54_add(&utime, &tgutime, &utime) ||
++	    !k3_u54_add(&stime, &tgstime, &stime))
++		__builtin_trap();
++#else
+ 	utime += tgutime;
+ 	stime += tgstime;
++#endif
+ 
+ out_thread:
+@@ -1897,7 +1964,13 @@
+ 
+ out_children:
++#ifdef __K3_NATIVE_T27__
++	r->ru_maxrss = k3_pages_to_kib(maxrss);
++	r->ru_utime = k3_usage_time(utime);
++	r->ru_stime = k3_usage_time(stime);
++#else
+ 	r->ru_maxrss = maxrss * (PAGE_SIZE / 1024); /* convert pages to KBs */
+ 	r->ru_utime = ns_to_kernel_old_timeval(utime);
+ 	r->ru_stime = ns_to_kernel_old_timeval(stime);
++#endif
+ }
+ 
+@@ -1968,5 +2041,7 @@
+ static int validate_prctl_map_addr(struct prctl_mm_map *prctl_map)
+ {
++#ifndef __K3_NATIVE_T27__
+ 	unsigned long mmap_max_addr = TASK_SIZE;
++#endif
+ 	int error = -EINVAL, i;
+ 
+@@ -1990,8 +2065,15 @@
+ 	 */
+ 	for (i = 0; i < ARRAY_SIZE(offsets); i++) {
++#ifdef __K3_NATIVE_T27__
++		/* All 3^27 addresses fit. An exclusive upper bound does not. */
++		unsigned long val = *(unsigned long *)((char *)prctl_map + offsets[i]);
++
++		if (val < mmap_min_addr)
++#else
+ 		u64 val = *(u64 *)((char *)prctl_map + offsets[i]);
+ 
+ 		if ((unsigned long)val >= mmap_max_addr ||
+ 		    (unsigned long)val < mmap_min_addr)
++#endif
+ 			goto out;
+ 	}
+@@ -2030,5 +2112,9 @@
+ static int prctl_set_mm_map(int opt, const void __user *addr, unsigned long data_size)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct prctl_mm_map prctl_map = { .exe_fd = (unsigned int)-1, };
++#else
+ 	struct prctl_mm_map prctl_map = { .exe_fd = (u32)-1, };
++#endif
+ 	unsigned long user_auxv[AT_VECTOR_SIZE];
+ 	struct mm_struct *mm = current->mm;
+@@ -2071,5 +2157,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (prctl_map.exe_fd != (unsigned int)-1) {
++#else
+ 	if (prctl_map.exe_fd != (u32)-1) {
++#endif
+ 		/*
+ 		 * Check if the current user is checkpoint/restore capable.
+@@ -2197,5 +2287,9 @@
+ 		return prctl_set_auxv(mm, addr, arg4);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (addr < mmap_min_addr)
++#else
+ 	if (addr >= TASK_SIZE || addr < mmap_min_addr)
++#endif
+ 		return -EINVAL;
+ 
+@@ -2397,5 +2491,10 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (bits && bits != PR_MDWE_REFUSE_EXEC_GAIN && bits != PR_MDWE_NO_INHERIT &&
++	    bits != (PR_MDWE_REFUSE_EXEC_GAIN | PR_MDWE_NO_INHERIT))
++#else
+ 	if (bits & ~(PR_MDWE_REFUSE_EXEC_GAIN | PR_MDWE_NO_INHERIT))
++#endif
+ 		return -EINVAL;
+ 
+@@ -2466,5 +2565,9 @@
+ 
+ 	/* Flags are only allowed when disabling. */
++#ifdef __K3_NATIVE_T27__
++	if (flags && (!thp_disable || flags != PR_THP_DISABLE_EXCEPT_ADVISED))
++#else
+ 	if ((!thp_disable && flags) || (flags & ~PR_THP_DISABLE_EXCEPT_ADVISED))
++#endif
+ 		return -EINVAL;
+ 	if (mmap_write_lock_killable(current->mm))
+@@ -2490,5 +2593,9 @@
+ {
+ 	struct task_struct *me = current;
++#ifdef __K3_NATIVE_T27__
++	char comm[sizeof(me->comm)];
++#else
+ 	unsigned char comm[sizeof(me->comm)];
++#endif
+ 	long error;
+ 
+@@ -2593,8 +2700,12 @@
+ 		break;
+ 	case PR_GET_TIMERSLACK:
++#ifdef __K3_NATIVE_T27__
++		error = current->timer_slack_ns.high ? ULONG_MAX : current->timer_slack_ns.low;
++#else
+ 		if (current->timer_slack_ns > ULONG_MAX)
+ 			error = ULONG_MAX;
+ 		else
+ 			error = current->timer_slack_ns;
++#endif
+ 		break;
+ 	case PR_SET_TIMERSLACK:
+@@ -2605,8 +2716,16 @@
+ 					current->default_timer_slack_ns;
+ 		else
++#ifdef __K3_NATIVE_T27__
++			current->timer_slack_ns = (__k3_u54){ arg2, 0 };
++#else
+ 			current->timer_slack_ns = arg2;
++#endif
+ 		break;
+ 	case PR_MCE_KILL:
++#ifdef __K3_NATIVE_T27__
++		if (arg4 || arg5)
++#else
+ 		if (arg4 | arg5)
++#endif
+ 			return -EINVAL;
+ 		switch (arg2) {
+@@ -2614,15 +2733,39 @@
+ 			if (arg3 != 0)
+ 				return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++			k3_task_flags_clear(&current->flags, &PF_MCE_PROCESS);
++#else
+ 			current->flags &= ~PF_MCE_PROCESS;
++#endif
+ 			break;
+ 		case PR_MCE_KILL_SET:
++#ifdef __K3_NATIVE_T27__
++			k3_task_flags_set(&current->flags, &PF_MCE_PROCESS);
++#else
+ 			current->flags |= PF_MCE_PROCESS;
++#endif
+ 			if (arg3 == PR_MCE_KILL_EARLY)
++#ifdef __K3_NATIVE_T27__
++				k3_task_flags_set(&current->flags, &PF_MCE_EARLY);
++#else
+ 				current->flags |= PF_MCE_EARLY;
++#endif
+ 			else if (arg3 == PR_MCE_KILL_LATE)
++#ifdef __K3_NATIVE_T27__
++				k3_task_flags_clear(&current->flags, &PF_MCE_EARLY);
++#else
+ 				current->flags &= ~PF_MCE_EARLY;
++#endif
+ 			else if (arg3 == PR_MCE_KILL_DEFAULT)
++#ifdef __K3_NATIVE_T27__
++			{
++				struct k3_task_flags masks = PF_MCE_PROCESS;
++				k3_task_flags_set(&masks, &PF_MCE_EARLY);
++				k3_task_flags_clear(&current->flags, &masks);
++			}
++#else
+ 				current->flags &=
+ 						~(PF_MCE_EARLY|PF_MCE_PROCESS);
++#endif
+ 			else
+ 				return -EINVAL;
+@@ -2633,8 +2776,17 @@
+ 		break;
+ 	case PR_MCE_KILL_GET:
++#ifdef __K3_NATIVE_T27__
++		if (arg2 || arg3 || arg4 || arg5)
++#else
+ 		if (arg2 | arg3 | arg4 | arg5)
++#endif
+ 			return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++		if (k3_task_flags_test(&current->flags, &PF_MCE_PROCESS))
++			error = k3_task_flags_test(&current->flags, &PF_MCE_EARLY) ?
++#else
+ 		if (current->flags & PF_MCE_PROCESS)
+ 			error = (current->flags & PF_MCE_EARLY) ?
++#endif
+ 				PR_MCE_KILL_EARLY : PR_MCE_KILL_LATE;
+ 		else
+@@ -2738,4 +2890,13 @@
+ 			return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (arg2 > 1)
++			return -EINVAL;
++		{
++			struct k3_task_flags masks = PF_MEMALLOC_NOIO;
++			k3_task_flags_set(&masks, &PF_LOCAL_THROTTLE);
++			k3_task_flags_assign(&current->flags, &masks, arg2);
++		}
++#else
+ 		if (arg2 == 1)
+ 			current->flags |= PR_IO_FLUSHER;
+@@ -2744,4 +2905,5 @@
+ 		else
+ 			return -EINVAL;
++#endif
+ 		break;
+ 	case PR_GET_IO_FLUSHER:
+@@ -2752,5 +2914,14 @@
+ 			return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++		{
++			struct k3_task_flags snapshot;
++			k3_task_flags_copy(&snapshot, &current->flags);
++			error = k3_task_flags_test(&snapshot, &PF_MEMALLOC_NOIO) &&
++				k3_task_flags_test(&snapshot, &PF_LOCAL_THROTTLE);
++		}
++#else
+ 		error = (current->flags & PR_IO_FLUSHER) == PR_IO_FLUSHER;
++#endif
+ 		break;
+ 	case PR_SET_SYSCALL_USER_DISPATCH:
+@@ -2866,6 +3037,10 @@
+ static int do_sysinfo(struct sysinfo *info)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long mem_unit;
++#else
+ 	unsigned long mem_total, sav_total;
+ 	unsigned int mem_unit, bitcount;
++#endif
+ 	struct timespec64 tp;
+ 
+@@ -2874,5 +3049,9 @@
+ 	ktime_get_boottime_ts64(&tp);
+ 	timens_add_boottime(&tp);
++#ifdef __K3_NATIVE_T27__
++	info->uptime = (long)((unsigned long)tp.tv_sec.low + !!tp.tv_nsec);
++#else
+ 	info->uptime = tp.tv_sec + (tp.tv_nsec ? 1 : 0);
++#endif
+ 
+ 	get_avenrun(info->loads, 0, SI_LOAD_SHIFT - FSHIFT);
+@@ -2892,4 +3071,7 @@
+ 	 */
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_sysinfo_scale(info);
++#else
+ 	mem_total = info->totalram + info->totalswap;
+ 	if (mem_total < info->totalram || mem_total < info->totalswap)
+@@ -2924,4 +3106,5 @@
+ 
+ out:
++#endif
+ 	return 0;
+ }
