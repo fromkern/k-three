@@ -43,7 +43,22 @@ int k3_pelt_ops(void)
     if (decayed.low != 6304606 || decayed.high)
         return 7;
     decayed = k3_pelt_decay(peak, 2017, runnable_avg_yN_inv);
-    return decayed.low || decayed.high ? 8 : 0;
+    if (decayed.low || decayed.high) return 8;
+
+    rq_u64_t elapsed;
+    rq.clock = peak;
+    rq.clock_task.low = ULONG_MAX;
+    now.low = 2;
+    now.high = 0;
+    if (!k3_advance_rq_clock(&rq, now, &elapsed) ||
+        elapsed.low != 3 || elapsed.high || rq.clock.low != 2 ||
+        rq.clock.high || rq.clock_task.low != 2 || rq.clock_task.high != 1)
+        return 9;
+    now.low = 1;
+    if (k3_advance_rq_clock(&rq, now, &elapsed) ||
+        rq.clock.low != 2 || rq.clock_task.low != 2 || rq.clock_task.high != 1)
+        return 10;
+    return 0;
 }
 
 int main(void);

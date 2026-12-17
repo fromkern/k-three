@@ -1,0 +1,108 @@
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -753,14 +753,5 @@
+  */
+ 
+-#ifdef __K3_NATIVE_T27__
+-#if defined(CONFIG_IRQ_TIME_ACCOUNTING) || defined(CONFIG_PARAVIRT_TIME_ACCOUNTING) || defined(CONFIG_SCHED_CLASS_EXT)
+-#error K3 needs native IRQ, steal-time and scheduler extension accounting
+-#endif
+-static void update_rq_clock_task(struct rq *rq, rq_u64_t delta)
+-{
+-	rq->clock_task = k3_pelt_add(rq->clock_task, delta);
+-	update_rq_clock_pelt(rq, delta);
+-}
+-#else
++#ifndef __K3_NATIVE_T27__
+ static void update_rq_clock_task(struct rq *rq, s64 delta)
+ {
+@@ -821,14 +812,9 @@
+ 	update_rq_clock_pelt(rq, delta);
+ }
+-#endif
+ 
+ void update_rq_clock(struct rq *rq)
+ {
+-#ifdef __K3_NATIVE_T27__
+-	rq_u64_t delta, clock;
+-#else
+ 	s64 delta;
+ 	u64 clock;
+-#endif
+ 
+ 	lockdep_assert_rq_held(rq);
+@@ -842,10 +828,4 @@
+ 
+ 	clock = sched_clock_cpu(cpu_of(rq));
+-#ifdef __K3_NATIVE_T27__
+-	delta = k3_rq_sub(clock, rq->clock);
+-	if (delta.high > LONG_MAX || (delta.high == LONG_MAX && delta.low > LONG_MAX))
+-		return;
+-	rq->clock = clock;
+-#else
+ 	scx_rq_clock_update(rq, clock);
+ 
+@@ -854,8 +834,8 @@
+ 		return;
+ 	rq->clock += delta;
++
++	update_rq_clock_task(rq, delta);
++}
+ #endif
+-
+-	update_rq_clock_task(rq, delta);
+-}
+ 
+ #ifdef CONFIG_SCHED_HRTICK
+--- a/kernel/sched/pelt.h
++++ b/kernel/sched/pelt.h
+@@ -183,4 +183,22 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_IRQ_TIME_ACCOUNTING) || defined(CONFIG_PARAVIRT_TIME_ACCOUNTING) || defined(CONFIG_SCHED_CLASS_EXT) || defined(CONFIG_HAVE_SCHED_AVG_IRQ)
++#error K3 needs native IRQ, steal-time and scheduler extension accounting
++#endif
++/* A backwards sample must not move any of the three clocks. */
++static inline bool k3_advance_rq_clock(struct rq *rq, rq_u64_t clock, rq_u64_t *elapsed)
++{
++	rq_u64_t delta = k3_rq_sub(clock, rq->clock);
++
++	if (delta.high > LONG_MAX || (delta.high == LONG_MAX && delta.low > LONG_MAX))
++		return false;
++	rq->clock = clock;
++	rq->clock_task = k3_pelt_add(rq->clock_task, delta);
++	*elapsed = delta;
++	return true;
++}
++#endif
++
+ /*
+  * When rq becomes idle, we have to check if it has lost idle time
+--- a/kernel/sched/clock.c
++++ b/kernel/sched/clock.c
+@@ -540,2 +540,24 @@
+ 	return local_clock();
+ }
++
++#ifdef __K3_NATIVE_T27__
++#include "sched.h"
++#include "pelt.h"
++
++void update_rq_clock(struct rq *rq)
++{
++	rq_u64_t delta;
++
++	lockdep_assert_rq_held(rq);
++
++	if (rq->clock_update_flags & RQCF_ACT_SKIP)
++		return;
++
++	if (sched_feat(WARN_DOUBLE_CLOCK))
++		WARN_ON_ONCE(rq->clock_update_flags & RQCF_UPDATED);
++	rq->clock_update_flags |= RQCF_UPDATED;
++
++	if (k3_advance_rq_clock(rq, sched_clock_cpu(cpu_of(rq)), &delta))
++		update_rq_clock_pelt(rq, delta);
++}
++#endif

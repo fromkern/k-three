@@ -873,7 +873,7 @@ int k3_verify_mm_inherit(void)
         raise ValueError('missing upstream initial address space definitions')
     clock=build_unit('kernel/sched','clock')
     requires(clock,{'g_jiffies','g_static_key_initialized','fn_warn_slowpath_fmt'})
-    if not {'fn_sched_clock_init','fn_sched_clock_cpu'} <= {
+    if not {'fn_sched_clock_init','fn_sched_clock_cpu','fn_update_rq_clock'} <= {
             sym['name'] for sym in clock['symbols'] if sym['global']}:
         raise ValueError('missing scheduler clock providers')
     idle=build_unit('kernel/sched','idle')

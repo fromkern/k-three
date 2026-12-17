@@ -201,3 +201,21 @@ not a trap, syscall number assignment or userspace ABI.
   __stop_notes. The new 3^13-cell tool limit does not move any MMIO device
   or establish a kernel load address. Use a final link map before assigning
   addresses to consumers.
+
+## Runqueues and idle entry (overlays 0276–0279)
+
+- The syscall table resolves `fn_sys_sched_yield` to upstream yield code.
+  It locks the current runqueue, invokes the donor class's yield operation,
+  releases the lock with preemption controlled and calls `schedule()`.
+  Only the runqueue locking component has run in the guest. Userspace
+  cannot yet depend on yielding or context switching.
+- Scheduler clock samples and task time use two native cells, low limb
+  first. Elapsed time is a modular T54 difference. Samples past the
+  positive half range leave the clocks unchanged. CPU capacity uses
+  3^10, bandwidth uses 3^20 and nice zero retains table weight 1024.
+  Reciprocal weights keep the upstream numerical denominator 4294967296.
+- `fn_cpu_startup_entry` is present in the idle object. Its default idle
+  call lies in the half-open range bounded by `g___cpuidle_text_start`
+  and `g___cpuidle_text_end` at link time. The boot configuration has no
+  CPU idle governor. The idle loop still requires `schedule_idle()`.
+  No final kernel addresses or userspace ABI changes follow from this.
