@@ -992,6 +992,10 @@ halt
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
              {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
+            ('kernel','async',{'fn_ktime_get','fn_queue_work_node','fn_alloc_workqueue_noprof'},
+             {'fn_async_init','fn_async_synchronize_full','fn_async_schedule_node_domain'}),
+            ('kernel','smpboot',{'fn_kthread_create_on_cpu','fn_kthread_park'},
+             {'fn_smpboot_create_threads','fn_smpboot_register_percpu_thread'}),
             ('mm','vmscan',{'fn_k3_u54_muldiv','fn_k3_u54_div_round','fn_k3_task_flags_test2','fn_shrink_slab'},
              {'fn_try_to_free_pages','fn_kswapd_run','fn_user_proactive_reclaim','fn_wakeup_kswapd'}),
             ('mm','shrinker',{'fn_k3_u54_muldiv','fn_k3_u54_add','fn_k3_flags_word_clear','fn_call_rcu'},
@@ -1028,6 +1032,12 @@ halt
                 raise ValueError('legacy power-off callback lost weak binding')
             if not providers <= {s['name'] for s in obj['symbols'] if s['global']}:
                 raise ValueError('missing providers in '+unit)
+        if 'CONFIG_SHMEM=y' not in (out/'.config').read_text().splitlines():
+            tiny=build_unit('mm','shmem')
+            requires(tiny,{'fn_ramfs_get_inode','fn_truncate_inode_pages_range','fn_ramfs_init_fs_context'})
+            if not {'fn_shmem_init','fn_shmem_zero_setup','fn_shmem_file_setup'} <= {
+                    s['name'] for s in tiny['symbols'] if s['global']}:
+                raise ValueError('missing tiny shmem entry points')
         sys_unit=build_unit('kernel','sys')
         requires(sys_unit,{'fn_k3_u54_add','fn_k3_wire_get','fn_k3_wire_put',
                            'fn_strncpy_from_user','fn_k3_task_flags_assign','fn_k3_task_flags_copy'})
@@ -1103,7 +1113,7 @@ halt
             inputs.append(out/'arch/k3/kernel/signal.o')
         extra.append((stem,inputs,sp))
     # Keep independent VFS checks in a separate image within the K3B word limit.
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim','scan')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim','scan','async')
     imports=[]
     body=[]
     build_unit('lib','ctype')
