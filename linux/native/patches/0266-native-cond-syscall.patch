@@ -1,0 +1,13 @@
+--- a/include/linux/linkage.h
++++ b/include/linux/linkage.h
+@@ -21,4 +21,10 @@
+ #ifndef asmlinkage
+ #define asmlinkage CPP_ASMLINKAGE
++#endif
++
++#if defined(__K3_NATIVE_T27__) && !defined(cond_syscall)
++/* Inline assembly uses the native C function namespace. */
++#define cond_syscall(x) asm(".weak fn_" __stringify(x) "\n\t" \
++			    ".set fn_" __stringify(x) ",fn_sys_ni_syscall")
+ #endif
+ 

@@ -670,6 +670,14 @@ int k3_verify_mm_inherit(void)
     def requires(obj,names):
         refs={r['symbol'] for r in obj['relocations']}-{s['name'] for s in obj['symbols']}
         if not names<=refs:raise ValueError('missing kernel imports: '+repr(names-refs))
+    ni=build_unit('kernel','sys_ni')
+    aliases=set(ni.get('weak',()))
+    entries={s['name']:s['offset'] for s in ni['symbols'] if s['global']}
+    if (not {'fn_sys_io_setup','fn_compat_sys_io_setup'} <= aliases or
+        'fn_sys_ni_syscall' not in entries or 'fn_sys_ni_syscall' in aliases or
+        any(not name.startswith(('fn_sys_', 'fn_compat_sys_')) or
+            entries.get(name)!=entries['fn_sys_ni_syscall'] for name in aliases)):
+        raise ValueError('conditional syscalls must alias the real native ENOSYS provider')
     restart=build_unit('kernel','restart_syscall')
     requires(restart,{'fn_current_thread_info'})
     if not {'fn_sys_restart_syscall','fn_do_no_restart_syscall'}<={s['name'] for s in restart['symbols'] if s['global']}:
