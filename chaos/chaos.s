@@ -44,6 +44,23 @@
 ;
 ;  Gormuyor! Iste bu sinema gibi olacak. Artik her evde bir sinema olacak ve bilet almaya luzum kalmayacak."
 ;
+; [Milestone: 1500th commit of sheer chaos]
+;
+; 1929'da Atatürk Yalova'da bir çınarın gölgesinde dinlendi.
+; O kadar sevdi ki ağacın yanına bir köşk yaptırdı.
+; Ertesi yıl baktı, bahçıvan çınarın dalını kesmek üzere.
+; Dal köşkün çatısına ve duvarına dayanmış. İkisinden biri
+; yerinden oynayacak. Atatürk köşkün taşınmasını istedi.
+;
+; 8 Ağustos 1930'da işçiler temelin çevresini kazmaya başladı.
+; Köşkün altına tramvay rayları döşendi. Çınar olduğu yerde
+; kaldı. Yalova'nın Yürüyen Köşk'ü böyle yürüdü.
+; Kaynak: https://yalova.gov.tr/yuruyen-kosk
+;
+; 1930: Ağacı kesmediler, köşkü taşıdılar.
+; 2026: Ternary'yi bozmadık, Linux'u taşıyoruz.
+; zero has two sides
+;
 ; ==============================================================================
 
 .equ CHAOS_ROUNDS,      1000
