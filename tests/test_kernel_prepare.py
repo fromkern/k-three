@@ -990,6 +990,10 @@ halt
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
         for directory, unit, deps, providers in (
+            ('kernel','notifier',{'fn_synchronize_rcu','fn_synchronize_srcu','fn_arch_local_irq_save'},
+             {'fn_atomic_notifier_call_chain','fn_blocking_notifier_call_chain_robust','fn_notify_die'}),
+            ('kernel','ksysfs',{'fn_kobject_create_and_add','g___start_notes','g___stop_notes'},
+             {'g_kernel_kobj'}),
             ('kernel','params',{'fn_k3_num_to_str54','fn_kstrtoull','fn_kstrtouint','fn_kstrtoint'},
              {'fn_parse_args','fn_param_set_ullong','fn_param_get_ullong','g_param_ops_ullong'}),
             ('kernel','task_work',{'fn_k3_task_flags_test','fn_irq_work_queue','fn_kick_process'},

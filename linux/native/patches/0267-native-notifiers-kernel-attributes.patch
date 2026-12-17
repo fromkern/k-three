@@ -1,0 +1,90 @@
+--- a/kernel/notifier.c
++++ b/kernel/notifier.c
+@@ -1,5 +1,12 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kdebug.h>
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_KPROBES)
++#include <asm-generic/kprobes.h>
++#else
+ #include <linux/kprobes.h>
++#endif
+ #include <linux/export.h>
+ #include <linux/notifier.h>
+--- a/kernel/ksysfs.c
++++ b/kernel/ksysfs.c
+@@ -7,4 +7,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <asm/byteorder.h>
+ #include <linux/kobject.h>
+@@ -13,5 +16,7 @@
+ #include <linux/export.h>
+ #include <linux/init.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KEXEC_CORE) || defined(CONFIG_CRASH_HOTPLUG)
+ #include <linux/kexec.h>
++#endif
+ #include <linux/profile.h>
+ #include <linux/stat.h>
+@@ -22,5 +27,8 @@
+ #include <linux/rcupdate.h>	/* rcu_expedited and rcu_normal */
+ 
+-#if defined(__LITTLE_ENDIAN)
++#if defined(__K3_NATIVE_T27__)
++/* Native cells have no octet order. */
++#define CPU_BYTEORDER_STRING "none"
++#elif defined(__LITTLE_ENDIAN)
+ #define CPU_BYTEORDER_STRING	"little"
+ #elif defined(__BIG_ENDIAN)
+@@ -60,10 +68,22 @@
+ 
+ /* address bits */
++#ifdef __K3_NATIVE_T27__
++static ssize_t address_trits_show(struct kobject *kobj,
++#else
+ static ssize_t address_bits_show(struct kobject *kobj,
++#endif
+ 				 struct kobj_attribute *attr, char *buf)
+ {
++#ifdef __K3_NATIVE_T27__
++	return sysfs_emit(buf, "%u\n", (unsigned int)__K3_WORD_TRITS__);
++#else
+ 	return sysfs_emit(buf, "%zu\n", sizeof(void *) * 8 /* CHAR_BIT */);
+-}
++#endif
++}
++#ifdef __K3_NATIVE_T27__
++KERNEL_ATTR_RO(address_trits);
++#else
+ KERNEL_ATTR_RO(address_bits);
++#endif
+ 
+ #ifdef CONFIG_UEVENT_HELPER
+@@ -243,7 +263,12 @@
+  * Make /sys/kernel/notes give the raw contents of our kernel .notes section.
+  */
++#ifdef __K3_NATIVE_T27__
++extern const unsigned char __start_notes[], __stop_notes[];
++#define notes_size (__stop_notes - __start_notes)
++#else
+ extern const void __start_notes;
+ extern const void __stop_notes;
+ #define	notes_size (&__stop_notes - &__start_notes)
++#endif
+ 
+ static __ro_after_init BIN_ATTR_SIMPLE_RO(notes);
+@@ -256,5 +281,9 @@
+ 	&uevent_seqnum_attr.attr,
+ 	&cpu_byteorder_attr.attr,
++#ifdef __K3_NATIVE_T27__
++	&address_trits_attr.attr,
++#else
+ 	&address_bits_attr.attr,
++#endif
+ #ifdef CONFIG_UEVENT_HELPER
+ 	&uevent_helper_attr.attr,
