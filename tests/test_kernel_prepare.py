@@ -981,6 +981,12 @@ halt
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        ptrace=build_unit('kernel','ptrace')
+        requires(ptrace,{'fn_mutex_lock_interruptible','fn_mutex_unlock','fn_arch_ptrace',
+                         'fn_k3_task_flags_test','fn_k3_flags_word_clear','fn_k3_wire_get'})
+        if not {'fn_sys_ptrace','fn_ptrace_request','fn_ptrace_may_access',
+                'fn_exit_ptrace'} <= {s['name'] for s in ptrace['symbols'] if s['global']}:
+            raise ValueError('missing ptrace providers')
         compat=build_unit('mm','folio-compat')
         requires(compat,{'fn_folio_unlock','fn_folio_wait_writeback','fn_folio_mark_dirty',
                          'fn_filemap_add_folio','fn___filemap_get_folio','fn_IS_ERR'})

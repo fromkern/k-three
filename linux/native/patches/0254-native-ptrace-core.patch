@@ -1,0 +1,208 @@
+--- a/kernel/ptrace.c
++++ b/kernel/ptrace.c
+@@ -8,6 +8,9 @@
+  * to continually duplicate across every architecture.
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/capability.h>
+ #include <linux/export.h>
+ #include <linux/sched.h>
+@@ -29,7 +32,9 @@
+ #include <linux/regset.h>
+ #include <linux/hw_breakpoint.h>
+ #include <linux/cn_proc.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/sched/signal.h>
+ #include <linux/minmax.h>
+ #include <linux/syscall_user_dispatch.h>
+@@ -147,7 +152,11 @@
+ 	 * Reinstate JOBCTL_STOP_PENDING if group stop is in effect and
+ 	 * @child isn't dead.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_task_flags_test(&child->flags, &PF_EXITING)) &&
++#else
+ 	if (!(child->flags & PF_EXITING) &&
++#endif
+ 	    (child->signal->flags & SIGNAL_STOP_STOPPED ||
+ 	     child->signal->group_stop_count))
+ #ifdef __K3_NATIVE_T27__
+@@ -174,7 +183,11 @@
+ 
+ static bool looks_like_a_spurious_pid(struct task_struct *task)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (task->exit_code != (PTRACE_EVENT_EXEC * 256 + SIGTRAP))
++#else
+ 	if (task->exit_code != ((PTRACE_EVENT_EXEC << 8) | SIGTRAP))
++#endif
+ 		return false;
+ 
+ 	if (task_pid_vnr(task) == task->ptrace_message)
+@@ -403,9 +416,17 @@
+ 	return !err;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_ptrace_options.h>
++#endif
++
+ static int check_ptrace_options(unsigned long data)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_ptrace_options_valid(data))
++#else
+ 	if (data & ~(unsigned long)PTRACE_O_MASK)
++#endif
+ 		return -EINVAL;
+ 
+ 	if (unlikely(data & PTRACE_O_SUSPEND_SECCOMP)) {
+@@ -477,7 +498,11 @@
+ 		 * ptrace_attach() and ptrace_setoptions() have historically
+ 		 * used different error codes for unknown ptrace options.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!k3_ptrace_options_valid(flags))
++#else
+ 		if (flags & ~(unsigned long)PTRACE_O_MASK)
++#endif
+ 			return -EIO;
+ 
+ 		retval = check_ptrace_options(flags);
+@@ -490,7 +515,11 @@
+ 
+ 	audit_ptrace(task);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_task_flags_test(&task->flags, &PF_KTHREAD)))
++#else
+ 	if (unlikely(task->flags & PF_KTHREAD))
++#endif
+ 		return -EPERM;
+ 	if (same_thread_group(task, current))
+ 		return -EPERM;
+@@ -500,8 +529,15 @@
+ 	 * SUID, SGID and LSM creds get determined differently
+ 	 * under ptrace.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	{
++		ACQUIRE(mutex_intr, cred_lock)(&task->signal->cred_guard_mutex);
++		if (ACQUIRE_ERR(mutex_intr, &cred_lock))
++			return -ERESTARTNOINTR;
++#else
+ 	scoped_cond_guard (mutex_intr, return -ERESTARTNOINTR,
+ 			   &task->signal->cred_guard_mutex) {
++#endif
+ 
+ 		scoped_guard (task_lock, task) {
+ 			retval = __ptrace_may_access(task, PTRACE_MODE_ATTACH_REALCREDS);
+@@ -557,7 +593,11 @@
+ 		 * exit_ptrace(). Otherwise we don't report the error but
+ 		 * pretend ->real_parent untraces us right after return.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!ret && !(k3_task_flags_test(&current->real_parent->flags, &PF_EXITING))) {
++#else
+ 		if (!ret && !(current->real_parent->flags & PF_EXITING)) {
++#endif
+ 			current->ptrace = PT_PTRACED;
+ 			ptrace_link(current, current->real_parent);
+ 		}
+@@ -727,8 +767,12 @@
+ 
+ 	/* Avoid intermediate state when all opts are cleared */
+ 	flags = child->ptrace;
++#ifdef __K3_NATIVE_T27__
++	flags = k3_ptrace_replace(flags, data);
++#else
+ 	flags &= ~(PTRACE_O_MASK << PT_OPT_FLAG_SHIFT);
+ 	flags |= (data << PT_OPT_FLAG_SHIFT);
++#endif
+ 	child->ptrace = flags;
+ 
+ 	return 0;
+@@ -780,6 +824,22 @@
+ 	if (ret)
+ 		return -EFAULT;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long start;
++	int count;
++	bool shared;
++
++	ret = k3_peek_args(&arg, &start, &count, &shared);
++	if (ret <= 0)
++		return ret;
++	ret = 0;
++	pending = shared ? &child->signal->shared_pending : &child->pending;
++	for (i = 0; i < count; ) {
++		kernel_siginfo_t info;
++		unsigned long off = start + i;
++		if (off < start)
++			break;
++#else
+ 	if (arg.flags & ~PTRACE_PEEKSIGINFO_SHARED)
+ 		return -EINVAL; /* unknown flags */
+ 
+@@ -798,6 +858,7 @@
+ 	for (i = 0; i < arg.nr; ) {
+ 		kernel_siginfo_t info;
+ 		unsigned long off = arg.off + i;
++#endif
+ 		bool found = false;
+ 
+ 		spin_lock_irq(&child->sighand->siglock);
+@@ -1038,7 +1099,11 @@
+ 	 * the tracee cannot go away and clear its last_siginfo.
+ 	 */
+ 	switch (child->last_siginfo ? child->last_siginfo->si_code : 0) {
++#ifdef __K3_NATIVE_T27__
++	case SIGTRAP + 0x80:
++#else
+ 	case SIGTRAP | 0x80:
++#endif
+ 		switch (child->ptrace_message) {
+ 		case PTRACE_EVENTMSG_SYSCALL_ENTRY:
+ 			return PTRACE_SYSCALL_INFO_ENTRY;
+@@ -1047,7 +1112,11 @@
+ 		default:
+ 			return PTRACE_SYSCALL_INFO_NONE;
+ 		}
++#ifdef __K3_NATIVE_T27__
++	case SIGTRAP + PTRACE_EVENT_SECCOMP * 256:
++#else
+ 	case SIGTRAP | (PTRACE_EVENT_SECCOMP << 8):
++#endif
+ 		return PTRACE_SYSCALL_INFO_SECCOMP;
+ 	default:
+ 		return PTRACE_SYSCALL_INFO_NONE;
+@@ -1266,7 +1335,11 @@
+ 		sigset_t new_set;
+ 
+ 		/* A user worker only ever takes SIGKILL and SIGSTOP. */
++#ifdef __K3_NATIVE_T27__
++		if (k3_task_flags_test(&child->flags, &PF_USER_WORKER)) {
++#else
+ 		if (child->flags & PF_USER_WORKER) {
++#endif
+ 			ret = -EPERM;
+ 			break;
+ 		}
+@@ -1346,7 +1419,11 @@
+ 			break;
+ 
+ 		si = child->last_siginfo;
++#ifdef __K3_NATIVE_T27__
++		if (likely(si && (si->si_code / 256) == PTRACE_EVENT_STOP)) {
++#else
+ 		if (likely(si && (si->si_code >> 8) == PTRACE_EVENT_STOP)) {
++#endif
+ #ifdef __K3_NATIVE_T27__
+ 			k3_task_flags_set(&child->jobctl.flags, &JOBCTL_LISTENING);
+ #else
