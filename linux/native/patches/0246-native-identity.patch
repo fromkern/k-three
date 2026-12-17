@@ -1,0 +1,145 @@
+--- a/kernel/sysctl.c
++++ b/kernel/sysctl.c
+@@ -3,6 +3,9 @@
+  * sysctl.c: General linux system control interface
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/sysctl.h>
+ #include <linux/bitmap.h>
+ #include <linux/proc_fs.h>
+@@ -18,7 +21,9 @@
+ #include <linux/syscalls.h>
+ #include <linux/capability.h>
+ 
++#ifdef CONFIG_PROC_SYSCTL
+ #include "../lib/kstrtox.h"
++#endif
+ 
+ #include <linux/uaccess.h>
+ #include <asm/processor.h>
+--- a/include/linux/user_namespace.h
++++ b/include/linux/user_namespace.h
+@@ -19,6 +19,26 @@
+ #define UID_GID_MAP_MAX_BASE_EXTENTS 5
+ #define UID_GID_MAP_MAX_EXTENTS 340
+ 
++#ifdef __K3_NATIVE_T27__
++struct uid_gid_extent {
++	unsigned int first;
++	unsigned int lower_first;
++	unsigned int count;
++};
++
++struct uid_gid_map {
++	union {
++		struct {
++			struct uid_gid_extent extent[UID_GID_MAP_MAX_BASE_EXTENTS];
++			unsigned int nr_extents;
++		};
++		struct {
++			struct uid_gid_extent *forward;
++			struct uid_gid_extent *reverse;
++		};
++	};
++};
++#else
+ struct uid_gid_extent {
+ 	u32 first;
+ 	u32 lower_first;
+@@ -37,6 +57,7 @@
+ 		};
+ 	};
+ };
++#endif
+ 
+ #define USERNS_SETGROUPS_ALLOWED 1UL
+ 
+--- a/include/linux/uidgid.h
++++ b/include/linux/uidgid.h
+@@ -130,9 +130,9 @@
+ 	return from_kgid(ns, gid) != (gid_t) -1;
+ }
+ 
+-u32 map_id_down(struct uid_gid_map *map, u32 id);
+-u32 map_id_up(struct uid_gid_map *map, u32 id);
+-u32 map_id_range_up(struct uid_gid_map *map, u32 id, u32 count);
++unsigned int map_id_down(struct uid_gid_map *map, unsigned int id);
++unsigned int map_id_up(struct uid_gid_map *map, unsigned int id);
++unsigned int map_id_range_up(struct uid_gid_map *map, unsigned int id, unsigned int count);
+ 
+ #else
+ 
+@@ -182,17 +182,17 @@
+ 	return gid_valid(gid);
+ }
+ 
+-static inline u32 map_id_down(struct uid_gid_map *map, u32 id)
++static inline unsigned int map_id_down(struct uid_gid_map *map, unsigned int id)
+ {
+ 	return id;
+ }
+ 
+-static inline u32 map_id_range_up(struct uid_gid_map *map, u32 id, u32 count)
++static inline unsigned int map_id_range_up(struct uid_gid_map *map, unsigned int id, unsigned int count)
+ {
+ 	return id;
+ }
+ 
+-static inline u32 map_id_up(struct uid_gid_map *map, u32 id)
++static inline unsigned int map_id_up(struct uid_gid_map *map, unsigned int id)
+ {
+ 	return id;
+ }
+--- a/kernel/user.c
++++ b/kernel/user.c
+@@ -9,6 +9,9 @@
+  * able to have per-user limits for system resources. 
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/init.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
+@@ -35,6 +38,13 @@
+  * and 1 for... ?
+  */
+ struct user_namespace init_user_ns = {
++#ifdef __K3_NATIVE_T27__
++	/* Identity mappings cover every native UID except the all-2
++	 * invalid value. The count is a natural cell, not a wire u32. */
++	.uid_map = { .extent[0] = { .count = UINT_MAX }, .nr_extents = 1 },
++	.gid_map = { .extent[0] = { .count = UINT_MAX }, .nr_extents = 1 },
++	.projid_map = { .extent[0] = { .count = UINT_MAX }, .nr_extents = 1 },
++#else
+ 	.uid_map = {
+ 		{
+ 			.extent[0] = {
+@@ -65,6 +75,7 @@
+ 			.nr_extents = 1,
+ 		},
+ 	},
++#endif
+ 	.ns.ns_type = ns_common_type(&init_user_ns),
+ 	.ns.__ns_ref = REFCOUNT_INIT(3),
+ 	.owner = GLOBAL_ROOT_UID,
+@@ -92,7 +103,15 @@
+ #define UIDHASH_BITS	(IS_ENABLED(CONFIG_BASE_SMALL) ? 3 : 7)
+ #define UIDHASH_SZ	(1 << UIDHASH_BITS)
+ #define UIDHASH_MASK		(UIDHASH_SZ - 1)
++#ifdef __K3_NATIVE_T27__
++static inline unsigned long k3_uid_index(uid_t uid)
++{
++	return (uid / UIDHASH_SZ + uid) % UIDHASH_SZ;
++}
++#define __uidhashfn(uid) k3_uid_index(uid)
++#else
+ #define __uidhashfn(uid)	(((uid >> UIDHASH_BITS) + uid) & UIDHASH_MASK)
++#endif
+ #define uidhashentry(uid)	(uidhash_table + __uidhashfn((__kuid_val(uid))))
+ 
+ static struct kmem_cache *uid_cachep;

@@ -685,6 +685,22 @@ int k3_verify_mm_inherit(void)
         requires(file_unit,{'fn_fput_close','fn_fput_close_sync'})
         if not {'fn_sys_close','fn_filp_close'}<={s['name'] for s in file_unit['symbols'] if s['global']}:
             raise ValueError('missing file close providers')
+        user=build_unit('kernel','user')
+        if not {'g_root_user','g_init_user_ns','fn_find_user','fn_free_uid','fn_alloc_uid'}<={s['name'] for s in user['symbols'] if s['global']}:
+            raise ValueError('missing initial user namespace or UID providers')
+        # Three identity maps, each with five extent slots and a count.
+        # UINT_MAX has balanced cell representation -1. UID -1 is excluded.
+        pos=next(s['offset'] for s in user['symbols'] if s['name']=='g_init_user_ns')
+        if user['words'][pos:pos+48]!=([0,0,-1]+[0]*12+[1])*3:
+            raise ValueError('invalid initial UID, GID or project mapping')
+        ctl=build_unit('kernel','sysctl')
+        pos=next(s['offset'] for s in ctl['symbols'] if s['name']=='g_sysctl_long_vals' and s['global'])
+        if ctl['words'][pos:pos+3]!=[0,1,M]:
+            raise ValueError('incorrect sysctl long range')
+        caps=build_unit('kernel','capability')
+        requires(caps,{'fn_bitmap_from_arr32','fn_bitmap_to_arr32','fn_commit_creds','fn_k3_wire_get','fn_k3_task_flags_set'})
+        if not {'fn_sys_capget','fn_sys_capset','fn_ns_capable'}<={s['name'] for s in caps['symbols'] if s['global']}:
+            raise ValueError('missing upstream capability operations')
         resource=build_unit('kernel','resource')
         requires(resource,{'fn_k3_task_flags_copy','fn_k3_task_flags_set','fn_k3_pfn_up'})
         if not {'g_iomem_resource','g_ioport_resource','fn_request_resource','fn_walk_system_ram_range','fn_iomem_is_exclusive'}<={s['name'] for s in resource['symbols'] if s['global']}:

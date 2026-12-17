@@ -1,0 +1,108 @@
+--- a/kernel/capability.c
++++ b/kernel/capability.c
+@@ -10,8 +10,14 @@
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/audit.h>
+ #include <linux/capability.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_cap_wire.h>
++#endif
+ #include <linux/mm.h>
+ #include <linux/export.h>
+ #include <linux/security.h>
+@@ -70,10 +76,19 @@
+  */
+ static int cap_validate_magic(cap_user_header_t header, unsigned *tocopy)
+ {
++#ifdef __K3_NATIVE_T27__
++	__u32 field = { 0 };
++	unsigned long version;
++	if (copy_from_user(&field, &header->version, sizeof(field)))
++		return -EFAULT;
++	if (!k3_wire_get(field.octets, 4, 0, 32, &version))
++		return -EINVAL;
++#else
+ 	__u32 version;
+ 
+ 	if (get_user(version, &header->version))
+ 		return -EFAULT;
++#endif
+ 
+ 	switch (version) {
+ 	case _LINUX_CAPABILITY_VERSION_1:
+@@ -87,7 +102,12 @@
+ 		*tocopy = _LINUX_CAPABILITY_U32S_3;
+ 		break;
+ 	default:
++#ifdef __K3_NATIVE_T27__
++		if (!k3_wire_put(field.octets, 4, 0, 32, _KERNEL_CAPABILITY_VERSION) ||
++		    copy_to_user(&header->version, &field, sizeof(field)))
++#else
+ 		if (put_user((u32)_KERNEL_CAPABILITY_VERSION, &header->version))
++#endif
+ 			return -EFAULT;
+ 		return -EINVAL;
+ 	}
+@@ -161,9 +181,15 @@
+ 	 * as two sets of 32-bit fields, so we need to split the
+ 	 * capability values up.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	k3_cap_export(&pE, &kdata[0].effective, &kdata[1].effective);
++	k3_cap_export(&pP, &kdata[0].permitted, &kdata[1].permitted);
++	k3_cap_export(&pI, &kdata[0].inheritable, &kdata[1].inheritable);
++#else
+ 	kdata[0].effective   = pE.val; kdata[1].effective   = pE.val >> 32;
+ 	kdata[0].permitted   = pP.val; kdata[1].permitted   = pP.val >> 32;
+ 	kdata[0].inheritable = pI.val; kdata[1].inheritable = pI.val >> 32;
++#endif
+ 
+ 	/*
+ 	 * Note, in the case, tocopy < _KERNEL_CAPABILITY_U32S,
+@@ -190,10 +216,12 @@
+ 	return 0;
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ static kernel_cap_t mk_kernel_cap(u32 low, u32 high)
+ {
+ 	return (kernel_cap_t) { (low | ((u64)high << 32)) & CAP_VALID_MASK };
+ }
++#endif
+ 
+ /**
+  * sys_capset - set capabilities for a process or (*) a group of processes
+@@ -240,9 +268,16 @@
+ 	if (copy_from_user(&kdata, data, copybytes))
+ 		return -EFAULT;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_cap_import(&effective, &kdata[0].effective, &kdata[1].effective) ||
++	    !k3_cap_import(&permitted, &kdata[0].permitted, &kdata[1].permitted) ||
++	    !k3_cap_import(&inheritable, &kdata[0].inheritable, &kdata[1].inheritable))
++		return -EINVAL;
++#else
+ 	effective   = mk_kernel_cap(kdata[0].effective,   kdata[1].effective);
+ 	permitted   = mk_kernel_cap(kdata[0].permitted,   kdata[1].permitted);
+ 	inheritable = mk_kernel_cap(kdata[0].inheritable, kdata[1].inheritable);
++#endif
+ 
+ 	new = prepare_creds();
+ 	if (!new)
+@@ -341,7 +376,11 @@
+ 
+ 	capable = security_capable(current_cred(), ns, cap, opts);
+ 	if (capable == 0) {
++#ifdef __K3_NATIVE_T27__
++		k3_task_flags_set(&current->flags, &PF_SUPERPRIV);
++#else
+ 		current->flags |= PF_SUPERPRIV;
++#endif
+ 		return true;
+ 	}
+ 	return false;
