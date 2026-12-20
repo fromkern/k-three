@@ -75,4 +75,32 @@ static inline __k3_u54 k3_pelt_remove(__k3_u54 sum, __k3_u54 removed,
         return floor;
     return sum;
 }
+
+/* Inserting the entity changes the average. Scale lag by (W+w)/W
+ * before placement, retaining the full product until division. */
+static inline __k3_s54 k3_place_lag(__k3_s54 lag, __k3_u54 load, unsigned long weight)
+{
+    __k3_u54 mag, factor = k3_pelt_add(load, (__k3_u54){weight, 0});
+    int negative = k3_s54_magnitude(&lag, &mag);
+    if (!load.high && !load.low)
+        load.low = 1;
+    if (factor.high < load.high || !k3_u54_muldiv(&mag, &factor, &load, &mag))
+        __builtin_trap();
+    k3_s54_from_magnitude(&mag, negative, &lag);
+    return lag;
+}
+
+#ifdef CONFIG_SMP
+#error K3 PELT timestamps require remote snapshot support
+#endif
+#include <asm/irqflags.h>
+/* A task timestamp occupies two cells. Exclude local scheduler writers
+ * for the complete snapshot instead of reading the limbs independently. */
+static inline bool k3_has_pelt_time(const __k3_u54 *time)
+{
+    unsigned long flags = arch_local_irq_save();
+    __k3_u54 snapshot = *time;
+    arch_local_irq_restore(flags);
+    return snapshot.low || snapshot.high;
+}
 #endif

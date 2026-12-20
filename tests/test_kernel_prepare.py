@@ -1018,7 +1018,7 @@ halt
                 raise ValueError('invalid native kmalloc cache row '+str(index))
         # One contiguous callback table per built-in scheduling class.
         stride=None
-        for name,unit in [('idle','idle'),('rt','rt_policy'),('stop','stop_task')]:
+        for name,unit in [('idle','idle'),('rt','rt_policy'),('stop','stop_task'),('fair','fair')]:
             table=idle if unit=='idle' else build_unit('kernel/sched',unit)
             record=next(sec for sec in table['sections'] if sec['name']=='__'+name+'_sched_class')
             if stride is None:stride=record['size']
@@ -1026,7 +1026,9 @@ halt
                     sym['global'] and sym['name']=='g_'+name+'_sched_class' and
                     sym['offset']==record['offset'] for sym in table['symbols']):
                 raise ValueError('inconsistent scheduler class '+name)
-            if unit!='idle':requires(table,{'fn_update_curr_common'})
+            if unit in ('stop_task','rt_policy'):requires(table,{'fn_update_curr_common'})
+            if unit=='fair':requires(table,{'fn_k3_update_se','fn_dl_server_update','fn_k3_wire_get',
+                                            'fn_k3_u54_muldiv','fn___update_load_avg_cfs_rq'})
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},

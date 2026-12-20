@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include "../../../kernel/sched/sched.h"
 #include <asm/k3_eevdf.h>
+#include <asm/k3_fair_params.h>
 #define SCHED_FEAT(name, enabled) enabled,
 static struct k3_sched_features features = {{
 #include "../../../kernel/sched/features.h"
@@ -58,5 +59,27 @@ int k3_sched_capacity_ops(void)
         ((ENQUEUE_DELAYED | ENQUEUE_HEAD) & ENQUEUE_MOVE)) return 21;
     if (k3_flags_word_clear(ENQUEUE_DELAYED | ENQUEUE_HEAD, ENQUEUE_DELAYED)
         != ENQUEUE_HEAD) return 22;
+    lag = k3_place_lag(key, two, 1);
+    if (lag.low != -22 || lag.high) return 23;
+    lag = k3_place_lag(key, runtime, 1);
+    if (lag.low != -15 || lag.high) return 24;
+    struct sched_attr attr = {};
+    int decoded_nice = 1;
+    if (!k3_fair_params(&attr, &decoded_nice, &value) || decoded_nice ||
+        value.low || value.high) return 25;
+    if (!k3_wire_put(attr.sched_nice.octets, 4, 0, 32, 4294967276UL) ||
+        !k3_wire_put(attr.sched_runtime.octets, 8, 0, 32, 1)) return 26;
+    if (!k3_fair_params(&attr, &decoded_nice, &value) || decoded_nice != -20 ||
+        value.low != 100000 || value.high) return 27;
+    attr.sched_runtime.octets[7] = 128;
+    if (!k3_fair_params(&attr, &decoded_nice, &value) || value.low != 100000000 ||
+        value.high) return 28;
+    attr.sched_runtime.octets[7] = 256;
+    if (k3_fair_params(&attr, &decoded_nice, &value) || value.low != 100000000)
+        return 29;
+    attr.sched_runtime.octets[7] = 0;
+    if (!k3_wire_put(attr.sched_nice.octets, 4, 0, 32, 20) ||
+        k3_fair_params(&attr, &decoded_nice, &value) || decoded_nice != -20)
+        return 30;
     return 0;
 }

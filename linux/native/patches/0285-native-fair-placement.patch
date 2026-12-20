@@ -1,0 +1,765 @@
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -312,5 +312,5 @@
+ }
+ 
+-const struct sched_class fair_sched_class;
++extern const struct sched_class fair_sched_class;
+ 
+ /**************************************************************
+@@ -586,4 +586,5 @@
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_eevdf.h>
++#include <asm/k3_fair_params.h>
+ static inline __maybe_unused rq_u64_t max_vruntime(rq_u64_t max_vruntime, rq_u64_t vruntime)
+ #else
+@@ -5706,4 +5707,16 @@
+ 	struct sched_entity *se = &p->se;
+ 
++#ifdef __K3_NATIVE_T27__
++	int nice_value;
++	rq_u64_t slice;
++	/* Kernel callers must supply a validated sched_attr. */
++	if (!k3_fair_params(attr, &nice_value, &slice))
++		__builtin_trap();
++	p->static_prio = NICE_TO_PRIO(nice_value);
++	se->custom_slice = slice.low != 0;
++	if (!se->custom_slice)
++		slice.low = sysctl_sched_base_slice;
++	se->slice = slice;
++#else
+ 	p->static_prio = NICE_TO_PRIO(attr->sched_nice);
+ 	if (attr->sched_runtime) {
+@@ -5714,10 +5727,7 @@
+ 	} else {
+ 		se->custom_slice = 0;
+-#ifdef __K3_NATIVE_T27__
+-		se->slice = (rq_u64_t){ sysctl_sched_base_slice, 0 };
+-#else
+ 		se->slice = sysctl_sched_base_slice;
+-#endif
+-	}
++	}
++#endif
+ }
+ 
+@@ -5725,6 +5735,11 @@
+ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t vslice, vruntime = avg_vruntime(cfs_rq);
++	__k3_s54 lag = {};
++#else
+ 	u64 vslice, vruntime = avg_vruntime(cfs_rq);
+ 	s64 lag = 0;
++#endif
+ 
+ 	if (!se->custom_slice)
+@@ -5744,7 +5759,13 @@
+ 	 * EEVDF: placement strategy #1 / #2
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (sched_feat(PLACE_LAG) && cfs_rq->nr_queued && (se->vlag.low || se->vlag.high)) {
++		struct sched_entity *curr = cfs_rq->curr;
++		rq_u64_t load;
++#else
+ 	if (sched_feat(PLACE_LAG) && cfs_rq->nr_queued && se->vlag) {
+ 		struct sched_entity *curr = cfs_rq->curr;
+ 		unsigned long load;
++#endif
+ 
+ 		lag = se->vlag;
+@@ -5802,4 +5823,11 @@
+ 		 *   vl_i = (W + w_i)*vl'_i / W
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		load = cfs_rq->sum_weight;
++		if (curr && curr->on_rq)
++			load = k3_pelt_add(load, (rq_u64_t){scale_load_down(curr->load.weight), 0});
++		WARN_ON_ONCE(!load.low && !load.high);
++		lag = k3_place_lag(lag, load, scale_load_down(se->load.weight));
++#else
+ 		load = cfs_rq->sum_weight;
+ 		if (curr && curr->on_rq)
+@@ -5810,10 +5838,19 @@
+ 			load = 1;
+ 		lag = div_s64(lag, load);
+-	}
+-
++#endif
++	}
++
++#ifdef __K3_NATIVE_T27__
++	se->vruntime = k3_rq_sub(vruntime, k3_ktime_unsigned_ns(lag));
++#else
+ 	se->vruntime = vruntime - lag;
++#endif
+ 
+ 	if (sched_feat(PLACE_REL_DEADLINE) && se->rel_deadline) {
++#ifdef __K3_NATIVE_T27__
++		se->deadline = k3_pelt_add(se->deadline, se->vruntime);
++#else
+ 		se->deadline += se->vruntime;
++#endif
+ 		se->rel_deadline = 0;
+ 		return;
+@@ -5826,10 +5863,18 @@
+ 	 */
+ 	if (sched_feat(PLACE_DEADLINE_INITIAL) && (flags & ENQUEUE_INITIAL))
++#ifdef __K3_NATIVE_T27__
++		k3_u54_div_word(&vslice, 2);
++#else
+ 		vslice /= 2;
++#endif
+ 
+ 	/*
+ 	 * EEVDF: vd_i = ve_i + r_i/w_i
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	se->deadline = k3_pelt_add(se->vruntime, vslice);
++#else
+ 	se->deadline = se->vruntime + vslice;
++#endif
+ }
+ 
+@@ -5883,5 +5928,9 @@
+ 	/* Entity has migrated, no longer consider this task hot */
+ 	if (flags & ENQUEUE_MIGRATED)
++#ifdef __K3_NATIVE_T27__
++		se->exec_start = (rq_u64_t){};
++#else
+ 		se->exec_start = 0;
++#endif
+ 
+ 	check_schedstat_required();
+@@ -5923,5 +5972,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static void return_cfs_rq_runtime(struct cfs_rq *cfs_rq);
++#else
+ static __always_inline void return_cfs_rq_runtime(struct cfs_rq *cfs_rq);
++#endif
+ 
+ static void set_delayed(struct sched_entity *se)
+@@ -5967,6 +6020,14 @@
+ {
+ 	clear_delayed(se);
++#ifdef __K3_NATIVE_T27__
++	if (sched_feat(DELAY_ZERO) && (se->vlag.high > 0 || (!se->vlag.high && se->vlag.low > 0)))
++#else
+ 	if (sched_feat(DELAY_ZERO) && se->vlag > 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++		se->vlag = (__k3_s54){};
++#else
+ 		se->vlag = 0;
++#endif
+ }
+ 
+@@ -6020,5 +6081,9 @@
+ 	update_entity_lag(cfs_rq, se);
+ 	if (sched_feat(PLACE_REL_DEADLINE) && !sleep) {
++#ifdef __K3_NATIVE_T27__
++		se->deadline = k3_rq_sub(se->deadline, se->vruntime);
++#else
+ 		se->deadline -= se->vruntime;
++#endif
+ 		se->rel_deadline = 1;
+ 	}
+@@ -6942,5 +7007,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static void return_cfs_rq_runtime(struct cfs_rq *cfs_rq)
++#else
+ static __always_inline void return_cfs_rq_runtime(struct cfs_rq *cfs_rq)
++#endif
+ {
+ 	if (!cfs_bandwidth_used())
+@@ -7001,5 +7070,5 @@
+ 
+ 	/* update runtime allocation */
+-	account_cfs_rq_runtime(cfs_rq, 0);
++	account_cfs_rq_runtime(cfs_rq, (rq_u64_t){});
+ 	if (cfs_rq->runtime_remaining <= 0)
+ 		throttle_cfs_rq(cfs_rq);
+@@ -7314,5 +7383,9 @@
+ static void check_enqueue_throttle(struct cfs_rq *cfs_rq) {}
+ static inline void sync_throttle(struct task_group *tg, int cpu) {}
++#ifdef __K3_NATIVE_T27__
++static void return_cfs_rq_runtime(struct cfs_rq *cfs_rq) {}
++#else
+ static __always_inline void return_cfs_rq_runtime(struct cfs_rq *cfs_rq) {}
++#endif
+ static void task_throttle_setup_work(struct task_struct *p) {}
+ static bool task_is_throttled(struct task_struct *p) { return false; }
+@@ -7484,9 +7557,17 @@
+ 	if (sched_feat(DELAY_ZERO)) {
+ 		update_entity_lag(cfs_rq, se);
++#ifdef __K3_NATIVE_T27__
++		if ((se->vlag.high > 0 || (!se->vlag.high && se->vlag.low > 0))) {
++#else
+ 		if (se->vlag > 0) {
++#endif
+ 			cfs_rq->nr_queued--;
+ 			if (se != cfs_rq->curr)
+ 				__dequeue_entity(cfs_rq, se);
++#ifdef __K3_NATIVE_T27__
++			se->vlag = (__k3_s54){};
++#else
+ 			se->vlag = 0;
++#endif
+ 			place_entity(cfs_rq, se, 0);
+ 			if (se != cfs_rq->curr)
+@@ -7514,5 +7595,9 @@
+ 	int task_new = !(flags & ENQUEUE_WAKEUP);
+ 	int rq_h_nr_queued = rq->cfs.h_nr_queued;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t slice = {};
++#else
+ 	u64 slice = 0;
++#endif
+ 
+ 	if (task_is_throttled(p) && enqueue_throttled_task(p))
+@@ -7557,5 +7642,9 @@
+ 		 * its entities in the desired time-frame.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (slice.low || slice.high) {
++#else
+ 		if (slice) {
++#endif
+ 			se->slice = slice;
+ 			se->custom_slice = 1;
+@@ -7642,5 +7731,9 @@
+ 	int h_nr_runnable = 0;
+ 	struct cfs_rq *cfs_rq;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t slice = {};
++#else
+ 	u64 slice = 0;
++#endif
+ 
+ 	if (entity_is_task(se)) {
+@@ -7816,5 +7909,9 @@
+ 
+ 	/* Task has no contribution or is new */
++#ifdef __K3_NATIVE_T27__
++	if (cpu_of(rq) != task_cpu(p) || !k3_has_pelt_time(&p->se.avg.last_update_time))
++#else
+ 	if (cpu_of(rq) != task_cpu(p) || !READ_ONCE(p->se.avg.last_update_time))
++#endif
+ 		return cpu_load(rq);
+ 
+@@ -7839,5 +7936,9 @@
+ 
+ 	/* Task has no contribution or is new */
++#ifdef __K3_NATIVE_T27__
++	if (cpu_of(rq) != task_cpu(p) || !k3_has_pelt_time(&p->se.avg.last_update_time))
++#else
+ 	if (cpu_of(rq) != task_cpu(p) || !READ_ONCE(p->se.avg.last_update_time))
++#endif
+ 		return cpu_runnable(rq);
+ 
+@@ -7863,5 +7964,9 @@
+ 	 */
+ 	if (time_after(jiffies, current->wakee_flip_decay_ts + HZ)) {
++#ifdef __K3_NATIVE_T27__
++		current->wakee_flips /= 2;
++#else
+ 		current->wakee_flips >>= 1;
++#endif
+ 		current->wakee_flip_decay_ts = jiffies;
+ 	}
+@@ -7950,20 +8055,48 @@
+ 		   int this_cpu, int prev_cpu, int sync)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t this_eff_load, prev_eff_load, task_weight;
++	unsigned long local_load;
++#else
+ 	s64 this_eff_load, prev_eff_load;
++#endif
+ 	unsigned long task_load;
+ 
++#ifdef __K3_NATIVE_T27__
++	local_load = cpu_load(cpu_rq(this_cpu));
++#else
+ 	this_eff_load = cpu_load(cpu_rq(this_cpu));
++#endif
+ 
+ 	if (sync) {
+ 		unsigned long current_load = task_h_load(current);
+ 
++#ifdef __K3_NATIVE_T27__
++		if (current_load > local_load)
++#else
+ 		if (current_load > this_eff_load)
++#endif
+ 			return this_cpu;
+ 
++#ifdef __K3_NATIVE_T27__
++		local_load -= current_load;
++#else
+ 		this_eff_load -= current_load;
++#endif
+ 	}
+ 
+ 	task_load = task_h_load(p);
+ 
++#ifdef __K3_NATIVE_T27__
++	task_weight = (rq_u64_t){task_load, 0};
++	this_eff_load = k3_pelt_add((rq_u64_t){local_load, 0}, task_weight);
++	prev_eff_load = k3_rq_sub((rq_u64_t){cpu_load(cpu_rq(prev_cpu)), 0}, task_weight);
++	if (sched_feat(WA_BIAS)) {
++		this_eff_load = k3_pelt_ratio(this_eff_load, 100, 1);
++		prev_eff_load = k3_reweight_offset(prev_eff_load, 100 + (sd->imbalance_pct - 100) / 2, 1);
++	}
++	this_eff_load = k3_pelt_ratio(this_eff_load, capacity_of(prev_cpu), 1);
++	prev_eff_load = k3_reweight_offset(prev_eff_load, capacity_of(this_cpu), 1);
++#else
+ 	this_eff_load += task_load;
+ 	if (sched_feat(WA_BIAS))
+@@ -7976,4 +8109,5 @@
+ 		prev_eff_load *= 100 + (sd->imbalance_pct - 100) / 2;
+ 	prev_eff_load *= capacity_of(this_cpu);
++#endif
+ 
+ 	/*
+@@ -7984,7 +8118,15 @@
+ 	 */
+ 	if (sync)
++#ifdef __K3_NATIVE_T27__
++		prev_eff_load = k3_pelt_add(prev_eff_load, (rq_u64_t){1, 0});
++
++	__k3_s54 local = k3_hrtimer_from_ns(this_eff_load);
++	__k3_s54 previous = k3_hrtimer_from_ns(prev_eff_load);
++	return k3_s54_compare(&local, &previous) < 0 ? this_cpu : nr_cpumask_bits;
++#else
+ 		prev_eff_load += 1;
+ 
+ 	return this_eff_load < prev_eff_load ? this_cpu : nr_cpumask_bits;
++#endif
+ }
+ 
+@@ -8019,6 +8161,12 @@
+ {
+ 	unsigned long load, min_load = ULONG_MAX;
++#ifdef CONFIG_CPU_IDLE
+ 	unsigned int min_exit_latency = UINT_MAX;
++#endif
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t latest_idle_timestamp = {};
++#else
+ 	u64 latest_idle_timestamp = 0;
++#endif
+ 	int least_loaded_cpu = this_cpu;
+ 	int shallowest_idle_cpu = -1;
+@@ -8040,4 +8188,5 @@
+ 
+ 		if (available_idle_cpu(i)) {
++#ifdef CONFIG_CPU_IDLE
+ 			struct cpuidle_state *idle = idle_get_state(rq);
+ 			if (idle && idle->exit_latency < min_exit_latency) {
+@@ -8051,5 +8200,12 @@
+ 				shallowest_idle_cpu = i;
+ 			} else if ((!idle || idle->exit_latency == min_exit_latency) &&
++#else
++			if (
++#endif
++#ifdef __K3_NATIVE_T27__
++				   k3_slice_less(latest_idle_timestamp, rq->idle_stamp)) {
++#else
+ 				   rq->idle_stamp > latest_idle_timestamp) {
++#endif
+ 				/*
+ 				 * If equal or no active idle state, then
+@@ -8672,5 +8828,9 @@
+ {
+ 	/* Task has no contribution or is new */
++#ifdef __K3_NATIVE_T27__
++	if (cpu != task_cpu(p) || !k3_has_pelt_time(&p->se.avg.last_update_time))
++#else
+ 	if (cpu != task_cpu(p) || !READ_ONCE(p->se.avg.last_update_time))
++#endif
+ 		p = NULL;
+ 
+@@ -9161,5 +9321,9 @@
+ select_task_rq_fair(struct task_struct *p, int prev_cpu, int wake_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	int sync = (wake_flags & WF_SYNC) && !k3_task_flags_test(&current->flags, &PF_EXITING);
++#else
+ 	int sync = (wake_flags & WF_SYNC) && !(current->flags & PF_EXITING);
++#endif
+ 	struct sched_domain *tmp, *sd = NULL;
+ 	int cpu = smp_processor_id();
+@@ -9254,5 +9418,9 @@
+ 
+ 	/* Tell new CPU we are migrated */
++#ifdef __K3_NATIVE_T27__
++	se->avg.last_update_time = (rq_u64_t){};
++#else
+ 	se->avg.last_update_time = 0;
++#endif
+ 
+ 	update_scan_period(p, new_cpu);
+@@ -9361,5 +9529,10 @@
+ 	     struct sched_entity *pse, struct sched_entity *se)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long threshold;
++	__k3_s54 delta;
++#else
+ 	u64 threshold, delta;
++#endif
+ 
+ 	/*
+@@ -9370,7 +9543,13 @@
+ 
+ 	threshold = sysctl_sched_migration_cost;
++#ifdef __K3_NATIVE_T27__
++	delta = k3_hrtimer_from_ns(k3_rq_sub(rq_clock_task(rq), se->exec_start));
++	if (delta.high < 0 || (!delta.high && delta.low < 0))
++		delta = (__k3_s54){};
++#else
+ 	delta = rq_clock_task(rq) - se->exec_start;
+ 	if ((s64)delta < 0)
+ 		delta = 0;
++#endif
+ 
+ 	/*
+@@ -9381,5 +9560,9 @@
+ 	 */
+ 	if (wake_flags & WF_RQ_SELECTED)
++#ifdef __K3_NATIVE_T27__
++		threshold /= 4;
++#else
+ 		threshold >>= 2;
++#endif
+ 
+ 	/*
+@@ -9387,5 +9570,9 @@
+ 	 * wakeups to be issued.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (entity_before(pse, se) && (delta.high || (unsigned long)delta.low >= threshold))
++#else
+ 	if (entity_before(pse, se) && delta >= threshold)
++#endif
+ 		return PREEMPT_WAKEUP_RESCHED;
+ 
+@@ -9466,5 +9653,9 @@
+ 	 * current's slice protection in order to allow preemption.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (sched_feat(PREEMPT_SHORT) && (k3_slice_less(pse->slice, se->slice))) {
++#else
+ 	if (sched_feat(PREEMPT_SHORT) && (pse->slice < se->slice)) {
++#endif
+ 		preempt_action = PREEMPT_WAKEUP_SHORT;
+ 		goto pick;
+@@ -9960,5 +10151,9 @@
+ static int task_hot(struct task_struct *p, struct lb_env *env)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 delta;
++#else
+ 	s64 delta;
++#endif
+ 
+ 	lockdep_assert_rq_held(env->src_rq);
+@@ -9994,7 +10189,15 @@
+ 		return 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	delta = k3_hrtimer_from_ns(k3_rq_sub(rq_clock_task(env->src_rq), p->se.exec_start));
++#else
+ 	delta = rq_clock_task(env->src_rq) - p->se.exec_start;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	return delta.high < 0 || (!delta.high && delta.low < (long)sysctl_sched_migration_cost);
++#else
+ 	return delta < (s64)sysctl_sched_migration_cost;
++#endif
+ }
+ 
+@@ -11356,5 +11559,9 @@
+ {
+ 	/* Task has no contribution or is new */
++#ifdef __K3_NATIVE_T27__
++	if (cpu != task_cpu(p) || !k3_has_pelt_time(&p->se.avg.last_update_time))
++#else
+ 	if (cpu != task_cpu(p) || !READ_ONCE(p->se.avg.last_update_time))
++#endif
+ 		return 0;
+ 
+@@ -11683,5 +11890,9 @@
+ 	struct sched_domain_shared *sd_share;
+ 	int llc_weight, pct;
++#ifdef __K3_NATIVE_T27__
++	unsigned long x, y, tmp;
++#else
+ 	u64 x, y, tmp;
++#endif
+ 	/*
+ 	 * Update the number of CPUs to scan in LLC domain, which could
+@@ -11732,4 +11943,19 @@
+ 	 */
+ 	/* equation [3] */
++#ifdef __K3_NATIVE_T27__
++	x = sum_util / llc_weight;
++	pct = env->sd->imbalance_pct;
++	/* Saturation starts at x*pct >= 100*capacity. Bound the operand
++	 * before multiplying and retain the full square until division. */
++	if (pct && x > (100 * SCHED_CAPACITY_SCALE) / pct) {
++		tmp = SCHED_CAPACITY_SCALE;
++	} else {
++		x *= pct;
++		tmp = k3_pelt_word(k3_pelt_ratio((rq_u64_t){x, 0}, x,
++						 10000 * SCHED_CAPACITY_SCALE));
++	}
++	y = k3_pelt_word(k3_pelt_ratio((rq_u64_t){SCHED_CAPACITY_SCALE - tmp, 0},
++					 llc_weight, SCHED_CAPACITY_SCALE));
++#else
+ 	x = sum_util;
+ 	do_div(x, llc_weight);
+@@ -11745,4 +11971,5 @@
+ 	y *= llc_weight;
+ 	do_div(y, SCHED_CAPACITY_SCALE);
++#endif
+ 	if ((int)y != sd_share->nr_idle_scan)
+ 		WRITE_ONCE(sd_share->nr_idle_scan, (int)y);
+@@ -11939,5 +12166,9 @@
+ 
+ 		/* Number of tasks to move to restore balance */
++#ifdef __K3_NATIVE_T27__
++		env->imbalance /= 2;
++#else
+ 		env->imbalance >>= 1;
++#endif
+ 
+ 		return;
+@@ -12925,13 +13156,25 @@
+ 
+ static inline bool
++#ifdef __K3_NATIVE_T27__
++update_newidle_cost(struct sched_domain *sd, rq_u64_t cost, unsigned int success)
++#else
+ update_newidle_cost(struct sched_domain *sd, u64 cost, unsigned int success)
++#endif
+ {
+ 	unsigned long next_decay = sd->last_decay_max_lb_cost + HZ;
+ 	unsigned long now = jiffies;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (cost.low || cost.high)
++#else
+ 	if (cost)
++#endif
+ 		update_newidle_stats(sd, success);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_slice_less(sd->max_newidle_lb_cost, cost)) {
++#else
+ 	if (cost > sd->max_newidle_lb_cost) {
++#endif
+ 		/*
+ 		 * Track max cost of a domain to make sure to not delay the
+@@ -12947,5 +13190,9 @@
+ 		 * shorter.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		sd->max_newidle_lb_cost = k3_pelt_ratio(sd->max_newidle_lb_cost, 253, 256);
++#else
+ 		sd->max_newidle_lb_cost = (sd->max_newidle_lb_cost * 253) / 256;
++#endif
+ 		sd->last_decay_max_lb_cost = now;
+ 		return true;
+@@ -12972,5 +13219,9 @@
+ 	int update_next_balance = 0;
+ 	int need_decay = 0;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t max_cost = {};
++#else
+ 	u64 max_cost = 0;
++#endif
+ 
+ 	rcu_read_lock();
+@@ -12980,6 +13231,14 @@
+ 		 * visit to all the domains.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		need_decay = update_newidle_cost(sd, (rq_u64_t){}, 0);
++#else
+ 		need_decay = update_newidle_cost(sd, 0, 0);
++#endif
++#ifdef __K3_NATIVE_T27__
++		max_cost = k3_pelt_add(max_cost, sd->max_newidle_lb_cost);
++#else
+ 		max_cost += sd->max_newidle_lb_cost;
++#endif
+ 
+ 		/*
+@@ -13018,6 +13277,12 @@
+ 		 * reasonable floor to avoid funnies with rq->avg_idle.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!max_cost.high && max_cost.low < sysctl_sched_migration_cost)
++			max_cost.low = sysctl_sched_migration_cost;
++		rq->max_idle_balance_cost = max_cost;
++#else
+ 		rq->max_idle_balance_cost =
+ 			max((u64)sysctl_sched_migration_cost, max_cost);
++#endif
+ 	}
+ 	rcu_read_unlock();
+@@ -13510,5 +13775,9 @@
+ 
+ 	/* Will wake up very soon. No time for doing anything else*/
++#ifdef __K3_NATIVE_T27__
++	if (!this_rq->avg_idle.high && this_rq->avg_idle.low < sysctl_sched_migration_cost)
++#else
+ 	if (this_rq->avg_idle < sysctl_sched_migration_cost)
++#endif
+ 		return;
+ 
+@@ -13550,5 +13819,9 @@
+ 	int this_cpu = this_rq->cpu;
+ 	int continue_balancing = 1;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t t0, t1, curr_cost = {};
++#else
+ 	u64 t0, t1, curr_cost = 0;
++#endif
+ 	struct sched_domain *sd;
+ 	int pulled_task = 0;
+@@ -13592,5 +13865,9 @@
+ 
+ 	if (!get_rd_overloaded(this_rq->rd) ||
++#ifdef __K3_NATIVE_T27__
++	    k3_slice_less(this_rq->avg_idle, sd->max_newidle_lb_cost)) {
++#else
+ 	    this_rq->avg_idle < sd->max_newidle_lb_cost) {
++#endif
+ 
+ 		update_next_balance(sd, &next_balance);
+@@ -13607,9 +13884,17 @@
+ 	rcu_read_lock();
+ 	for_each_domain(this_cpu, sd) {
++#ifdef __K3_NATIVE_T27__
++		rq_u64_t domain_cost;
++#else
+ 		u64 domain_cost;
++#endif
+ 
+ 		update_next_balance(sd, &next_balance);
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_slice_less(this_rq->avg_idle, k3_pelt_add(curr_cost, sd->max_newidle_lb_cost)))
++#else
+ 		if (this_rq->avg_idle < curr_cost + sd->max_newidle_lb_cost)
++#endif
+ 			break;
+ 
+@@ -13623,5 +13908,12 @@
+ 				 * rate.
+ 				 */
++#ifdef __K3_NATIVE_T27__
++				u32 draw = sched_rng();
++				unsigned long d1k;
++				if (!k3_wire_get(draw.octets, 4, 0, 10, &d1k))
++					__builtin_trap();
++#else
+ 				u32 d1k = sched_rng() % 1024;
++#endif
+ 				weight = 1 + sd->newidle_ratio;
+ 				if (d1k > weight) {
+@@ -13637,6 +13929,11 @@
+ 
+ 			t1 = sched_clock_cpu(this_cpu);
++#ifdef __K3_NATIVE_T27__
++			domain_cost = k3_rq_sub(t1, t0);
++			curr_cost = k3_pelt_add(curr_cost, domain_cost);
++#else
+ 			domain_cost = t1 - t0;
+ 			curr_cost += domain_cost;
++#endif
+ 			t0 = t1;
+ 
+@@ -13659,5 +13956,9 @@
+ 	raw_spin_rq_lock(this_rq);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_slice_less(this_rq->max_idle_balance_cost, curr_cost))
++#else
+ 	if (curr_cost > this_rq->max_idle_balance_cost)
++#endif
+ 		this_rq->max_idle_balance_cost = curr_cost;
+ 
+@@ -13680,5 +13981,9 @@
+ 
+ 	if (pulled_task)
++#ifdef __K3_NATIVE_T27__
++		this_rq->idle_stamp = (rq_u64_t){};
++#else
+ 		this_rq->idle_stamp = 0;
++#endif
+ 	else
+ 		nohz_newidle_balance(this_rq);
+@@ -14151,5 +14456,9 @@
+ 	 *   waiting for actually being woken up by sched_ttwu_pending().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!se->avg.last_update_time.low && !se->avg.last_update_time.high)
++#else
+ 	if (!se->avg.last_update_time)
++#endif
+ 		return;
+ 
+@@ -14250,5 +14559,5 @@
+ 		set_next_entity(cfs_rq, se, first);
+ 		/* ensure bandwidth has been allocated on our new cfs_rq */
+-		account_cfs_rq_runtime(cfs_rq, 0);
++		account_cfs_rq_runtime(cfs_rq, (rq_u64_t){});
+ 	}
+ 
+@@ -14280,5 +14589,9 @@
+ 
+ 	/* Tell se's cfs_rq has been changed -- migrated */
++#ifdef __K3_NATIVE_T27__
++	p->se.avg.last_update_time = (rq_u64_t){};
++#else
+ 	p->se.avg.last_update_time = 0;
++#endif
+ 	set_task_rq(p, task_cpu(p));
+ 	attach_task_cfs_rq(p);
+@@ -14554,5 +14867,13 @@
+ 	 */
+ 	if (rq->cfs.load.weight)
++#ifdef __K3_NATIVE_T27__
++	{
++		rq_u64_t ticks = se->slice;
++		k3_u54_div_word(&ticks, NSEC_PER_SEC / HZ);
++		rr_interval = ticks.low;
++	}
++#else
+ 		rr_interval = NS_TO_JIFFIES(se->slice);
++#endif
+ 
+ 	return rr_interval;
+--- a/include/linux/sched/topology.h
++++ b/include/linux/sched/topology.h
+@@ -96,5 +96,9 @@
+ 	unsigned int newidle_success;
+ 	unsigned int newidle_ratio;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 max_newidle_lb_cost;
++#else
+ 	u64 max_newidle_lb_cost;
++#endif
+ 	unsigned long last_decay_max_lb_cost;
+ 
