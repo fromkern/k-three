@@ -1090,6 +1090,11 @@ halt
     (source/'arch/k3/lib/k3-irq-claim.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-irq-claim')
     extra.append(('k3-irq-claim',[start,out/'arch/k3/lib/k3-irq-claim.o',*native],2000000))
+    requires(build_unit('arch/k3/lib','simple'),{'fn_k3_u54_mul_wrap'})
+    (source/'arch/k3/lib/k3-simple-numbers.c').write_bytes((ROOT/'tests/linux/k3-simple-numbers.c').read_bytes())
+    build_unit('arch/k3/lib','k3-simple-numbers')
+    extra.append(('k3-simple-numbers',[start,out/'arch/k3/lib/k3-simple-numbers.o',
+                                       out/'arch/k3/lib/simple.o',*native],2000000))
     printf=(source/'lib/vsprintf.c').read_text()
     begin=printf.rindex('#ifdef __K3_NATIVE_T27__',0,printf.index('/* Logical flags,'))
     numbers=printf[begin:printf.index('#ifndef K3_FORMAT_CORE',begin)]

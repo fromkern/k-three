@@ -1,0 +1,18 @@
+--- a/lib/vsprintf.c
++++ b/lib/vsprintf.c
+@@ -76,4 +76,9 @@
+ static enum hash_pointers_policy hash_pointers_mode __initdata;
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_simple.h>
++#define simple_strntoull k3_simple_strntoull
++#define simple_strntoll k3_simple_strntoll
++#else
+ noinline
+ static unsigned long long simple_strntoull(const char *startp, char **endp, unsigned int base, size_t max_chars)
+@@ -182,4 +187,5 @@
+ }
+ EXPORT_SYMBOL(simple_strtoll);
++#endif
+ 
+ #else

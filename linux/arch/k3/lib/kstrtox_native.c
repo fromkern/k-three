@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include <asm/k3_kstrtox.h>
 #include <asm/k3_math54.h>
+#include <asm/k3_digit.h>
 #include <asm/k3_wire.h>
 
 /* Linux errno values, also checked against the configured kernel headers. */
@@ -8,27 +9,19 @@
 #define K3_ERANGE 34
 #define K3_MAG_MAX 3812798742493UL
 
-static int digit_value(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return 16;
-}
-
 static int parse_magnitude(const char *s, unsigned int base, __k3_u54 *out)
 {
     if (base && (base < 2 || base > 16)) return -K3_EINVAL;
     int prefix = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
     if (!base) {
-        if (prefix && digit_value(s[2]) < 16) base = 16;
+        if (prefix && k3_digit_value(s[2]) < 16) base = 16;
         else base = *s == '0' ? 8 : 10;
     }
     if (base == 16 && prefix) s += 2;
     const char *first = s;
     __k3_u54 value = {0, 0}, radix = {base, 0}, digit = {0, 0};
     while (1) {
-        digit.low = digit_value(*s);
+        digit.low = k3_digit_value(*s);
         if (digit.low >= base) break;
         if (!k3_u54_muladd_shr(&value, &radix, &digit, 0, &value))
             return -K3_ERANGE;
