@@ -1096,6 +1096,18 @@ halt
         fixture.replace('/* upstream functions */','\n'.join(routines)))
     build_unit('arch/k3/lib','k3-string-core')
     extra.append(('k3-string-core',[start,out/'arch/k3/lib/k3-string-core.o',out/'lib/ctype.o'],2000000))
+    rw_src=(source/'fs/read_write.c').read_text()
+    seek=[]
+    for signature in ('static inline bool k3_negative_pos(', 'static inline bool unsigned_offsets(',
+                      'static loff_t vfs_setpos_cookie(', 'static loff_t k3_seek_relative(',
+                      'static int must_set_pos('):
+        begin=rw_src.index(signature)
+        seek.append(rw_src[begin:rw_src.index('\n}',begin)+2])
+    fixture=(ROOT/'tests/linux/k3-seek.c').read_text()
+    (source/'arch/k3/lib/k3-seek.c').write_text(
+        fixture.replace('/* upstream functions */','\n'.join(seek)))
+    build_unit('arch/k3/lib','k3-seek')
+    extra.append(('k3-seek',[start,out/'arch/k3/lib/k3-seek.o',*native],2000000))
     frag=build_unit('mm','page_frag_cache')
     requires(frag,{'fn___alloc_pages_noprof','fn_free_frozen_pages','fn_k3_atomic_sub_and_test',
                    'fn_k3_atomic_add','fn_k3_flags_word_clear'})
@@ -1198,6 +1210,10 @@ halt
             ('kernel/dma','direct',{'fn___alloc_pages_noprof','fn_sg_alloc_table','fn_k3_flags_word_clear'},
              {'fn_dma_direct_alloc','fn_dma_direct_free','fn_dma_direct_map_sg','fn_dma_coherent_ok',
               'fn_dma_direct_get_required_mask','fn_dma_direct_supported'}),
+            ('fs','read_write',{'fn_k3_s54_combine','fn_k3_s54_compare','fn_k3_task_flags_test',
+                                'fn_import_iovec','fn_do_splice_direct'},
+             {'fn_vfs_llseek','fn_default_llseek','fn_generic_file_llseek_size','fn_generic_write_checks',
+              'fn_vfs_copy_file_range','fn_sys_copy_file_range','fn_sys_llseek'}),
             ('fs','exec',{'fn_do_filp_open','fn_fput','fn_kernel_read','fn_getname_kernel',
                           'fn_putname','fn_k3_task_flags_clear','fn_k3_task_flags_test','fn_flush_thread'},
              {'fn_kernel_execve','fn_copy_string_kernel','fn_begin_new_exec','fn_sys_execve',

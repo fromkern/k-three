@@ -1,0 +1,1001 @@
+--- a/fs/read_write.c
++++ b/fs/read_write.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/slab.h>
+ #include <linux/stat.h>
+@@ -27,4 +30,23 @@
+ #include <linux/uaccess.h>
+ #include <asm/unistd.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#include <asm/k3_pagemap.h>
++
++static inline loff_t k3_count_pos(size_t value)
++{
++	__k3_u54 magnitude = { value, 0 };
++	loff_t result;
++
++	k3_s54_from_magnitude(&magnitude, false, &result);
++	return result;
++}
++
++static inline bool k3_negative_pos(loff_t value)
++{
++	return value.high < 0 || (!value.high && value.low < 0);
++}
++
++#endif
+ 
+ const struct file_operations generic_ro_fops = {
+@@ -58,13 +80,28 @@
+ 				loff_t maxsize, u64 *cookie)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_negative_pos(offset) && !unsigned_offsets(file))
++		return (loff_t){ -EINVAL, 0 };
++	if (k3_s54_compare(&offset, &maxsize) > 0)
++		return (loff_t){ -EINVAL, 0 };
++#else
+ 	if (offset < 0 && !unsigned_offsets(file))
+ 		return -EINVAL;
+ 	if (offset > maxsize)
+ 		return -EINVAL;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&offset, &file->f_pos)) {
++#else
+ 	if (offset != file->f_pos) {
++#endif
+ 		file->f_pos = offset;
+ 		if (cookie)
++#ifdef __K3_NATIVE_T27__
++			*cookie = (u64){ 0 };
++#else
+ 			*cookie = 0;
++#endif
+ 	}
+ 	return offset;
+@@ -88,4 +125,16 @@
+ }
+ EXPORT_SYMBOL(vfs_setpos);
++
++#ifdef __K3_NATIVE_T27__
++static loff_t k3_seek_relative(struct file *file, loff_t delta,
++		loff_t limit, u64 *cookie)
++{
++	loff_t result;
++
++	if (!k3_s54_combine(&file->f_pos, &delta, false, 0, &result))
++		return (loff_t){ -EOVERFLOW, 0 };
++	return vfs_setpos_cookie(file, result, limit, cookie);
++}
++#endif
+ 
+ /**
+@@ -106,5 +155,10 @@
+ 	switch (whence) {
+ 	case SEEK_END:
++#ifdef __K3_NATIVE_T27__
++		if (!k3_s54_combine(offset, &eof, false, 0, offset))
++			return -EOVERFLOW;
++#else
+ 		*offset += eof;
++#endif
+ 		break;
+ 	case SEEK_CUR:
+@@ -115,5 +169,9 @@
+ 		 * write() or lseek() might have altered it
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!offset->low && !offset->high) {
++#else
+ 		if (*offset == 0) {
++#endif
+ 			*offset = file->f_pos;
+ 			return 0;
+@@ -125,5 +183,9 @@
+ 		 * offset isn't at the end of the file then the offset is data.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_negative_pos(*offset) || k3_s54_compare(offset, &eof) >= 0)
++#else
+ 		if ((unsigned long long)*offset >= eof)
++#endif
+ 			return -ENXIO;
+ 		break;
+@@ -133,5 +195,9 @@
+ 		 * offset isn't i_size or larger, return i_size.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_negative_pos(*offset) || k3_s54_compare(offset, &eof) >= 0)
++#else
+ 		if ((unsigned long long)*offset >= eof)
++#endif
+ 			return -ENXIO;
+ 		*offset = eof;
+@@ -166,5 +232,9 @@
+ 	ret = must_set_pos(file, &offset, whence, eof);
+ 	if (ret < 0)
++#ifdef __K3_NATIVE_T27__
++		return (loff_t){ ret, 0 };
++#else
+ 		return ret;
++#endif
+ 	if (ret == 0)
+ 		return offset;
+@@ -180,7 +250,15 @@
+ 		if (file_seek_cur_needs_f_lock(file)) {
+ 			guard(spinlock)(&file->f_lock);
++#ifdef __K3_NATIVE_T27__
++			return k3_seek_relative(file, offset, maxsize, NULL);
++#else
+ 			return vfs_setpos(file, file->f_pos + offset, maxsize);
++#endif
+ 		}
++#ifdef __K3_NATIVE_T27__
++		return k3_seek_relative(file, offset, maxsize, NULL);
++#else
+ 		return vfs_setpos(file, file->f_pos + offset, maxsize);
++#endif
+ 	}
+ 
+@@ -210,5 +288,9 @@
+ 
+ 	if (WARN_ON_ONCE(!cookie))
+-		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++		return (loff_t){ -EINVAL, 0 };
++#else
++		return -EINVAL;
++#endif
+ 
+ 	/*
+@@ -217,10 +299,19 @@
+ 	 * @cookie is correctly synchronized with concurrent readdir.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON_ONCE(!(k3_fmode_has(&file->f_mode, FMODE_ATOMIC_POS))))
++		return (loff_t){ -EINVAL, 0 };
++#else
+ 	if (WARN_ON_ONCE(!(file->f_mode & FMODE_ATOMIC_POS)))
+ 		return -EINVAL;
++#endif
+ 
+ 	ret = must_set_pos(file, &offset, whence, eof);
+ 	if (ret < 0)
++#ifdef __K3_NATIVE_T27__
++		return (loff_t){ ret, 0 };
++#else
+ 		return ret;
++#endif
+ 	if (ret == 0)
+ 		return offset;
+@@ -228,5 +319,9 @@
+ 	/* No need to hold f_lock because we know that f_pos_lock is held. */
+ 	if (whence == SEEK_CUR)
++#ifdef __K3_NATIVE_T27__
++		return k3_seek_relative(file, offset, maxsize, cookie);
++#else
+ 		return vfs_setpos_cookie(file, file->f_pos + offset, maxsize, cookie);
++#endif
+ 
+ 	return vfs_setpos_cookie(file, offset, maxsize, cookie);
+@@ -269,5 +364,9 @@
+ 						size, size);
+ 	default:
+-		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++		return (loff_t){ -EINVAL, 0 };
++#else
++		return -EINVAL;
++#endif
+ 	}
+ }
+@@ -286,7 +385,15 @@
+ 	case SEEK_SET: case SEEK_CUR:
+ 		return generic_file_llseek_size(file, offset, whence,
++#ifdef __K3_NATIVE_T27__
++						OFFSET_MAX, (loff_t){ 0 });
++#else
+ 						OFFSET_MAX, 0);
++#endif
+ 	default:
+-		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++		return (loff_t){ -EINVAL, 0 };
++#else
++		return -EINVAL;
++#endif
+ 	}
+ }
+@@ -306,7 +413,15 @@
+ 	case SEEK_SET: case SEEK_CUR:
+ 		return generic_file_llseek_size(file, offset, whence,
++#ifdef __K3_NATIVE_T27__
++						size, (loff_t){ 0 });
++#else
+ 						size, 0);
++#endif
+ 	default:
+-		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++		return (loff_t){ -EINVAL, 0 };
++#else
++		return -EINVAL;
++#endif
+ 	}
+ }
+@@ -336,18 +451,42 @@
+ 	loff_t eof;
+ 
++#ifdef __K3_NATIVE_T27__
++	int err = inode_lock_killable(inode);
++	if (err)
++		return (loff_t){ err, 0 };
++#else
+ 	retval = inode_lock_killable(inode);
+ 	if (retval)
+ 		return retval;
++#endif
+ 	eof = i_size_read(inode);
+ 	switch (whence) {
+ 		case SEEK_END:
++#ifdef __K3_NATIVE_T27__
++			if (!k3_s54_combine(&offset, &eof, false, 0, &offset)) {
++				retval = (loff_t){ -EOVERFLOW, 0 };
++				goto out;
++			}
++#else
+ 			offset += eof;
++#endif
+ 			break;
+ 		case SEEK_CUR:
++#ifdef __K3_NATIVE_T27__
++			if (!offset.high && !offset.low) {
++#else
+ 			if (offset == 0) {
++#endif
+ 				retval = file->f_pos;
+ 				goto out;
+ 			}
++#ifdef __K3_NATIVE_T27__
++			if (!k3_s54_combine(&offset, &file->f_pos, false, 0, &offset)) {
++				retval = (loff_t){ -EOVERFLOW, 0 };
++				goto out;
++			}
++#else
+ 			offset += file->f_pos;
++#endif
+ 			break;
+ 		case SEEK_DATA:
+@@ -357,6 +496,11 @@
+ 			 * offset is data.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			if (k3_negative_pos(offset) || k3_s54_compare(&offset, &eof) >= 0) {
++				retval = (loff_t){ -ENXIO, 0 };
++#else
+ 			if ((unsigned long long)offset >= eof) {
+ 				retval = -ENXIO;
++#endif
+ 				goto out;
+ 			}
+@@ -368,6 +512,11 @@
+ 			 * i_size.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			if (k3_negative_pos(offset) || k3_s54_compare(&offset, &eof) >= 0) {
++				retval = (loff_t){ -ENXIO, 0 };
++#else
+ 			if ((unsigned long long)offset >= eof) {
+ 				retval = -ENXIO;
++#endif
+ 				goto out;
+ 			}
+@@ -375,7 +524,13 @@
+ 			break;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	retval = (loff_t){ -EINVAL, 0 };
++	if (!k3_negative_pos(offset) || unsigned_offsets(file)) {
++		if (k3_s54_compare(&offset, &file->f_pos))
++#else
+ 	retval = -EINVAL;
+ 	if (offset >= 0 || unsigned_offsets(file)) {
+ 		if (offset != file->f_pos)
++#endif
+ 			file->f_pos = offset;
+ 		retval = offset;
+@@ -389,6 +544,11 @@
+ loff_t vfs_llseek(struct file *file, loff_t offset, int whence)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_LSEEK)))
++		return (loff_t){ -ESPIPE, 0 };
++#else
+ 	if (!(file->f_mode & FMODE_LSEEK))
+ 		return -ESPIPE;
++#endif
+ 	return file->f_op->llseek(file, offset, whence);
+ }
+@@ -404,7 +564,16 @@
+ 	retval = -EINVAL;
+ 	if (whence <= SEEK_MAX) {
++#ifdef __K3_NATIVE_T27__
++		loff_t res = vfs_llseek(fd_file(f), (loff_t){ offset, 0 }, whence);
++#else
+ 		loff_t res = vfs_llseek(fd_file(f), offset, whence);
++#endif
++#ifdef __K3_NATIVE_T27__
++		retval = res.low;
++		if (res.high)
++#else
+ 		retval = res;
+ 		if (res != (loff_t)retval)
++#endif
+ 			retval = -EOVERFLOW;	/* LFS: should only happen on 32 bit platforms */
+ 	}
+@@ -440,4 +609,9 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	offset = vfs_llseek(fd_file(f), (loff_t){ (long)offset_low, (long)offset_high }, whence);
++	retval = offset.high ? -EOVERFLOW : offset.low;
++	if (!k3_negative_pos(offset)) {
++#else
+ 	offset = vfs_llseek(fd_file(f), ((loff_t) offset_high << 32) | offset_low,
+ 			whence);
+@@ -445,4 +619,5 @@
+ 	retval = (int)offset;
+ 	if (offset >= 0) {
++#endif
+ 		retval = -EFAULT;
+ 		if (!copy_to_user(result, &offset, sizeof(offset)))
+@@ -766,5 +941,9 @@
+ 		     loff_t pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_negative_pos(pos))
++#else
+ 	if (pos < 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -773,5 +952,9 @@
+ 		return -EBADF;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&fd_file(f)->f_mode, FMODE_PREAD))
++#else
+ 	if (fd_file(f)->f_mode & FMODE_PREAD)
++#endif
+ 		return vfs_read(fd_file(f), buf, count, &pos);
+ 
+@@ -796,5 +979,9 @@
+ 		      size_t count, loff_t pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_negative_pos(pos))
++#else
+ 	if (pos < 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -803,5 +990,9 @@
+ 		return -EBADF;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&fd_file(f)->f_mode, FMODE_PWRITE))
++#else
+ 	if (fd_file(f)->f_mode & FMODE_PWRITE)
++#endif
+ 		return vfs_write(fd_file(f), buf, count, &pos);
+ 
+@@ -833,5 +1024,12 @@
+ 	if (ret)
+ 		return ret;
++#ifdef __K3_NATIVE_T27__
++	if (ppos)
++		kiocb.ki_pos = *ppos;
++	else
++		kiocb.ki_pos = (loff_t){ 0 };
++#else
+ 	kiocb.ki_pos = (ppos ? *ppos : 0);
++#endif
+ 
+ 	if (type == READ)
+@@ -851,5 +1049,9 @@
+ 	ssize_t ret = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags != 0 && flags != RWF_HIPRI)
++#else
+ 	if (flags & ~RWF_HIPRI)
++#endif
+ 		return -EOPNOTSUPP;
+ 
+@@ -887,7 +1089,15 @@
+ 	if (!file->f_op->read_iter)
+ 		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_READ)))
++#else
+ 	if (!(file->f_mode & FMODE_READ))
++#endif
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_READ)))
++#else
+ 	if (!(file->f_mode & FMODE_CAN_READ))
++#endif
+ 		return -EINVAL;
+ 
+@@ -915,7 +1125,15 @@
+ 	if (!file->f_op->read_iter)
+ 		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_READ)))
++#else
+ 	if (!(file->f_mode & FMODE_READ))
++#endif
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_READ)))
++#else
+ 	if (!(file->f_mode & FMODE_CAN_READ))
++#endif
+ 		return -EINVAL;
+ 
+@@ -947,7 +1165,15 @@
+ 	if (!file->f_op->write_iter)
+ 		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_WRITE)))
++#else
+ 	if (!(file->f_mode & FMODE_WRITE))
++#endif
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_WRITE)))
++#else
+ 	if (!(file->f_mode & FMODE_CAN_WRITE))
++#endif
+ 		return -EINVAL;
+ 
+@@ -976,7 +1202,15 @@
+ 	ssize_t ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_WRITE)))
++#else
+ 	if (!(file->f_mode & FMODE_WRITE))
++#endif
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_WRITE)))
++#else
+ 	if (!(file->f_mode & FMODE_CAN_WRITE))
++#endif
+ 		return -EINVAL;
+ 	if (!file->f_op->write_iter)
+@@ -1010,7 +1244,15 @@
+ 	ssize_t ret = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_READ)))
++#else
+ 	if (!(file->f_mode & FMODE_READ))
++#endif
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_READ)))
++#else
+ 	if (!(file->f_mode & FMODE_CAN_READ))
++#endif
+ 		return -EINVAL;
+ 
+@@ -1048,7 +1290,15 @@
+ 	ssize_t ret = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_WRITE)))
++#else
+ 	if (!(file->f_mode & FMODE_WRITE))
++#endif
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_WRITE)))
++#else
+ 	if (!(file->f_mode & FMODE_CAN_WRITE))
++#endif
+ 		return -EINVAL;
+ 
+@@ -1128,5 +1378,9 @@
+ {
+ #define HALF_LONG_BITS (BITS_PER_LONG / 2)
++#ifdef __K3_NATIVE_T27__
++	return (loff_t){ (long)low, (long)high };
++#else
+ 	return (((loff_t)high << HALF_LONG_BITS) << HALF_LONG_BITS) | low;
++#endif
+ }
+ 
+@@ -1136,5 +1390,9 @@
+ 	ssize_t ret = -EBADF;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_negative_pos(pos))
++#else
+ 	if (pos < 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -1142,5 +1400,9 @@
+ 	if (!fd_empty(f)) {
+ 		ret = -ESPIPE;
++#ifdef __K3_NATIVE_T27__
++		if (k3_fmode_has(&fd_file(f)->f_mode, FMODE_PREAD))
++#else
+ 		if (fd_file(f)->f_mode & FMODE_PREAD)
++#endif
+ 			ret = vfs_readv(fd_file(f), vec, vlen, &pos, flags);
+ 	}
+@@ -1157,5 +1419,9 @@
+ 	ssize_t ret = -EBADF;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_negative_pos(pos))
++#else
+ 	if (pos < 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -1163,5 +1429,9 @@
+ 	if (!fd_empty(f)) {
+ 		ret = -ESPIPE;
++#ifdef __K3_NATIVE_T27__
++		if (k3_fmode_has(&fd_file(f)->f_mode, FMODE_PWRITE))
++#else
+ 		if (fd_file(f)->f_mode & FMODE_PWRITE)
++#endif
+ 			ret = vfs_writev(fd_file(f), vec, vlen, &pos, flags);
+ 	}
+@@ -1199,5 +1469,9 @@
+ 	loff_t pos = pos_from_hilo(pos_h, pos_l);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!pos.high && pos.low == -1)
++#else
+ 	if (pos == -1)
++#endif
+ 		return do_readv(fd, vec, vlen, flags);
+ 
+@@ -1219,5 +1493,9 @@
+ 	loff_t pos = pos_from_hilo(pos_h, pos_l);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!pos.high && pos.low == -1)
++#else
+ 	if (pos == -1)
++#endif
+ 		return do_writev(fd, vec, vlen, flags);
+ 
+@@ -1254,5 +1532,9 @@
+ 		unsigned long, vlen, loff_t, pos, rwf_t, flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!pos.high && pos.low == -1)
++#else
+ 	if (pos == -1)
++#endif
+ 		return do_readv(fd, vec, vlen, flags);
+ 	return do_preadv(fd, vec, vlen, pos, flags);
+@@ -1267,5 +1549,9 @@
+ 	loff_t pos = ((loff_t)pos_high << 32) | pos_low;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!pos.high && pos.low == -1)
++#else
+ 	if (pos == -1)
++#endif
+ 		return do_readv(fd, vec, vlen, flags);
+ 	return do_preadv(fd, vec, vlen, pos, flags);
+@@ -1295,5 +1581,9 @@
+ 		unsigned long, vlen, loff_t, pos, rwf_t, flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!pos.high && pos.low == -1)
++#else
+ 	if (pos == -1)
++#endif
+ 		return do_writev(fd, vec, vlen, flags);
+ 	return do_pwritev(fd, vec, vlen, pos, flags);
+@@ -1307,5 +1597,9 @@
+ 	loff_t pos = ((loff_t)pos_high << 32) | pos_low;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!pos.high && pos.low == -1)
++#else
+ 	if (pos == -1)
++#endif
+ 		return do_writev(fd, vec, vlen, flags);
+ 	return do_pwritev(fd, vec, vlen, pos, flags);
+@@ -1329,5 +1623,9 @@
+ 	if (fd_empty(in))
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&fd_file(in)->f_mode, FMODE_READ)))
++#else
+ 	if (!(fd_file(in)->f_mode & FMODE_READ))
++#endif
+ 		return -EBADF;
+ 	if (!ppos) {
+@@ -1335,5 +1633,9 @@
+ 	} else {
+ 		pos = *ppos;
++#ifdef __K3_NATIVE_T27__
++		if (!(k3_fmode_has(&fd_file(in)->f_mode, FMODE_PREAD)))
++#else
+ 		if (!(fd_file(in)->f_mode & FMODE_PREAD))
++#endif
+ 			return -ESPIPE;
+ 	}
+@@ -1350,5 +1652,9 @@
+ 	if (fd_empty(out))
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&fd_file(out)->f_mode, FMODE_WRITE)))
++#else
+ 	if (!(fd_file(out)->f_mode & FMODE_WRITE))
++#endif
+ 		return -EBADF;
+ 	in_inode = file_inode(fd_file(in));
+@@ -1356,4 +1662,10 @@
+ 	out_pos = fd_file(out)->f_pos;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!max.high && !max.low) {
++		max = in_inode->i_sb->s_maxbytes;
++		if (k3_s54_compare(&max, &out_inode->i_sb->s_maxbytes) > 0)
++			max = out_inode->i_sb->s_maxbytes;
++#else
+ 	if (!max)
+ 		max = min(in_inode->i_sb->s_maxbytes, out_inode->i_sb->s_maxbytes);
+@@ -1363,5 +1675,13 @@
+ 			return -EOVERFLOW;
+ 		count = max - pos;
+-	}
++#endif
++	}
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&pos, &max) > 0 ||
++	    (count && !k3_s54_compare(&pos, &max)))
++		return -EOVERFLOW;
++	if (!k3_negative_pos(pos))
++		count = k3_read_room(pos, max, count);
++#endif
+ 
+ 	fl = 0;
+@@ -1373,5 +1693,9 @@
+ 	 * EAGAIN on a non-blocking file descriptor.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(fd_file(in)->f_flags, O_NONBLOCK))
++#else
+ 	if (fd_file(in)->f_flags & O_NONBLOCK)
++#endif
+ 		fl = SPLICE_F_NONBLOCK;
+ #endif
+@@ -1384,5 +1708,9 @@
+ 					  count, fl);
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(fd_file(out)->f_flags, O_NONBLOCK))
++#else
+ 		if (fd_file(out)->f_flags & O_NONBLOCK)
++#endif
+ 			fl |= SPLICE_F_NONBLOCK;
+ 
+@@ -1404,5 +1732,9 @@
+ 	inc_syscr(current);
+ 	inc_syscw(current);
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&pos, &max) > 0)
++#else
+ 	if (pos > max)
++#endif
+ 		retval = -EOVERFLOW;
+ 	return retval;
+@@ -1418,12 +1750,22 @@
+ 		if (unlikely(get_user(off, offset)))
+ 			return -EFAULT;
++#ifdef __K3_NATIVE_T27__
++		pos = (loff_t){ off, 0 };
++		ret = do_sendfile(out_fd, in_fd, &pos, count, (loff_t){ MAX_NON_LFS, 0 });
++		if (unlikely(put_user(pos.low, offset)))
++#else
+ 		pos = off;
+ 		ret = do_sendfile(out_fd, in_fd, &pos, count, MAX_NON_LFS);
+ 		if (unlikely(put_user(pos, offset)))
++#endif
+ 			return -EFAULT;
+ 		return ret;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	return do_sendfile(out_fd, in_fd, NULL, count, (loff_t){ 0 });
++#else
+ 	return do_sendfile(out_fd, in_fd, NULL, count, 0);
++#endif
+ }
+ 
+@@ -1436,11 +1778,20 @@
+ 		if (unlikely(copy_from_user(&pos, offset, sizeof(loff_t))))
+ 			return -EFAULT;
++#ifdef __K3_NATIVE_T27__
++		ret = do_sendfile(out_fd, in_fd, &pos, count, (loff_t){ 0 });
++		if (copy_to_user(offset, &pos, sizeof(pos)))
++#else
+ 		ret = do_sendfile(out_fd, in_fd, &pos, count, 0);
+ 		if (unlikely(put_user(pos, offset)))
++#endif
+ 			return -EFAULT;
+ 		return ret;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	return do_sendfile(out_fd, in_fd, NULL, count, (loff_t){ 0 });
++#else
+ 	return do_sendfile(out_fd, in_fd, NULL, count, 0);
++#endif
+ }
+ 
+@@ -1498,5 +1849,10 @@
+ 	struct inode *inode_in = file_inode(file_in);
+ 	struct inode *inode_out = file_inode(file_out);
++#ifdef __K3_NATIVE_T27__
++	size_t count = *req_count;
++	loff_t length = k3_count_pos(count), end_in, end_out;
++#else
+ 	uint64_t count = *req_count;
++#endif
+ 	loff_t size_in;
+ 	int ret;
+@@ -1534,9 +1890,22 @@
+ 
+ 	/* Ensure offsets don't wrap. */
++#ifdef __K3_NATIVE_T27__
++	if (k3_negative_pos(pos_in) || k3_negative_pos(pos_out))
++		return -EINVAL;
++	if (!k3_s54_combine(&pos_in, &length, false, 0, &end_in) ||
++	    !k3_s54_combine(&pos_out, &length, false, 0, &end_out))
++#else
+ 	if (pos_in + count < pos_in || pos_out + count < pos_out)
++#endif
+ 		return -EOVERFLOW;
++#ifdef __K3_NATIVE_T27__
++#else
+ 
+ 	/* Shorten the copy to EOF */
++#endif
+ 	size_in = i_size_read(inode_in);
++#ifdef __K3_NATIVE_T27__
++	count = k3_read_room(pos_in, size_in, count);
++#else
+ 	if (pos_in >= size_in)
+ 		count = 0;
+@@ -1544,9 +1913,27 @@
+ 		count = min(count, size_in - (uint64_t)pos_in);
+ 
++#endif
+ 	if (count) {
++#ifdef __K3_NATIVE_T27__
++		length = k3_count_pos(count);
++		ret = generic_write_check_limits(file_out, pos_out, &length);
++#else
+ 		ret = generic_write_check_limits(file_out, pos_out, &count);
++#endif
+ 		if (ret)
+ 			return ret;
+-	}
++#ifdef __K3_NATIVE_T27__
++		count = k3_read_room((loff_t){ 0 }, length, count);
++#endif
++	}
++#ifdef __K3_NATIVE_T27__
++	if (inode_in == inode_out) {
++		end_in = k3_file_advance(pos_in, count);
++		end_out = k3_file_advance(pos_out, count);
++		if (k3_s54_compare(&end_out, &pos_in) > 0 &&
++		    k3_s54_compare(&pos_out, &end_in) < 0)
++			return -EINVAL;
++	}
++#else
+ 
+ 	/* Don't allow overlapped copying within the same file. */
+@@ -1555,4 +1942,5 @@
+ 	    pos_out < pos_in + count)
+ 		return -EINVAL;
++#endif
+ 
+ 	*req_count = count;
+@@ -1573,5 +1961,9 @@
+ 	bool samesb = file_inode(file_in)->i_sb == file_inode(file_out)->i_sb;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags != 0 && flags != COPY_FILE_SPLICE)
++#else
+ 	if (flags & ~COPY_FILE_SPLICE)
++#endif
+ 		return -EINVAL;
+ 
+@@ -1596,5 +1988,9 @@
+ 	 * limit the size for all cases except when calling ->copy_file_range().
+ 	 */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_COMPAT)
++	if (splice || !file_out->f_op->copy_file_range)
++#else
+ 	if (splice || !file_out->f_op->copy_file_range || in_compat_syscall())
++#endif
+ 		len = min_t(size_t, MAX_RW_COUNT, len);
+ 
+@@ -1611,6 +2007,14 @@
+ 						      len, flags);
+ 	} else if (!splice && file_in->f_op->remap_file_range && samesb) {
++#ifdef __K3_NATIVE_T27__
++		loff_t copied = file_in->f_op->remap_file_range(file_in, pos_in,
++				file_out, pos_out, k3_count_pos(len), REMAP_FILE_CAN_SHORTEN);
++
++		/* len was capped at MAX_RW_COUNT before calling the remap op. */
++		ret = copied.high ? -EOVERFLOW : copied.low;
++#else
+ 		ret = file_in->f_op->remap_file_range(file_in, pos_in,
+ 				file_out, pos_out, len, REMAP_FILE_CAN_SHORTEN);
++#endif
+ 		/* fallback to splice */
+ 		if (ret <= 0)
+@@ -1697,6 +2101,11 @@
+ 				  flags);
+ 	if (ret > 0) {
++#ifdef __K3_NATIVE_T27__
++		pos_in = k3_file_advance(pos_in, ret);
++		pos_out = k3_file_advance(pos_out, ret);
++#else
+ 		pos_in += ret;
+ 		pos_out += ret;
++#endif
+ 
+ 		if (off_in) {
+@@ -1726,21 +2135,52 @@
+ 	struct inode *inode = file->f_mapping->host;
+ 	loff_t max_size = inode->i_sb->s_maxbytes;
++#ifdef __K3_NATIVE_T27__
++	unsigned long raw = rlimit(RLIMIT_FSIZE);
++	loff_t limit = k3_count_pos(raw), room;
++#else
+ 	loff_t limit = rlimit(RLIMIT_FSIZE);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (raw != RLIM_INFINITY) {
++		if (k3_s54_compare(&pos, &limit) >= 0) {
++#else
+ 	if (limit != RLIM_INFINITY) {
+ 		if (pos >= limit) {
++#endif
+ 			send_sig(SIGXFSZ, current, 0);
+ 			return -EFBIG;
+ 		}
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_combine(&limit, &pos, true, 0, &room) &&
++		    k3_s54_compare(count, &room) > 0)
++			*count = room;
++#else
+ 		*count = min(*count, limit - pos);
+-	}
+-
++#endif
++	}
++
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_abi_has(file->f_flags, O_LARGEFILE)))
++		max_size = (loff_t){ MAX_NON_LFS, 0 };
++#else
+ 	if (!(file->f_flags & O_LARGEFILE))
+ 		max_size = MAX_NON_LFS;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_s54_compare(&pos, &max_size) >= 0))
++#else
+ 	if (unlikely(pos >= max_size))
++#endif
+ 		return -EFBIG;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_combine(&max_size, &pos, true, 0, &room) &&
++	    k3_s54_compare(count, &room) > 0)
++		*count = room;
++#else
+ 	*count = min(*count, max_size - pos);
++#endif
+ 
+ 	return 0;
+@@ -1757,5 +2197,9 @@
+ 		return -ETXTBSY;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!count->low && !count->high)
++#else
+ 	if (!*count)
++#endif
+ 		return 0;
+ 
+@@ -1781,5 +2225,9 @@
+ ssize_t generic_write_checks(struct kiocb *iocb, struct iov_iter *from)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t count = k3_count_pos(iov_iter_count(from));
++#else
+ 	loff_t count = iov_iter_count(from);
++#endif
+ 	int ret;
+ 
+@@ -1788,5 +2236,9 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	iov_iter_truncate(from, k3_read_room((loff_t){ 0 }, count, iov_iter_count(from)));
++#else
+ 	iov_iter_truncate(from, count);
++#endif
+ 	return iov_iter_count(from);
+ }
+@@ -1808,7 +2260,13 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file_in->f_mode, FMODE_READ)) ||
++	    !(k3_fmode_has(&file_out->f_mode, FMODE_WRITE)) ||
++	    (k3_abi_has(file_out->f_flags, O_APPEND)))
++#else
+ 	if (!(file_in->f_mode & FMODE_READ) ||
+ 	    !(file_out->f_mode & FMODE_WRITE) ||
+ 	    (file_out->f_flags & O_APPEND))
++#endif
+ 		return -EBADF;
+ 
+@@ -1823,8 +2281,23 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* RWF_ATOMIC lengths are powers of two in the Linux interface. */
++	size_t factor = len;
++	__k3_u54 magnitude;
++
++	if (!factor)
++#else
+ 	if (!is_power_of_2(len))
+-		return -EINVAL;
++#endif
++		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	while (factor % 2 == 0)
++		factor /= 2;
++	if (factor != 1 || k3_s54_magnitude(&iocb->ki_pos, &magnitude) ||
++	    k3_u54_div_word(&magnitude, len))
++#else
+ 
+ 	if (!IS_ALIGNED(iocb->ki_pos, len))
++#endif
+ 		return -EINVAL;
+ 
