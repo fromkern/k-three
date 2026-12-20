@@ -1,0 +1,54 @@
+--- a/drivers/base/base.h
++++ b/drivers/base/base.h
+@@ -50,5 +50,9 @@
+ 	struct klist klist_drivers;
+ 	struct blocking_notifier_head bus_notifier;
++#ifdef __K3_NATIVE_T27__
++	bool drivers_autoprobe;
++#else
+ 	unsigned int drivers_autoprobe:1;
++#endif
+ 	const struct bus_type *bus;
+ 	struct device *dev_root;
+@@ -117,5 +121,9 @@
+ 	char *deferred_probe_reason;
+ 	struct device *device;
++#ifdef __K3_NATIVE_T27__
++	bool dead;
++#else
+ 	u8 dead:1;
++#endif
+ };
+ #define to_device_private_parent(obj)	\
+--- a/drivers/base/map.c
++++ b/drivers/base/map.c
+@@ -97,5 +97,9 @@
+ 	struct kobject *kobj;
+ 	struct probe *p;
++#ifdef __K3_NATIVE_T27__
++	unsigned long best = ULONG_MAX;
++#else
+ 	unsigned long best = ~0UL;
++#endif
+ 
+ retry:
+@@ -106,5 +110,9 @@
+ 		void *data;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (p->dev > dev || dev - p->dev >= p->range)
++#else
+ 		if (p->dev > dev || p->dev + p->range - 1 < dev)
++#endif
+ 			continue;
+ 		if (p->range - 1 >= best)
+@@ -146,5 +154,9 @@
+ 
+ 	base->dev = 1;
++#ifdef __K3_NATIVE_T27__
++	base->range = ULONG_MAX;
++#else
+ 	base->range = ~0;
++#endif
+ 	base->get = base_probe;
+ 	for (i = 0; i < 255; i++)
