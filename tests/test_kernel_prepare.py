@@ -1081,6 +1081,9 @@ halt
     build_unit('arch/k3/lib','k3-exec-limits')
     extra.append(('k3-exec-limits',[start,out/'arch/k3/lib/k3-exec-limits.o',
                                     out/'arch/k3/lib/size_native.o'],2000000))
+    (source/'arch/k3/lib/k3-dma-span.c').write_bytes((ROOT/'tests/linux/k3-dma-span.c').read_bytes())
+    build_unit('arch/k3/lib','k3-dma-span')
+    extra.append(('k3-dma-span',[start,out/'arch/k3/lib/k3-dma-span.o'],2000000))
     frag=build_unit('mm','page_frag_cache')
     requires(frag,{'fn___alloc_pages_noprof','fn_free_frozen_pages','fn_k3_atomic_sub_and_test',
                    'fn_k3_atomic_add','fn_k3_flags_word_clear'})
@@ -1171,6 +1174,14 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('mm','dmapool',{'fn_dma_alloc_attrs','fn_dma_free_attrs','fn_k3_flags_word_clear'},
+             {'fn_dma_pool_alloc','fn_dma_pool_free','fn_dma_pool_create_node','fn_dma_pool_destroy'}),
+            ('kernel/dma','mapping',{'fn_dma_direct_alloc','fn_dma_direct_free','fn_dma_direct_map_sg'},
+             {'fn_dma_map_phys','fn_dma_map_page_attrs','fn_dma_unmap_phys',
+              'fn_dma_alloc_attrs','fn_dma_free_attrs','fn_dma_addressing_limited'}),
+            ('kernel/dma','direct',{'fn___alloc_pages_noprof','fn_sg_alloc_table','fn_k3_flags_word_clear'},
+             {'fn_dma_direct_alloc','fn_dma_direct_free','fn_dma_direct_map_sg','fn_dma_coherent_ok',
+              'fn_dma_direct_get_required_mask','fn_dma_direct_supported'}),
             ('fs','exec',{'fn_do_filp_open','fn_fput','fn_kernel_read','fn_getname_kernel',
                           'fn_putname','fn_k3_task_flags_clear','fn_k3_task_flags_test','fn_flush_thread'},
              {'fn_kernel_execve','fn_copy_string_kernel','fn_begin_new_exec','fn_sys_execve',
@@ -1331,6 +1342,10 @@ halt
              {'fn_vprintk','fn___printk_safe_enter','fn___printk_safe_exit'})):
             obj=build_unit(directory,unit)
             requires(obj,deps)
+            if directory=='kernel/dma':
+                disabled=('fn_iommu_dma_', 'fn___swiotlb_', 'fn_arch_dma_alloc', 'fn_arch_dma_free')
+                if any(r['symbol'].startswith(disabled) for r in obj['relocations']):
+                    raise ValueError('disabled DMA backend reference in '+unit)
             if unit=='yield':
                 addresses={sym['name']:sym['offset'] for sym in obj['symbols'] if sym['global']}
                 if 'fn_sys_sched_yield' in obj.get('weak',()) or not any(
