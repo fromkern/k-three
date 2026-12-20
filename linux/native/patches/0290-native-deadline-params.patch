@@ -1,0 +1,521 @@
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -47,2 +47,3 @@
+ obj-$(CONFIG_K3) += rt_policy.o stop_task.o
+ obj-$(CONFIG_K3) += runtime.o
++obj-$(CONFIG_K3) += cpudeadline.o
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -323,7 +323,16 @@
+  * SUGOV stands for SchedUtil GOVernor.
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_dl_params.h>
++#define SCHED_FLAG_SUGOV K3_SF_SUGOV
++#else
+ #define SCHED_FLAG_SUGOV	0x10000000
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define SCHED_DL_FLAGS K3_SF_DL
++#else
+ #define SCHED_DL_FLAGS		(SCHED_FLAG_RECLAIM | SCHED_FLAG_DL_OVERRUN | SCHED_FLAG_SUGOV)
++#endif
+ 
+ static inline bool dl_entity_is_special(const struct sched_dl_entity *dl_se)
+--- a/kernel/sched/build_policy.c
++++ b/kernel/sched/build_policy.c
+@@ -14,4 +14,7 @@
+ 
+ /* Headers: */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
+ #define __DISABLE_EXPORTS
+@@ -60,5 +63,7 @@
+ #include "rt.c"
+ #endif
++#ifndef __K3_NATIVE_T27__
+ #include "cpudeadline.c"
++#endif
+ 
+ #ifdef __K3_NATIVE_T27__
+--- a/kernel/sched/cpudeadline.h
++++ b/kernel/sched/cpudeadline.h
+@@ -6,5 +6,9 @@
+ 
+ struct cpudl_item {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54			dl;
++#else
+ 	u64			dl;
++#endif
+ 	int			cpu;
+ 	int			idx;
+@@ -19,5 +23,9 @@
+ 
+ int  cpudl_find(struct cpudl *cp, struct task_struct *p, struct cpumask *later_mask);
++#ifdef __K3_NATIVE_T27__
++void cpudl_set(struct cpudl *cp, int cpu, __k3_u54 dl);
++#else
+ void cpudl_set(struct cpudl *cp, int cpu, u64 dl);
++#endif
+ void cpudl_clear(struct cpudl *cp, int cpu, bool online);
+ int  cpudl_init(struct cpudl *cp);
+--- a/kernel/sched/cpudeadline.c
++++ b/kernel/sched/cpudeadline.c
+@@ -11,15 +11,27 @@
+ static inline int parent(int i)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (i - 1) / 2;
++#else
+ 	return (i - 1) >> 1;
++#endif
+ }
+ 
+ static inline int left_child(int i)
+ {
++#ifdef __K3_NATIVE_T27__
++	return i * 2 + 1;
++#else
+ 	return (i << 1) + 1;
++#endif
+ }
+ 
+ static inline int right_child(int i)
+ {
++#ifdef __K3_NATIVE_T27__
++	return i * 2 + 2;
++#else
+ 	return (i << 1) + 2;
++#endif
+ }
+ 
+@@ -29,5 +41,9 @@
+ 
+ 	int orig_cpu = cp->elements[idx].cpu;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 orig_dl = cp->elements[idx].dl;
++#else
+ 	u64 orig_dl = cp->elements[idx].dl;
++#endif
+ 
+ 	if (left_child(idx) >= cp->size)
+@@ -36,5 +52,9 @@
+ 	/* adapted from lib/prio_heap.c */
+ 	while (1) {
++#ifdef __K3_NATIVE_T27__
++		__k3_u54 largest_dl;
++#else
+ 		u64 largest_dl;
++#endif
+ 
+ 		l = left_child(idx);
+@@ -72,5 +92,9 @@
+ 
+ 	int orig_cpu = cp->elements[idx].cpu;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 orig_dl = cp->elements[idx].dl;
++#else
+ 	u64 orig_dl = cp->elements[idx].dl;
++#endif
+ 
+ 	if (idx == 0)
+@@ -216,5 +240,9 @@
+  * Returns: (void)
+  */
++#ifdef __K3_NATIVE_T27__
++void cpudl_set(struct cpudl *cp, int cpu, __k3_u54 dl)
++#else
+ void cpudl_set(struct cpudl *cp, int cpu, u64 dl)
++#endif
+ {
+ 	int old_idx;
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -28,5 +28,9 @@
+  * guard against timer DoS.
+  */
++#ifdef __K3_NATIVE_T27__
++static unsigned int sysctl_sched_dl_period_max = 4194304; /* microseconds */
++#else
+ static unsigned int sysctl_sched_dl_period_max = 1 << 22; /* ~4 seconds */
++#endif
+ static unsigned int sysctl_sched_dl_period_min = 100;     /* 100 us */
+ #ifdef CONFIG_SYSCTL
+@@ -1424,5 +1428,9 @@
+ 	 * according to current frequency and CPU maximum capacity.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(dl_se->flags & K3_SF_RECLAIM)) {
++#else
+ 	if (unlikely(dl_se->flags & SCHED_FLAG_RECLAIM)) {
++#endif
+ 		scaled_delta_exec = grub_reclaim(delta_exec, rq, dl_se);
+ 	} else {
+@@ -1531,5 +1539,9 @@
+ 		/* If requested, inform the user about runtime overruns. */
+ 		if (dl_runtime_exceeded(dl_se) &&
++#ifdef __K3_NATIVE_T27__
++		    (dl_se->flags & K3_SF_OVERRUN))
++#else
+ 		    (dl_se->flags & SCHED_FLAG_DL_OVERRUN))
++#endif
+ 			dl_se->dl_overrun = 1;
+ 
+@@ -3519,12 +3531,27 @@
+ 		      const struct sched_attr *attr)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t period, runtime, new_bw = {};
++	if (!k3_dl_value(&attr->sched_period, &period) ||
++	    !k3_dl_value(&attr->sched_runtime, &runtime))
++		return -EINVAL;
++	if (!period.low && !period.high && !k3_dl_value(&attr->sched_deadline, &period))
++		return -EINVAL;
++	if (dl_policy(policy))
++		new_bw = to_ratio(period, runtime);
++#else
+ 	u64 period = attr->sched_period ?: attr->sched_deadline;
+ 	u64 runtime = attr->sched_runtime;
+ 	u64 new_bw = dl_policy(policy) ? to_ratio(period, runtime) : 0;
++#endif
+ 	int cpus, err = -1, cpu = task_cpu(p);
+ 	struct dl_bw *dl_b = dl_bw_of(cpu);
+ 	unsigned long cap;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_sf_read(&attr->sched_flags) & SCHED_FLAG_SUGOV)
++#else
+ 	if (attr->sched_flags & SCHED_FLAG_SUGOV)
++#endif
+ 		return 0;
+ 
+@@ -3586,8 +3613,18 @@
+ 	struct sched_dl_entity *dl_se = &p->dl;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_dl_value(&attr->sched_runtime, &dl_se->dl_runtime) ||
++	    !k3_dl_value(&attr->sched_deadline, &dl_se->dl_deadline) ||
++	    !k3_dl_value(&attr->sched_period, &dl_se->dl_period))
++		__builtin_trap();
++	if (!dl_se->dl_period.low && !dl_se->dl_period.high)
++		dl_se->dl_period = dl_se->dl_deadline;
++	dl_se->flags = k3_sf_read(&attr->sched_flags) & K3_SF_DL;
++#else
+ 	dl_se->dl_runtime = attr->sched_runtime;
+ 	dl_se->dl_deadline = attr->sched_deadline;
+ 	dl_se->dl_period = attr->sched_period ?: dl_se->dl_deadline;
+ 	dl_se->flags = attr->sched_flags & SCHED_DL_FLAGS;
++#endif
+ 	dl_se->dl_bw = to_ratio(dl_se->dl_period, dl_se->dl_runtime);
+ 	dl_se->dl_density = to_ratio(dl_se->dl_deadline, dl_se->dl_runtime);
+@@ -3598,4 +3635,13 @@
+ 	struct sched_dl_entity *dl_se = &p->dl;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_wire_put(attr->sched_priority.octets, 4, 0, 32, p->rt_priority))
++		__builtin_trap();
++	k3_dl_store(&attr->sched_runtime, dl_se->dl_runtime);
++	k3_dl_store(&attr->sched_deadline, dl_se->dl_deadline);
++	k3_dl_store(&attr->sched_period, dl_se->dl_period);
++	k3_sf_write(&attr->sched_flags, k3_flags_word_clear(
++			k3_sf_read(&attr->sched_flags), K3_SF_DL) | dl_se->flags);
++#else
+ 	attr->sched_priority = p->rt_priority;
+ 	attr->sched_runtime = dl_se->dl_runtime;
+@@ -3604,4 +3650,5 @@
+ 	attr->sched_flags &= ~SCHED_DL_FLAGS;
+ 	attr->sched_flags |= dl_se->flags;
++#endif
+ }
+ 
+@@ -3618,4 +3665,8 @@
+ bool __checkparam_dl(const struct sched_attr *attr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_dl_valid(attr, READ_ONCE(sysctl_sched_dl_period_min),
++			   READ_ONCE(sysctl_sched_dl_period_max));
++#else
+ 	u64 period, max, min;
+ 
+@@ -3659,4 +3710,5 @@
+ 
+ 	return true;
++#endif
+ }
+ 
+@@ -3699,4 +3751,15 @@
+ 	struct sched_dl_entity *dl_se = &p->dl;
+ 
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t runtime, deadline, period;
++	if (!k3_dl_value(&attr->sched_runtime, &runtime) ||
++	    !k3_dl_value(&attr->sched_deadline, &deadline) ||
++	    !k3_dl_value(&attr->sched_period, &period))
++		return true;
++	return rq_clock_different(dl_se->dl_runtime, runtime) ||
++	       rq_clock_different(dl_se->dl_deadline, deadline) ||
++	       rq_clock_different(dl_se->dl_period, period) ||
++	       dl_se->flags != (k3_sf_read(&attr->sched_flags) & K3_SF_DL);
++#else
+ 	if (dl_se->dl_runtime != attr->sched_runtime ||
+ 	    dl_se->dl_deadline != attr->sched_deadline ||
+@@ -3706,4 +3769,5 @@
+ 
+ 	return false;
++#endif
+ }
+ 
+--- a/kernel/sched/syscalls.c
++++ b/kernel/sched/syscalls.c
+@@ -332,5 +332,9 @@
+ 	unsigned int util_max = p->uclamp_req[UCLAMP_MAX].value;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_sf_read(&attr->sched_flags) & K3_SF_MIN) {
++#else
+ 	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MIN) {
++#endif
+ 		util_min = attr->sched_util_min;
+ 
+@@ -339,5 +343,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_sf_read(&attr->sched_flags) & K3_SF_MAX) {
++#else
+ 	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MAX) {
++#endif
+ 		util_max = attr->sched_util_max;
+ 
+@@ -366,5 +374,9 @@
+ {
+ 	/* Reset on sched class change for a non user-defined clamp value. */
++#ifdef __K3_NATIVE_T27__
++	if (likely(!(k3_sf_read(&attr->sched_flags) & (K3_SF_MIN | K3_SF_MAX))) &&
++#else
+ 	if (likely(!(attr->sched_flags & SCHED_FLAG_UTIL_CLAMP)) &&
++#endif
+ 	    !uc_se->user_defined)
+ 		return true;
+@@ -372,5 +384,9 @@
+ 	/* Reset on sched_util_{min,max} == -1. */
+ 	if (clamp_id == UCLAMP_MIN &&
++#ifdef __K3_NATIVE_T27__
++	    k3_sf_read(&attr->sched_flags) & K3_SF_MIN &&
++#else
+ 	    attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MIN &&
++#endif
+ 	    attr->sched_util_min == -1) {
+ 		return true;
+@@ -378,5 +394,9 @@
+ 
+ 	if (clamp_id == UCLAMP_MAX &&
++#ifdef __K3_NATIVE_T27__
++	    k3_sf_read(&attr->sched_flags) & K3_SF_MAX &&
++#else
+ 	    attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MAX &&
++#endif
+ 	    attr->sched_util_max == -1) {
+ 		return true;
+@@ -411,8 +431,16 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (likely(!(k3_sf_read(&attr->sched_flags) & (K3_SF_MIN | K3_SF_MAX))))
++#else
+ 	if (likely(!(attr->sched_flags & SCHED_FLAG_UTIL_CLAMP)))
++#endif
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_sf_read(&attr->sched_flags) & K3_SF_MIN &&
++#else
+ 	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MIN &&
++#endif
+ 	    attr->sched_util_min != -1) {
+ 		uclamp_se_set(&p->uclamp_req[UCLAMP_MIN],
+@@ -420,5 +448,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_sf_read(&attr->sched_flags) & K3_SF_MAX &&
++#else
+ 	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MAX &&
++#endif
+ 	    attr->sched_util_max != -1) {
+ 		uclamp_se_set(&p->uclamp_req[UCLAMP_MAX],
+@@ -513,5 +545,12 @@
+ 	int queue_flags = DEQUEUE_SAVE | DEQUEUE_MOVE | DEQUEUE_NOCLOCK;
+ 	struct rq *rq;
++#ifdef __K3_NATIVE_T27__
+ 	bool cpuset_locked = false;
++	unsigned int native_flags;
++	if (!k3_sf_decode(&attr->sched_flags, &native_flags))
++		return -EINVAL;
++#else
++	bool cpuset_locked = false;
++#endif
+ 
+ 	/* The pi code expects interrupts enabled */
+@@ -523,5 +562,9 @@
+ 		policy = oldpolicy = p->policy;
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		reset_on_fork = !!(native_flags & K3_SF_RESET);
++#else
+ 		reset_on_fork = !!(attr->sched_flags & SCHED_FLAG_RESET_ON_FORK);
++#endif
+ 
+ 		if (!valid_policy(policy))
+@@ -529,6 +572,10 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	/* Unknown flag bits were rejected before the policy recheck. */
++#else
+ 	if (attr->sched_flags & ~(SCHED_FLAG_ALL | SCHED_FLAG_SUGOV))
+ 		return -EINVAL;
++#endif
+ 
+ 	/*
+@@ -548,5 +595,9 @@
+ 			return retval;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (native_flags & K3_SF_SUGOV)
++#else
+ 		if (attr->sched_flags & SCHED_FLAG_SUGOV)
++#endif
+ 			return -EINVAL;
+ 
+@@ -557,5 +608,9 @@
+ 
+ 	/* Update task specific "requested" clamps */
++#ifdef __K3_NATIVE_T27__
++	if (native_flags & (K3_SF_MIN | K3_SF_MAX)) {
++#else
+ 	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP) {
++#endif
+ 		retval = uclamp_validate(p, attr);
+ 		if (retval)
+@@ -607,5 +662,9 @@
+ 		if (dl_policy(policy) && dl_param_changed(p, attr))
+ 			goto change;
++#ifdef __K3_NATIVE_T27__
++		if (native_flags & (K3_SF_MIN | K3_SF_MAX))
++#else
+ 		if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP)
++#endif
+ 			goto change;
+ 
+@@ -631,5 +690,9 @@
+ #endif /* CONFIG_RT_GROUP_SCHED */
+ 		if (dl_bandwidth_enabled() && dl_policy(policy) &&
++#ifdef __K3_NATIVE_T27__
++				!(native_flags & K3_SF_SUGOV)) {
++#else
+ 				!(attr->sched_flags & SCHED_FLAG_SUGOV)) {
++#endif
+ 			cpumask_t *span = rq->rd->span;
+ 
+@@ -682,5 +745,9 @@
+ 		newprio = rt_effective_prio(p, newprio);
+ 		if (newprio == oldprio && !dl_prio(newprio))
++#ifdef __K3_NATIVE_T27__
++			queue_flags = k3_flags_word_clear(queue_flags, DEQUEUE_MOVE);
++#else
+ 			queue_flags &= ~DEQUEUE_MOVE;
++#endif
+ 	}
+ 
+@@ -696,5 +763,9 @@
+ 	scoped_guard (sched_change, p, queue_flags) {
+ 
++#ifdef __K3_NATIVE_T27__
++		if (!(native_flags & K3_SF_KEEP_PARAMS)) {
++#else
+ 		if (!(attr->sched_flags & SCHED_FLAG_KEEP_PARAMS)) {
++#endif
+ 			__setscheduler_params(p, attr);
+ 			p->sched_class = next_class;
+@@ -754,8 +825,16 @@
+ 
+ 	/* Fixup the legacy SCHED_RESET_ON_FORK hack. */
++#ifdef __K3_NATIVE_T27__
++	if (policy != SETPARAM_POLICY && policy >= 0 && (policy / SCHED_RESET_ON_FORK) % 2) {
++		k3_sf_write(&attr.sched_flags, k3_sf_read(&attr.sched_flags) | K3_SF_RESET);
++		policy -= SCHED_RESET_ON_FORK;
++		if (!k3_wire_put(attr.sched_policy.octets, 4, 0, 32, policy))
++			return -EINVAL;
++#else
+ 	if ((policy != SETPARAM_POLICY) && (policy & SCHED_RESET_ON_FORK)) {
+ 		attr.sched_flags |= SCHED_FLAG_RESET_ON_FORK;
+ 		policy &= ~SCHED_RESET_ON_FORK;
+ 		attr.sched_policy = policy;
++#endif
+ 	}
+ 
+@@ -900,5 +979,12 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned int check_flags;
++	if (!k3_sf_decode(&attr->sched_flags, &check_flags))
++		return -EINVAL;
++	if ((check_flags & (K3_SF_MIN | K3_SF_MAX)) &&
++#else
+ 	if ((attr->sched_flags & SCHED_FLAG_UTIL_CLAMP) &&
++#endif
+ 	    size < SCHED_ATTR_SIZE_VER1)
+ 		return -EINVAL;
+@@ -978,5 +1064,9 @@
+ 	if ((int)attr.sched_policy < 0)
+ 		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	if (k3_sf_read(&attr.sched_flags) & K3_SF_KEEP_POLICY)
++#else
+ 	if (attr.sched_flags & SCHED_FLAG_KEEP_POLICY)
++#endif
+ 		attr.sched_policy = SETPARAM_POLICY;
+ 
+@@ -985,5 +1075,9 @@
+ 		return -ESRCH;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_sf_read(&attr.sched_flags) & K3_SF_KEEP_PARAMS)
++#else
+ 	if (attr.sched_flags & SCHED_FLAG_KEEP_PARAMS)
++#endif
+ 		get_params(p, &attr);
+ 
+@@ -1015,5 +1109,9 @@
+ 		retval = p->policy;
+ 		if (p->sched_reset_on_fork)
++#ifdef __K3_NATIVE_T27__
++			retval += SCHED_RESET_ON_FORK;
++#else
+ 			retval |= SCHED_RESET_ON_FORK;
++#endif
+ 	}
+ 	return retval;
+@@ -1085,7 +1183,15 @@
+ 		kattr.sched_policy = p->policy;
+ 		if (p->sched_reset_on_fork)
++#ifdef __K3_NATIVE_T27__
++			k3_sf_write(&kattr.sched_flags, K3_SF_RESET);
++#else
+ 			kattr.sched_flags |= SCHED_FLAG_RESET_ON_FORK;
++#endif
+ 		get_params(p, &kattr);
++#ifdef __K3_NATIVE_T27__
++		k3_sf_write(&kattr.sched_flags, k3_sf_read(&kattr.sched_flags) & K3_SF_USER);
++#else
+ 		kattr.sched_flags &= SCHED_FLAG_ALL;
++#endif
+ 
+ #ifdef CONFIG_UCLAMP_TASK

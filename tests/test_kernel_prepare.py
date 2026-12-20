@@ -1060,6 +1060,8 @@ halt
             ('mm','slub',{'fn___alloc_frozen_pages_noprof','fn_arch_local_irq_restore','fn_k3_flags_word_clear'},
              {'fn_kmem_cache_init','fn_kmem_cache_alloc_noprof','fn___kmalloc_cache_noprof',
               'fn___kmalloc_noprof','fn_do_kmem_cache_create','fn_kfree','fn_kmem_cache_free'}),
+            ('kernel/sched','cpudeadline',{'fn_k3_deadline_before','fn_kfree','fn_bitmap_and'},
+             {'fn_cpudl_init','fn_cpudl_cleanup','fn_cpudl_set','fn_cpudl_clear','fn_cpudl_find'}),
             ('kernel/sched','build_utility',{'fn_k3_num_to_str54','fn_k3_u54_div_word','fn_arch_local_irq_restore'},
              {'fn_print_cfs_rq','fn_calc_load_n','fn___wake_up','fn_complete','fn_sched_init_domains'}),
             ('kernel/sched','runtime',{'fn_warn_slowpath_fmt','fn_k3_s54_combine'},
@@ -1252,7 +1254,7 @@ halt
     (source/'arch/k3/lib/k3-open-ops.c').write_bytes((ROOT/'tests/linux/k3-open-ops.c').read_bytes())
     build_unit('arch/k3/lib','k3-open-ops')
     extra.append(('k3-open',[start,out/'arch/k3/lib/k3-open-ops.o',out/'fs/open_flags.o',*native],2000000))
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim','scan','async')
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim','scan','async','dl-params')
     imports=[]
     body=[]
     build_unit('lib','ctype')
