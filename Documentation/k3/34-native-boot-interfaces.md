@@ -313,3 +313,50 @@ A T27 left shift by 12 would give 531441. Trial counts double, refinement
 halves the increment down to 1/256 precision and retry multiplies the
 range by four. The object references volatile jiffies and printk.
 No timer rate, measured delay or live clock interrupt is established.
+
+## Execution and I/O contracts (overlays 0315 through 0325)
+
+These are kernel-internal interfaces for the UP NOMMU configuration.
+They establish no new userspace entry convention for Trinitas.
+
+- The exclusive task extent is 3^27 cells, represented in an unsigned
+  two-limb value with high limb 1 and low limb 0. Pointers still occupy
+  one T27 cell. Argument pages hold 729 cells. Upstream kernel_execve
+  compiles, but a working executable loader and thread reset are still
+  required before a process can start.
+- Direct streaming DMA returns a dma_map_result_t containing a T27 addr
+  and a separate failed flag. Test dma_mapping_error before consuming
+  addr. Never reserve the highest address for failure. Bus and device
+  limits are inclusive. The entire nonempty span must fit one translation
+  window without wrap. IOVA length and bounce state are separate fields.
+  This covers the configured direct path. No device transfer was tested.
+- File positions use signed 54-trit values. Split native offsets use
+  base-3^27 limbs. The VM checks relative seek carry, overflow and
+  preservation of the previous position on failure. This does not
+  establish a binary off_t layout or a working userspace syscall.
+- Calendar conversion reuses the wide time arithmetic. Legacy time32
+  fields pass through checked octets. Native calendar arithmetic also
+  covers dates before 1970. Clock sampling and timer interrupts remain
+  separate dependencies.
+- Early VFS helpers use native lookup and permission flags. AT selectors
+  retain their published numeric values and the statx request crosses
+  the four-octet interface. Driver initialization calls the upstream
+  device, bus and class initializers. Their execution is unverified.
+- Managed device resources use checked native size addition before
+  allocation. The kobject event path references the wide sequence
+  counter helpers. With CONFIG_NET disabled there is no netlink listener
+  or verified userspace event delivery.
+- For user memory, one unsigned long occupies one addressable cell.
+  The upstream zero scan needs no partial-word masking. Guest tests
+  check zero length, nonzero cells, an inaccessible second page, failed
+  read zero fill, read-only write rejection and IRQ state. These cover
+  _copy_from_user, _copy_to_user and check_zeroed_user. Compile-time
+  size diagnostics in the higher-level wrappers are still unresolved.
+- IRQ work claims update the pending, busy and type trits with an atomic
+  compare-exchange loop. The VM exercises duplicate claims and a requeue
+  between pending release and busy completion. This does not establish
+  live timer delivery or a running scheduler.
+- memremap accepts the normal coherent WB mapping with optional WT or
+  WC fallbacks. WT-only, WC-only and encryption requests are unsupported.
+  The VM exercises the policy across all 243 five-trit combinations,
+  empty spans and the last cell. It does not perform a device transaction.
