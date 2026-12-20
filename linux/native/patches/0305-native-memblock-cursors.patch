@@ -1,0 +1,632 @@
+--- a/include/linux/memblock.h
++++ b/include/linux/memblock.h
+@@ -181,10 +181,34 @@
+ 
+ /* Low level functions */
++#ifdef __K3_NATIVE_T27__
++/* Native cursors retain both signed positions, including -1. Reverse
++ * iteration must deliver its final interval before reporting exhaustion.
++ */
++struct k3_mem_cursor {
++	int region, gap;
++	bool first, done;
++};
++static inline void k3_mem_begin(struct k3_mem_cursor *cursor)
++{
++	cursor->region = cursor->gap = 0;
++	cursor->first = true;
++	cursor->done = false;
++}
++void __next_mem_range(struct k3_mem_cursor *idx, int nid, enum memblock_flags flags,
++		      struct memblock_type *type_a,
++		      struct memblock_type *type_b, phys_addr_t *out_start,
++		      phys_addr_t *out_end, int *out_nid);
++#else
+ void __next_mem_range(u64 *idx, int nid, enum memblock_flags flags,
+ 		      struct memblock_type *type_a,
+ 		      struct memblock_type *type_b, phys_addr_t *out_start,
+ 		      phys_addr_t *out_end, int *out_nid);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++void __next_mem_range_rev(struct k3_mem_cursor *idx, int nid, enum memblock_flags flags,
++#else
+ void __next_mem_range_rev(u64 *idx, int nid, enum memblock_flags flags,
++#endif
+ 			  struct memblock_type *type_a,
+ 			  struct memblock_type *type_b, phys_addr_t *out_start,
+@@ -194,5 +218,9 @@
+ 
+ #ifdef CONFIG_HAVE_MEMBLOCK_PHYS_MAP
++#ifdef __K3_NATIVE_T27__
++static inline void __next_physmem_range(struct k3_mem_cursor *idx, struct memblock_type *type,
++#else
+ static inline void __next_physmem_range(u64 *idx, struct memblock_type *type,
++#endif
+ 					phys_addr_t *out_start,
+ 					phys_addr_t *out_end)
+@@ -211,8 +239,15 @@
+  * @p_end: ptr to phys_addr_t for end address of the range, can be %NULL
+  */
++#ifdef __K3_NATIVE_T27__
++#define for_each_physmem_range(i, type, p_start, p_end)			\
++	for (k3_mem_begin(&(i)), __next_physmem_range(&i, type, p_start, p_end);	\
++	     !(i).done;					\
++	     __next_physmem_range(&i, type, p_start, p_end))
++#else
+ #define for_each_physmem_range(i, type, p_start, p_end)			\
+ 	for (i = 0, __next_physmem_range(&i, type, p_start, p_end);	\
+ 	     i != (u64)ULLONG_MAX;					\
+ 	     __next_physmem_range(&i, type, p_start, p_end))
++#endif
+ #endif /* CONFIG_HAVE_MEMBLOCK_PHYS_MAP */
+ 
+@@ -229,4 +264,13 @@
+  * @p_nid: ptr to int for nid of the range, can be %NULL
+  */
++#ifdef __K3_NATIVE_T27__
++#define __for_each_mem_range(i, type_a, type_b, nid, flags,		\
++			   p_start, p_end, p_nid)			\
++	for (k3_mem_begin(&(i)), __next_mem_range(&i, nid, flags, type_a, type_b,	\
++				     p_start, p_end, p_nid);		\
++	     !(i).done;					\
++	     __next_mem_range(&i, nid, flags, type_a, type_b,		\
++			      p_start, p_end, p_nid))
++#else
+ #define __for_each_mem_range(i, type_a, type_b, nid, flags,		\
+ 			   p_start, p_end, p_nid)			\
+@@ -236,4 +280,5 @@
+ 	     __next_mem_range(&i, nid, flags, type_a, type_b,		\
+ 			      p_start, p_end, p_nid))
++#endif
+ 
+ /**
+@@ -249,4 +294,14 @@
+  * @p_nid: ptr to int for nid of the range, can be %NULL
+  */
++#ifdef __K3_NATIVE_T27__
++#define __for_each_mem_range_rev(i, type_a, type_b, nid, flags,		\
++				 p_start, p_end, p_nid)			\
++	for (k3_mem_begin(&(i)),					\
++		     __next_mem_range_rev(&i, nid, flags, type_a, type_b, \
++					  p_start, p_end, p_nid);	\
++	     !(i).done;					\
++	     __next_mem_range_rev(&i, nid, flags, type_a, type_b,	\
++				  p_start, p_end, p_nid))
++#else
+ #define __for_each_mem_range_rev(i, type_a, type_b, nid, flags,		\
+ 				 p_start, p_end, p_nid)			\
+@@ -257,4 +312,5 @@
+ 	     __next_mem_range_rev(&i, nid, flags, type_a, type_b,	\
+ 				  p_start, p_end, p_nid))
++#endif
+ 
+ /**
+--- a/mm/memblock.c
++++ b/mm/memblock.c
+@@ -7,4 +7,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/kernel.h>
+ #include <linux/slab.h>
+@@ -104,5 +109,9 @@
+ 
+ #ifndef CONFIG_NUMA
++#ifdef __K3_NATIVE_T27__
++struct pglist_data __section(".data") contig_page_data;
++#else
+ struct pglist_data __refdata contig_page_data;
++#endif
+ EXPORT_SYMBOL(contig_page_data);
+ #endif
+@@ -157,5 +166,9 @@
+  * pointer will be reset to NULL at memblock_discard()
+  */
++#ifdef __K3_NATIVE_T27__
++static __section(".data") struct memblock_type *memblock_memory = &memblock.memory;
++#else
+ static __refdata struct memblock_type *memblock_memory = &memblock.memory;
++#endif
+ 
+ #define for_each_memblock_type(i, memblock_type, rgn)			\
+@@ -241,5 +254,9 @@
+ {
+ 	phys_addr_t this_start, this_end, cand;
++#ifdef __K3_NATIVE_T27__
++	struct k3_mem_cursor i;
++#else
+ 	u64 i;
++#endif
+ 
+ 	for_each_free_mem_range(i, nid, flags, &this_start, &this_end, NULL) {
+@@ -247,5 +264,11 @@
+ 		this_end = clamp(this_end, start, end);
+ 
++#ifdef __K3_NATIVE_T27__
++		if (this_start > PHYS_ADDR_MAX - (align - 1))
++			continue;
++		cand = ALIGN(this_start, align);
++#else
+ 		cand = round_up(this_start, align);
++#endif
+ 		if (cand < this_end && this_end - cand >= size)
+ 			return cand;
+@@ -276,5 +299,9 @@
+ {
+ 	phys_addr_t this_start, this_end, cand;
++#ifdef __K3_NATIVE_T27__
++	struct k3_mem_cursor i;
++#else
+ 	u64 i;
++#endif
+ 
+ 	for_each_free_mem_range_reverse(i, nid, flags, &this_start, &this_end,
+@@ -286,5 +313,9 @@
+ 			continue;
+ 
++#ifdef __K3_NATIVE_T27__
++		cand = ALIGN_DOWN(this_end - size, align);
++#else
+ 		cand = round_down(this_end - size, align);
++#endif
+ 		if (cand >= this_start)
+ 			return cand;
+@@ -358,5 +389,9 @@
+ 		pr_warn_ratelimited("Could not allocate %pap bytes of mirrored memory\n",
+ 			&size);
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, MEMBLOCK_MIRROR);
++#else
+ 		flags &= ~MEMBLOCK_MIRROR;
++#endif
+ 		goto again;
+ 	}
+@@ -447,5 +482,11 @@
+ 	/* Calculate new doubled size */
+ 	old_size = type->max * sizeof(struct memblock_region);
++#ifdef __K3_NATIVE_T27__
++	if (old_size > (PHYS_ADDR_MAX - PAGE_SIZE + 1) / 2)
++		return -1;
++	new_size = old_size * 2;
++#else
+ 	new_size = old_size << 1;
++#endif
+ 	/*
+ 	 * We need to allocated new one align to PAGE_SIZE,
+@@ -506,5 +547,9 @@
+ 	old_array = type->regions;
+ 	type->regions = new_array;
++#ifdef __K3_NATIVE_T27__
++	type->max *= 2;
++#else
+ 	type->max <<= 1;
++#endif
+ 
+ 	/* Free old array. We needn't free it if the array is the static one */
+@@ -784,8 +829,16 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((nr_pages * PAGE_SIZE) > threshold_bytes) {
++#else
+ 	if ((nr_pages << PAGE_SHIFT) > threshold_bytes) {
++#endif
+ 		mem_size_mb = memblock_phys_mem_size() / SZ_1M;
+ 		pr_err("NUMA: no nodes coverage for %luMB of %luMB RAM\n",
++#ifdef __K3_NATIVE_T27__
++		       (nr_pages * PAGE_SIZE) / SZ_1M, mem_size_mb);
++#else
+ 		       (nr_pages << PAGE_SHIFT) / SZ_1M, mem_size_mb);
++#endif
+ 		return false;
+ 	}
+@@ -969,5 +1022,9 @@
+ 	unsigned long pfn;
+ 	int nid;
++#ifdef __K3_NATIVE_T27__
++	struct k3_mem_cursor i;
++#else
+ 	u64 i;
++#endif
+ 
+ 	if (!IS_ENABLED(CONFIG_DEFERRED_STRUCT_PAGE_INIT))
+@@ -1014,5 +1071,9 @@
+ 			r->flags |= flag;
+ 		else
++#ifdef __K3_NATIVE_T27__
++			r->flags = k3_flags_word_clear(r->flags, flag);
++#else
+ 			r->flags &= ~flag;
++#endif
+ 	}
+ 
+@@ -1216,11 +1277,22 @@
+  * in lockstep and returns each intersection.
+  */
++#ifdef __K3_NATIVE_T27__
++void __next_mem_range(struct k3_mem_cursor *idx, int nid, enum memblock_flags flags,
++#else
+ void __next_mem_range(u64 *idx, int nid, enum memblock_flags flags,
++#endif
+ 		      struct memblock_type *type_a,
+ 		      struct memblock_type *type_b, phys_addr_t *out_start,
+ 		      phys_addr_t *out_end, int *out_nid)
+ {
++#ifdef __K3_NATIVE_T27__
++	int idx_a = idx->region;
++	int idx_b = idx->gap;
++
++	BUG_ON(type_a->cnt >= INT_MAX || (type_b && type_b->cnt >= INT_MAX));
++#else
+ 	int idx_a = *idx & 0xffffffff;
+ 	int idx_b = *idx >> 32;
++#endif
+ 
+ 	for (; idx_a < type_a->cnt; idx_a++) {
+@@ -1242,5 +1314,10 @@
+ 				*out_nid = m_nid;
+ 			idx_a++;
++#ifdef __K3_NATIVE_T27__
++			idx->region = idx_a;
++			idx->gap = idx_b;
++#else
+ 			*idx = (u32)idx_a | (u64)idx_b << 32;
++#endif
+ 			return;
+ 		}
+@@ -1280,5 +1357,10 @@
+ 				else
+ 					idx_b++;
++#ifdef __K3_NATIVE_T27__
++				idx->region = idx_a;
++				idx->gap = idx_b;
++#else
+ 				*idx = (u32)idx_a | (u64)idx_b << 32;
++#endif
+ 				return;
+ 			}
+@@ -1287,5 +1369,9 @@
+ 
+ 	/* signal end of iteration */
++#ifdef __K3_NATIVE_T27__
++	idx->done = true;
++#else
+ 	*idx = ULLONG_MAX;
++#endif
+ }
+ 
+@@ -1307,5 +1393,9 @@
+  * Reverse of __next_mem_range().
+  */
++#ifdef __K3_NATIVE_T27__
++void __init_memblock __next_mem_range_rev(struct k3_mem_cursor *idx, int nid,
++#else
+ void __init_memblock __next_mem_range_rev(u64 *idx, int nid,
++#endif
+ 					  enum memblock_flags flags,
+ 					  struct memblock_type *type_a,
+@@ -1314,8 +1404,20 @@
+ 					  phys_addr_t *out_end, int *out_nid)
+ {
++#ifdef __K3_NATIVE_T27__
++	int idx_a = idx->region;
++	int idx_b = idx->gap;
++
++	BUG_ON(type_a->cnt >= INT_MAX || (type_b && type_b->cnt >= INT_MAX));
++#else
+ 	int idx_a = *idx & 0xffffffff;
+ 	int idx_b = *idx >> 32;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (idx->first) {
++		idx->first = false;
++#else
+ 	if (*idx == (u64)ULLONG_MAX) {
++#endif
+ 		idx_a = type_a->cnt - 1;
+ 		if (type_b != NULL)
+@@ -1343,5 +1445,10 @@
+ 				*out_nid = m_nid;
+ 			idx_a--;
++#ifdef __K3_NATIVE_T27__
++			idx->region = idx_a;
++			idx->gap = idx_b;
++#else
+ 			*idx = (u32)idx_a | (u64)idx_b << 32;
++#endif
+ 			return;
+ 		}
+@@ -1376,5 +1483,10 @@
+ 				else
+ 					idx_b--;
++#ifdef __K3_NATIVE_T27__
++				idx->region = idx_a;
++				idx->gap = idx_b;
++#else
+ 				*idx = (u32)idx_a | (u64)idx_b << 32;
++#endif
+ 				return;
+ 			}
+@@ -1382,5 +1494,9 @@
+ 	}
+ 	/* signal end of iteration */
++#ifdef __K3_NATIVE_T27__
++	idx->done = true;
++#else
+ 	*idx = ULLONG_MAX;
++#endif
+ }
+ 
+@@ -1491,5 +1607,9 @@
+ 		void *vaddr = kzalloc_node(size, GFP_NOWAIT, nid);
+ 
++#ifdef __K3_NATIVE_T27__
++		return vaddr ? __pa(vaddr) : 0;
++#else
+ 		return vaddr ? virt_to_phys(vaddr) : 0;
++#endif
+ 	}
+ 
+@@ -1515,5 +1635,9 @@
+ 
+ 	if (flags & MEMBLOCK_MIRROR) {
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, MEMBLOCK_MIRROR);
++#else
+ 		flags &= ~MEMBLOCK_MIRROR;
++#endif
+ 		pr_warn_ratelimited("Could not allocate %pap bytes of mirrored memory\n",
+ 			&size);
+@@ -1566,7 +1690,13 @@
+ 					     phys_addr_t end)
+ {
++#ifdef __K3_NATIVE_T27__
++	memblock_dbg("%s: %lu bytes align=0x%lx from=%pa max_addr=%pa %pS\n",
++		     __func__, (unsigned long)size, (unsigned long)align, &start, &end,
++		     (void *)_RET_IP_);
++#else
+ 	memblock_dbg("%s: %llu bytes align=0x%llx from=%pa max_addr=%pa %pS\n",
+ 		     __func__, (u64)size, (u64)align, &start, &end,
+ 		     (void *)_RET_IP_);
++#endif
+ 	return memblock_alloc_range_nid(size, align, start, end, NUMA_NO_NODE,
+ 					false);
+@@ -1634,5 +1764,9 @@
+ 		return NULL;
+ 
++#ifdef __K3_NATIVE_T27__
++	return __va(alloc);
++#else
+ 	return phys_to_virt(alloc);
++#endif
+ }
+ 
+@@ -1660,7 +1794,13 @@
+ 			int nid)
+ {
++#ifdef __K3_NATIVE_T27__
++	memblock_dbg("%s: %lu bytes align=0x%lx nid=%d from=%pa max_addr=%pa %pS\n",
++		     __func__, (unsigned long)size, (unsigned long)align, nid, &min_addr,
++		     &max_addr, (void *)_RET_IP_);
++#else
+ 	memblock_dbg("%s: %llu bytes align=0x%llx nid=%d from=%pa max_addr=%pa %pS\n",
+ 		     __func__, (u64)size, (u64)align, nid, &min_addr,
+ 		     &max_addr, (void *)_RET_IP_);
++#endif
+ 
+ 	return memblock_alloc_internal(size, align, min_addr, max_addr, nid,
+@@ -1692,7 +1832,13 @@
+ 			int nid)
+ {
++#ifdef __K3_NATIVE_T27__
++	memblock_dbg("%s: %lu bytes align=0x%lx nid=%d from=%pa max_addr=%pa %pS\n",
++		     __func__, (unsigned long)size, (unsigned long)align, nid, &min_addr,
++		     &max_addr, (void *)_RET_IP_);
++#else
+ 	memblock_dbg("%s: %llu bytes align=0x%llx nid=%d from=%pa max_addr=%pa %pS\n",
+ 		     __func__, (u64)size, (u64)align, nid, &min_addr,
+ 		     &max_addr, (void *)_RET_IP_);
++#endif
+ 
+ 	return memblock_alloc_internal(size, align, min_addr, max_addr, nid,
+@@ -1724,7 +1870,13 @@
+ 	void *ptr;
+ 
++#ifdef __K3_NATIVE_T27__
++	memblock_dbg("%s: %lu bytes align=0x%lx nid=%d from=%pa max_addr=%pa %pS\n",
++		     __func__, (unsigned long)size, (unsigned long)align, nid, &min_addr,
++		     &max_addr, (void *)_RET_IP_);
++#else
+ 	memblock_dbg("%s: %llu bytes align=0x%llx nid=%d from=%pa max_addr=%pa %pS\n",
+ 		     __func__, (u64)size, (u64)align, nid, &min_addr,
+ 		     &max_addr, (void *)_RET_IP_);
++#endif
+ 	ptr = memblock_alloc_internal(size, align,
+ 					   min_addr, max_addr, nid, false);
+@@ -2035,6 +2187,14 @@
+ 		orig_start = r->base;
+ 		orig_end = r->base + r->size;
++#ifdef __K3_NATIVE_T27__
++		start = ALIGN(orig_start, align);
++#else
+ 		start = round_up(orig_start, align);
++#endif
++#ifdef __K3_NATIVE_T27__
++		end = ALIGN_DOWN(orig_end, align);
++#else
+ 		end = round_down(orig_end, align);
++#endif
+ 
+ 		if (start == orig_start && end == orig_end)
+@@ -2137,5 +2297,9 @@
+ 	 */
+ 	pg = PAGE_ALIGN(__pa(start_pg));
++#ifdef __K3_NATIVE_T27__
++	pgend = K3_PAGE_DOWN(__pa(end_pg));
++#else
+ 	pgend = PAGE_ALIGN_DOWN(__pa(end_pg));
++#endif
+ 
+ 	/*
+@@ -2213,8 +2377,14 @@
+ 		 * the case.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		order = 0;
++		while (order < MAX_PAGE_ORDER && start % (1UL << (order + 1)) == 0)
++			order++;
++#else
+ 		if (start)
+ 			order = min_t(int, MAX_PAGE_ORDER, __ffs(start));
+ 		else
+ 			order = MAX_PAGE_ORDER;
++#endif
+ 
+ 		while (start + (1UL << order) > end)
+@@ -2297,5 +2467,9 @@
+ 	unsigned long count = 0;
+ 	phys_addr_t start, end;
++#ifdef __K3_NATIVE_T27__
++	struct k3_mem_cursor i;
++#else
+ 	u64 i;
++#endif
+ 
+ 	memblock_clear_hotplug(0, -1);
+@@ -2437,5 +2611,9 @@
+ 		return 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	start = __va(map->start);
++#else
+ 	start = phys_to_virt(map->start);
++#endif
+ 	end = start + map->size;
+ 	snprintf(buf, sizeof(buf), "reserve_mem:%s", name);
+@@ -2459,5 +2637,9 @@
+ 		struct reserve_mem_table *map = &reserved_mem_table[i];
+ 		struct page *page = phys_to_page(map->start);
++#ifdef __K3_NATIVE_T27__
++		unsigned int nr_pages = map->size / PAGE_SIZE;
++#else
+ 		unsigned int nr_pages = map->size >> PAGE_SHIFT;
++#endif
+ 
+ 		err |= kho_preserve_pages(page, nr_pages);
+@@ -2563,5 +2745,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	fdt = __va(fdt_phys);
++#else
+ 	fdt = phys_to_virt(fdt_phys);
++#endif
+ 
+ 	err = fdt_node_check_compatible(fdt, 0, MEMBLOCK_KHO_NODE_COMPATIBLE);
+@@ -2649,5 +2835,13 @@
+ 
+ 	oldp = p;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 parsed = memparse(p, &p);
++
++	if (parsed.high)
++		return -ERANGE;
++	size = parsed.low;
++#else
+ 	size = memparse(p, &p);
++#endif
+ 	if (!size || p == oldp)
+ 		return -EINVAL;
+@@ -2656,5 +2850,12 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	parsed = memparse(p+1, &p);
++	if (parsed.high)
++		return -ERANGE;
++	align = parsed.low;
++#else
+ 	align = memparse(p+1, &p);
++#endif
+ 	if (*p != ':')
+ 		return -EINVAL;
+--- a/mm/mm_init.c
++++ b/mm/mm_init.c
+@@ -1388,42 +1388,4 @@
+ }
+ 
+-#ifdef __K3_NATIVE_T27__
+-/* Forward MEMBLOCK_NONE iteration for all nodes. Keep the two cursors
+- * separate instead of packing binary indices into a single u64.
+- */
+-struct k3_free_cursor {
+-	unsigned long ram, gap;
+-};
+-
+-static bool __init k3_next_free(struct k3_free_cursor *it,
+-				phys_addr_t *start, phys_addr_t *end)
+-{
+-	struct memblock_type *ram = &memblock.memory;
+-	struct memblock_type *reserved = &memblock.reserved;
+-
+-	while (it->ram < ram->cnt && it->gap <= reserved->cnt) {
+-		struct memblock_region *m = &ram->regions[it->ram];
+-		struct memblock_region *r = reserved->regions + it->gap;
+-		phys_addr_t top = m->base + m->size;
+-		phys_addr_t lo = it->gap ? r[-1].base + r[-1].size : 0;
+-		phys_addr_t hi = it->gap < reserved->cnt ? r->base : PHYS_ADDR_MAX;
+-
+-		if (memblock_is_nomap(m) || memblock_is_driver_managed(m) ||
+-		    (movable_node_is_enabled() && memblock_is_hotpluggable(m))) {
+-			it->ram++;
+-			continue;
+-		}
+-		if (top <= hi)
+-			it->ram++;
+-		else
+-			it->gap++;
+-		*start = max(m->base, lo);
+-		*end = min(top, hi);
+-		if (*start < *end)
+-			return true;
+-	}
+-	return false;
+-}
+-#endif
+ static void __init calc_nr_kernel_pages(void)
+ {
+@@ -1431,5 +1393,5 @@
+ 	phys_addr_t start_addr, end_addr;
+ #ifdef __K3_NATIVE_T27__
+-	struct k3_free_cursor u = { 0, 0 };
++	struct k3_mem_cursor u;
+ #else
+ 	u64 u;
+@@ -1439,9 +1401,5 @@
+ #endif
+ 
+-#ifdef __K3_NATIVE_T27__
+-	while (k3_next_free(&u, &start_addr, &end_addr)) {
+-#else
+ 	for_each_free_mem_range(u, NUMA_NO_NODE, MEMBLOCK_NONE, &start_addr, &end_addr, NULL) {
+-#endif
+ 		start_pfn = PFN_UP(start_addr);
+ 		end_pfn   = PFN_DOWN(end_addr);
+@@ -2253,5 +2211,9 @@
+ 	unsigned long nr_pages = 0;
+ 	phys_addr_t start, end;
++#ifdef __K3_NATIVE_T27__
++	struct k3_mem_cursor i;
++#else
+ 	u64 i = 0;
++#endif
+ 
+ 	for_each_free_mem_range(i, nid, 0, &start, &end, NULL) {

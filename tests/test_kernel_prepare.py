@@ -7,6 +7,23 @@ The full prepare exit is reported independently, never converted into success.
 from pathlib import Path
 import argparse,json,os,random,re,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
+def local_call(obj,name):
+    # Same-section BRNZ is resolved by the assembler. Require a real
+    # li r6, resume / brnz r6, target pair with the correct continuation.
+    offsets={s['name']:s['offset'] for s in obj['symbols']}
+    words=obj['words']
+    for r in obj['relocations']:
+        if r['symbol']==name and r['addend']==0:
+            return True
+        i=r['offset']
+        if (r['type']!='ABS27' or i<1 or i+1>=len(words) or
+            offsets.get(r['symbol'],-1)+r['addend']!=i+2):
+            continue
+        displacement=offsets[name]-(i+2)
+        if words[i-1]==145 and words[i+1]==141+displacement*3**10:
+            return True
+    return False
+
 def check_store_fixup(trace,layout,entry):
     """Only a fault at the guarded store may resume at the error return."""
     offsets={s['name']:s['offset'] for s in entry['symbols']}
@@ -625,17 +642,6 @@ int k3_verify_mm_inherit(void)
     write_seqcount_invalidate(&seq);
     if(seq.sequence)return -21;
     struct folio f;
-    f.page.page_type=UINT_MAX;
-    if(page_has_type(&f.page) || page_type_has_type(0))return -71;
-    for(unsigned int id=PGTY_buddy;id<=PGTY_large_kmalloc;id++){
-        unsigned int raw=K3_PAGE_TYPE_ENCODE(id);
-        if(!page_type_has_type(raw) || k3_page_type_id(raw)!=id ||
-           k3_page_type_id(raw+K3_PAGE_TYPE_UNIT-1)!=id)return -72;
-    }
-    __SetPageBuddy(&f.page);
-    if(!PageBuddy(&f.page) || PageOffline(&f.page))return -73;
-    __ClearPageBuddy(&f.page);
-    if(f.page.page_type!=UINT_MAX || PageBuddy(&f.page))return -74;
     f._mm_ids=FOLIO_MM_IDS_SHARED_BIT;
     f._mm_id[0]=MM_ID_MAX;
     f._mm_id[1]=1;
@@ -791,7 +797,7 @@ int k3_verify_mm_inherit(void)
         oom=build_unit('mm','oom_kill')
         requires(oom,{'fn_k3_task_flags_test','fn_k3_atomic_dec_and_test'})
         for name in ('fn_k3_rss_pages','fn_k3_pages_to_kib'):
-            if not any(s['name']==name and not s['global'] for s in oom['symbols']) or not any(r['symbol']==name for r in oom['relocations']):
+            if not any(s['name']==name and not s['global'] for s in oom['symbols']) or not local_call(oom,name):
                 raise ValueError('missing local OOM accounting call: '+name)
         if not {'fn_oom_badness','fn_out_of_memory','fn_exit_oom_victim'}<={s['name'] for s in oom['symbols'] if s['global']}:
             raise ValueError('missing OOM providers')
@@ -1029,6 +1035,22 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    page_types='k3-page-types'
+    (source/'arch/k3/lib/k3-page-types.c').write_text((ROOT/'tests/linux/k3-page-types.c').read_text())
+    build_unit('arch/k3/lib',page_types)
+    extra.append((page_types,[start,out/'arch/k3/lib/k3-page-types.o'],2000000))
+    # Execute the patched upstream range walkers and region filters on
+    # controlled memblock lists, independently of the boot allocator.
+    mem=(source/'mm/memblock.c').read_text()
+    begin=mem.index('static bool should_skip_region(')
+    end=mem.index('/*\n * Common iterator interface',begin)
+    pointer=next(line for line in mem.splitlines()
+                 if line.startswith('static __section(".data") struct memblock_type *memblock_memory ='))
+    (source/'arch/k3/lib/k3-mem-ranges.c').write_text(
+        '#include <linux/mm.h>\n#include <linux/memblock.h>\nstruct memblock memblock;\n'
+        +pointer+'\n'+mem[begin:end]+(ROOT/'tests/linux/k3-mem-ranges.c').read_text())
+    build_unit('arch/k3/lib','k3-mem-ranges')
+    extra.append(('k3-mem-ranges',[start,out/'arch/k3/lib/k3-mem-ranges.o'],2000000))
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
         caches=build_unit('mm','kmalloc_boot')
         requires(caches,{'fn_do_kmem_cache_create','fn_kmem_cache_alloc_noprof','fn_k3_get_order','fn_panic'})
@@ -1064,6 +1086,16 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('kernel/irq','spurious',{'fn_handle_irq_event','fn_k3_atomic_inc_return','fn_irq_disable'},
+             {'fn_note_interrupt','g_noirqdebug'}),
+            ('kernel/irq','resend',{'fn_k3_flags_word_clear'},
+             {'fn_irq_resend_init','fn_check_irq_resend','fn_clear_irq_resend'}),
+            ('kernel/irq','devres',{'fn_request_threaded_irq','fn_free_irq','fn_devres_add'},
+             {'fn_devm_request_threaded_irq','fn_devm_free_irq'}),
+            ('kernel/irq','kexec',{'fn_irq_shutdown','fn_irq_to_desc'},{'fn_machine_kexec_mask_interrupts'}),
+            ('mm','memblock',{'fn_memblock_free_pages','fn_k3_flags_word_clear','fn_memparse'},
+             {'fn___next_mem_range','fn___next_mem_range_rev','fn_memblock_alloc_try_nid',
+              'fn_memblock_free_all','fn_memblock_add','fn___memblock_reserve','g_memblock','g_contig_page_data'}),
             ('mm','debug',{'fn_snapshot_page','fn_dump_mapping','fn__printk'},
              {'fn_dump_page','g_pageflag_names','g_vmaflag_names','g_k3_vmaflag_high_names','g_gfpflag_names'}),
             ('mm','gup',{'fn_access_ok','fn_k3_u54_div_word','fn_k3_task_flags_test','fn_k3_s54_compare'},
@@ -1089,7 +1121,7 @@ halt
              {'fn___percpu_init_rwsem','fn___percpu_down_read','fn_percpu_down_write','fn_percpu_up_write'}),
             ('mm','percpu',{'fn_k3_get_order','fn_k3_atomic_try_cmpxchg','fn_memblock_alloc_try_nid'},
              {'fn_pcpu_alloc_noprof','fn_free_percpu','fn_pcpu_setup_first_chunk','fn_setup_per_cpu_areas'}),
-            ('mm','mm_init',{'fn_k3_u54_muldiv','fn_memblock_free_all','g_memblock','g___init_begin',
+            ('mm','mm_init',{'fn___next_mem_range','fn_k3_u54_muldiv','fn_memblock_free_all','g_memblock','g___init_begin',
                              'g___init_end','g___bss_start','g___bss_stop','g__stext','g__etext'},
              {'fn_free_area_init','fn_alloc_large_system_hash','fn_mem_init','fn_mm_core_init','g_max_mapnr'}),
             ('mm','slab_common',{'fn_do_kmem_cache_create','fn_k3_flags_word_clear','fn_call_rcu'},

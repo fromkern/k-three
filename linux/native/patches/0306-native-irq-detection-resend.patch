@@ -1,0 +1,104 @@
+--- a/include/linux/irqdesc.h
++++ b/include/linux/irqdesc.h
+@@ -81,4 +81,7 @@
+ 	atomic_t		threads_handled;
+ 	int			threads_handled_last;
++#ifdef __K3_NATIVE_T27__
++	bool			spurious_deferred;
++#endif
+ 	raw_spinlock_t		lock;
+ 	struct cpumask		*percpu_enabled;
+--- a/kernel/irq/spurious.c
++++ b/kernel/irq/spurious.c
+@@ -74,5 +74,9 @@
+ 		action = desc->action;
+ 	} while ((desc->istate & IRQS_PENDING) && action);
++#ifdef __K3_NATIVE_T27__
++	desc->istate = k3_flags_word_clear(desc->istate, IRQS_POLL_INPROGRESS);
++#else
+ 	desc->istate &= ~IRQS_POLL_INPROGRESS;
++#endif
+ 	return ret;
+ }
+@@ -137,5 +141,11 @@
+ 	unsigned int r = action_ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* T27 has a gap between the two single-trit return flags. */
++	if (likely(r == IRQ_NONE || r == IRQ_HANDLED || r == IRQ_WAKE_THREAD ||
++		   r == (IRQ_HANDLED | IRQ_WAKE_THREAD)))
++#else
+ 	if (likely(r <= (IRQ_HANDLED | IRQ_WAKE_THREAD)))
++#endif
+ 		return 0;
+ 	return 1;
+@@ -269,6 +279,11 @@
+ 			 * interrupts are not reentrant.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			if (!desc->spurious_deferred) {
++				desc->spurious_deferred = true;
++#else
+ 			if (!(desc->threads_handled_last & SPURIOUS_DEFERRED)) {
+ 				desc->threads_handled_last |= SPURIOUS_DEFERRED;
++#endif
+ 				return;
+ 			}
+@@ -278,4 +293,10 @@
+ 			 * interrupt happened.
+ 			 *
++			 */
++#ifdef __K3_NATIVE_T27__
++			/* Compare all 27 trits, independently of the deferred flag. */
++			handled = atomic_read(&desc->threads_handled);
++#else
++			/*
+ 			 * For simplicity we just set bit 31, as it is
+ 			 * set in threads_handled_last as well. So we
+@@ -287,4 +308,5 @@
+ 			handled = atomic_read(&desc->threads_handled);
+ 			handled |= SPURIOUS_DEFERRED;
++#endif
+ 			if (handled != desc->threads_handled_last) {
+ 				action_ret = IRQ_HANDLED;
+@@ -328,5 +350,9 @@
+ 			 * by one hard interrupt. Not a real problem.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			desc->spurious_deferred = false;
++#else
+ 			desc->threads_handled_last &= ~SPURIOUS_DEFERRED;
++#endif
+ 		}
+ 	}
+--- a/kernel/irq/resend.c
++++ b/kernel/irq/resend.c
+@@ -130,5 +130,9 @@
+ 	 */
+ 	if (irq_settings_is_level(desc)) {
++#ifdef __K3_NATIVE_T27__
++		desc->istate = k3_flags_word_clear(desc->istate, IRQS_PENDING);
++#else
+ 		desc->istate &= ~IRQS_PENDING;
++#endif
+ 		return -EINVAL;
+ 	}
+@@ -140,5 +144,9 @@
+ 		return 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	desc->istate = k3_flags_word_clear(desc->istate, IRQS_PENDING);
++#else
+ 	desc->istate &= ~IRQS_PENDING;
++#endif
+ 
+ 	if (!try_retrigger(desc))
+--- a/kernel/irq/devres.c
++++ b/kernel/irq/devres.c
+@@ -1,3 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/module.h>
+ #include <linux/interrupt.h>
