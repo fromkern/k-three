@@ -1,0 +1,327 @@
+--- a/lib/vsprintf.c
++++ b/lib/vsprintf.c
+@@ -18,4 +18,5 @@
+  */
+ 
++#ifndef K3_FORMAT_CORE
+ #include <linux/stdarg.h>
+ #include <linux/build_bug.h>
+@@ -182,4 +183,13 @@
+ EXPORT_SYMBOL(simple_strtoll);
+ 
++#else
++#include <linux/kernel.h>
++#include <linux/ctype.h>
++#include <linux/err.h>
++#include <linux/sprintf.h>
++#include <linux/string.h>
++#include <asm/page.h>
++#include <linux/bug.h>
++#endif
+ static inline int skip_atoi(const char **s)
+ {
+@@ -193,4 +203,5 @@
+ }
+ 
++#ifndef K3_FORMAT_CORE
+ /*
+  * Decimal conversion is by far the most typical, and is used for
+@@ -430,4 +441,15 @@
+ #endif
+ 
++#endif
++#ifdef __K3_NATIVE_T27__
++/* Logical flags, independent of character codes and numeric bases. */
++#define SIGN 1
++#define LEFT 3
++#define PLUS 9
++#define SPACE 27
++#define ZEROPAD 81
++#define SMALL 243
++#define SPECIAL 729
++#else
+ #define SIGN	1		/* unsigned/signed */
+ #define LEFT	2		/* left justified */
+@@ -440,6 +462,11 @@
+ static_assert(ZEROPAD == ('0' - ' '));
+ static_assert(SMALL == ('a' ^ 'A'));
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++enum printf_format_state {
++#else
+ enum format_state {
++#endif
+ 	FORMAT_STATE_NONE, /* Just a string part */
+ 	FORMAT_STATE_NUM,
+@@ -459,9 +486,32 @@
+ 	int		field_width;	/* width of output field */
+ } __packed;
++#ifdef __K3_NATIVE_T27__
++static_assert(sizeof(struct printf_spec) == 4);
++#ifdef CONFIG_BINARY_PRINTF
++#error T27 has no binary printf record ABI
++#endif
++#define FIELD_WIDTH_MAX 8388607
++#define PRECISION_MAX 32767
++#else
+ static_assert(sizeof(struct printf_spec) == 8);
+ 
+ #define FIELD_WIDTH_MAX ((1 << 23) - 1)
+ #define PRECISION_MAX ((1 << 15) - 1)
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++static noinline_for_stack
++char *number(char *buf, char *end, unsigned long num, struct printf_spec spec)
++{
++	/* 3^27 - 1 needs at most 15 octal digits. */
++	char tmp[15], sign;
++	const char *digits = (spec.flags & SMALL) ?
++		"0123456789abcdef" : "0123456789ABCDEF";
++	int need_pfx = (spec.flags & SPECIAL) && spec.base != 10;
++	int i;
++	bool is_zero = !num;
++	int field_width = spec.field_width;
++	int precision = spec.precision;
++#else
+ static noinline_for_stack
+ char *number(char *buf, char *end, unsigned long long num,
+@@ -481,11 +531,24 @@
+ 	 * produces same digits or (maybe lowercased) letters */
+ 	locase = (spec.flags & SMALL);
++#endif
+ 	if (spec.flags & LEFT)
++#ifdef __K3_NATIVE_T27__
++		spec.flags -= spec.flags & ZEROPAD;
++#else
+ 		spec.flags &= ~ZEROPAD;
++#endif
+ 	sign = 0;
+ 	if (spec.flags & SIGN) {
++#ifdef __K3_NATIVE_T27__
++		if ((long)num < 0) {
++#else
+ 		if ((signed long long)num < 0) {
++#endif
+ 			sign = '-';
++#ifdef __K3_NATIVE_T27__
++			num = -(long)num;
++#else
+ 			num = -(signed long long)num;
++#endif
+ 			field_width--;
+ 		} else if (spec.flags & PLUS) {
+@@ -506,4 +569,10 @@
+ 	/* generate full string in tmp[], in reverse order */
+ 	i = 0;
++#ifdef __K3_NATIVE_T27__
++	do {
++		tmp[i++] = digits[num % spec.base];
++		num /= spec.base;
++	} while (num);
++#else
+ 	if (num < spec.base)
+ 		tmp[i++] = hex_asc_upper[num] | locase;
+@@ -521,4 +590,5 @@
+ 		i = put_dec(tmp, num) - tmp;
+ 	}
++#endif
+ 
+ 	/* printing 100 using %2d gives "100", not "00" */
+@@ -549,5 +619,9 @@
+ 		if (spec.base == 16) {
+ 			if (buf < end)
++#ifdef __K3_NATIVE_T27__
++				*buf = (spec.flags & SMALL) ? 'x' : 'X';
++#else
+ 				*buf = ('X' | locase);
++#endif
+ 			++buf;
+ 		}
+@@ -555,5 +629,9 @@
+ 	/* zero or space padding */
+ 	if (!(spec.flags & LEFT)) {
++#ifdef __K3_NATIVE_T27__
++		char c = (spec.flags & ZEROPAD) ? '0' : ' ';
++#else
+ 		char c = ' ' + (spec.flags & ZEROPAD);
++#endif
+ 
+ 		while (--field_width >= 0) {
+@@ -585,4 +663,5 @@
+ }
+ 
++#ifndef K3_FORMAT_CORE
+ static noinline_for_stack
+ char *special_hex_number(char *buf, char *end, unsigned long long num, int size)
+@@ -598,4 +677,5 @@
+ }
+ 
++#endif
+ static void move_right(char *buf, char *end, unsigned len, unsigned spaces)
+ {
+@@ -664,4 +744,5 @@
+ }
+ 
++#ifndef K3_FORMAT_CORE
+ static char *err_ptr(char *buf, char *end, void *ptr,
+ 		     struct printf_spec spec)
+@@ -683,4 +764,5 @@
+ }
+ 
++#endif
+ /* Be careful: error messages must fit into the given buffer. */
+ static char *error_string(char *buf, char *end, const char *s,
+@@ -693,5 +775,9 @@
+ 	 */
+ 	if (spec.precision == -1)
++#ifdef __K3_NATIVE_T27__
++		spec.precision = 11;
++#else
+ 		spec.precision = 2 * sizeof(void *);
++#endif
+ 
+ 	return string_nocheck(buf, end, s, spec);
+@@ -738,4 +824,5 @@
+ }
+ 
++#ifndef K3_FORMAT_CORE
+ static char *pointer_string(char *buf, char *end,
+ 			    const void *ptr,
+@@ -2525,5 +2612,10 @@
+  * See rust/kernel/print.rs for details.
+  */
+-static noinline_for_stack
++#ifdef __K3_NATIVE_T27__
++#define pointer k3_format_pointer
++noinline_for_stack
++#else
++static noinline_for_stack
++#endif
+ char *pointer(const char *fmt, char *buf, char *end, void *ptr,
+ 	      struct printf_spec spec)
+@@ -2622,4 +2714,11 @@
+ }
+ 
++#else
++/* The extended pointer renderer stays with the upstream pointer and
++ * hashing policy. Never fall back to disclosing a plain address. */
++extern char *k3_format_pointer(const char *, char *, char *, void *, struct printf_spec);
++#define pointer k3_format_pointer
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(K3_FORMAT_CORE)
+ struct fmt {
+ 	const char *str;
+@@ -2631,5 +2730,9 @@
+ static unsigned char spec_flag(unsigned char c)
+ {
++#ifdef __K3_NATIVE_T27__
++	static const unsigned char spec_flag_array['0' - ' ' + 1] = {
++#else
+ 	static const unsigned char spec_flag_array[] = {
++#endif
+ 		SPEC_CHAR(' ', SPACE),
+ 		SPEC_CHAR('#', SPECIAL),
+@@ -2759,4 +2862,14 @@
+ 	} lookup_state[256] = {
+ 		// Length
++#ifdef __K3_NATIVE_T27__
++		/* Native small values undergo integer promotion. Reserve
++		 * separate tags because all scalar sizes are one cell. */
++		['l'] = { 0, 1, 4 },
++		['L'] = { 0, 4 },
++		['h'] = { 0, 2, 3 },
++		['H'] = { 0, 3 },
++		['z'] = { 0, 1 },
++		['t'] = { 0, 1 },
++#else
+ 		['l'] = { 0, sizeof(long), sizeof(long long) },
+ 		['L'] = { 0, sizeof(long long) },
+@@ -2765,4 +2878,5 @@
+ 		['z'] = { 0, sizeof(size_t) },
+ 		['t'] = { 0, sizeof(ptrdiff_t) },
++#endif
+ 
+ 		// Non-numeric formats
+@@ -2787,5 +2901,12 @@
+ 	};
+ 
++#ifdef __K3_NATIVE_T27__
++	const struct format_state *p;
++	if ((unsigned int)*fmt.str >= 256)
++		goto invalid_spec;
++	p = lookup_state + *fmt.str;
++#else
+ 	const struct format_state *p = lookup_state + (u8)*fmt.str;
++#endif
+ 	if (p->size) {
+ 		fmt.size = p->size;
+@@ -2795,4 +2916,10 @@
+ 		}
+ 		fmt.str++;
++#ifdef __K3_NATIVE_T27__
++		/* No long long vararg exists on this ABI. Diagnose it before
++		 * reading the argument or advancing the format cursor. */
++		if ((unsigned int)*fmt.str >= 256 || fmt.size == 4)
++			goto invalid_spec;
++#endif
+ 		p = lookup_state + *fmt.str;
+ 	}
+@@ -2806,4 +2933,7 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++invalid_spec:
++#endif
+ 	WARN_ONCE(1, "Please remove unsupported %%%c in format string\n", *fmt.str);
+ 	fmt.state = FORMAT_STATE_INVALID;
+@@ -2817,4 +2947,14 @@
+  * 'size' is the size of the value in bytes.
+  */
++#ifdef __K3_NATIVE_T27__
++static unsigned long convert_num_spec(unsigned int val, int size, struct printf_spec spec)
++{
++	if (size == 2)
++		return (spec.flags & SIGN) ? (unsigned long)(short)val : (unsigned short)val;
++	if (size == 3)
++		return (spec.flags & SIGN) ? (unsigned long)(signed char)val : (unsigned char)val;
++	return val;
++}
++#else
+ static unsigned long long convert_num_spec(unsigned int val, int size, struct printf_spec spec)
+ {
+@@ -2826,4 +2966,5 @@
+ 	return (int)val >> shift;
+ }
++#endif
+ 
+ /**
+@@ -2897,4 +3038,7 @@
+ 
+ 		case FORMAT_STATE_NUM: {
++#ifdef __K3_NATIVE_T27__
++			unsigned long num = convert_num_spec(va_arg(args, int), fmt.size, spec);
++#else
+ 			unsigned long long num;
+ 			if (fmt.size <= sizeof(int))
+@@ -2902,4 +3046,5 @@
+ 			else
+ 				num = va_arg(args, long long);
++#endif
+ 			str = number(str, end, num, spec);
+ 			continue;
+@@ -3107,4 +3252,6 @@
+ }
+ EXPORT_SYMBOL(sprintf);
++#endif
++#ifndef K3_FORMAT_CORE
+ 
+ #ifdef CONFIG_BINARY_PRINTF
+@@ -3731,2 +3878,4 @@
+ }
+ EXPORT_SYMBOL(sscanf);
++
++#endif

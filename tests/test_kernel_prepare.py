@@ -1090,6 +1090,19 @@ halt
     (source/'arch/k3/lib/k3-irq-claim.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-irq-claim')
     extra.append(('k3-irq-claim',[start,out/'arch/k3/lib/k3-irq-claim.o',*native],2000000))
+    printf=(source/'lib/vsprintf.c').read_text()
+    begin=printf.rindex('#ifdef __K3_NATIVE_T27__',0,printf.index('/* Logical flags,'))
+    numbers=printf[begin:printf.index('#ifndef K3_FORMAT_CORE',begin)]
+    begin=printf.index('#define SPEC_CHAR')
+    numbers+=printf[begin:printf.index('static void set_field_width',begin)]
+    tq=(source/'lib/timerqueue.c').read_text()
+    order=tq[tq.index('#define __node_2_tq'):tq.index('/**')]
+    for stem,marker,body_src in [('k3-print-number','/* upstream numeric formatter */',numbers),
+                                 ('k3-timerqueue-order','/* upstream ordering */',order)]:
+        fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text().replace(marker,body_src)
+        (source/'arch/k3/lib'/(stem+'.c')).write_text(fixture)
+        build_unit('arch/k3/lib',stem)
+        extra.append((stem,[start,out/('arch/k3/lib/'+stem+'.o'),*native],2000000))
     wheel=(source/'kernel/time/timer.c').read_text()
     geo=wheel[wheel.index('/* Clock divisor for the next level */'):wheel.index('#define WHEEL_SIZE')]
     states=wheel.index('static inline unsigned int k3_timer_bits(')
@@ -1256,6 +1269,11 @@ halt
         for directory, unit, deps, providers in (
             ('lib','string_helpers',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word','fn_snprintf','fn_hex_to_bin'},
              {'fn_strim','fn_skip_spaces','fn_match_string','fn_sysfs_streq','fn_string_get_size'}),
+            ('arch/k3/lib','format',{'fn_k3_format_pointer','fn_k3_is_error_pointer',
+                                      'fn_warn_slowpath_fmt','g__ctype'},
+             {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf'}),
+            ('lib','timerqueue',{'fn_k3_s54_compare','fn_rb_insert_color','fn_rb_erase','fn_rb_next'},
+             {'fn_timerqueue_add','fn_timerqueue_del','fn_timerqueue_iterate_next'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
             ('kernel/time','timer',{'fn_find_next_bit','fn_hrtimer_run_queues',

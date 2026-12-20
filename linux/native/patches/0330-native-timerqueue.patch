@@ -1,0 +1,25 @@
+--- a/lib/timerqueue.c
++++ b/lib/timerqueue.c
+@@ -10,6 +10,12 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/bug.h>
+ #include <linux/timerqueue.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_ktime.h>
++#endif
+ #include <linux/rbtree.h>
+ #include <linux/export.h>
+@@ -20,5 +26,9 @@
+ static inline bool __timerqueue_less(struct rb_node *a, const struct rb_node *b)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_ktime_before(&__node_2_tq(a)->expires, &__node_2_tq(b)->expires);
++#else
+ 	return __node_2_tq(a)->expires < __node_2_tq(b)->expires;
++#endif
+ }
+ 
