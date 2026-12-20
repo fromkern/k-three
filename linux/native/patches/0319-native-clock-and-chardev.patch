@@ -1,0 +1,343 @@
+--- a/kernel/time/time.c
++++ b/kernel/time/time.c
+@@ -25,4 +25,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/kernel.h>
+@@ -38,7 +41,13 @@
+ 
+ #include <linux/uaccess.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT) || defined(CONFIG_COMPAT_32BIT_TIME)
+ #include <linux/compat.h>
++#endif
+ #include <asm/unistd.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_time_wire.h>
++#include <asm/k3_wire.h>
++#endif
+ #include <generated/timeconst.h>
+ #include "timekeeping.h"
+@@ -145,5 +154,11 @@
+ 
+ 		ktime_get_real_ts64(&ts);
++#ifdef __K3_NATIVE_T27__
++		if (ts.tv_sec.high)
++			return -EOVERFLOW;
++		if (put_user(ts.tv_sec.low, &tv->tv_sec) ||
++#else
+ 		if (put_user(ts.tv_sec, &tv->tv_sec) ||
++#endif
+ 		    put_user(ts.tv_nsec / 1000, &tv->tv_usec))
+ 			return -EFAULT;
+@@ -204,5 +219,10 @@
+ 
+ 	if (tv) {
++#ifdef __K3_NATIVE_T27__
++		new_ts.tv_sec.high = 0;
++		if (get_user(new_ts.tv_sec.low, &tv->tv_sec) ||
++#else
+ 		if (get_user(new_ts.tv_sec, &tv->tv_sec) ||
++#endif
+ 		    get_user(new_ts.tv_nsec, &tv->tv_usec))
+ 			return -EFAULT;
+@@ -229,5 +249,11 @@
+ 
+ 		ktime_get_real_ts64(&ts);
++#ifdef __K3_NATIVE_T27__
++		if (ts.tv_sec.high)
++			return -EOVERFLOW;
++		if (put_user(ts.tv_sec.low, &tv->tv_sec) ||
++#else
+ 		if (put_user(ts.tv_sec, &tv->tv_sec) ||
++#endif
+ 		    put_user(ts.tv_nsec / 1000, &tv->tv_usec))
+ 			return -EFAULT;
+@@ -248,5 +274,10 @@
+ 
+ 	if (tv) {
++#ifdef __K3_NATIVE_T27__
++		new_ts.tv_sec.high = 0;
++		if (get_user(new_ts.tv_sec.low, &tv->tv_sec) ||
++#else
+ 		if (get_user(new_ts.tv_sec, &tv->tv_sec) ||
++#endif
+ 		    get_user(new_ts.tv_nsec, &tv->tv_usec))
+ 			return -EFAULT;
+@@ -453,4 +484,39 @@
+ 		const unsigned int min, const unsigned int sec)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* March-based Gregorian years repeat every 146097 days.
++	 * Split into eras before multiplying to keep the full unsigned year.
++	 */
++	unsigned long era = year0 / 400, year = year0 % 400;
++	unsigned long mon = mon0;
++	__k3_u54 cycle = { 146097UL * 86400UL, 0 }, cycles;
++	time64_t base, delta, result;
++	long days;
++
++	if (mon <= 2) {
++		mon += 10;
++		if (!year && era) {
++			year = 400;
++			era--;
++		}
++		if (year)
++			year--;
++		else
++			year = 399; /* January/February of year zero */
++	} else {
++		mon -= 2;
++	}
++	days = (long)(year * 365 + year / 4 - year / 100 + 367 * mon / 12 + day) - 719499;
++	if (!year0 && mon0 <= 2)
++		days -= 146097;
++	cycles = (__k3_u54){ era, 0 };
++	k3_u54_mul_wrap(&cycles, &cycle, &cycles);
++	k3_s54_from_magnitude(&cycles, false, &base);
++	delta = (time64_t){ days * 86400L + (long)hour * 3600L +
++			     (long)min * 60L + (long)sec, 0 };
++	if (!k3_s54_combine(&base, &delta, false, 0, &result))
++		__builtin_trap();
++	return result;
++#else
+ 	unsigned int mon = mon0, year = year0;
+ 
+@@ -467,4 +533,5 @@
+ 	  )*60 + min /* now have minutes */
+ 	)*60 + sec; /* finally seconds */
++#endif
+ }
+ EXPORT_SYMBOL(mktime64);
+@@ -472,8 +539,20 @@
+ struct __kernel_old_timeval ns_to_kernel_old_timeval(s64 nsec)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* This legacy entry explicitly accepts an s64 octet record. */
++	struct timespec64 ts;
++	struct __kernel_old_timeval tv;
++	time64_t value;
++
++	if (!k3_time_decode_le64(&nsec, &value))
++		__builtin_trap();
++	k3_ns_to_timespec64(&value, &ts);
++	tv.tv_sec = ts.tv_sec.low;
++#else
+ 	struct timespec64 ts = ns_to_timespec64(nsec);
+ 	struct __kernel_old_timeval tv;
+ 
+ 	tv.tv_sec = ts.tv_sec;
++#endif
+ 	tv.tv_usec = (suseconds_t)ts.tv_nsec / 1000;
+ 
+@@ -495,4 +574,11 @@
+  * For negative values only the tv_sec field is negative !
+  */
++#ifdef __K3_NATIVE_T27__
++void set_normalized_timespec64(struct timespec64 *ts, time64_t sec, time64_t nsec)
++{
++	if (!k3_set_normalized_timespec64(ts, &sec, &nsec))
++		__builtin_trap();
++}
++#else
+ void set_normalized_timespec64(struct timespec64 *ts, time64_t sec, s64 nsec)
+ {
+@@ -515,4 +601,5 @@
+ 	ts->tv_nsec = nsec;
+ }
++#endif
+ EXPORT_SYMBOL(set_normalized_timespec64);
+ 
+@@ -523,4 +610,13 @@
+  * Return: the timespec64 representation of the nsec parameter.
+  */
++#ifdef __K3_NATIVE_T27__
++struct timespec64 ns_to_timespec64(time64_t nsec)
++{
++	struct timespec64 ts;
++
++	k3_ns_to_timespec64(&nsec, &ts);
++	return ts;
++}
++#else
+ struct timespec64 ns_to_timespec64(s64 nsec)
+ {
+@@ -543,4 +639,5 @@
+ 	return ts;
+ }
++#endif
+ EXPORT_SYMBOL(ns_to_timespec64);
+ 
+@@ -853,4 +950,7 @@
+ 	struct timespec64 res;
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_timespec64_add_safe(&lhs, &rhs, &res);
++#else
+ 	set_normalized_timespec64(&res, (timeu64_t) lhs.tv_sec + rhs.tv_sec,
+ 			lhs.tv_nsec + rhs.tv_nsec);
+@@ -861,4 +961,5 @@
+ 	}
+ 
++#endif
+ 	return res;
+ }
+@@ -887,6 +988,8 @@
+ 
+ 	/* Zero out the padding in compat mode */
++#ifndef __K3_NATIVE_T27__
+ 	if (in_compat_syscall())
+ 		kts.tv_nsec &= 0xFFFFFFFFUL;
++#endif
+ 
+ 	/* In 32-bit mode, this drops the padding */
+@@ -917,4 +1020,25 @@
+ EXPORT_SYMBOL_GPL(put_timespec64);
+ 
++#ifdef __K3_NATIVE_T27__
++/* Only the legacy time32 interface uses signed four-octet fields. */
++static bool k3_old_time_read(const s32 *field, long *value)
++{
++	unsigned long raw;
++
++	if (!k3_wire_get(field->octets, 4, 0, 32, &raw))
++		return false;
++	*value = raw < 2147483648UL ? (long)raw : (long)raw - 4294967296L;
++	return true;
++}
++
++static bool k3_old_time_write(long value, s32 *field)
++{
++	if (value < -2147483648L || value > 2147483647L)
++		return false;
++	return k3_wire_put(field->octets, 4, 0, 32,
++			   value < 0 ? value + 4294967296L : value);
++}
++#endif
++
+ static int __get_old_timespec32(struct timespec64 *ts64,
+ 				   const struct old_timespec32 __user *cts)
+@@ -927,6 +1051,16 @@
+ 		return -EFAULT;
+ 
++#ifdef __K3_NATIVE_T27__
++	long seconds, nanos;
++
++	if (!k3_old_time_read(&ts.tv_sec, &seconds) ||
++	    !k3_old_time_read(&ts.tv_nsec, &nanos))
++		return -EINVAL;
++	ts64->tv_sec = (time64_t){ seconds, 0 };
++	ts64->tv_nsec = nanos;
++#else
+ 	ts64->tv_sec = ts.tv_sec;
+ 	ts64->tv_nsec = ts.tv_nsec;
++#endif
+ 
+ 	return 0;
+@@ -936,8 +1070,16 @@
+ 				   struct old_timespec32 __user *cts)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct old_timespec32 ts = { 0 };
++
++	if (ts64->tv_sec.high || !k3_old_time_write(ts64->tv_sec.low, &ts.tv_sec) ||
++	    !k3_old_time_write(ts64->tv_nsec, &ts.tv_nsec))
++		return -EOVERFLOW;
++#else
+ 	struct old_timespec32 ts = {
+ 		.tv_sec = ts64->tv_sec,
+ 		.tv_nsec = ts64->tv_nsec
+ 	};
++#endif
+ 	return copy_to_user(cts, &ts, sizeof(ts)) ? -EFAULT : 0;
+ }
+@@ -954,8 +1096,12 @@
+ int get_old_timespec32(struct timespec64 *ts, const void __user *uts)
+ {
++#ifdef __K3_NATIVE_T27__
++	return __get_old_timespec32(ts, uts);
++#else
+ 	if (COMPAT_USE_64BIT_TIME)
+ 		return copy_from_user(ts, uts, sizeof(*ts)) ? -EFAULT : 0;
+ 	else
+ 		return __get_old_timespec32(ts, uts);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(get_old_timespec32);
+@@ -973,8 +1119,12 @@
+ int put_old_timespec32(const struct timespec64 *ts, void __user *uts)
+ {
++#ifdef __K3_NATIVE_T27__
++	return __put_old_timespec32(ts, uts);
++#else
+ 	if (COMPAT_USE_64BIT_TIME)
+ 		return copy_to_user(uts, ts, sizeof(*ts)) ? -EFAULT : 0;
+ 	else
+ 		return __put_old_timespec32(ts, uts);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(put_old_timespec32);
+@@ -1036,8 +1186,14 @@
+ {
+ 
++#ifdef __K3_NATIVE_T27__
++	int ret = __get_old_timespec32(&its->it_interval, &uits->it_interval);
++
++	return ret ? ret : __get_old_timespec32(&its->it_value, &uits->it_value);
++#else
+ 	if (__get_old_timespec32(&its->it_interval, &uits->it_interval) ||
+ 	    __get_old_timespec32(&its->it_value, &uits->it_value))
+ 		return -EFAULT;
+ 	return 0;
++#endif
+ }
+ EXPORT_SYMBOL_GPL(get_old_itimerspec32);
+@@ -1054,8 +1210,14 @@
+ 			struct old_itimerspec32 __user *uits)
+ {
++#ifdef __K3_NATIVE_T27__
++	int ret = __put_old_timespec32(&its->it_interval, &uits->it_interval);
++
++	return ret ? ret : __put_old_timespec32(&its->it_value, &uits->it_value);
++#else
+ 	if (__put_old_timespec32(&its->it_interval, &uits->it_interval) ||
+ 	    __put_old_timespec32(&its->it_value, &uits->it_value))
+ 		return -EFAULT;
+ 	return 0;
++#endif
+ }
+ EXPORT_SYMBOL_GPL(put_old_itimerspec32);
+--- a/include/linux/time64.h
++++ b/include/linux/time64.h
+@@ -10,4 +10,8 @@
+ #include <uapi/linux/time.h>
+ #define PSEC_PER_NSEC 1000L
++void set_normalized_timespec64(struct timespec64 *ts, time64_t sec, time64_t nsec);
++struct timespec64 ns_to_timespec64(time64_t nsec);
++struct timespec64 timespec64_add_safe(const struct timespec64 lhs,
++				       const struct timespec64 rhs);
+ _Static_assert(NSEC_PER_SEC == K3_NS_PER_SEC, "native time scale");
+ #else
+--- a/fs/char_dev.c
++++ b/fs/char_dev.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/init.h>
+ #include <linux/fs.h>
+@@ -22,5 +25,7 @@
+ #include <linux/mutex.h>
+ #include <linux/backing-dev.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TTY)
+ #include <linux/tty.h>
++#endif
+ 
+ #include "internal.h"

@@ -1108,6 +1108,16 @@ halt
         fixture.replace('/* upstream functions */','\n'.join(seek)))
     build_unit('arch/k3/lib','k3-seek')
     extra.append(('k3-seek',[start,out/'arch/k3/lib/k3-seek.o',*native],2000000))
+    clock_src=(source/'kernel/time/time.c').read_text()
+    calendar=[]
+    for signature in ('time64_t mktime64(', 'static bool k3_old_time_read(', 'static bool k3_old_time_write('):
+        begin=clock_src.index(signature)
+        calendar.append(clock_src[begin:clock_src.index('\n}',begin)+2])
+    fixture=(ROOT/'tests/linux/k3-calendar.c').read_text()
+    (source/'arch/k3/lib/k3-calendar.c').write_text(
+        fixture.replace('/* upstream functions */','\n'.join(calendar)))
+    build_unit('arch/k3/lib','k3-calendar')
+    extra.append(('k3-calendar',[start,out/'arch/k3/lib/k3-calendar.o',*native],2000000))
     frag=build_unit('mm','page_frag_cache')
     requires(frag,{'fn___alloc_pages_noprof','fn_free_frozen_pages','fn_k3_atomic_sub_and_test',
                    'fn_k3_atomic_add','fn_k3_flags_word_clear'})
@@ -1214,6 +1224,12 @@ halt
                                 'fn_import_iovec','fn_do_splice_direct'},
              {'fn_vfs_llseek','fn_default_llseek','fn_generic_file_llseek_size','fn_generic_write_checks',
               'fn_vfs_copy_file_range','fn_sys_copy_file_range','fn_sys_llseek'}),
+            ('kernel/time','time',{'fn_k3_u54_mul_wrap','fn_k3_time_decode_le64','fn_k3_ns_to_timespec64',
+                                   'fn_k3_timespec64_add_safe','fn_ktime_get_real_ts64','fn_do_settimeofday64'},
+             {'fn_mktime64','fn_get_timespec64','fn_put_timespec64','fn_get_old_timespec32',
+              'fn_put_old_timespec32','fn_sys_gettimeofday','fn_sys_settimeofday'}),
+            ('fs','char_dev',{'fn_kobj_map','fn_kobj_lookup','fn_device_add','fn_device_del'},
+             {'fn_cdev_add','fn_cdev_put','fn_cdev_del','fn_alloc_chrdev_region'}),
             ('fs','exec',{'fn_do_filp_open','fn_fput','fn_kernel_read','fn_getname_kernel',
                           'fn_putname','fn_k3_task_flags_clear','fn_k3_task_flags_test','fn_flush_thread'},
              {'fn_kernel_execve','fn_copy_string_kernel','fn_begin_new_exec','fn_sys_execve',
