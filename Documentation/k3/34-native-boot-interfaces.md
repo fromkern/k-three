@@ -228,9 +228,8 @@ not a trap, syscall number assignment or userspace ABI.
   scheduler and lock code. The saved frame belongs to the task, outside
   the five-cell thread structure. Fork clears it. This is a kernel
   convention and gives userspace no stack inspection interface.
-- Kbuild emits 28-cell stop, RT, fair and idle class records in the
+- Kbuild emits 28-cell stop, deadline, RT, fair and idle class records in the
   boot configuration. The linker orders classes by scheduler priority.
-  The deadline class and the actual context switch remain dependencies.
   There is no verified scheduler startup or task handoff.
 - A virtual clock is a pair of natural T27 limbs. Its differences use
   signed T54 values. The weighted average rounds toward minus infinity.
@@ -240,9 +239,44 @@ not a trap, syscall number assignment or userspace ABI.
   100,000 through 100,000,000 ns. No sched_setattr syscall is verified.
 - Normal and reclaimable kmalloc tables use indices 2 through 7 for
   9 through 2187 cells. SLUB packs used count, capacity and frozen state
-  into one cell (13, 13 and 1 trits). The component tests cover layout
-  and arithmetic. They do not establish a working heap or page allocator.
+  into one cell (13, 13 and 1 trits). The UP per-CPU update checks
+  both the freelist pointer and transaction ID with local IRQs saved.
+  Kbuild emits slub.o. Allocation, reclaim and freeing have yet to run
+  together on a live heap.
 - Static keys retain the upstream count test. Invalid pointer types
   fail at compilation. Guest tests check both initial states and count
   changes. The counting semaphore object imports the real timeout and
   wake queue paths. Blocking and wakeup have not run end to end.
+
+### Native scheduler and entropy boundaries
+
+- CPU accounting stores natural T54 nanoseconds. Tick updates and counter
+  snapshots save and restore local IRQ state on UP. Adjusted task time
+  uses the existing locked T54 split. Virtual CPU time, separate IRQ
+  clocks, paravirtual steal time and SMP accounting are unsupported.
+- The Linux sched_attr record retains its published little-endian octets
+  in separate cells. Signed nice and the keep-policy sentinel use the
+  signed 32-bit encoding. Runtime, deadline and period become T54 values.
+  The internal schedutil flag stays outside the seven public flags.
+  Guest arithmetic tests cover bandwidth admission, zero-lag time,
+  replenishment overflow checks and signed parameters. They do not
+  exercise syscall entry, hrtimer delivery or a real task handoff.
+- BLAKE2s consumes octets. A raw kernel storage cell entering the input
+  pool is encoded as six little-endian octets. The interrupt accumulator
+  uses full SipHash lanes so a clock or pointer fits without truncation.
+  Only the first two of four lanes enter each snapshot. Queue state is
+  separate from the event count. No extra entropy is credited for
+  encoding cells or for running the mixer.
+- The RNG adapter still depends on the upstream CRNG provider. No
+  userspace randomness, readiness or blocking guarantee is available.
+- Kbuild compiles the upstream RNG provider. The provider exports
+  k3_get_random_octets for the native adapter. The adapter owns
+  get_random_bytes and the typed draws. ChaCha keeps 16 consecutive
+  four-octet words so key erasure can overwrite words 4 through 11.
+  The generic block updates counter word 12. The CRNG caller carries
+  into word 13. Unsupported round counts trap on K3.
+- Linux ioctl command numbers retain the direction, size, type and
+  number fields of 2, 14, 8 and 8 bits respectively. Size counts T27
+  storage cells. RNDGETENTCNT uses one cell and RNDADDENTROPY encodes
+  a two-cell header. This validates command encoding only. The kernel
+  still needs iterator copies and file operations before device use.
