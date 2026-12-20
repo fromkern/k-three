@@ -1030,7 +1030,7 @@ halt
                 raise ValueError('invalid native kmalloc cache row '+str(index))
         # One contiguous callback table per built-in scheduling class.
         stride=None
-        for name,unit in [('idle','idle'),('rt','rt_policy'),('stop','stop_task'),('fair','fair')]:
+        for name,unit in [('idle','idle'),('rt','rt_policy'),('stop','stop_task'),('fair','fair'),('dl','build_policy')]:
             table=idle if unit=='idle' else build_unit('kernel/sched',unit)
             record=next(sec for sec in table['sections'] if sec['name']=='__'+name+'_sched_class')
             if stride is None:stride=record['size']
@@ -1043,6 +1043,14 @@ halt
                 raise ValueError('unresolved static key type check in '+name)
             if unit=='fair':requires(table,{'fn_k3_update_se','fn_dl_server_update','fn_k3_wire_get',
                                             'fn_k3_u54_muldiv','fn___update_load_avg_cfs_rq'})
+            if unit=='build_policy':
+                requires(table,{'fn_k3_deadline_before','fn_k3_u54_muldiv','fn_cpudl_set',
+                                'fn_hrtimer_forward','fn_hrtimer_active','fn_k3_wire_get'})
+                exported={sym['name'] for sym in table['symbols'] if sym['global']}
+                expected={'fn_init_dl_rq','fn_init_dl_bw','fn_sched_init_dl_servers',
+                          'fn_dl_server_update','fn_dl_server_update_idle','fn_dl_server_start'}
+                if expected-exported:
+                    raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
@@ -1258,7 +1266,25 @@ halt
     (source/'arch/k3/lib/k3-open-ops.c').write_bytes((ROOT/'tests/linux/k3-open-ops.c').read_bytes())
     build_unit('arch/k3/lib','k3-open-ops')
     extra.append(('k3-open',[start,out/'arch/k3/lib/k3-open-ops.o',out/'fs/open_flags.o',*native],2000000))
-    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim','scan','async','dl-params')
+    # Keep the scheduler vectors separate from the VFS instruction budget.
+    deadline=[]
+    for stem in ('k3-dl-params-ops','k3-dl-account-ops'):
+        (source/'arch/k3/lib'/(stem+'.c')).write_bytes((ROOT/'tests/linux'/(stem+'.c')).read_bytes())
+        build_unit('arch/k3/lib',stem)
+        deadline.append(out/'arch/k3/lib'/(stem+'.o'))
+    (source/'arch/k3/lib/k3-dl.c').write_text('''int k3_dl_params_ops(void);
+int k3_dl_account_ops(void);
+int main(void)
+{
+    int result = k3_dl_params_ops();
+    if (result) return -result;
+    result = k3_dl_account_ops();
+    return result ? -result : 42;
+}
+''')
+    build_unit('arch/k3/lib','k3-dl')
+    extra.append(('k3-dl',[start,out/'arch/k3/lib/k3-dl.o',*deadline,*native],2000000))
+    units=('offset','exec','nommu','epoll','inet','seq','tlb','sched-clock','bvec','switch-count','iov','irq-work','syscall','pagemap','frequency','printk','irqd','clocksource','devkmsg','irq-settings','boot-sync','nbcon','mman','cell','sched-capacity','bio','ptrace','writeback','readahead','sys','swap','truncate','hash','wq','bsearch','params','reclaim','scan','async')
     imports=[]
     body=[]
     build_unit('lib','ctype')

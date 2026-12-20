@@ -1,0 +1,1161 @@
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -2132,6 +2132,11 @@
+ extern int cpuset_cpumask_can_shrink(const struct cpumask *cur, const struct cpumask *trial);
+ extern int task_can_attach(struct task_struct *p);
++#ifdef __K3_NATIVE_T27__
++extern int dl_bw_alloc(int cpu, __k3_u54 dl_bw);
++extern void dl_bw_free(int cpu, __k3_u54 dl_bw);
++#else
+ extern int dl_bw_alloc(int cpu, u64 dl_bw);
+ extern void dl_bw_free(int cpu, u64 dl_bw);
++#endif
+ 
+ /* do_set_cpus_allowed() - consider using set_cpus_allowed_ptr() instead */
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -47,3 +47,4 @@
+ obj-$(CONFIG_K3) += rt_policy.o stop_task.o
+ obj-$(CONFIG_K3) += runtime.o
+-obj-$(CONFIG_K3) += cpudeadline.o cputime.o
++CFLAGS_syscalls.o += -DDISABLE_BRANCH_PROFILING
++obj-$(CONFIG_K3) += cpudeadline.o cputime.o syscalls.o
+--- a/kernel/sched/build_policy.c
++++ b/kernel/sched/build_policy.c
+@@ -87,3 +87,5 @@
+ #endif
+ 
++#ifndef __K3_NATIVE_T27__
+ #include "syscalls.c"
++#endif
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -418,5 +418,9 @@
+ extern int  dl_cpuset_cpumask_can_shrink(const struct cpumask *cur, const struct cpumask *trial);
+ extern int  dl_bw_deactivate(int cpu);
++#ifdef __K3_NATIVE_T27__
++extern __k3_u54 dl_scaled_delta_exec(struct rq *rq, struct sched_dl_entity *dl_se, __k3_u54 delta_exec);
++#else
+ extern s64 dl_scaled_delta_exec(struct rq *rq, struct sched_dl_entity *dl_se, s64 delta_exec);
++#endif
+ /*
+  * SCHED_DEADLINE supports servers (nested scheduling) with the following
+@@ -484,5 +488,9 @@
+ extern void __dl_server_attach_root(struct sched_dl_entity *dl_se, struct rq *rq);
+ extern int dl_server_apply_params(struct sched_dl_entity *dl_se,
++#ifdef __K3_NATIVE_T27__
++		    __k3_u54 runtime, __k3_u54 period, bool init);
++#else
+ 		    u64 runtime, u64 period, bool init);
++#endif
+ 
+ static inline bool dl_server_active(struct sched_dl_entity *dl_se)
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -1,3 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_dl_account.h>
++#endif
+ /*
+  * Deadline Scheduling Class (SCHED_DEADLINE)
+@@ -194,5 +197,9 @@
+ 
+ static inline
++#ifdef __K3_NATIVE_T27__
++void __dl_update(struct dl_bw *dl_b, rq_u64_t bw)
++#else
+ void __dl_update(struct dl_bw *dl_b, s64 bw)
++#endif
+ {
+ 	struct root_domain *rd = container_of(dl_b, struct root_domain, dl_bw);
+@@ -204,38 +211,84 @@
+ 		struct rq *rq = cpu_rq(i);
+ 
++#ifdef __K3_NATIVE_T27__
++		rq->dl.extra_bw = k3_pelt_add(rq->dl.extra_bw, bw);
++#else
+ 		rq->dl.extra_bw += bw;
++#endif
+ 	}
+ }
+ 
+ static inline
++#ifdef __K3_NATIVE_T27__
++void __dl_sub(struct dl_bw *dl_b, rq_u64_t tsk_bw, int cpus)
++#else
+ void __dl_sub(struct dl_bw *dl_b, u64 tsk_bw, int cpus)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	dl_b->total_bw = k3_rq_sub(dl_b->total_bw, tsk_bw);
++	k3_u54_div_word(&tsk_bw, cpus);
++	__dl_update(dl_b, tsk_bw);
++#else
+ 	dl_b->total_bw -= tsk_bw;
+ 	__dl_update(dl_b, (s32)tsk_bw / cpus);
++#endif
+ }
+ 
+ static inline
++#ifdef __K3_NATIVE_T27__
++void __dl_add(struct dl_bw *dl_b, rq_u64_t tsk_bw, int cpus)
++#else
+ void __dl_add(struct dl_bw *dl_b, u64 tsk_bw, int cpus)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	dl_b->total_bw = k3_pelt_add(dl_b->total_bw, tsk_bw);
++	k3_u54_div_word(&tsk_bw, cpus);
++	__dl_update(dl_b, k3_rq_sub((rq_u64_t){}, tsk_bw));
++#else
+ 	dl_b->total_bw += tsk_bw;
+ 	__dl_update(dl_b, -((s32)tsk_bw / cpus));
++#endif
+ }
+ 
+ static inline bool
++#ifdef __K3_NATIVE_T27__
++__dl_overflow(struct dl_bw *dl_b, unsigned long cap, rq_u64_t old_bw, rq_u64_t new_bw)
++#else
+ __dl_overflow(struct dl_bw *dl_b, unsigned long cap, u64 old_bw, u64 new_bw)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	return k3_bw_exceeded(dl_b->bw, cap, dl_b->total_bw, old_bw, new_bw);
++#else
+ 	return dl_b->bw != -1 &&
+ 	       cap_scale(dl_b->bw, cap) < dl_b->total_bw - old_bw + new_bw;
++#endif
+ }
+ 
+ static inline
++#ifdef __K3_NATIVE_T27__
++void __add_running_bw(rq_u64_t dl_bw, struct dl_rq *dl_rq)
++#else
+ void __add_running_bw(u64 dl_bw, struct dl_rq *dl_rq)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t old = dl_rq->running_bw;
++#else
+ 	u64 old = dl_rq->running_bw;
++#endif
+ 
+ 	lockdep_assert_rq_held(rq_of_dl_rq(dl_rq));
++#ifdef __K3_NATIVE_T27__
++	dl_rq->running_bw = k3_pelt_add(old, dl_bw);
++	WARN_ON_ONCE(k3_bw_less(dl_rq->running_bw, old));
++	WARN_ON_ONCE(k3_bw_less(dl_rq->this_bw, dl_rq->running_bw));
++#else
+ 	dl_rq->running_bw += dl_bw;
+ 	WARN_ON_ONCE(dl_rq->running_bw < old); /* overflow */
+ 	WARN_ON_ONCE(dl_rq->running_bw > dl_rq->this_bw);
++#endif
+ 	/* kick cpufreq (see the comment in kernel/sched/sched.h). */
+ 	cpufreq_update_util(rq_of_dl_rq(dl_rq), 0);
+@@ -243,13 +296,27 @@
+ 
+ static inline
++#ifdef __K3_NATIVE_T27__
++void __sub_running_bw(rq_u64_t dl_bw, struct dl_rq *dl_rq)
++#else
+ void __sub_running_bw(u64 dl_bw, struct dl_rq *dl_rq)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t old = dl_rq->running_bw;
++#else
+ 	u64 old = dl_rq->running_bw;
++#endif
+ 
+ 	lockdep_assert_rq_held(rq_of_dl_rq(dl_rq));
++#ifdef __K3_NATIVE_T27__
++	dl_rq->running_bw = k3_rq_sub(old, dl_bw);
++	if (WARN_ON_ONCE(k3_bw_less(old, dl_rq->running_bw)))
++		dl_rq->running_bw = (rq_u64_t){};
++#else
+ 	dl_rq->running_bw -= dl_bw;
+ 	WARN_ON_ONCE(dl_rq->running_bw > old); /* underflow */
+ 	if (dl_rq->running_bw > old)
+ 		dl_rq->running_bw = 0;
++#endif
+ 	/* kick cpufreq (see the comment in kernel/sched/sched.h). */
+ 	cpufreq_update_util(rq_of_dl_rq(dl_rq), 0);
+@@ -257,19 +324,46 @@
+ 
+ static inline
++#ifdef __K3_NATIVE_T27__
++void __add_rq_bw(rq_u64_t dl_bw, struct dl_rq *dl_rq)
++#else
+ void __add_rq_bw(u64 dl_bw, struct dl_rq *dl_rq)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t old = dl_rq->this_bw;
++#else
+ 	u64 old = dl_rq->this_bw;
++#endif
+ 
+ 	lockdep_assert_rq_held(rq_of_dl_rq(dl_rq));
++#ifdef __K3_NATIVE_T27__
++	dl_rq->this_bw = k3_pelt_add(old, dl_bw);
++	WARN_ON_ONCE(k3_bw_less(dl_rq->this_bw, old));
++#else
+ 	dl_rq->this_bw += dl_bw;
+ 	WARN_ON_ONCE(dl_rq->this_bw < old); /* overflow */
++#endif
+ }
+ 
+ static inline
++#ifdef __K3_NATIVE_T27__
++void __sub_rq_bw(rq_u64_t dl_bw, struct dl_rq *dl_rq)
++#else
+ void __sub_rq_bw(u64 dl_bw, struct dl_rq *dl_rq)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t old = dl_rq->this_bw;
++#else
+ 	u64 old = dl_rq->this_bw;
++#endif
+ 
+ 	lockdep_assert_rq_held(rq_of_dl_rq(dl_rq));
++#ifdef __K3_NATIVE_T27__
++	dl_rq->this_bw = k3_rq_sub(old, dl_bw);
++	if (WARN_ON_ONCE(k3_bw_less(old, dl_rq->this_bw)))
++		dl_rq->this_bw = (rq_u64_t){};
++	WARN_ON_ONCE(k3_bw_less(dl_rq->this_bw, dl_rq->running_bw));
++#else
+ 	dl_rq->this_bw -= dl_bw;
+ 	WARN_ON_ONCE(dl_rq->this_bw > old); /* underflow */
+@@ -277,4 +371,5 @@
+ 		dl_rq->this_bw = 0;
+ 	WARN_ON_ONCE(dl_rq->running_bw > dl_rq->this_bw);
++#endif
+ }
+ 
+@@ -307,5 +402,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static void dl_rq_change_utilization(struct rq *rq, struct sched_dl_entity *dl_se, rq_u64_t new_bw)
++#else
+ static void dl_rq_change_utilization(struct rq *rq, struct sched_dl_entity *dl_se, u64 new_bw)
++#endif
+ {
+ 	if (dl_se->dl_non_contending) {
+@@ -352,5 +451,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static void dl_change_utilization(struct task_struct *p, rq_u64_t new_bw)
++#else
+ static void dl_change_utilization(struct task_struct *p, u64 new_bw)
++#endif
+ {
+ 	WARN_ON_ONCE(p->dl.flags & SCHED_FLAG_SUGOV);
+@@ -423,5 +526,9 @@
+ 	struct rq *rq = rq_of_dl_se(dl_se);
+ 	struct dl_rq *dl_rq = &rq->dl;
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 zerolag_time, zero = {};
++#else
+ 	s64 zerolag_time;
++#endif
+ 
+ 	/*
+@@ -429,5 +536,9 @@
+ 	 * do nothing
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!dl_se->dl_runtime.low && !dl_se->dl_runtime.high)
++#else
+ 	if (dl_se->dl_runtime == 0)
++#endif
+ 		return;
+ 
+@@ -437,4 +548,8 @@
+ 	WARN_ON(dl_se->dl_non_contending);
+ 
++#ifdef __K3_NATIVE_T27__
++	zerolag_time = k3_dl_zero_lag(dl_se->deadline, rq_clock(rq),
++				    dl_se->runtime, dl_se->dl_period, dl_se->dl_runtime);
++#else
+ 	zerolag_time = dl_se->deadline -
+ 		 div64_long((dl_se->runtime * dl_se->dl_period),
+@@ -446,4 +561,5 @@
+ 	 */
+ 	zerolag_time -= rq_clock(rq);
++#endif
+ 
+ 	/*
+@@ -451,5 +567,9 @@
+ 	 * utilization now, instead of starting a timer
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&zerolag_time, &zero) < 0 || hrtimer_active(&dl_se->inactive_timer)) {
++#else
+ 	if ((zerolag_time < 0) || hrtimer_active(&dl_se->inactive_timer)) {
++#endif
+ 		if (dl_server(dl_se)) {
+ 			sub_running_bw(dl_se, dl_rq);
+@@ -479,5 +599,9 @@
+ 		get_task_struct(dl_task_of(dl_se));
+ 
++#ifdef __K3_NATIVE_T27__
++	hrtimer_start(timer, zerolag_time, HRTIMER_MODE_REL_HARD);
++#else
+ 	hrtimer_start(timer, ns_to_ktime(zerolag_time), HRTIMER_MODE_REL_HARD);
++#endif
+ }
+ 
+@@ -490,5 +614,9 @@
+ 	 * do nothing
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!dl_se->dl_runtime.low && !dl_se->dl_runtime.high)
++#else
+ 	if (dl_se->dl_runtime == 0)
++#endif
+ 		return;
+ 
+@@ -528,4 +656,12 @@
+ {
+ 	raw_spin_lock_init(&dl_b->lock);
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t runtime = global_rt_runtime();
++	if (runtime.low == ULONG_MAX && runtime.high == ULONG_MAX)
++		dl_b->bw = RUNTIME_INF;
++	else
++		dl_b->bw = to_ratio(global_rt_period(), runtime);
++	dl_b->total_bw = (rq_u64_t){};
++#else
+ 	if (global_rt_runtime() == RUNTIME_INF)
+ 		dl_b->bw = -1;
+@@ -533,4 +669,5 @@
+ 		dl_b->bw = to_ratio(global_rt_period(), global_rt_runtime());
+ 	dl_b->total_bw = 0;
++#endif
+ }
+ 
+@@ -540,11 +677,21 @@
+ 
+ 	/* zero means no -deadline tasks */
++#ifdef __K3_NATIVE_T27__
++	dl_rq->earliest_dl.curr = (rq_u64_t){};
++	dl_rq->earliest_dl.next = (rq_u64_t){};
++#else
+ 	dl_rq->earliest_dl.curr = dl_rq->earliest_dl.next = 0;
++#endif
+ 
+ 	dl_rq->overloaded = 0;
+ 	dl_rq->pushable_dl_tasks_root = RB_ROOT_CACHED;
+ 
++#ifdef __K3_NATIVE_T27__
++	dl_rq->running_bw = (rq_u64_t){};
++	dl_rq->this_bw = (rq_u64_t){};
++#else
+ 	dl_rq->running_bw = 0;
+ 	dl_rq->this_bw = 0;
++#endif
+ 	init_dl_rq_bw_ratio(dl_rq);
+ }
+@@ -744,6 +891,11 @@
+ {
+ 	/* for non-boosted task, pi_of(dl_se) == dl_se */
++#ifdef __K3_NATIVE_T27__
++	dl_se->deadline = k3_pelt_add(rq_clock(rq), pi_of(dl_se)->dl_deadline);
++	dl_se->runtime = k3_hrtimer_from_ns(pi_of(dl_se)->dl_runtime);
++#else
+ 	dl_se->deadline = rq_clock(rq) + pi_of(dl_se)->dl_deadline;
+ 	dl_se->runtime = pi_of(dl_se)->dl_runtime;
++#endif
+ 
+ 	/*
+@@ -794,5 +946,9 @@
+ 
+ static int start_dl_timer(struct sched_dl_entity *dl_se);
++#ifdef __K3_NATIVE_T27__
++static bool dl_entity_overflow(struct sched_dl_entity *dl_se, rq_u64_t t);
++#else
+ static bool dl_entity_overflow(struct sched_dl_entity *dl_se, u64 t);
++#endif
+ 
+ /*
+@@ -819,5 +975,9 @@
+ 	struct rq *rq = rq_of_dl_rq(dl_rq);
+ 
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(!pi_of(dl_se)->dl_runtime.low && !pi_of(dl_se)->dl_runtime.high);
++#else
+ 	WARN_ON_ONCE(pi_of(dl_se)->dl_runtime <= 0);
++#endif
+ 
+ 	/*
+@@ -831,12 +991,26 @@
+ 	 * In both cases, set a new period.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((!dl_se->dl_deadline.low && !dl_se->dl_deadline.high) ||
++#else
+ 	if (dl_se->dl_deadline == 0 ||
++#endif
+ 	    (dl_se->dl_defer_armed && dl_entity_overflow(dl_se, rq_clock(rq)))) {
++#ifdef __K3_NATIVE_T27__
++		dl_se->deadline = k3_pelt_add(rq_clock(rq), pi_of(dl_se)->dl_deadline);
++		dl_se->runtime = k3_hrtimer_from_ns(pi_of(dl_se)->dl_runtime);
++#else
+ 		dl_se->deadline = rq_clock(rq) + pi_of(dl_se)->dl_deadline;
+ 		dl_se->runtime = pi_of(dl_se)->dl_runtime;
+-	}
+-
++#endif
++	}
++
++#ifdef __K3_NATIVE_T27__
++	if (dl_se->dl_yielded && k3_dl_sign(dl_se->runtime) > 0)
++		dl_se->runtime = (__k3_s54){};
++#else
+ 	if (dl_se->dl_yielded && dl_se->runtime > 0)
+ 		dl_se->runtime = 0;
++#endif
+ 
+ 	/*
+@@ -846,8 +1020,16 @@
+ 	 * arbitrary large.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	while (k3_dl_sign(dl_se->runtime) <= 0) {
++		dl_se->deadline = k3_pelt_add(dl_se->deadline, pi_of(dl_se)->dl_period);
++		dl_se->runtime = k3_hrtimer_from_ns(k3_pelt_add(
++			k3_ktime_unsigned_ns(dl_se->runtime), pi_of(dl_se)->dl_runtime));
++	}
++#else
+ 	while (dl_se->runtime <= 0) {
+ 		dl_se->deadline += pi_of(dl_se)->dl_period;
+ 		dl_se->runtime += pi_of(dl_se)->dl_runtime;
+ 	}
++#endif
+ 
+ 	/*
+@@ -885,5 +1067,10 @@
+ 	 */
+ 	if (dl_se->dl_defer && !dl_se->dl_defer_running &&
++#ifdef __K3_NATIVE_T27__
++	    dl_time_before(rq_clock(dl_se->rq), k3_rq_sub(dl_se->deadline,
++							   k3_ktime_unsigned_ns(dl_se->runtime)))) {
++#else
+ 	    dl_time_before(rq_clock(dl_se->rq), dl_se->deadline - dl_se->runtime)) {
++#endif
+ 		if (!is_dl_boosted(dl_se)) {
+ 
+@@ -933,6 +1120,14 @@
+  * dl_period instead of dl_deadline in the equation above.
+  */
++#ifdef __K3_NATIVE_T27__
++static bool dl_entity_overflow(struct sched_dl_entity *dl_se, rq_u64_t t)
++#else
+ static bool dl_entity_overflow(struct sched_dl_entity *dl_se, u64 t)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	return k3_dl_overflow_test(pi_of(dl_se)->dl_deadline, dl_se->runtime,
++				   k3_rq_sub(dl_se->deadline, t), pi_of(dl_se)->dl_runtime);
++#else
+ 	u64 left, right;
+ 
+@@ -960,4 +1155,5 @@
+ 
+ 	return dl_time_before(right, left);
++#endif
+ }
+ 
+@@ -983,5 +1179,9 @@
+ update_dl_revised_wakeup(struct sched_dl_entity *dl_se, struct rq *rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t laxity = k3_rq_sub(dl_se->deadline, rq_clock(rq));
++#else
+ 	u64 laxity = dl_se->deadline - rq_clock(rq);
++#endif
+ 
+ 	/*
+@@ -993,5 +1193,12 @@
+ 	WARN_ON(dl_time_before(dl_se->deadline, rq_clock(rq)));
+ 
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t scale = { BW_UNIT, 0 }, budget;
++	if (!k3_u54_muldiv(&dl_se->dl_density, &laxity, &scale, &budget))
++		__builtin_trap();
++	dl_se->runtime = k3_hrtimer_from_ns(budget);
++#else
+ 	dl_se->runtime = (dl_se->dl_density * laxity) >> BW_SHIFT;
++#endif
+ }
+ 
+@@ -1009,5 +1216,10 @@
+ static inline bool dl_is_implicit(struct sched_dl_entity *dl_se)
+ {
++#ifdef __K3_NATIVE_T27__
++	return dl_se->dl_deadline.low == dl_se->dl_period.low &&
++	       dl_se->dl_deadline.high == dl_se->dl_period.high;
++#else
+ 	return dl_se->dl_deadline == dl_se->dl_period;
++#endif
+ }
+ 
+@@ -1076,7 +1288,15 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline rq_u64_t dl_next_period(struct sched_dl_entity *dl_se)
++#else
+ static inline u64 dl_next_period(struct sched_dl_entity *dl_se)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	return k3_pelt_add(k3_rq_sub(dl_se->deadline, dl_se->dl_deadline), dl_se->dl_period);
++#else
+ 	return dl_se->deadline - dl_se->dl_deadline + dl_se->dl_period;
++#endif
+ }
+ 
+@@ -1097,5 +1317,9 @@
+ 	struct rq *rq = rq_of_dl_rq(dl_rq);
+ 	ktime_t now, act;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t delta;
++#else
+ 	s64 delta;
++#endif
+ 
+ 	lockdep_assert_rq_held(rq);
+@@ -1114,13 +1338,27 @@
+ 	if (dl_se->dl_defer_armed) {
+ 		WARN_ON_ONCE(!dl_se->dl_throttled);
++#ifdef __K3_NATIVE_T27__
++		act = k3_hrtimer_from_ns(k3_rq_sub(dl_se->deadline,
++						   k3_ktime_unsigned_ns(dl_se->runtime)));
++#else
+ 		act = ns_to_ktime(dl_se->deadline - dl_se->runtime);
++#endif
+ 	} else {
+ 		/* act = deadline - rel-deadline + period */
++#ifdef __K3_NATIVE_T27__
++		act = k3_hrtimer_from_ns(dl_next_period(dl_se));
++#else
+ 		act = ns_to_ktime(dl_next_period(dl_se));
++#endif
+ 	}
+ 
+ 	now = hrtimer_cb_get_time(timer);
++#ifdef __K3_NATIVE_T27__
++	delta = k3_rq_sub(k3_ktime_unsigned_ns(now), rq_clock(rq));
++	act = k3_hrtimer_from_ns(k3_pelt_add(k3_ktime_unsigned_ns(act), delta));
++#else
+ 	delta = ktime_to_ns(now) - rq_clock(rq);
+ 	act = ktime_add_ns(act, delta);
++#endif
+ 
+ 	/*
+@@ -1129,5 +1367,11 @@
+ 	 * start the timer in the past!
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* ktime_us_delta truncates toward zero, including for -999 ns. */
++	ktime_t diff = k3_hrtimer_sum(act, now, true), threshold = { -1000, 0 };
++	if (k3_s54_compare(&diff, &threshold) <= 0)
++#else
+ 	if (ktime_us_delta(act, now) < 0)
++#endif
+ 		return 0;
+ 
+@@ -1168,15 +1412,27 @@
+ 
+ /* a defer timer will not be reset if the runtime consumed was < dl_server_min_res */
++#ifdef __K3_NATIVE_T27__
++static const rq_u64_t dl_server_min_res = { NSEC_PER_MSEC, 0 };
++#else
+ static const u64 dl_server_min_res = 1 * NSEC_PER_MSEC;
++#endif
+ 
+ static enum hrtimer_restart dl_server_timer(struct hrtimer *timer, struct sched_dl_entity *dl_se)
+ {
+ 	struct rq *rq = rq_of_dl_se(dl_se);
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t fw;
++#else
+ 	u64 fw;
++#endif
+ 
+ 	scoped_guard (rq_lock, rq) {
+ 		struct rq_flags *rf = &scope.rf;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (!dl_se->dl_throttled || (!dl_se->dl_runtime.low && !dl_se->dl_runtime.high))
++#else
+ 		if (!dl_se->dl_throttled || !dl_se->dl_runtime)
++#endif
+ 			return HRTIMER_NORESTART;
+ 
+@@ -1203,11 +1459,21 @@
+ 			 * forwarding the timer for a too small amount of time.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			rq_u64_t fire = k3_rq_sub(dl_se->deadline, k3_ktime_unsigned_ns(dl_se->runtime));
++			if (dl_time_before(rq_clock(dl_se->rq), k3_rq_sub(fire, dl_server_min_res))) {
++#else
+ 			if (dl_time_before(rq_clock(dl_se->rq),
+ 					   (dl_se->deadline - dl_se->runtime - dl_server_min_res))) {
++#endif
+ 
+ 				/* reset the defer timer */
++#ifdef __K3_NATIVE_T27__
++				fw = k3_rq_sub(fire, rq_clock(dl_se->rq));
++				hrtimer_forward_now(timer, k3_hrtimer_from_ns(fw));
++#else
+ 				fw = dl_se->deadline - rq_clock(dl_se->rq) - dl_se->runtime;
+ 
+ 				hrtimer_forward_now(timer, ns_to_ktime(fw));
++#endif
+ 				return HRTIMER_RESTART;
+ 			}
+@@ -1369,6 +1635,11 @@
+ 			return;
+ 		dl_se->dl_throttled = 1;
++#ifdef __K3_NATIVE_T27__
++		if (k3_dl_sign(dl_se->runtime) > 0)
++			dl_se->runtime = (__k3_s54){};
++#else
+ 		if (dl_se->runtime > 0)
+ 			dl_se->runtime = 0;
++#endif
+ 	}
+ }
+@@ -1377,5 +1648,9 @@
+ int dl_runtime_exceeded(struct sched_dl_entity *dl_se)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_dl_sign(dl_se->runtime) <= 0;
++#else
+ 	return (dl_se->runtime <= 0);
++#endif
+ }
+ 
+@@ -1397,4 +1672,22 @@
+  * not an issue here.
+  */
++#ifdef __K3_NATIVE_T27__
++static rq_u64_t grub_reclaim(rq_u64_t delta, struct rq *rq, struct sched_dl_entity *dl_se)
++{
++	struct dl_rq *dl = &rq->dl;
++	rq_u64_t inactive = k3_rq_sub(dl->this_bw, dl->running_bw);
++	rq_u64_t spare = k3_pelt_add(inactive, dl->extra_bw);
++	rq_u64_t active = dl_se->dl_bw;
++	rq_u64_t ratio = { 1UL << RATIO_SHIFT, 0 }, scale = { BW_UNIT, 0 };
++	rq_u64_t fraction, result;
++
++	if (!k3_bw_less(k3_rq_sub(dl->max_bw, active), spare))
++		active = k3_rq_sub(dl->max_bw, spare);
++	if (!k3_u54_muldiv(&active, &dl->bw_ratio, &ratio, &fraction) ||
++	    !k3_u54_muldiv(&delta, &fraction, &scale, &result))
++		__builtin_trap();
++	return result;
++}
++#else
+ static u64 grub_reclaim(u64 delta, struct rq *rq, struct sched_dl_entity *dl_se)
+ {
+@@ -1416,8 +1709,17 @@
+ 	return (delta * u_act) >> BW_SHIFT;
+ }
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++rq_u64_t dl_scaled_delta_exec(struct rq *rq, struct sched_dl_entity *dl_se, rq_u64_t delta_exec)
++#else
+ s64 dl_scaled_delta_exec(struct rq *rq, struct sched_dl_entity *dl_se, s64 delta_exec)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t scaled_delta_exec;
++#else
+ 	s64 scaled_delta_exec;
++#endif
+ 
+ 	/*
+@@ -1439,6 +1741,11 @@
+ 		unsigned long scale_cpu = arch_scale_cpu_capacity(cpu);
+ 
++#ifdef __K3_NATIVE_T27__
++		scaled_delta_exec = k3_pelt_ratio(delta_exec, scale_freq, SCHED_CAPACITY_SCALE);
++		scaled_delta_exec = k3_pelt_ratio(scaled_delta_exec, scale_cpu, SCHED_CAPACITY_SCALE);
++#else
+ 		scaled_delta_exec = cap_scale(delta_exec, scale_freq);
+ 		scaled_delta_exec = cap_scale(scaled_delta_exec, scale_cpu);
++#endif
+ 	}
+ 
+@@ -1449,10 +1756,22 @@
+ update_stats_dequeue_dl(struct dl_rq *dl_rq, struct sched_dl_entity *dl_se, int flags);
+ 
++#ifdef __K3_NATIVE_T27__
++static void update_curr_dl_se(struct rq *rq, struct sched_dl_entity *dl_se, rq_u64_t delta_exec)
++#else
+ static void update_curr_dl_se(struct rq *rq, struct sched_dl_entity *dl_se, s64 delta_exec)
++#endif
+ {
+ 	bool idle = idle_rq(rq);
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t scaled_delta_exec;
++#else
+ 	s64 scaled_delta_exec;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_dl_sign(k3_hrtimer_from_ns(delta_exec)) <= 0)) {
++#else
+ 	if (unlikely(delta_exec <= 0)) {
++#endif
+ 		if (unlikely(dl_se->dl_yielded))
+ 			goto throttle;
+@@ -1470,5 +1789,9 @@
+ 		scaled_delta_exec = dl_scaled_delta_exec(rq, dl_se, delta_exec);
+ 
++#ifdef __K3_NATIVE_T27__
++	dl_se->runtime = k3_hrtimer_sum(dl_se->runtime, k3_hrtimer_from_ns(scaled_delta_exec), true);
++#else
+ 	dl_se->runtime -= scaled_delta_exec;
++#endif
+ 
+ 	if (dl_se->dl_defer_idle && !idle)
+@@ -1503,5 +1826,9 @@
+ 			 * runtime will not do.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			dl_se->runtime = (__k3_s54){};
++#else
+ 			dl_se->runtime = 0;
++#endif
+ 			return;
+ 		}
+@@ -1614,5 +1941,9 @@
+ #endif
+ {
++#ifdef __K3_NATIVE_T27__
++	if (dl_se->dl_server_active && (dl_se->dl_runtime.low || dl_se->dl_runtime.high) && dl_se->dl_defer)
++#else
+ 	if (dl_se->dl_server_active && dl_se->dl_runtime && dl_se->dl_defer)
++#endif
+ 		update_curr_dl_se(dl_se->rq, dl_se, delta_exec);
+ }
+@@ -1625,5 +1956,9 @@
+ {
+ 	/* 0 runtime = fair server disabled */
++#ifdef __K3_NATIVE_T27__
++	if (dl_se->dl_server_active && (dl_se->dl_runtime.low || dl_se->dl_runtime.high))
++#else
+ 	if (dl_se->dl_server_active && dl_se->dl_runtime)
++#endif
+ 		update_curr_dl_se(dl_se->rq, dl_se, delta_exec);
+ }
+@@ -1882,6 +2217,11 @@
+ 
+ 	for_each_online_cpu(cpu) {
++#ifdef __K3_NATIVE_T27__
++		rq_u64_t runtime = { 50 * NSEC_PER_MSEC, 0 };
++		rq_u64_t period = { 1000 * NSEC_PER_MSEC, 0 };
++#else
+ 		u64 runtime =  50 * NSEC_PER_MSEC;
+ 		u64 period = 1000 * NSEC_PER_MSEC;
++#endif
+ 
+ 		rq = cpu_rq(cpu);
+@@ -1904,5 +2244,9 @@
+ void __dl_server_attach_root(struct sched_dl_entity *dl_se, struct rq *rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t new_bw = dl_se->dl_bw;
++#else
+ 	u64 new_bw = dl_se->dl_bw;
++#endif
+ 	int cpu = cpu_of(rq);
+ 	struct dl_bw *dl_b;
+@@ -1917,8 +2261,19 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++int dl_server_apply_params(struct sched_dl_entity *dl_se, rq_u64_t runtime, rq_u64_t period, bool init)
++#else
+ int dl_server_apply_params(struct sched_dl_entity *dl_se, u64 runtime, u64 period, bool init)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t old_bw = {};
++	rq_u64_t new_bw = to_ratio(period, runtime);
++	if (!init)
++		old_bw = to_ratio(dl_se->dl_period, dl_se->dl_runtime);
++#else
+ 	u64 old_bw = init ? 0 : to_ratio(dl_se->dl_period, dl_se->dl_runtime);
+ 	u64 new_bw = to_ratio(period, runtime);
++#endif
+ 	struct rq *rq = dl_se->rq;
+ 	int cpu = cpu_of(rq);
+@@ -1951,6 +2306,11 @@
+ 	dl_se->dl_period = period;
+ 
++#ifdef __K3_NATIVE_T27__
++	dl_se->runtime = (__k3_s54){};
++	dl_se->deadline = (rq_u64_t){};
++#else
+ 	dl_se->runtime = 0;
+ 	dl_se->deadline = 0;
++#endif
+ 
+ 	dl_se->dl_bw = to_ratio(dl_se->dl_period, dl_se->dl_runtime);
+@@ -1968,5 +2328,9 @@
+ 	struct task_struct *donor = rq->donor;
+ 	struct sched_dl_entity *dl_se = &donor->dl;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t delta_exec;
++#else
+ 	s64 delta_exec;
++#endif
+ 
+ 	if (!dl_task(donor) || !on_dl_rq(dl_se))
+@@ -2053,11 +2417,23 @@
+ 	rb_entry((node), struct sched_dl_entity, rb_node)
+ 
++#ifdef __K3_NATIVE_T27__
++static void inc_dl_deadline(struct dl_rq *dl_rq, rq_u64_t deadline)
++#else
+ static void inc_dl_deadline(struct dl_rq *dl_rq, u64 deadline)
++#endif
+ {
+ 	struct rq *rq = rq_of_dl_rq(dl_rq);
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((!dl_rq->earliest_dl.curr.low && !dl_rq->earliest_dl.curr.high) ||
++#else
+ 	if (dl_rq->earliest_dl.curr == 0 ||
++#endif
+ 	    dl_time_before(deadline, dl_rq->earliest_dl.curr)) {
++#ifdef __K3_NATIVE_T27__
++		if ((!dl_rq->earliest_dl.curr.low && !dl_rq->earliest_dl.curr.high))
++#else
+ 		if (dl_rq->earliest_dl.curr == 0)
++#endif
+ 			cpupri_set(&rq->rd->cpupri, rq->cpu, CPUPRI_HIGHER);
+ 		dl_rq->earliest_dl.curr = deadline;
+@@ -2066,5 +2442,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static void dec_dl_deadline(struct dl_rq *dl_rq, rq_u64_t deadline)
++#else
+ static void dec_dl_deadline(struct dl_rq *dl_rq, u64 deadline)
++#endif
+ {
+ 	struct rq *rq = rq_of_dl_rq(dl_rq);
+@@ -2075,6 +2455,11 @@
+ 	 */
+ 	if (!dl_rq->dl_nr_running) {
++#ifdef __K3_NATIVE_T27__
++		dl_rq->earliest_dl.curr = (rq_u64_t){};
++		dl_rq->earliest_dl.next = (rq_u64_t){};
++#else
+ 		dl_rq->earliest_dl.curr = 0;
+ 		dl_rq->earliest_dl.next = 0;
++#endif
+ 		cpudl_clear(&rq->rd->cpudl, rq->cpu, rq->online);
+ 		cpupri_set(&rq->rd->cpupri, rq->cpu, rq->rt.highest_prio.curr);
+@@ -2091,5 +2476,9 @@
+ void inc_dl_tasks(struct sched_dl_entity *dl_se, struct dl_rq *dl_rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t deadline = dl_se->deadline;
++#else
+ 	u64 deadline = dl_se->deadline;
++#endif
+ 
+ 	dl_rq->dl_nr_running++;
+@@ -2481,5 +2870,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static void migrate_task_rq_dl(struct task_struct *p, int new_cpu)
++#else
+ static void migrate_task_rq_dl(struct task_struct *p, int new_cpu __maybe_unused)
++#endif
+ {
+ 	struct rq_flags rf;
+@@ -2573,5 +2966,10 @@
+ 	 * let us try to decide what's the best thing to do...
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (p->dl.deadline.low == rq->donor->dl.deadline.low &&
++	    p->dl.deadline.high == rq->donor->dl.deadline.high &&
++#else
+ 	if ((p->dl.deadline == rq->donor->dl.deadline) &&
++#endif
+ 	    !test_tsk_need_resched(rq->curr))
+ 		check_preempt_equal_dl(rq, p);
+@@ -2696,5 +3094,9 @@
+ 	 * be set and schedule() will start a new hrtick for the next task.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (hrtick_enabled_dl(rq) && queued && k3_dl_sign(p->dl.runtime) > 0 &&
++#else
+ 	if (hrtick_enabled_dl(rq) && queued && p->dl.runtime > 0 &&
++#endif
+ 	    is_leftmost(&p->dl, &rq->dl))
+ 		start_hrtick_dl(rq, &p->dl);
+@@ -3030,5 +3432,9 @@
+ 	bool resched = false;
+ 	struct rq *src_rq;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t dmin = { LONG_MAX, LONG_MAX };
++#else
+ 	u64 dmin = LONG_MAX;
++#endif
+ 
+ 	if (likely(!dl_overloaded(this_rq)))
+@@ -3227,5 +3633,9 @@
+ 	 * loop will add dl-servers contributions back properly,
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	rd->dl_bw.total_bw = (rq_u64_t){};
++#else
+ 	rd->dl_bw.total_bw = 0;
++#endif
+ 	for_each_cpu(i, rd->span)
+ 		cpu_rq(i)->dl.extra_bw = cpu_rq(i)->dl.max_bw;
+@@ -3258,5 +3668,9 @@
+ 	 * will reset the task parameters.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (task_on_rq_queued(p) && (p->dl.dl_runtime.low || p->dl.dl_runtime.high))
++#else
+ 	if (task_on_rq_queued(p) && p->dl.dl_runtime)
++#endif
+ 		task_non_contending(&p->dl);
+ 
+@@ -3430,7 +3844,13 @@
+ int sched_dl_global_validate(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t runtime = global_rt_runtime();
++	rq_u64_t period = global_rt_period();
++	rq_u64_t new_bw = to_ratio(period, runtime);
++#else
+ 	u64 runtime = global_rt_runtime();
+ 	u64 period = global_rt_period();
+ 	u64 new_bw = to_ratio(period, runtime);
++#endif
+ #ifdef __K3_NATIVE_T27__
+ 	rq_u64_t cookie = k3_next_dl_cookie();
+@@ -3457,5 +3877,9 @@
+ 
+ 		raw_spin_lock_irqsave(&dl_b->lock, flags);
++#ifdef __K3_NATIVE_T27__
++		if (k3_bw_less(k3_pelt_ratio(new_bw, cpus, 1), dl_b->total_bw))
++#else
+ 		if (new_bw * cpus < dl_b->total_bw)
++#endif
+ 			ret = -EBUSY;
+ 		raw_spin_unlock_irqrestore(&dl_b->lock, flags);
+@@ -3473,4 +3897,17 @@
+ static void init_dl_rq_bw_ratio(struct dl_rq *dl_rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t runtime = global_rt_runtime(), period = global_rt_period();
++	if (runtime.low == ULONG_MAX && runtime.high == ULONG_MAX) {
++		dl_rq->bw_ratio = (rq_u64_t){ 1UL << RATIO_SHIFT, 0 };
++		dl_rq->max_bw = (rq_u64_t){ BW_UNIT, 0 };
++	} else {
++		rq_u64_t inverse = to_ratio(runtime, period);
++		k3_u54_div_word(&inverse, BW_UNIT / (1UL << RATIO_SHIFT));
++		dl_rq->bw_ratio = inverse;
++		dl_rq->max_bw = to_ratio(period, runtime);
++	}
++	dl_rq->extra_bw = dl_rq->max_bw;
++#else
+ 	if (global_rt_runtime() == RUNTIME_INF) {
+ 		dl_rq->bw_ratio = 1 << RATIO_SHIFT;
+@@ -3482,9 +3919,14 @@
+ 			to_ratio(global_rt_period(), global_rt_runtime());
+ 	}
++#endif
+ }
+ 
+ void sched_dl_do_global(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t new_bw = RUNTIME_INF;
++#else
+ 	u64 new_bw = -1;
++#endif
+ #ifdef __K3_NATIVE_T27__
+ 	rq_u64_t cookie = k3_next_dl_cookie();
+@@ -3496,6 +3938,12 @@
+ 	unsigned long flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t runtime = global_rt_runtime();
++	if (runtime.low != ULONG_MAX || runtime.high != ULONG_MAX)
++		new_bw = to_ratio(global_rt_period(), runtime);
++#else
+ 	if (global_rt_runtime() != RUNTIME_INF)
+ 		new_bw = to_ratio(global_rt_period(), global_rt_runtime());
++#endif
+ 
+ 	for_each_possible_cpu(cpu)
+@@ -3557,5 +4005,9 @@
+ 
+ 	/* !deadline task may carry old deadline bandwidth */
++#ifdef __K3_NATIVE_T27__
++	if (!rq_clock_different(new_bw, p->dl.dl_bw) && task_has_dl_policy(p))
++#else
+ 	if (new_bw == p->dl.dl_bw && task_has_dl_policy(p))
++#endif
+ 		return 0;
+ 
+@@ -3570,5 +4022,9 @@
+ 
+ 	if (dl_policy(policy) && !task_has_dl_policy(p) &&
++#ifdef __K3_NATIVE_T27__
++	    !__dl_overflow(dl_b, cap, (rq_u64_t){}, new_bw)) {
++#else
+ 	    !__dl_overflow(dl_b, cap, 0, new_bw)) {
++#endif
+ 		if (hrtimer_active(&p->dl.inactive_timer))
+ 			__dl_sub(dl_b, p->dl.dl_bw, cpus);
+@@ -3718,4 +4174,12 @@
+ static void __dl_clear_params(struct sched_dl_entity *dl_se)
+ {
++#ifdef __K3_NATIVE_T27__
++	dl_se->dl_runtime		= (rq_u64_t){};
++	dl_se->dl_deadline		= (rq_u64_t){};
++	dl_se->dl_period		= (rq_u64_t){};
++	dl_se->flags			= 0;
++	dl_se->dl_bw			= (rq_u64_t){};
++	dl_se->dl_density		= (rq_u64_t){};
++#else
+ 	dl_se->dl_runtime		= 0;
+ 	dl_se->dl_deadline		= 0;
+@@ -3724,4 +4188,5 @@
+ 	dl_se->dl_bw			= 0;
+ 	dl_se->dl_density		= 0;
++#endif
+ 
+ 	dl_se->dl_throttled		= 0;
+@@ -3783,5 +4248,9 @@
+ 	cap = __dl_bw_capacity(trial);
+ 	raw_spin_lock_irqsave(&cur_dl_b->lock, flags);
++#ifdef __K3_NATIVE_T27__
++	if (__dl_overflow(cur_dl_b, cap, (rq_u64_t){}, (rq_u64_t){}))
++#else
+ 	if (__dl_overflow(cur_dl_b, cap, 0, 0))
++#endif
+ 		ret = 0;
+ 	raw_spin_unlock_irqrestore(&cur_dl_b->lock, flags);
+@@ -3797,10 +4266,18 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++static int dl_bw_manage(enum dl_bw_request req, int cpu, rq_u64_t dl_bw)
++#else
+ static int dl_bw_manage(enum dl_bw_request req, int cpu, u64 dl_bw)
++#endif
+ {
+ 	unsigned long flags, cap;
+ 	struct dl_bw *dl_b;
+ 	bool overflow = 0;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t fair_server_bw = {};
++#else
+ 	u64 fair_server_bw = 0;
++#endif
+ 
+ 	rcu_read_lock_sched();
+@@ -3814,5 +4291,9 @@
+ 		break;
+ 	case dl_bw_req_alloc:
++#ifdef __K3_NATIVE_T27__
++		overflow = __dl_overflow(dl_b, cap, (rq_u64_t){}, dl_bw);
++#else
+ 		overflow = __dl_overflow(dl_b, cap, 0, dl_bw);
++#endif
+ 
+ 		if (!overflow) {
+@@ -3848,5 +4329,9 @@
+ 		 * offlined CPUs anyway.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (rq_clock_different(dl_b->total_bw, fair_server_bw)) {
++#else
+ 		if (dl_b->total_bw - fair_server_bw > 0) {
++#endif
+ 			/*
+ 			 * Leaving at least one CPU for DEADLINE tasks seems a
+@@ -3855,5 +4340,9 @@
+ 			 */
+ 			if (dl_bw_cpus(cpu) - 1)
++#ifdef __K3_NATIVE_T27__
++				overflow = __dl_overflow(dl_b, cap, fair_server_bw, (rq_u64_t){});
++#else
+ 				overflow = __dl_overflow(dl_b, cap, fair_server_bw, 0);
++#endif
+ 			else
+ 				overflow = 1;
+@@ -3871,13 +4360,25 @@
+ int dl_bw_deactivate(int cpu)
+ {
++#ifdef __K3_NATIVE_T27__
++	return dl_bw_manage(dl_bw_req_deactivate, cpu, (rq_u64_t){});
++#else
+ 	return dl_bw_manage(dl_bw_req_deactivate, cpu, 0);
+-}
+-
++#endif
++}
++
++#ifdef __K3_NATIVE_T27__
++int dl_bw_alloc(int cpu, rq_u64_t dl_bw)
++#else
+ int dl_bw_alloc(int cpu, u64 dl_bw)
++#endif
+ {
+ 	return dl_bw_manage(dl_bw_req_alloc, cpu, dl_bw);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++void dl_bw_free(int cpu, rq_u64_t dl_bw)
++#else
+ void dl_bw_free(int cpu, u64 dl_bw)
++#endif
+ {
+ 	dl_bw_manage(dl_bw_req_free, cpu, dl_bw);
+--- a/kernel/sched/syscalls.c
++++ b/kernel/sched/syscalls.c
+@@ -8,4 +8,7 @@
+  *  Copyright (C) 1998-2024  Ingo Molnar, Red Hat
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/sched.h>
+ #include <linux/cpuset.h>
