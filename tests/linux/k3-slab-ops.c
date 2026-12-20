@@ -40,5 +40,18 @@ int k3_slab_ops(void)
     snapshot = k3_slab_pack(32767, 32767, false);
     if (k3_slab_used(snapshot) != 32767 || k3_slab_capacity(snapshot) != 32767 ||
         k3_slab_frozen(snapshot)) return 15;
+    snapshot = k3_slab_change(snapshot, -32766, true);
+    if (k3_slab_used(snapshot) != 1 || !k3_slab_frozen(snapshot)) return 16;
+    snapshot = k3_slab_full(snapshot, false);
+    if (k3_slab_used(snapshot) != 32767 || k3_slab_frozen(snapshot)) return 17;
+    void **head = (void **)high_page;
+    unsigned long id = ULONG_MAX;
+    unsigned long irq = arch_local_irq_save();
+    if (k3_slab_try_update(&head, &id, high_page, 0, NULL, 1)) return 18;
+    if (k3_slab_try_update(&head, &id, NULL, ULONG_MAX, NULL, 0)) return 19;
+    if (head != high_page || id != ULONG_MAX) return 20;
+    if (!k3_slab_try_update(&head, &id, high_page, ULONG_MAX, NULL, 0)) return 21;
+    if (head || id || !arch_irqs_disabled()) return 22;
+    arch_local_irq_restore(irq);
     return 0;
 }

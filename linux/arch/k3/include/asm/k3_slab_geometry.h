@@ -24,4 +24,39 @@ static inline bool k3_slab_frozen(unsigned long counters)
 {
     return counters / K3_SLAB_RADIX / K3_SLAB_RADIX != 0;
 }
+
+/* Compute the desired value from the exact snapshot used by the
+ * freelist compare/exchange. Never reread the live slab during a retry. */
+static inline unsigned long k3_slab_change(unsigned long snapshot, int delta, bool frozen)
+{
+    int used = (int)k3_slab_used(snapshot) + delta;
+    if (used < 0)
+        __builtin_trap();
+    return k3_slab_pack(used, k3_slab_capacity(snapshot), frozen);
+}
+static inline unsigned long k3_slab_full(unsigned long snapshot, bool frozen)
+{
+    unsigned int total = k3_slab_capacity(snapshot);
+    return k3_slab_pack(total, total, frozen);
+}
+
+#include <asm/irqflags.h>
+#ifdef CONFIG_SMP
+#error CPU freelist transactions require native remote exclusion on SMP
+#endif
+/* UP only. Test both cells while local IRQs are masked. A recycled
+ * pointer with a changed transaction ID must fail without any stores. */
+static inline bool k3_slab_try_update(void ***slot, unsigned long *id,
+                                      void *expected, unsigned long old_id,
+                                      void *replacement, unsigned long new_id)
+{
+    unsigned long flags = arch_local_irq_save();
+    bool match = *slot == expected && *id == old_id;
+    if (match) {
+        *slot = replacement;
+        *id = new_id;
+    }
+    arch_local_irq_restore(flags);
+    return match;
+}
 #endif

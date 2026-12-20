@@ -1,0 +1,614 @@
+--- a/include/linux/stackdepot.h
++++ b/include/linux/stackdepot.h
+@@ -23,5 +23,14 @@
+ #include <linux/gfp.h>
+ 
++#ifdef __K3_NATIVE_T27__
++/* No stack depot encoding is present in the disabled configuration. */
++#ifndef CONFIG_STACKDEPOT
++typedef unsigned int depot_stack_handle_t;
++#else
++#error K3 needs native stack depot handles
++#endif
++#else
+ typedef u32 depot_stack_handle_t;
++#endif
+ 
+ /*
+--- a/mm/slab.h
++++ b/mm/slab.h
+@@ -30,4 +30,9 @@
+ typedef u128 freelist_full_t;
+ #else /* CONFIG_64BIT */
++#ifdef __K3_NATIVE_T27__
++/* The CPU-local pointer and transaction ID occupy exactly two cells.
++ * The shared slab path retains the upstream slab lock. */
++typedef __k3_u54 freelist_full_t;
++#else
+ # ifdef system_has_cmpxchg64
+ # define system_has_freelist_aba()	system_has_cmpxchg64()
+@@ -36,4 +41,5 @@
+ #define this_cpu_try_cmpxchg_freelist	this_cpu_try_cmpxchg64
+ typedef u64 freelist_full_t;
++#endif
+ #endif /* CONFIG_64BIT */
+ 
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -11,4 +11,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mm.h>
+ #include <linux/swap.h> /* mm_account_reclaimed_pages() */
+@@ -46,9 +49,24 @@
+ #include <linux/random.h>
+ #include <linux/prandom.h>
++#ifdef __K3_NATIVE_T27__
++#if IS_ENABLED(CONFIG_KUNIT)
+ #include <kunit/test.h>
+ #include <kunit/test-bug.h>
++#endif
++#else
++#include <kunit/test.h>
++#include <kunit/test-bug.h>
++#endif
+ #include <linux/sort.h>
+ #include <linux/irq_work.h>
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_KPROBES
+ #include <linux/kprobes.h>
++#else
++#include <asm-generic/kprobes.h>
++#endif
++#else
++#include <linux/kprobes.h>
++#endif
+ #include <linux/debugfs.h>
+ #include <trace/events/kmem.h>
+@@ -322,6 +340,11 @@
+ #define DEBUG_METADATA_FLAGS (SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER)
+ 
++#ifdef __K3_NATIVE_T27__
++/* Each object count occupies 13 natural trits. */
++#define OO_SHIFT 13
++#else
+ #define OO_SHIFT	16
+ #define OO_MASK		((1 << OO_SHIFT) - 1)
++#endif
+ #define MAX_OBJS_PER_PAGE	32767 /* since slab.objects is u15 */
+ 
+@@ -601,8 +624,11 @@
+ }
+ 
++/* K3 has no cache prefetch instruction. */
++#ifndef __K3_NATIVE_T27__
+ static void prefetch_freepointer(const struct kmem_cache *s, void *object)
+ {
+ 	prefetchw(object + s->offset);
+ }
++#endif
+ 
+ /*
+@@ -616,5 +642,11 @@
+  * get_freepointer_safe() returns initialized memory.
+  */
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_KMSAN
++#error K3 lacks kernel memory sanitizer instrumentation
++#endif
++#else
+ __no_kmsan_checks
++#endif
+ static inline void *get_freepointer_safe(struct kmem_cache *s, void *object)
+ {
+@@ -691,5 +723,9 @@
+ static inline unsigned int oo_objects(struct kmem_cache_order_objects x)
+ {
++#ifdef __K3_NATIVE_T27__
++	return x.x % K3_SLAB_RADIX;
++#else
+ 	return x.x & OO_MASK;
++#endif
+ }
+ 
+@@ -2008,5 +2044,5 @@
+ static inline void slab_pad_check(struct kmem_cache *s, struct slab *slab) {}
+ static inline int check_object(struct kmem_cache *s, struct slab *slab,
+-			void *object, u8 val) { return 1; }
++			void *object, unsigned char val) { return 1; }
+ static inline depot_stack_handle_t set_track_prepare(gfp_t gfp_flags) { return 0; }
+ static inline void set_track(struct kmem_cache *s, void *object,
+@@ -3285,7 +3321,15 @@
+ 	 * so we fall-back to the minimum order allocation.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	alloc_gfp = k3_flags_word_clear(flags | __GFP_NOWARN | __GFP_NORETRY, __GFP_NOFAIL);
++#else
+ 	alloc_gfp = (flags | __GFP_NOWARN | __GFP_NORETRY) & ~__GFP_NOFAIL;
++#endif
+ 	if ((alloc_gfp & __GFP_DIRECT_RECLAIM) && oo_order(oo) > oo_order(s->min))
++#ifdef __K3_NATIVE_T27__
++		alloc_gfp = k3_flags_word_clear(alloc_gfp | __GFP_NOMEMALLOC, __GFP_RECLAIM);
++#else
+ 		alloc_gfp = (alloc_gfp | __GFP_NOMEMALLOC) & ~__GFP_RECLAIM;
++#endif
+ 
+ 	/*
+@@ -3307,7 +3351,11 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	slab->counters = k3_slab_pack(0, oo_objects(oo), false);
++#else
+ 	slab->objects = oo_objects(oo);
+ 	slab->inuse = 0;
+ 	slab->frozen = 0;
++#endif
+ 	init_slab_obj_exts(slab);
+ 
+@@ -3328,5 +3376,9 @@
+ 		start = setup_object(s, start);
+ 		slab->freelist = start;
++#ifdef __K3_NATIVE_T27__
++		for (idx = 0, p = start; idx < k3_slab_capacity(slab->counters) - 1; idx++) {
++#else
+ 		for (idx = 0, p = start; idx < slab->objects - 1; idx++) {
++#endif
+ 			next = p + s->size;
+ 			next = setup_object(s, next);
+@@ -3382,5 +3434,9 @@
+ 
+ 		slab_pad_check(s, slab);
++#ifdef __K3_NATIVE_T27__
++		for_each_object(p, s, slab_address(slab), k3_slab_capacity(slab->counters))
++#else
+ 		for_each_object(p, s, slab_address(slab), slab->objects)
++#endif
+ 			check_object(s, slab, p, SLUB_RED_INACTIVE);
+ 	}
+@@ -3394,5 +3450,9 @@
+ static void discard_slab(struct kmem_cache *s, struct slab *slab)
+ {
++#ifdef __K3_NATIVE_T27__
++	dec_slabs_node(s, slab_nid(slab), k3_slab_capacity(slab->counters));
++#else
+ 	dec_slabs_node(s, slab_nid(slab), slab->objects);
++#endif
+ 	free_slab(s, slab);
+ }
+@@ -3467,5 +3527,9 @@
+ 	object = slab->freelist;
+ 	slab->freelist = get_freepointer(s, object);
++#ifdef __K3_NATIVE_T27__
++	slab->counters = k3_slab_change(slab->counters, 1, k3_slab_frozen(slab->counters));
++#else
+ 	slab->inuse++;
++#endif
+ 
+ 	if (!alloc_debug_processing(s, slab, object, orig_size)) {
+@@ -3474,5 +3538,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_slab_used(slab->counters) == k3_slab_capacity(slab->counters)) {
++#else
+ 	if (slab->inuse == slab->objects) {
++#endif
+ 		remove_partial(n, slab);
+ 		add_full(s, n, slab);
+@@ -3506,5 +3574,9 @@
+ 	object = slab->freelist;
+ 	slab->freelist = get_freepointer(s, object);
++#ifdef __K3_NATIVE_T27__
++	slab->counters = k3_slab_pack(1, k3_slab_capacity(slab->counters), false);
++#else
+ 	slab->inuse = 1;
++#endif
+ 
+ 	if (!alloc_debug_processing(s, slab, object, orig_size)) {
+@@ -3523,10 +3595,18 @@
+ 		spin_lock_irqsave(&n->list_lock, flags);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_slab_used(slab->counters) == k3_slab_capacity(slab->counters))
++#else
+ 	if (slab->inuse == slab->objects)
++#endif
+ 		add_full(s, n, slab);
+ 	else
+ 		add_partial(n, slab, DEACTIVATE_TO_HEAD);
+ 
++#ifdef __K3_NATIVE_T27__
++	inc_slabs_node(s, nid, k3_slab_capacity(slab->counters));
++#else
+ 	inc_slabs_node(s, nid, slab->objects);
++#endif
+ 	spin_unlock_irqrestore(&n->list_lock, flags);
+ 
+@@ -3836,11 +3916,20 @@
+ 		old.freelist = READ_ONCE(slab->freelist);
+ 		old.counters = READ_ONCE(slab->counters);
++#ifdef __K3_NATIVE_T27__
++		VM_BUG_ON(!k3_slab_frozen(old.counters));
++#else
+ 		VM_BUG_ON(!old.frozen);
++#endif
+ 
+ 		/* Determine target state of the slab */
++#ifdef __K3_NATIVE_T27__
++		new.counters = k3_slab_change(old.counters, freelist_tail ? -free_delta : 0, false);
++		if (freelist_tail) {
++#else
+ 		new.counters = old.counters;
+ 		new.frozen = 0;
+ 		if (freelist_tail) {
+ 			new.inuse -= free_delta;
++#endif
+ 			set_freepointer(s, freelist_tail, old.freelist);
+ 			new.freelist = freelist;
+@@ -3856,5 +3945,9 @@
+ 	 * Stage three: Manipulate the slab list based on the updated state.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!k3_slab_used(new.counters) && n->nr_partial >= s->min_partial) {
++#else
+ 	if (!new.inuse && n->nr_partial >= s->min_partial) {
++#endif
+ 		stat(s, DEACTIVATE_EMPTY);
+ 		discard_slab(s, slab);
+@@ -3931,5 +4024,9 @@
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(!k3_slab_used(slab->counters) && n->nr_partial >= s->min_partial)) {
++#else
+ 		if (unlikely(!slab->inuse && n->nr_partial >= s->min_partial)) {
++#endif
+ 			slab->next = slab_to_discard;
+ 			slab_to_discard = slab;
+@@ -4445,4 +4542,9 @@
+ 			   unsigned long tid)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct kmem_cache_cpu *c = raw_cpu_ptr(s->cpu_slab);
++	return k3_slab_try_update(&c->freelist, &c->tid, freelist_old,
++				  tid, freelist_new, next_tid(tid));
++#else
+ 	freelist_aba_t old = { .freelist = freelist_old, .counter = tid };
+ 	freelist_aba_t new = { .freelist = freelist_new, .counter = next_tid(tid) };
+@@ -4450,4 +4552,5 @@
+ 	return this_cpu_try_cmpxchg_freelist(s->cpu_slab->freelist_tid.full,
+ 					     &old.full, new.full);
++#endif
+ }
+ 
+@@ -4474,6 +4577,10 @@
+ 		new.counters = counters;
+ 
++#ifdef __K3_NATIVE_T27__
++		new.counters = k3_slab_full(new.counters, freelist != NULL);
++#else
+ 		new.inuse = slab->objects;
+ 		new.frozen = freelist != NULL;
++#endif
+ 
+ 	} while (!__slab_update_freelist(s, slab,
+@@ -4499,8 +4606,16 @@
+ 
+ 		new.counters = counters;
++#ifdef __K3_NATIVE_T27__
++		VM_BUG_ON(k3_slab_frozen(new.counters));
++#else
+ 		VM_BUG_ON(new.frozen);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++		new.counters = k3_slab_full(counters, true);
++#else
+ 		new.inuse = slab->objects;
+ 		new.frozen = 1;
++#endif
+ 
+ 	} while (!slab_update_freelist(s, slab,
+@@ -4622,5 +4737,9 @@
+ 	 * That slab must be frozen for per cpu allocations to work.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	VM_BUG_ON(!k3_slab_frozen(c->slab->counters));
++#else
+ 	VM_BUG_ON(!c->slab->frozen);
++#endif
+ 	c->freelist = get_freepointer(s, freelist);
+ 	c->tid = next_tid(c->tid);
+@@ -4716,5 +4835,9 @@
+ 			if (s->flags & SLAB_STORE_USER)
+ 				set_track(s, freelist, TRACK_ALLOC, addr,
++#ifdef __K3_NATIVE_T27__
++					  k3_flags_word_clear(gfpflags, __GFP_DIRECT_RECLAIM));
++#else
+ 					  gfpflags & ~(__GFP_DIRECT_RECLAIM));
++#endif
+ 
+ 			return freelist;
+@@ -4753,5 +4876,9 @@
+ 		if (s->flags & SLAB_STORE_USER)
+ 			set_track(s, freelist, TRACK_ALLOC, addr,
++#ifdef __K3_NATIVE_T27__
++				  k3_flags_word_clear(gfpflags, __GFP_DIRECT_RECLAIM));
++#else
+ 				  gfpflags & ~(__GFP_DIRECT_RECLAIM));
++#endif
+ 
+ 		return freelist;
+@@ -4764,8 +4891,16 @@
+ 	freelist = slab->freelist;
+ 	slab->freelist = NULL;
++#ifdef __K3_NATIVE_T27__
++	slab->counters = k3_slab_full(slab->counters, true);
++#else
+ 	slab->inuse = slab->objects;
+ 	slab->frozen = 1;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	inc_slabs_node(s, slab_nid(slab), k3_slab_capacity(slab->counters));
++#else
+ 	inc_slabs_node(s, slab_nid(slab), slab->objects);
++#endif
+ 
+ 	if (unlikely(!pfmemalloc_match(slab, gfpflags) && allow_spin)) {
+@@ -4947,5 +5082,7 @@
+ 			goto redo;
+ 		}
++#ifndef __K3_NATIVE_T27__
+ 		prefetch_freepointer(s, next_object);
++#endif
+ 		stat(s, ALLOC_FASTPATH);
+ 	}
+@@ -5809,6 +5946,10 @@
+ 	void *ret = ERR_PTR(-EBUSY);
+ 
++#ifdef __K3_NATIVE_T27__
++	VM_WARN_ON_ONCE(k3_flags_word_clear(gfp_flags, __GFP_ACCOUNT | __GFP_ZERO | __GFP_NO_OBJ_EXT));
++#else
+ 	VM_WARN_ON_ONCE(gfp_flags & ~(__GFP_ACCOUNT | __GFP_ZERO |
+ 				      __GFP_NO_OBJ_EXT));
++#endif
+ 
+ 	if (unlikely(!size))
+@@ -5944,5 +6085,9 @@
+ 
+ 		/* Perform the actual freeing while we still hold the locks */
++#ifdef __K3_NATIVE_T27__
++		slab->counters = k3_slab_change(slab->counters, -cnt, k3_slab_frozen(slab->counters));
++#else
+ 		slab->inuse -= cnt;
++#endif
+ 		set_freepointer(s, tail, prior);
+ 		slab->freelist = head;
+@@ -5953,5 +6098,9 @@
+ 		 * partial list.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_slab_used(slab->counters) == 0 && n->nr_partial >= s->min_partial)
++#else
+ 		if (slab->inuse == 0 && n->nr_partial >= s->min_partial)
++#endif
+ 			slab_free = slab;
+ 
+@@ -5974,5 +6123,9 @@
+ 		 * prevent spurious validation warnings
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		dec_slabs_node(s, slab_nid(slab_free), k3_slab_capacity(slab_free->counters));
++#else
+ 		dec_slabs_node(s, slab_nid(slab_free), slab_free->objects);
++#endif
+ 	}
+ 
+@@ -6022,7 +6175,16 @@
+ 		set_freepointer(s, tail, prior);
+ 		new.counters = counters;
++#ifdef __K3_NATIVE_T27__
++		was_frozen = k3_slab_frozen(new.counters);
++		new.counters = k3_slab_change(new.counters, -cnt, was_frozen);
++#else
+ 		was_frozen = new.frozen;
+ 		new.inuse -= cnt;
++#endif
++#ifdef __K3_NATIVE_T27__
++		if ((!k3_slab_used(new.counters) || !prior) && !was_frozen) {
++#else
+ 		if ((!new.inuse || !prior) && !was_frozen) {
++#endif
+ 			/* Needs to be taken off a list */
+ 			if (!kmem_cache_has_cpu_partial(s) || prior) {
+@@ -6077,5 +6239,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!k3_slab_used(new.counters) && n->nr_partial >= s->min_partial))
++#else
+ 	if (unlikely(!new.inuse && n->nr_partial >= s->min_partial))
++#endif
+ 		goto slab_empty;
+ 
+@@ -6649,5 +6815,9 @@
+ 		struct slab *slab = container_of(pos, struct slab, llnode);
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_slab_frozen(slab->counters))
++#else
+ 		if (slab->frozen)
++#endif
+ 			deactivate_slab(slab->slab_cache, slab, slab->flush_freelist);
+ 		else
+@@ -6762,5 +6932,9 @@
+ 		}
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		unsigned long flags = 0;
++#else
+ 		__maybe_unused unsigned long flags = 0;
++#endif
+ 
+ 		/* Update the free list under the local lock */
+@@ -7221,8 +7395,16 @@
+ 
+ 		if (!(flags & __GFP_RETRY_MAYFAIL))
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, __GFP_DIRECT_RECLAIM);
++#else
+ 			flags &= ~__GFP_DIRECT_RECLAIM;
++#endif
+ 
+ 		/* nofail semantic is implemented by the vmalloc fallback */
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, __GFP_NOFAIL);
++#else
+ 		flags &= ~__GFP_NOFAIL;
++#endif
+ 	}
+ 
+@@ -7282,7 +7464,16 @@
+ 	 * protection games.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_MMU
++#error K3 MMU needs an explicit vmalloc range
++#else
++	/* mm/nommu.c funnels both node variants into __vmalloc_noprof. */
++	return __vmalloc_node_noprof(size, align, flags, node, __builtin_return_address(0));
++#endif
++#else
+ 	return __vmalloc_node_range_noprof(size, align, VMALLOC_START, VMALLOC_END,
+ 			flags, PAGE_KERNEL, VM_ALLOW_HUGE_VMAP,
+ 			node, __builtin_return_address(0));
++#endif
+ }
+ EXPORT_SYMBOL(__kvmalloc_node_noprof);
+@@ -7846,8 +8037,16 @@
+ 	n = kasan_slab_alloc(kmem_cache_node, n, GFP_KERNEL, false);
+ 	slab->freelist = get_freepointer(kmem_cache_node, n);
++#ifdef __K3_NATIVE_T27__
++	slab->counters = k3_slab_pack(1, k3_slab_capacity(slab->counters), false);
++#else
+ 	slab->inuse = 1;
++#endif
+ 	kmem_cache_node->node[node] = n;
+ 	init_kmem_cache_node(n, NULL);
++#ifdef __K3_NATIVE_T27__
++	inc_slabs_node(kmem_cache_node, node, k3_slab_capacity(slab->counters));
++#else
+ 	inc_slabs_node(kmem_cache_node, node, slab->objects);
++#endif
+ 
+ 	/*
+@@ -8113,5 +8312,9 @@
+ 	__fill_map(object_map, s, slab);
+ 
++#ifdef __K3_NATIVE_T27__
++	for_each_object(p, s, addr, k3_slab_capacity(slab->counters)) {
++#else
+ 	for_each_object(p, s, addr, slab->objects) {
++#endif
+ 
+ 		if (!test_bit(__obj_to_index(s, addr, p), object_map)) {
+@@ -8141,5 +8344,9 @@
+ 	spin_lock_irq(&n->list_lock);
+ 	list_for_each_entry_safe(slab, h, &n->partial, slab_list) {
++#ifdef __K3_NATIVE_T27__
++		if (!k3_slab_used(slab->counters)) {
++#else
+ 		if (!slab->inuse) {
++#endif
+ 			remove_partial(n, slab);
+ 			list_add(&slab->slab_list, &discard);
+@@ -8194,10 +8401,18 @@
+ {
+ 	void *base;
++#ifdef __K3_NATIVE_T27__
++	int i __maybe_unused;
++#else
+ 	int __maybe_unused i;
++#endif
+ 	unsigned int objnr;
+ 	void *objp;
+ 	void *objp0;
+ 	struct kmem_cache *s = slab->slab_cache;
++#ifdef __K3_NATIVE_T27__
++	struct track *trackp __maybe_unused;
++#else
+ 	struct track __maybe_unused *trackp;
++#endif
+ 
+ 	kpp->kp_ptr = object;
+@@ -8215,5 +8430,9 @@
+ 	objp = base + s->size * objnr;
+ 	kpp->kp_objp = objp;
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON_ONCE(objp < base || objp >= base + k3_slab_capacity(slab->counters) * s->size
++#else
+ 	if (WARN_ON_ONCE(objp < base || objp >= base + slab->objects * s->size
++#endif
+ 			 || (objp - base) % s->size) ||
+ 	    !(s->flags & SLAB_STORE_USER))
+@@ -8398,5 +8617,9 @@
+ 		 */
+ 		list_for_each_entry_safe(slab, t, &n->partial, slab_list) {
++#ifdef __K3_NATIVE_T27__
++			int free = k3_slab_capacity(slab->counters) - k3_slab_used(slab->counters);
++#else
+ 			int free = slab->objects - slab->inuse;
++#endif
+ 
+ 			/* Do not reread slab->inuse */
+@@ -8406,9 +8629,17 @@
+ 			BUG_ON(free <= 0);
+ 
++#ifdef __K3_NATIVE_T27__
++			if (free == k3_slab_capacity(slab->counters)) {
++#else
+ 			if (free == slab->objects) {
++#endif
+ 				list_move(&slab->slab_list, &discard);
+ 				slab_clear_node_partial(slab);
+ 				n->nr_partial--;
++#ifdef __K3_NATIVE_T27__
++				dec_slabs_node(s, node, k3_slab_capacity(slab->counters));
++#else
+ 				dec_slabs_node(s, node, slab->objects);
++#endif
+ 			} else if (free <= SHRINK_PROMOTE_MAX)
+ 				list_move(&slab->slab_list, promote + free - 1);
+@@ -8573,8 +8804,15 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static struct kmem_cache boot_kmem_cache __initdata;
++static struct kmem_cache boot_kmem_cache_node __initdata;
++void __init kmem_cache_init(void)
++{
++#else
+ void __init kmem_cache_init(void)
+ {
+ 	static __initdata struct kmem_cache boot_kmem_cache,
+ 		boot_kmem_cache_node;
++#endif
+ 	int node;
+ 
+@@ -8667,5 +8905,9 @@
+ 		 */
+ 		if (get_order(s->size) > get_order(s->object_size)) {
++#ifdef __K3_NATIVE_T27__
++		s->flags = k3_flags_word_clear(s->flags, DEBUG_METADATA_FLAGS);
++#else
+ 			s->flags &= ~DEBUG_METADATA_FLAGS;
++#endif
+ 			s->offset = 0;
+ 			if (!calculate_sizes(args, s))
