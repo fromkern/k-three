@@ -1,0 +1,256 @@
+--- a/include/linux/page_frag_cache.h
++++ b/include/linux/page_frag_cache.h
+@@ -9,4 +9,41 @@
+ #include <linux/types.h>
+ 
++#ifdef __K3_NATIVE_T27__
++/* The request rounds up to 45 pages, but order 4 supplies 81. Bias
++ * the full allocation, even for a stream of one-cell fragments. */
++#define K3_FRAG_CELLS(order) (PAGE_SIZE << (order))
++
++static inline void page_frag_cache_init(struct page_frag_cache *nc)
++{
++	nc->page_address = 0;
++	nc->order = 0;
++	nc->pfmemalloc = false;
++	nc->offset = 0;
++	nc->pagecnt_bias = 0;
++}
++
++static inline bool page_frag_cache_is_pfmemalloc(struct page_frag_cache *nc)
++{
++	return nc->pagecnt_bias && nc->pfmemalloc;
++}
++
++/* Align the absolute address, including non-page-divisor alignments.
++ * Compare differences before adding so the top page never wraps. */
++static inline bool k3_frag_fit(unsigned long base, unsigned long used,
++			       unsigned long size, unsigned long align,
++			       unsigned long count, unsigned int *offset)
++{
++	unsigned long rem, pad;
++
++	if (!align || !count || used >= size || count > size - used)
++		return false;
++	rem = (base + used) % align;
++	pad = rem ? align - rem : 0;
++	if (pad > size - used - count)
++		return false;
++	*offset = used + pad;
++	return true;
++}
++#else
+ #if (PAGE_SIZE < PAGE_FRAG_CACHE_MAX_SIZE)
+ /* Use a full byte here to enable assembler optimization as the shift
+@@ -38,4 +75,6 @@
+ }
+ 
++#endif
++
+ void page_frag_cache_drain(struct page_frag_cache *nc);
+ void __page_frag_cache_drain(struct page *page, unsigned int count);
+@@ -47,5 +86,10 @@
+ 					  unsigned int align)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!align)
++		return NULL;
++#else
+ 	WARN_ON_ONCE(!is_power_of_2(align));
++#endif
+ 	return __page_frag_alloc_align(nc, fragsz, gfp_mask, -align);
+ }
+@@ -54,5 +98,9 @@
+ 				    unsigned int fragsz, gfp_t gfp_mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	return __page_frag_alloc_align(nc, fragsz, gfp_mask, -1U);
++#else
+ 	return __page_frag_alloc_align(nc, fragsz, gfp_mask, ~0u);
++#endif
+ }
+ 
+--- a/mm/page_frag_cache.c
++++ b/mm/page_frag_cache.c
+@@ -14,4 +14,7 @@
+ 
+ #include <linux/build_bug.h>
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/gfp_types.h>
+@@ -21,4 +24,5 @@
+ #include "internal.h"
+ 
++#ifndef __K3_NATIVE_T27__
+ static unsigned long encoded_page_create(struct page *page, unsigned int order,
+ 					 bool pfmemalloc)
+@@ -47,4 +51,5 @@
+ }
+ 
++#endif
+ static struct page *__page_frag_cache_refill(struct page_frag_cache *nc,
+ 					     gfp_t gfp_mask)
+@@ -55,5 +60,9 @@
+ 
+ #if (PAGE_SIZE < PAGE_FRAG_CACHE_MAX_SIZE)
++#ifdef __K3_NATIVE_T27__
++	gfp_mask = k3_flags_word_clear(gfp_mask, __GFP_DIRECT_RECLAIM) |  __GFP_COMP |
++#else
+ 	gfp_mask = (gfp_mask & ~__GFP_DIRECT_RECLAIM) |  __GFP_COMP |
++#endif
+ 		   __GFP_NOWARN | __GFP_NORETRY | __GFP_NOMEMALLOC;
+ 	page = __alloc_pages(gfp_mask, PAGE_FRAG_CACHE_MAX_ORDER,
+@@ -65,7 +74,16 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	page_frag_cache_init(nc);
++	if (page) {
++		nc->page_address = (unsigned long)page_address(page);
++		nc->order = order;
++		nc->pfmemalloc = page_is_pfmemalloc(page);
++	}
++#else
+ 	nc->encoded_page = page ?
+ 		encoded_page_create(page, order, page_is_pfmemalloc(page)) : 0;
+ 
++#endif
+ 	return page;
+ }
+@@ -73,10 +91,22 @@
+ void page_frag_cache_drain(struct page_frag_cache *nc)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!nc->pagecnt_bias)
++#else
+ 	if (!nc->encoded_page)
++#endif
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	__page_frag_cache_drain(virt_to_page((void *)nc->page_address),
++#else
+ 	__page_frag_cache_drain(encoded_page_decode_page(nc->encoded_page),
++#endif
+ 				nc->pagecnt_bias);
++#ifdef __K3_NATIVE_T27__
++	page_frag_cache_init(nc);
++#else
+ 	nc->encoded_page = 0;
++#endif
+ }
+ EXPORT_SYMBOL(page_frag_cache_drain);
+@@ -95,9 +125,19 @@
+ 			      unsigned int align_mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long align = -align_mask;
++#else
+ 	unsigned long encoded_page = nc->encoded_page;
++#endif
+ 	unsigned int size, offset;
+ 	struct page *page;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!align || !fragsz))
++		return NULL;
++	if (unlikely(!nc->pagecnt_bias)) {
++#else
+ 	if (unlikely(!encoded_page)) {
++#endif
+ refill:
+ 		page = __page_frag_cache_refill(nc, gfp_mask);
+@@ -105,20 +145,38 @@
+ 			return NULL;
+ 
++#ifdef __K3_NATIVE_T27__
++		size = K3_FRAG_CELLS(nc->order);
++#else
+ 		encoded_page = nc->encoded_page;
++#endif
+ 
+ 		/* Even if we own the page, we do not use atomic_set().
+ 		 * This would break get_page_unless_zero() users.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		page_ref_add(page, size);
++#else
+ 		page_ref_add(page, PAGE_FRAG_CACHE_MAX_SIZE);
++#endif
+ 
+ 		/* reset page count bias and offset to start of new frag */
++#ifdef __K3_NATIVE_T27__
++		nc->pagecnt_bias = size + 1;
++#else
+ 		nc->pagecnt_bias = PAGE_FRAG_CACHE_MAX_SIZE + 1;
++#endif
+ 		nc->offset = 0;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	size = K3_FRAG_CELLS(nc->order);
++	if (!k3_frag_fit(nc->page_address, nc->offset, size, align, fragsz, &offset)) {
++		if (!k3_frag_fit(nc->page_address, 0, size, align, fragsz, &offset)) {
++#else
+ 	size = PAGE_SIZE << encoded_page_decode_order(encoded_page);
+ 	offset = __ALIGN_KERNEL_MASK(nc->offset, ~align_mask);
+ 	if (unlikely(offset + fragsz > size)) {
+ 		if (unlikely(fragsz > size)) {
++#endif
+ 			/*
+ 			 * The caller is trying to allocate a fragment that's
+@@ -138,21 +196,42 @@
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		page = virt_to_page((void *)nc->page_address);
++#else
+ 		page = encoded_page_decode_page(encoded_page);
++#endif
+ 
+ 		if (!page_ref_sub_and_test(page, nc->pagecnt_bias))
+ 			goto refill;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(nc->pfmemalloc)) {
++#else
+ 		if (unlikely(encoded_page_decode_pfmemalloc(encoded_page))) {
++#endif
+ 			free_frozen_pages(page,
++#ifdef __K3_NATIVE_T27__
++					nc->order);
++#else
+ 					encoded_page_decode_order(encoded_page));
++#endif
+ 			goto refill;
+ 		}
+ 
+ 		/* OK, page count is 0, we can safely set it */
++#ifdef __K3_NATIVE_T27__
++		set_page_count(page, size + 1);
++#else
+ 		set_page_count(page, PAGE_FRAG_CACHE_MAX_SIZE + 1);
++#endif
+ 
+ 		/* reset page count bias and offset to start of new frag */
++#ifdef __K3_NATIVE_T27__
++		nc->pagecnt_bias = size + 1;
++		/* k3_frag_fit already selected the first aligned offset. */
++#else
+ 		nc->pagecnt_bias = PAGE_FRAG_CACHE_MAX_SIZE + 1;
+ 		offset = 0;
++#endif
+ 	}
+ 
+@@ -160,5 +239,9 @@
+ 	nc->offset = offset + fragsz;
+ 
++#ifdef __K3_NATIVE_T27__
++	return (void *)(nc->page_address + offset);
++#else
+ 	return encoded_page_decode_virt(encoded_page) + offset;
++#endif
+ }
+ EXPORT_SYMBOL(__page_frag_alloc_align);

@@ -758,7 +758,12 @@ int k3_verify_mm_inherit(void)
         required={'init/main.o','init/version.o','init/do_mounts.o','init/init_task.o'}
         if not required<=set(members) or 'init/version-timestamp.o' in members:
             raise ValueError('wrong archive members for the preliminary kernel link')
-        check_kernel_entry(build_unit('init','main'))
+        main_obj=build_unit('init','main')
+        check_kernel_entry(main_obj)
+        if 'CONFIG_STRICT_KERNEL_RWX=y' not in (out/'.config').read_text().splitlines():
+            inactive={'fn_mark_rodata_ro','fn_ptdump_check_wx','g_rodata_enabled'}
+            if inactive & {r['symbol'] for r in main_obj['relocations']}:
+                raise ValueError('inactive strict RWX path retained a kernel dependency')
         check_arch_entry(build_unit('arch/k3/kernel','sched'),
                          build_unit('arch/k3/kernel','setup'),irq)
         version=build_unit('init','version')
@@ -1061,6 +1066,15 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    frag=build_unit('mm','page_frag_cache')
+    requires(frag,{'fn___alloc_pages_noprof','fn_free_frozen_pages','fn_k3_atomic_sub_and_test',
+                   'fn_k3_atomic_add','fn_k3_flags_word_clear'})
+    if not {'fn___page_frag_alloc_align','fn_page_frag_cache_drain','fn_page_frag_free'}<={
+            s['name'] for s in frag['symbols'] if s['global']}:
+        raise ValueError('missing fragment cache providers')
+    (source/'arch/k3/lib/k3-frag-fit.c').write_bytes((ROOT/'tests/linux/k3-frag-fit.c').read_bytes())
+    build_unit('arch/k3/lib','k3-frag-fit')
+    extra.append(('k3-frag-fit',[start,out/'arch/k3/lib/k3-frag-fit.o'],2000000))
     allocator=build_unit('mm','page_alloc')
     requires(allocator,{'fn_k3_flags_word_clear','fn_k3_u54_muldiv','fn_k3_task_flags_test2',
                         'fn_k3_get_order','fn_k3_page_align'})

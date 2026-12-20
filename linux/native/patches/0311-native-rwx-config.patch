@@ -1,0 +1,17 @@
+--- a/init/main.c
++++ b/init/main.c
+@@ -1478,4 +1478,5 @@
+ static void mark_readonly(void)
+ {
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_STRICT_KERNEL_RWX)
+ 	if (IS_ENABLED(CONFIG_STRICT_KERNEL_RWX) && rodata_enabled) {
+ 		/*
+@@ -1492,5 +1493,7 @@
+ 	} else if (IS_ENABLED(CONFIG_STRICT_KERNEL_RWX)) {
+ 		pr_info("Kernel memory protection disabled.\n");
+-	} else if (IS_ENABLED(CONFIG_ARCH_HAS_STRICT_KERNEL_RWX)) {
++	} else
++#endif
++	if (IS_ENABLED(CONFIG_ARCH_HAS_STRICT_KERNEL_RWX)) {
+ 		pr_warn("Kernel memory protection not selected by kernel config.\n");
+ 	} else {
