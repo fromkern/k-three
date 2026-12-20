@@ -1,0 +1,266 @@
+--- a/kernel/irq/handle.c
++++ b/kernel/irq/handle.c
+@@ -9,4 +9,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/irq.h>
+ #include <linux/random.h>
+@@ -66,5 +71,9 @@
+ 	 * device interrupt, so no irq storm is lurking.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&action->thread->flags, &PF_EXITING))
++#else
+ 	if (action->thread->flags & PF_EXITING)
++#endif
+ 		return;
+ 
+@@ -137,6 +146,13 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sched_avg.h>
++#endif
+ static DEFINE_STATIC_KEY_FALSE(irqhandler_duration_check_enabled);
++#ifdef __K3_NATIVE_T27__
++static __k3_u54 irqhandler_duration_threshold_ns __ro_after_init;
++#else
+ static u64 irqhandler_duration_threshold_ns __ro_after_init;
++#endif
+ 
+ static int __init irqhandler_duration_check_setup(char *arg)
+@@ -156,5 +172,11 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 us = { val, 0 }, scale = { NSEC_PER_USEC, 0 };
++
++	k3_u54_mul_wrap(&us, &scale, &irqhandler_duration_threshold_ns);
++#else
+ 	irqhandler_duration_threshold_ns = val * 1000;
++#endif
+ 	static_branch_enable(&irqhandler_duration_check_enabled);
+ 
+@@ -163,7 +185,24 @@
+ __setup("irqhandler.duration_warn_us=", irqhandler_duration_check_setup);
+ 
++#ifdef __K3_NATIVE_T27__
++static inline void irqhandler_duration_check(__k3_u54 ts_start, unsigned int irq,
++#else
+ static inline void irqhandler_duration_check(u64 ts_start, unsigned int irq,
++#endif
+ 					     const struct irqaction *action)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 delta = k3_rq_sub(local_clock(), ts_start);
++	__k3_u54 limit = irqhandler_duration_threshold_ns;
++
++	if (unlikely(delta.high > limit.high ||
++		     (delta.high == limit.high && delta.low > limit.low))) {
++		char us[27];
++
++		k3_u54_div_word(&delta, NSEC_PER_USEC);
++		us[k3_num_to_str54(us, 26, &delta, 0)] = 0;
++		pr_warn_ratelimited("[CPU%u] long duration of IRQ[%u:%ps], took: %s us\n",
++				    smp_processor_id(), irq, action->handler, us);
++#else
+ 	u64 delta_ns = local_clock() - ts_start;
+ 
+@@ -172,4 +211,5 @@
+ 				    smp_processor_id(), irq, action->handler,
+ 				    div_u64(delta_ns, NSEC_PER_USEC));
++#endif
+ 	}
+ }
+@@ -196,5 +236,9 @@
+ 
+ 		if (static_branch_unlikely(&irqhandler_duration_check_enabled)) {
++#ifdef __K3_NATIVE_T27__
++			__k3_u54 ts_start = local_clock();
++#else
+ 			u64 ts_start = local_clock();
++#endif
+ 
+ 			res = action->handler(irq, action->dev_id);
+@@ -251,5 +295,9 @@
+ 	irqreturn_t ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	desc->istate = k3_flags_word_clear(desc->istate, IRQS_PENDING);
++#else
+ 	desc->istate &= ~IRQS_PENDING;
++#endif
+ 	irqd_set(&desc->irq_data, IRQD_IRQ_INPROGRESS);
+ 	raw_spin_unlock(&desc->lock);
+--- a/mm/list_lru.c
++++ b/mm/list_lru.c
+@@ -6,4 +6,9 @@
+  * Generic LRU infrastructure
+  */
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+--- a/mm/workingset.c
++++ b/mm/workingset.c
+@@ -6,4 +6,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/memcontrol.h>
+ #include <linux/mm_inline.h>
+@@ -182,8 +187,18 @@
+ 
+ #define WORKINGSET_SHIFT 1
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_LRU_GEN
++#error "K3 needs a generation and reference encoding for multi-gen LRU"
++#endif
++#define K3_AGE_TRITS (K3_XA_VALUE_TRITS - WORKINGSET_SHIFT - NODES_SHIFT - MEM_CGROUP_ID_SHIFT)
++#define K3_AGE_MOD (1UL << K3_AGE_TRITS)
++#define K3_NODE_MOD (1UL << NODES_SHIFT)
++#define K3_MEMCG_MOD (1UL << MEM_CGROUP_ID_SHIFT)
++#else
+ #define EVICTION_SHIFT	((BITS_PER_LONG - BITS_PER_XA_VALUE) +	\
+ 			 WORKINGSET_SHIFT + NODES_SHIFT + \
+ 			 MEM_CGROUP_ID_SHIFT)
+ #define EVICTION_MASK	(~0UL >> EVICTION_SHIFT)
++#endif
+ 
+ /*
+@@ -200,8 +215,17 @@
+ 			 bool workingset)
+ {
++#ifdef __K3_NATIVE_T27__
++	BUG_ON((unsigned long)memcgid >= K3_MEMCG_MOD ||
++	       (unsigned long)pgdat->node_id >= K3_NODE_MOD);
++	eviction %= K3_AGE_MOD;
++	eviction = eviction * K3_MEMCG_MOD + memcgid;
++	eviction = eviction * K3_NODE_MOD + pgdat->node_id;
++	eviction = eviction * 3 + workingset;
++#else
+ 	eviction &= EVICTION_MASK;
+ 	eviction = (eviction << MEM_CGROUP_ID_SHIFT) | memcgid;
+ 	eviction = (eviction << NODES_SHIFT) | pgdat->node_id;
+ 	eviction = (eviction << WORKINGSET_SHIFT) | workingset;
++#endif
+ 
+ 	return xa_mk_value(eviction);
+@@ -215,4 +239,13 @@
+ 	bool workingset;
+ 
++#ifdef __K3_NATIVE_T27__
++	BUG_ON(entry % 3 == 2);
++	workingset = entry % 3;
++	entry /= 3;
++	nid = entry % K3_NODE_MOD;
++	entry /= K3_NODE_MOD;
++	memcgid = entry % K3_MEMCG_MOD;
++	entry /= K3_MEMCG_MOD;
++#else
+ 	workingset = entry & ((1UL << WORKINGSET_SHIFT) - 1);
+ 	entry >>= WORKINGSET_SHIFT;
+@@ -221,4 +254,5 @@
+ 	memcgid = entry & ((1UL << MEM_CGROUP_ID_SHIFT) - 1);
+ 	entry >>= MEM_CGROUP_ID_SHIFT;
++#endif
+ 
+ 	*memcgidp = memcgid;
+@@ -398,5 +432,9 @@
+ 	memcgid = mem_cgroup_id(lruvec_memcg(lruvec));
+ 	eviction = atomic_long_read(&lruvec->nonresident_age);
++#ifdef __K3_NATIVE_T27__
++	eviction /= 1UL << bucket_order;
++#else
+ 	eviction >>= bucket_order;
++#endif
+ 	workingset_age_nonresident(lruvec, folio_nr_pages(folio));
+ 	return pack_shadow(memcgid, pgdat, eviction,
+@@ -439,5 +477,9 @@
+ 	rcu_read_lock();
+ 	unpack_shadow(shadow, &memcgid, &pgdat, &eviction, workingset);
++#ifdef __K3_NATIVE_T27__
++	eviction *= 1UL << bucket_order;
++#else
+ 	eviction <<= bucket_order;
++#endif
+ 
+ 	/*
+@@ -496,5 +538,9 @@
+ 	 * leading to pressure on the active list is not a problem.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	refault_distance = (refault - eviction) % K3_AGE_MOD;
++#else
+ 	refault_distance = (refault - eviction) & EVICTION_MASK;
++#endif
+ 
+ 	/*
+@@ -682,12 +728,24 @@
+ 							 NR_LRU_BASE + i);
+ 		pages += lruvec_page_state_local(
++#ifdef __K3_NATIVE_T27__
++			lruvec, NR_SLAB_RECLAIMABLE_B) / PAGE_SIZE;
++#else
+ 			lruvec, NR_SLAB_RECLAIMABLE_B) >> PAGE_SHIFT;
++#endif
+ 		pages += lruvec_page_state_local(
++#ifdef __K3_NATIVE_T27__
++			lruvec, NR_SLAB_UNRECLAIMABLE_B) / PAGE_SIZE;
++#else
+ 			lruvec, NR_SLAB_UNRECLAIMABLE_B) >> PAGE_SHIFT;
++#endif
+ 	} else
+ #endif
+ 		pages = node_present_pages(sc->nid);
+ 
++#ifdef __K3_NATIVE_T27__
++	max_nodes = (pages * 8) / XA_CHUNK_SIZE;
++#else
+ 	max_nodes = pages >> (XA_CHUNK_SHIFT - 3);
++#endif
+ 
+ 	if (nodes <= max_nodes)
+@@ -786,5 +844,9 @@
+ 	int ret = -ENOMEM;
+ 
++#ifdef __K3_NATIVE_T27__
++	BUILD_BUG_ON(K3_AGE_TRITS <= 0);
++#else
+ 	BUILD_BUG_ON(BITS_PER_LONG < EVICTION_SHIFT);
++#endif
+ 	/*
+ 	 * Calculate the eviction bucket size to cover the longest
+@@ -794,9 +856,20 @@
+ 	 * double the initial memory by using totalram_pages as-is.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	timestamp_bits = K3_AGE_TRITS;
++	max_order = 0;
++	for (unsigned long n = totalram_pages(); n > 1; n = DIV_ROUND_UP(n, 3))
++		max_order++;
++#else
+ 	timestamp_bits = BITS_PER_LONG - EVICTION_SHIFT;
+ 	max_order = fls_long(totalram_pages() - 1);
++#endif
+ 	if (max_order > timestamp_bits)
+ 		bucket_order = max_order - timestamp_bits;
++#ifdef __K3_NATIVE_T27__
++	pr_info("workingset: timestamp_trits=%u max_order=%u bucket_order=%u\n",
++#else
+ 	pr_info("workingset: timestamp_bits=%d max_order=%d bucket_order=%u\n",
++#endif
+ 	       timestamp_bits, max_order, bucket_order);
+ 

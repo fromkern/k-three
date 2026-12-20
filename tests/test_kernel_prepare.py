@@ -1053,6 +1053,18 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('mm','list_lru',{'fn_k3_atomic_long_inc','fn_k3_atomic_long_dec'},
+             {'fn_list_lru_add','fn_list_lru_del','fn_list_lru_walk_one'}),
+            ('mm','workingset',{'fn___list_lru_init','fn_k3_atomic_long_read'},
+             {'fn_workingset_eviction','fn_workingset_refault','fn_workingset_test_recent'}),
+            ('kernel/irq','handle',{'fn_add_interrupt_randomness','fn_k3_task_flags_test',
+                                    'fn_k3_u54_div_word','fn_k3_u54_mul_wrap','fn_k3_num_to_str54'},
+             {'fn_handle_irq_event','fn___irq_wake_thread','fn___handle_irq_event_percpu'}),
+            ('mm','show_mem',{'fn__printk','fn_k3_atomic_long_read','fn_next_zone'},
+             {'fn_si_mem_available','fn_si_meminfo','fn___show_mem','g__totalram_pages','g_totalreserve_pages'}),
+            ('kernel/power','qos',{'fn_plist_add','fn_plist_del','fn_blocking_notifier_call_chain'},
+             {'fn_pm_qos_read_value','fn_pm_qos_update_target','fn_pm_qos_update_flags',
+              'fn_freq_qos_read_value','fn_freq_qos_update_request'}),
             ('kernel/locking','rwsem',{'fn_arch_local_irq_save','fn_arch_local_irq_restore',
                                        'fn_k3_atomic_long_try_cmpxchg','fn_k3_atomic_long_add_return'},
              {'fn___init_rwsem','fn_down_read','fn_up_read','fn_down_write','fn_up_write','fn_downgrade_write'}),

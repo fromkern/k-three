@@ -1,0 +1,311 @@
+--- a/mm/show_mem.c
++++ b/mm/show_mem.c
+@@ -6,4 +6,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/blkdev.h>
+ #include <linux/cma.h>
+@@ -195,4 +200,34 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	printk("active_anon:%lu inactive_anon:%lu isolated_anon:%lu\n"
++		" active_file:%lu inactive_file:%lu isolated_file:%lu\n"
++		" unevictable:%lu dirty:%lu writeback:%lu\n"
++		" slab_reclaimable:%lu slab_unreclaimable:%lu\n",
++		global_node_page_state(NR_ACTIVE_ANON),
++		global_node_page_state(NR_INACTIVE_ANON),
++		global_node_page_state(NR_ISOLATED_ANON),
++		global_node_page_state(NR_ACTIVE_FILE),
++		global_node_page_state(NR_INACTIVE_FILE),
++		global_node_page_state(NR_ISOLATED_FILE),
++		global_node_page_state(NR_UNEVICTABLE),
++		global_node_page_state(NR_FILE_DIRTY),
++		global_node_page_state(NR_WRITEBACK),
++		global_node_page_state_pages(NR_SLAB_RECLAIMABLE_B),
++		global_node_page_state_pages(NR_SLAB_UNRECLAIMABLE_B));
++	printk(" mapped:%lu shmem:%lu pagetables:%lu\n"
++		" sec_pagetables:%lu bounce:%lu\n"
++		" kernel_misc_reclaimable:%lu\n"
++		" free:%lu free_pcp:%lu free_cma:%lu\n",
++		global_node_page_state(NR_FILE_MAPPED),
++		global_node_page_state(NR_SHMEM),
++		global_node_page_state(NR_PAGETABLE),
++		global_node_page_state(NR_SECONDARY_PAGETABLE),
++		0UL,
++		global_node_page_state(NR_KERNEL_MISC_RECLAIMABLE),
++		global_zone_page_state(NR_FREE_PAGES),
++		free_pcp,
++		global_zone_page_state(NR_FREE_CMA_PAGES));
++#else
+ 	printk("active_anon:%lu inactive_anon:%lu isolated_anon:%lu\n"
+ 		" active_file:%lu inactive_file:%lu isolated_file:%lu\n"
+@@ -223,4 +258,5 @@
+ 		free_pcp,
+ 		global_zone_page_state(NR_FREE_CMA_PAGES));
++#endif
+ 
+ 	for_each_online_pgdat(pgdat) {
+@@ -230,4 +266,59 @@
+ 			continue;
+ 
++#ifdef __K3_NATIVE_T27__
++		printk("Node %d"
++			" active_anon:%lukB"
++			" inactive_anon:%lukB"
++			" active_file:%lukB"
++			" inactive_file:%lukB"
++			" unevictable:%lukB"
++			" isolated(anon):%lukB"
++			" isolated(file):%lukB"
++			" mapped:%lukB"
++			" dirty:%lukB"
++			" writeback:%lukB"
++			" shmem:%lukB",
++			pgdat->node_id,
++			K(node_page_state(pgdat, NR_ACTIVE_ANON)),
++			K(node_page_state(pgdat, NR_INACTIVE_ANON)),
++			K(node_page_state(pgdat, NR_ACTIVE_FILE)),
++			K(node_page_state(pgdat, NR_INACTIVE_FILE)),
++			K(node_page_state(pgdat, NR_UNEVICTABLE)),
++			K(node_page_state(pgdat, NR_ISOLATED_ANON)),
++			K(node_page_state(pgdat, NR_ISOLATED_FILE)),
++			K(node_page_state(pgdat, NR_FILE_MAPPED)),
++			K(node_page_state(pgdat, NR_FILE_DIRTY)),
++			K(node_page_state(pgdat, NR_WRITEBACK)),
++			K(node_page_state(pgdat, NR_SHMEM)));
++		printk(KERN_CONT
++#ifdef CONFIG_TRANSPARENT_HUGEPAGE
++			" shmem_thp:%lukB"
++			" shmem_pmdmapped:%lukB"
++			" anon_thp:%lukB"
++#endif
++			" kernel_stack:%lukB"
++#ifdef CONFIG_SHADOW_CALL_STACK
++			" shadow_call_stack:%lukB"
++#endif
++			" pagetables:%lukB"
++			" sec_pagetables:%lukB"
++			" all_unreclaimable? %s"
++			" Balloon:%lukB"
++			"\n",
++#ifdef CONFIG_TRANSPARENT_HUGEPAGE
++			K(node_page_state(pgdat, NR_SHMEM_THPS)),
++			K(node_page_state(pgdat, NR_SHMEM_PMDMAPPED)),
++			K(node_page_state(pgdat, NR_ANON_THPS)),
++#endif
++			node_page_state(pgdat, NR_KERNEL_STACK_KB),
++#ifdef CONFIG_SHADOW_CALL_STACK
++			node_page_state(pgdat, NR_KERNEL_SCS_KB),
++#endif
++			K(node_page_state(pgdat, NR_PAGETABLE)),
++			K(node_page_state(pgdat, NR_SECONDARY_PAGETABLE)),
++			str_yes_no(atomic_read(&pgdat->kswapd_failures) >=
++				   MAX_RECLAIM_RETRIES),
++			K(node_page_state(pgdat, NR_BALLOON_PAGES)));
++#else
+ 		printk("Node %d"
+ 			" active_anon:%lukB"
+@@ -282,4 +373,5 @@
+ 				   MAX_RECLAIM_RETRIES),
+ 			K(node_page_state(pgdat, NR_BALLOON_PAGES)));
++#endif
+ 	}
+ 
+@@ -297,4 +389,57 @@
+ 
+ 		show_node(zone);
++#ifdef __K3_NATIVE_T27__
++		printk(KERN_CONT
++			"%s"
++			" free:%lukB"
++			" boost:%lukB"
++			" min:%lukB"
++			" low:%lukB"
++			" high:%lukB"
++			" reserved_highatomic:%luKB"
++			" free_highatomic:%luKB"
++			" active_anon:%lukB"
++			" inactive_anon:%lukB"
++			" active_file:%lukB",
++			zone->name,
++			K(zone_page_state(zone, NR_FREE_PAGES)),
++			K(zone->watermark_boost),
++			K(min_wmark_pages(zone)),
++			K(low_wmark_pages(zone)),
++			K(high_wmark_pages(zone)),
++			K(zone->nr_reserved_highatomic),
++			K(zone->nr_free_highatomic),
++			K(zone_page_state(zone, NR_ZONE_ACTIVE_ANON)),
++			K(zone_page_state(zone, NR_ZONE_INACTIVE_ANON)),
++			K(zone_page_state(zone, NR_ZONE_ACTIVE_FILE)));
++		printk(KERN_CONT
++			" inactive_file:%lukB"
++			" unevictable:%lukB"
++			" writepending:%lukB"
++			" zspages:%lukB"
++			" present:%lukB"
++			" managed:%lukB"
++			" mlocked:%lukB"
++			" bounce:%lukB"
++			" free_pcp:%lukB"
++			" local_pcp:%ukB"
++			" free_cma:%lukB"
++			"\n",
++			K(zone_page_state(zone, NR_ZONE_INACTIVE_FILE)),
++			K(zone_page_state(zone, NR_ZONE_UNEVICTABLE)),
++			K(zone_page_state(zone, NR_ZONE_WRITE_PENDING)),
++#if IS_ENABLED(CONFIG_ZSMALLOC)
++			K(zone_page_state(zone, NR_ZSPAGES)),
++#else
++			0UL,
++#endif
++			K(zone->present_pages),
++			K(zone_managed_pages(zone)),
++			K(zone_page_state(zone, NR_MLOCK)),
++			0UL,
++			K(free_pcp),
++			K(this_cpu_read(zone->per_cpu_pageset->count)),
++			K(zone_page_state(zone, NR_FREE_CMA_PAGES)));
++#else
+ 		printk(KERN_CONT
+ 			"%s"
+@@ -347,4 +492,5 @@
+ 			K(this_cpu_read(zone->per_cpu_pageset->count)),
+ 			K(zone_page_state(zone, NR_FREE_CMA_PAGES)));
++#endif
+ 		printk("lowmem_reserve[]:");
+ 		for (i = 0; i < MAX_NR_ZONES; i++)
+@@ -381,6 +527,11 @@
+ 		spin_unlock_irqrestore(&zone->lock, flags);
+ 		for (order = 0; order < NR_PAGE_ORDERS; order++) {
++#ifdef __K3_NATIVE_T27__
++			printk(KERN_CONT "%lu*%lu cells ",
++			       nr[order], PAGE_SIZE << order);
++#else
+ 			printk(KERN_CONT "%lu*%lukB ",
+ 			       nr[order], K(1UL) << order);
++#endif
+ 			if (nr[order])
+ 				show_migration_types(types[order]);
+--- a/kernel/power/qos.c
++++ b/kernel/power/qos.c
+@@ -21,4 +21,9 @@
+ /*#define DEBUG*/
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/pm_qos.h>
+ #include <linux/sched.h>
+@@ -51,5 +56,9 @@
+  * @c: List of PM QoS constraint requests.
+  */
++#ifdef __K3_NATIVE_T27__
++pm_qos_value_t pm_qos_read_value(struct pm_qos_constraints *c)
++#else
+ s32 pm_qos_read_value(struct pm_qos_constraints *c)
++#endif
+ {
+ 	return READ_ONCE(c->target_value);
+@@ -74,5 +83,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static void pm_qos_set_value(struct pm_qos_constraints *c, pm_qos_value_t value)
++#else
+ static void pm_qos_set_value(struct pm_qos_constraints *c, s32 value)
++#endif
+ {
+ 	WRITE_ONCE(c->target_value, value);
+@@ -154,5 +167,9 @@
+ 				    struct pm_qos_flags_request *req)
+ {
++#ifdef __K3_NATIVE_T27__
++	pm_qos_value_t val = 0;
++#else
+ 	s32 val = 0;
++#endif
+ 
+ 	list_del(&req->node);
+@@ -174,8 +191,16 @@
+ bool pm_qos_update_flags(struct pm_qos_flags *pqf,
+ 			 struct pm_qos_flags_request *req,
++#ifdef __K3_NATIVE_T27__
++			 enum pm_qos_req_action action, pm_qos_value_t val)
++#else
+ 			 enum pm_qos_req_action action, s32 val)
++#endif
+ {
+ 	unsigned long irqflags;
++#ifdef __K3_NATIVE_T27__
++	pm_qos_value_t prev_value, curr_value;
++#else
+ 	s32 prev_value, curr_value;
++#endif
+ 
+ 	spin_lock_irqsave(&pm_qos_lock, irqflags);
+@@ -432,5 +457,9 @@
+ /* Definitions related to the frequency QoS below. */
+ 
++#ifdef __K3_NATIVE_T27__
++static inline bool freq_qos_value_invalid(pm_qos_value_t value)
++#else
+ static inline bool freq_qos_value_invalid(s32 value)
++#endif
+ {
+ 	return value < 0 && value != PM_QOS_DEFAULT_VALUE;
+@@ -469,8 +498,16 @@
+  * @type: QoS request type.
+  */
++#ifdef __K3_NATIVE_T27__
++pm_qos_value_t freq_qos_read_value(struct freq_constraints *qos,
++#else
+ s32 freq_qos_read_value(struct freq_constraints *qos,
++#endif
+ 			enum freq_qos_req_type type)
+ {
++#ifdef __K3_NATIVE_T27__
++	pm_qos_value_t ret;
++#else
+ 	s32 ret;
++#endif
+ 
+ 	switch (type) {
+@@ -502,5 +539,9 @@
+  */
+ int freq_qos_apply(struct freq_qos_request *req,
++#ifdef __K3_NATIVE_T27__
++			  enum pm_qos_req_action action, pm_qos_value_t value)
++#else
+ 			  enum pm_qos_req_action action, s32 value)
++#endif
+ {
+ 	int ret;
+@@ -538,5 +579,9 @@
+ int freq_qos_add_request(struct freq_constraints *qos,
+ 			 struct freq_qos_request *req,
++#ifdef __K3_NATIVE_T27__
++			 enum freq_qos_req_type type, pm_qos_value_t value)
++#else
+ 			 enum freq_qos_req_type type, s32 value)
++#endif
+ {
+ 	int ret;
+@@ -572,5 +617,9 @@
+  * constraint value has not changed, or a negative error code on failures.
+  */
++#ifdef __K3_NATIVE_T27__
++int freq_qos_update_request(struct freq_qos_request *req, pm_qos_value_t new_value)
++#else
+ int freq_qos_update_request(struct freq_qos_request *req, s32 new_value)
++#endif
+ {
+ 	if (!req || freq_qos_value_invalid(new_value))
