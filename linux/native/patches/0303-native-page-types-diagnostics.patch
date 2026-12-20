@@ -1,0 +1,252 @@
+--- a/include/linux/gfp_types.h
++++ b/include/linux/gfp_types.h
+@@ -391,6 +391,13 @@
+ #define GFP_HIGHUSER	(GFP_USER | __GFP_HIGHMEM)
+ #define GFP_HIGHUSER_MOVABLE	(GFP_HIGHUSER | __GFP_MOVABLE | __GFP_SKIP_KASAN)
++#ifdef __K3_NATIVE_T27__
++/* GFP_HIGHUSER_MOVABLE without either reclaim flag. */
++#define GFP_TRANSHUGE_LIGHT (__GFP_IO | __GFP_FS | __GFP_HARDWALL | __GFP_HIGHMEM | \
++			     __GFP_MOVABLE | __GFP_SKIP_KASAN | __GFP_COMP | \
++			     __GFP_NOMEMALLOC | __GFP_NOWARN)
++#else
+ #define GFP_TRANSHUGE_LIGHT	((GFP_HIGHUSER_MOVABLE | __GFP_COMP | \
+ 			 __GFP_NOMEMALLOC | __GFP_NOWARN) & ~__GFP_RECLAIM)
++#endif
+ #define GFP_TRANSHUGE	(GFP_TRANSHUGE_LIGHT | __GFP_DIRECT_RECLAIM)
+ 
+--- a/include/linux/page-flags.h
++++ b/include/linux/page-flags.h
+@@ -961,7 +961,23 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++/* Upper three trits 17..25 name the nine page types. 26 contains
++ * the all-minus-one sentinel and the mapcount underflow guard.
++ * Division extracts a radix digit even when payload trits are nonzero.
++ */
++#define K3_PAGE_TYPE_UNIT (1UL << 24)
++#define K3_PAGE_TYPE_ENCODE(id) ((17UL + (id) - PGTY_buddy) * K3_PAGE_TYPE_UNIT)
++static inline unsigned int k3_page_type_id(unsigned int raw)
++{
++	return raw / K3_PAGE_TYPE_UNIT + PGTY_buddy - 17;
++}
++#endif
+ static inline bool page_type_has_type(int page_type)
+ {
++#ifdef __K3_NATIVE_T27__
++	return page_type < -282429536481L; /* -3^24 */
++#else
+ 	return page_type < (PGTY_mapcount_underflow << 24);
++#endif
+ }
+ 
+@@ -977,4 +993,26 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#define FOLIO_TYPE_OPS(lname, fname)					\
++static __always_inline bool folio_test_##fname(const struct folio *folio) \
++{									\
++	return k3_page_type_id(data_race(folio->page.page_type)) == PGTY_##lname;	\
++}									\
++static __always_inline void __folio_set_##fname(struct folio *folio)	\
++{									\
++	if (folio_test_##fname(folio))					\
++		return;							\
++	VM_BUG_ON_FOLIO(data_race(folio->page.page_type) != UINT_MAX,	\
++			folio);						\
++	folio->page.page_type = K3_PAGE_TYPE_ENCODE(PGTY_##lname);	\
++}									\
++static __always_inline void __folio_clear_##fname(struct folio *folio)	\
++{									\
++	if (folio->page.page_type == UINT_MAX)				\
++		return;							\
++	VM_BUG_ON_FOLIO(!folio_test_##fname(folio), folio);		\
++	folio->page.page_type = UINT_MAX;				\
++}
++#else
+ #define FOLIO_TYPE_OPS(lname, fname)					\
+ static __always_inline bool folio_test_##fname(const struct folio *folio) \
+@@ -997,5 +1035,28 @@
+ 	folio->page.page_type = UINT_MAX;				\
+ }
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define PAGE_TYPE_OPS(uname, lname, fname)				\
++FOLIO_TYPE_OPS(lname, fname)						\
++static __always_inline int Page##uname(const struct page *page)		\
++{									\
++	return k3_page_type_id(data_race(page->page_type)) == PGTY_##lname;	\
++}									\
++static __always_inline void __SetPage##uname(struct page *page)		\
++{									\
++	if (Page##uname(page))						\
++		return;							\
++	VM_BUG_ON_PAGE(data_race(page->page_type) != UINT_MAX, page);	\
++	page->page_type = K3_PAGE_TYPE_ENCODE(PGTY_##lname);		\
++}									\
++static __always_inline void __ClearPage##uname(struct page *page)	\
++{									\
++	if (page->page_type == UINT_MAX)				\
++		return;							\
++	VM_BUG_ON_PAGE(!Page##uname(page), page);			\
++	page->page_type = UINT_MAX;					\
++}
++#else
+ #define PAGE_TYPE_OPS(uname, lname, fname)				\
+ FOLIO_TYPE_OPS(lname, fname)						\
+@@ -1018,4 +1079,5 @@
+ 	page->page_type = UINT_MAX;					\
+ }
++#endif
+ 
+ /*
+--- a/mm/debug.c
++++ b/mm/debug.c
+@@ -7,4 +7,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/kernel.h>
+ #include <linux/mm.h>
+@@ -42,12 +47,60 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++/* One mask table per T27 word, in k3_vma_masks.h order. */
++const struct trace_print_flags vmaflag_names[] = {
++	{1UL << 0, "read"},
++	{1UL << 1, "write"},
++	{1UL << 2, "exec"},
++	{1UL << 3, "shared"},
++	{1UL << 4, "mayread"},
++	{1UL << 5, "maywrite"},
++	{1UL << 6, "mayexec"},
++	{1UL << 7, "mayshare"},
++	{1UL << 8, "growsdown"},
++	{1UL << 9, "mayoverlay"},
++	{1UL << 10, "pfnmap"},
++	{1UL << 11, "maybe_guard"},
++	{1UL << 12, "uffd_wp"},
++	{1UL << 13, "locked"},
++	{1UL << 14, "io"},
++	{1UL << 15, "seqread"},
++	{1UL << 16, "randread"},
++	{1UL << 17, "dontcopy"},
++	{1UL << 18, "dontexpand"},
++	{1UL << 19, "lockonfault"},
++	{1UL << 20, "account"},
++	{1UL << 21, "noreserve"},
++	{1UL << 22, "hugetlb"},
++	{1UL << 23, "sync"},
++	{1UL << 24, "mappedcopy"},
++	{1UL << 25, "wipeonfork"},
++	{1UL << 26, "dontdump"},
++	{0, NULL}
++};
++const struct trace_print_flags k3_vmaflag_high_names[] = {
++#ifdef CONFIG_MEM_SOFT_DIRTY
++	{1UL, "softdirty"},
++#endif
++	{1UL << 1, "mixedmap"},
++	{1UL << 2, "hugepage"},
++	{1UL << 3, "nohugepage"},
++	{1UL << 4, "mergeable"},
++	{0, NULL}
++};
++#else
+ const struct trace_print_flags vmaflag_names[] = {
+ 	__def_vmaflag_names,
+ 	{0, NULL}
+ };
++#endif
+ 
+ #define DEF_PAGETYPE_NAME(_name) [PGTY_##_name - 0xf0] =  __stringify(_name)
+ 
++#ifdef __K3_NATIVE_T27__
++static const char *page_type_names[PGTY_large_kmalloc - PGTY_buddy + 1] = {
++#else
+ static const char *page_type_names[] = {
++#endif
+ 	DEF_PAGETYPE_NAME(slab),
+ 	DEF_PAGETYPE_NAME(hugetlb),
+@@ -57,9 +110,17 @@
+ 	DEF_PAGETYPE_NAME(buddy),
+ 	DEF_PAGETYPE_NAME(unaccepted),
++#ifdef __K3_NATIVE_T27__
++	DEF_PAGETYPE_NAME(zsmalloc),
++	DEF_PAGETYPE_NAME(large_kmalloc),
++#endif
+ };
+ 
+ static const char *page_type_name(unsigned int page_type)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned i = k3_page_type_id(page_type) - 0xf0;
++#else
+ 	unsigned i = (page_type >> 24) - 0xf0;
++#endif
+ 
+ 	if (i >= ARRAY_SIZE(page_type_names))
+@@ -116,5 +177,9 @@
+ 		is_migrate_cma_folio(folio, pfn) ? " CMA" : "");
+ 	if (page_has_type(&folio->page))
++#ifdef __K3_NATIVE_T27__
++		pr_warn("page_type: %x(%s)\n", k3_page_type_id(folio->page.page_type),
++#else
+ 		pr_warn("page_type: %x(%s)\n", folio->page.page_type >> 24,
++#endif
+ 				page_type_name(folio->page.page_type));
+ 
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -1440,4 +1440,7 @@
+ extern const struct trace_print_flags pageflag_names[];
+ extern const struct trace_print_flags vmaflag_names[];
++#ifdef __K3_NATIVE_T27__
++extern const struct trace_print_flags k3_vmaflag_high_names[];
++#endif
+ extern const struct trace_print_flags gfpflag_names[];
+ 
+--- a/lib/vsprintf.c
++++ b/lib/vsprintf.c
+@@ -2039,5 +2039,9 @@
+ 		buf = string(buf, end, names->name, default_str_spec);
+ 
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, mask);
++#else
+ 		flags &= ~mask;
++#endif
+ 		if (flags) {
+ 			if (buf < end)
+@@ -2135,7 +2139,23 @@
+ 		return format_page_flags(buf, end, *(unsigned long *)flags_ptr);
+ 	case 'v':
++#ifdef __K3_NATIVE_T27__
++	{
++		const vm_flags_t *vm = flags_ptr;
++		unsigned long low = vm->bits.words[0];
++		unsigned long high = vm->bits.words[1];
++
++		buf = format_flags(buf, end, low, vmaflag_names);
++		if (low && high) {
++			if (buf < end)
++				*buf = '|';
++			buf++;
++		}
++		return format_flags(buf, end, high, k3_vmaflag_high_names);
++	}
++#else
+ 		flags = *(unsigned long *)flags_ptr;
+ 		names = vmaflag_names;
+ 		break;
++#endif
+ 	case 'g':
+ 		flags = (__force unsigned long)(*(gfp_t *)flags_ptr);

@@ -1,0 +1,305 @@
+--- a/kernel/irq/manage.c
++++ b/kernel/irq/manage.c
+@@ -9,4 +9,9 @@
+ #define pr_fmt(fmt) "genirq: " fmt
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/irq.h>
+ #include <linux/kthread.h>
+@@ -1122,5 +1127,9 @@
+ 		goto out_unlock;
+ 
++#ifdef __K3_NATIVE_T27__
++	desc->threads_oneshot = k3_flags_word_clear(desc->threads_oneshot, action->thread_mask);
++#else
+ 	desc->threads_oneshot &= ~action->thread_mask;
++#endif
+ 
+ 	if (!desc->threads_oneshot && !irqd_irq_disabled(&desc->irq_data) &&
+@@ -1180,5 +1189,9 @@
+ 	struct irq_desc *desc;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON_ONCE(!k3_task_flags_test(&current->flags, &PF_EXITING)))
++#else
+ 	if (WARN_ON_ONCE(!(current->flags & PF_EXITING)))
++#endif
+ 		return;
+ 
+@@ -1524,5 +1537,9 @@
+ 	 */
+ 	if (desc->irq_data.chip->flags & IRQCHIP_ONESHOT_SAFE)
++#ifdef __K3_NATIVE_T27__
++		new->flags = k3_flags_word_clear(new->flags, IRQF_ONESHOT);
++#else
+ 		new->flags &= ~IRQF_ONESHOT;
++#endif
+ 
+ 	/*
+@@ -1597,5 +1614,9 @@
+ 		    (new->flags & IRQF_COND_ONESHOT))
+ 			new->flags |= IRQF_ONESHOT;
++#ifdef __K3_NATIVE_T27__
++		else if ((old->flags & IRQF_ONESHOT) != (new->flags & IRQF_ONESHOT))
++#else
+ 		else if ((old->flags ^ new->flags) & IRQF_ONESHOT)
++#endif
+ 			goto mismatch;
+ 
+@@ -1629,5 +1650,9 @@
+ 		 * but who knows.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (thread_mask == 3812798742493UL) { /* all 27 flag trits occupied */
++#else
+ 		if (thread_mask == ~0UL) {
++#endif
+ 			ret = -EBUSY;
+ 			goto out_unlock;
+@@ -1703,6 +1728,11 @@
+ 			goto out_unlock;
+ 
++#ifdef __K3_NATIVE_T27__
++		desc->istate = k3_flags_word_clear(desc->istate,
++				IRQS_AUTODETECT | IRQS_SPURIOUS_DISABLED | IRQS_ONESHOT | IRQS_WAITING);
++#else
+ 		desc->istate &= ~(IRQS_AUTODETECT | IRQS_SPURIOUS_DISABLED | \
+ 				  IRQS_ONESHOT | IRQS_WAITING);
++#endif
+ 		irqd_clear(&desc->irq_data, IRQD_IRQ_INPROGRESS);
+ 
+@@ -1764,5 +1794,9 @@
+ 	 */
+ 	if (shared && (desc->istate & IRQS_SPURIOUS_DISABLED)) {
++#ifdef __K3_NATIVE_T27__
++		desc->istate = k3_flags_word_clear(desc->istate, IRQS_SPURIOUS_DISABLED);
++#else
+ 		desc->istate &= ~IRQS_SPURIOUS_DISABLED;
++#endif
+ 		__enable_irq(desc);
+ 	}
+@@ -2009,5 +2043,9 @@
+ 		irq_nmi_teardown(desc);
+ 
++#ifdef __K3_NATIVE_T27__
++		desc->istate = k3_flags_word_clear(desc->istate, IRQS_NMI);
++#else
+ 		desc->istate &= ~IRQS_NMI;
++#endif
+ 
+ 		if (!WARN_ON(desc->action == NULL)) {
+@@ -2397,5 +2435,9 @@
+ 		/* Found it - now remove it from the list of entries: */
+ 		desc->action = NULL;
++#ifdef __K3_NATIVE_T27__
++		desc->istate = k3_flags_word_clear(desc->istate, IRQS_NMI);
++#else
+ 		desc->istate &= ~IRQS_NMI;
++#endif
+ 	}
+ 
+--- a/include/linux/memfd.h
++++ b/include/linux/memfd.h
+@@ -9,5 +9,13 @@
+ 		umode_t new_mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* File seals and Unix permission numbers are UAPI fields. */
++	if (seals / F_SEAL_EXEC % 2 &&
++	    (old_mode % 2 != new_mode % 2 ||
++	     old_mode / 010 % 2 != new_mode / 010 % 2 ||
++	     old_mode / 0100 % 2 != new_mode / 0100 % 2))
++#else
+ 	if ((seals & F_SEAL_EXEC) && ((old_mode ^ new_mode) & 0111))
++#endif
+ 		return -EPERM;
+ 	return 0;
+--- a/mm/gup.c
++++ b/mm/gup.c
+@@ -1,3 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/kernel.h>
+ #include <linux/errno.h>
+@@ -2022,8 +2027,21 @@
+ 	 * If FOLL_FORCE is set, we only require the "MAY" flags.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (foll_flags & FOLL_FORCE) {
++		if (foll_flags & FOLL_WRITE)
++			vm_flags = VM_MAYWRITE;
++		else
++			vm_flags = VM_MAYREAD;
++	} else if (foll_flags & FOLL_WRITE) {
++		vm_flags = VM_WRITE;
++	} else {
++		vm_flags = VM_READ;
++	}
++#else
+ 	vm_flags  = (foll_flags & FOLL_WRITE) ?
+ 			(VM_WRITE | VM_MAYWRITE) : (VM_READ | VM_MAYREAD);
+ 	vm_flags &= (foll_flags & FOLL_FORCE) ?
+ 			(VM_MAYREAD | VM_MAYWRITE) : (VM_READ | VM_WRITE);
++#endif
+ 
+ 	for (i = 0; i < nr_pages; i++) {
+@@ -2033,6 +2051,11 @@
+ 
+ 		/* protect what we can, including chardevs */
++#ifdef __K3_NATIVE_T27__
++		if (k3_vm_any(&vma->vm_flags, k3_vm_join(VM_IO, VM_PFNMAP)) ||
++		    !k3_vm_any(&vma->vm_flags, vm_flags))
++#else
+ 		if ((vma->vm_flags & (VM_IO | VM_PFNMAP)) ||
+ 		    !(vm_flags & vma->vm_flags))
++#endif
+ 			break;
+ 
+@@ -2049,5 +2072,13 @@
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		if (K3_PAGE_DOWN(start) > ULONG_MAX - PAGE_SIZE) {
++			i++;
++			break;
++		}
++		start = K3_PAGE_DOWN(start) + PAGE_SIZE;
++#else
+ 		start = (start + PAGE_SIZE) & PAGE_MASK;
++#endif
+ 	}
+ 
+@@ -3223,8 +3254,14 @@
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON_ONCE(k3_flags_word_clear(gup_flags, FOLL_WRITE | FOLL_LONGTERM |
++			  FOLL_FORCE | FOLL_PIN | FOLL_GET | FOLL_FAST_ONLY |
++			  FOLL_NOFAULT | FOLL_PCI_P2PDMA | FOLL_HONOR_NUMA_FAULT)))
++#else
+ 	if (WARN_ON_ONCE(gup_flags & ~(FOLL_WRITE | FOLL_LONGTERM |
+ 				       FOLL_FORCE | FOLL_PIN | FOLL_GET |
+ 				       FOLL_FAST_ONLY | FOLL_NOFAULT |
+ 				       FOLL_PCI_P2PDMA | FOLL_HONOR_NUMA_FAULT)))
++#endif
+ 		return -EINVAL;
+ 
+@@ -3238,4 +3275,12 @@
+ 		might_lock_read(&current->mm->mmap_lock);
+ 
++#ifdef __K3_NATIVE_T27__
++	start = K3_PAGE_DOWN(untagged_addr(start));
++	if (nr_pages > (ULONG_MAX - start) / PAGE_SIZE)
++		return -EOVERFLOW;
++	len = nr_pages * PAGE_SIZE;
++	end = start + len;
++	if (!access_ok((void *)start, len))
++#else
+ 	start = untagged_addr(start) & PAGE_MASK;
+ 	if (check_shl_overflow(nr_pages, PAGE_SHIFT, &len) ||
+@@ -3243,4 +3288,5 @@
+ 		return -EOVERFLOW;
+ 	if (end > TASK_SIZE_MAX)
++#endif
+ 		return -EFAULT;
+ 
+@@ -3250,5 +3296,9 @@
+ 
+ 	/* Slow path: try to get the remaining pages with get_user_pages */
++#ifdef __K3_NATIVE_T27__
++	start += nr_pinned * PAGE_SIZE;
++#else
+ 	start += nr_pinned << PAGE_SHIFT;
++#endif
+ 	pages += nr_pinned;
+ 	ret = __gup_longterm_locked(current->mm, start, nr_pages - nr_pinned,
+@@ -3484,12 +3534,24 @@
+ {
+ 	unsigned int flags, nr_folios, nr_found;
++#ifdef __K3_NATIVE_T27__
++	unsigned int i;
++#else
+ 	unsigned int i, pgshift = PAGE_SHIFT;
++#endif
+ 	pgoff_t start_idx, end_idx, retry_idx;
+ 	struct folio *folio = NULL;
+ 	struct folio_batch fbatch;
++#ifdef __K3_NATIVE_T27__
++	loff_t size;
++#else
+ 	struct hstate *h;
++#endif
+ 	long ret = -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (start.high < 0 || (!start.high && start.low < 0) || k3_s54_compare(&start, &end) > 0 || !max_folios)
++#else
+ 	if (start < 0 || start > end || !max_folios)
++#endif
+ 		return -EINVAL;
+ 
+@@ -3500,15 +3562,34 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	size = i_size_read(file_inode(memfd));
++	if (k3_s54_compare(&end, &size) >= 0)
++#else
+ 	if (end >= i_size_read(file_inode(memfd)))
++#endif
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_HUGETLB_PAGE
++#error "T27 memfd pinning requires hugetlb index conversion"
++#endif
++	if (is_file_hugepages(memfd))
++		return -EOPNOTSUPP;
++	if (k3_cache_range_index(end) == ULONG_MAX)
++		return -EOVERFLOW;
++#else
+ 	if (is_file_hugepages(memfd)) {
+ 		h = hstate_file(memfd);
+ 		pgshift = huge_page_shift(h);
+ 	}
++#endif
+ 
+ 	flags = memalloc_pin_save();
+ 	do {
+ 		nr_folios = 0;
++#ifdef __K3_NATIVE_T27__
++		start_idx = k3_position_index(start, false);
++		end_idx = k3_position_index(end, false);
++#else
+ 		start_idx = start >> pgshift;
+ 		end_idx = end >> pgshift;
+@@ -3517,4 +3598,5 @@
+ 			end_idx <<= huge_page_order(h);
+ 		}
++#endif
+ 
+ 		folio_batch_init(&fbatch);
+@@ -3571,6 +3653,15 @@
+ 				folio_unlock(folio);
+ 
++#ifdef __K3_NATIVE_T27__
++			if (nr_folios == 0) {
++				__k3_u54 position;
++
++				k3_s54_magnitude(&start, &position);
++				*offset = k3_u54_div_word(&position, folio_size(folio));
++			}
++#else
+ 				if (nr_folios == 0)
+ 					*offset = offset_in_folio(folio, start);
++#endif
+ 
+ 				folios[nr_folios] = folio;

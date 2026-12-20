@@ -625,6 +625,17 @@ int k3_verify_mm_inherit(void)
     write_seqcount_invalidate(&seq);
     if(seq.sequence)return -21;
     struct folio f;
+    f.page.page_type=UINT_MAX;
+    if(page_has_type(&f.page) || page_type_has_type(0))return -71;
+    for(unsigned int id=PGTY_buddy;id<=PGTY_large_kmalloc;id++){
+        unsigned int raw=K3_PAGE_TYPE_ENCODE(id);
+        if(!page_type_has_type(raw) || k3_page_type_id(raw)!=id ||
+           k3_page_type_id(raw+K3_PAGE_TYPE_UNIT-1)!=id)return -72;
+    }
+    __SetPageBuddy(&f.page);
+    if(!PageBuddy(&f.page) || PageOffline(&f.page))return -73;
+    __ClearPageBuddy(&f.page);
+    if(f.page.page_type!=UINT_MAX || PageBuddy(&f.page))return -74;
     f._mm_ids=FOLIO_MM_IDS_SHARED_BIT;
     f._mm_id[0]=MM_ID_MAX;
     f._mm_id[1]=1;
@@ -1053,6 +1064,12 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('mm','debug',{'fn_snapshot_page','fn_dump_mapping','fn__printk'},
+             {'fn_dump_page','g_pageflag_names','g_vmaflag_names','g_k3_vmaflag_high_names','g_gfpflag_names'}),
+            ('mm','gup',{'fn_access_ok','fn_k3_u54_div_word','fn_k3_task_flags_test','fn_k3_s54_compare'},
+             {'fn_get_user_pages','fn_pin_user_pages','fn_pin_user_pages_fast','fn_memfd_pin_folios'}),
+            ('kernel/irq','manage',{'fn_k3_flags_word_clear','fn_k3_task_flags_test','fn_ffz'},
+             {'fn_request_threaded_irq','fn_free_irq','fn_disable_irq','fn_enable_irq'}),
             ('mm','list_lru',{'fn_k3_atomic_long_inc','fn_k3_atomic_long_dec'},
              {'fn_list_lru_add','fn_list_lru_del','fn_list_lru_walk_one'}),
             ('mm','workingset',{'fn___list_lru_init','fn_k3_atomic_long_read'},
