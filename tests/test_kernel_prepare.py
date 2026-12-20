@@ -1079,6 +1079,17 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    irq=(source/'kernel/irq_work.c').read_text()
+    claim=irq.index('static bool irq_work_claim(')
+    release=irq.index('flags = atomic_read(',irq.index('void irq_work_single('))
+    complete=irq.rindex('(void)atomic_cmpxchg(',release,irq.index('k3_flags_word_clear(flags, IRQ_WORK_BUSY)',release))
+    fixture=(ROOT/'tests/linux/k3-irq-claim.c').read_text()
+    fixture=fixture.replace('/* upstream claim */',irq[claim:irq.index('\n}',claim)+2])
+    fixture=fixture.replace('/* upstream release pending */',irq[release:irq.index(';',irq.index('atomic_set(',release))+1])
+    fixture=fixture.replace('/* upstream complete */',irq[complete:irq.index(';',complete)+1])
+    (source/'arch/k3/lib/k3-irq-claim.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-irq-claim')
+    extra.append(('k3-irq-claim',[start,out/'arch/k3/lib/k3-irq-claim.o',*native],2000000))
     exec_src=(source/'fs/exec.c').read_text()
     begin=exec_src.rindex('static bool valid_arg_len(')
     limits=exec_src[begin:exec_src.index('\n}',begin)+2]
@@ -1219,6 +1230,9 @@ halt
         for directory, unit, deps, providers in (
             ('lib','string_helpers',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word','fn_snprintf','fn_hex_to_bin'},
              {'fn_strim','fn_skip_spaces','fn_match_string','fn_sysfs_streq','fn_string_get_size'}),
+            ('kernel','irq_work',{'fn_k3_flags_word_clear','fn_k3_atomic_try_cmpxchg',
+                                  'fn_k3_atomic_cmpxchg','fn_rcuwait_wake_up'},
+             {'fn_irq_work_queue','fn_irq_work_run','fn_irq_work_single','fn_irq_work_tick'}),
             ('kernel','up',{'fn_arch_local_irq_save','fn_arch_local_irq_restore'},
              {'fn_smp_call_function_single','fn_smp_call_function_single_async','fn_on_each_cpu_cond_mask'}),
             ('mm','dmapool',{'fn_dma_alloc_attrs','fn_dma_free_attrs','fn_k3_flags_word_clear'},

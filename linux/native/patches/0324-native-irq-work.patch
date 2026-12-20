@@ -1,0 +1,53 @@
+--- a/kernel/irq_work.c
++++ b/kernel/irq_work.c
+@@ -7,4 +7,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/bug.h>
+ #include <linux/kernel.h>
+@@ -24,4 +27,7 @@
+ 
+ #include <trace/events/ipi.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
+ 
+ static DEFINE_PER_CPU(struct llist_head, raised_list);
+@@ -59,5 +65,14 @@
+ 	int oflags;
+ 
++#ifdef __K3_NATIVE_T27__
++	int claimed;
++
++	oflags = atomic_read(&work->node.a_flags);
++	do {
++		claimed = oflags | IRQ_WORK_CLAIMED | CSD_TYPE_IRQ_WORK;
++	} while (!arch_atomic_try_cmpxchg(&work->node.a_flags, &oflags, claimed));
++#else
+ 	oflags = atomic_fetch_or(IRQ_WORK_CLAIMED | CSD_TYPE_IRQ_WORK, &work->node.a_flags);
++#endif
+ 	/*
+ 	 * If the work is already pending, no need to raise the IPI.
+@@ -210,5 +225,9 @@
+ 	 */
+ 	flags = atomic_read(&work->node.a_flags);
++#ifdef __K3_NATIVE_T27__
++	flags = k3_flags_word_clear(flags, IRQ_WORK_PENDING);
++#else
+ 	flags &= ~IRQ_WORK_PENDING;
++#endif
+ 	atomic_set(&work->node.a_flags, flags);
+ 
+@@ -226,5 +245,9 @@
+ 	 * else claimed it meanwhile.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	(void)atomic_cmpxchg(&work->node.a_flags, flags, k3_flags_word_clear(flags, IRQ_WORK_BUSY));
++#else
+ 	(void)atomic_cmpxchg(&work->node.a_flags, flags, flags & ~IRQ_WORK_BUSY);
++#endif
+ 
+ 	if ((IS_ENABLED(CONFIG_PREEMPT_RT) && !irq_work_is_hard(work)) ||
