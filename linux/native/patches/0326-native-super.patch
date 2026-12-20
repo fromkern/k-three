@@ -1,0 +1,285 @@
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -1590,4 +1590,13 @@
+ #define SB_DEAD         BIT(21)
+ #define SB_DYING        BIT(24)
++#ifdef __K3_NATIVE_T27__
++/* Private flags occupy unused trits. Never copy MS_* into these slots. */
++#define SB_FORCE        BIT(5)
++#define SB_NOSEC        BIT(8)
++#define SB_BORN         BIT(9)
++#define SB_ACTIVE       BIT(12)
++#define SB_NOUSER       BIT(13)
++#define K3_SB_REMOUNT (SB_RDONLY | SB_SYNCHRONOUS | SB_MANDLOCK | SB_I_VERSION | SB_LAZYTIME)
++#else
+ #define SB_FORCE        BIT(27)
+ #define SB_NOSEC        BIT(28)
+@@ -1595,4 +1604,5 @@
+ #define SB_ACTIVE       BIT(30)
+ #define SB_NOUSER       BIT(31)
++#endif
+ 
+ /* These flags relate to encoding and casefolding */
+@@ -1738,5 +1748,9 @@
+ 
+ 	/* Granularity of c/m/atime in ns (cannot be worse than a second) */
++#ifdef __K3_NATIVE_T27__
++	unsigned int		s_time_gran;
++#else
+ 	u32			s_time_gran;
++#endif
+ 	/* Time limits for c/m/atime in seconds */
+ 	time64_t		   s_time_min;
+--- a/fs/super.c
++++ b/fs/super.c
+@@ -22,6 +22,12 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/slab.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
+ #include <linux/blkdev.h>
+ #include <linux/mount.h>
+@@ -32,5 +38,7 @@
+ #include <linux/backing-dev.h>
+ #include <linux/rculist_bl.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_ENCRYPTION)
+ #include <linux/fscrypt.h>
++#endif
+ #include <linux/fsnotify.h>
+ #include <linux/lockdep.h>
+@@ -151,6 +159,14 @@
+ static void super_wake(struct super_block *sb, unsigned int flag)
+ {
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE((k3_flags_word_clear(flag, SUPER_WAKE_FLAGS)));
++#else
+ 	WARN_ON_ONCE((flag & ~SUPER_WAKE_FLAGS));
++#endif
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(hweight_long(flag & SUPER_WAKE_FLAGS) > 1);
++#else
+ 	WARN_ON_ONCE(hweight32(flag & SUPER_WAKE_FLAGS) > 1);
++#endif
+ 
+ 	/*
+@@ -370,9 +386,21 @@
+ 	lockdep_set_class(&s->s_vfs_rename_mutex, &type->s_vfs_rename_key);
+ 	init_rwsem(&s->s_dquot.dqio_sem);
++#ifdef __K3_NATIVE_T27__
++	s->s_maxbytes = (loff_t){ MAX_NON_LFS, 0 };
++#else
+ 	s->s_maxbytes = MAX_NON_LFS;
++#endif
+ 	s->s_op = &default_op;
+ 	s->s_time_gran = 1000000000;
++#ifdef __K3_NATIVE_T27__
++	s->s_time_min = (time64_t)K3_TIME_MIN_INIT;
++#else
+ 	s->s_time_min = TIME64_MIN;
++#endif
++#ifdef __K3_NATIVE_T27__
++	s->s_time_max = (time64_t)K3_TIME_MAX_INIT;
++#else
+ 	s->s_time_max = TIME64_MAX;
++#endif
+ 
+ 	s->s_shrink = shrinker_alloc(SHRINKER_NUMA_AWARE | SHRINKER_MEMCG_AWARE,
+@@ -589,5 +617,9 @@
+ 	if (sb->s_iflags & SB_I_PERSB_BDI) {
+ 		bdi_unregister(sb->s_bdi);
++#ifdef __K3_NATIVE_T27__
++		sb->s_iflags = k3_flags_word_clear(sb->s_iflags, SB_I_PERSB_BDI);
++#else
+ 		sb->s_iflags &= ~SB_I_PERSB_BDI;
++#endif
+ 	}
+ 	sb->s_iflags |= SB_I_RETIRED;
+@@ -617,5 +649,9 @@
+ 		shrink_dcache_for_umount(sb);
+ 		sync_filesystem(sb);
++#ifdef __K3_NATIVE_T27__
++		sb->s_flags = k3_flags_word_clear(sb->s_flags, SB_ACTIVE);
++#else
+ 		sb->s_flags &= ~SB_ACTIVE;
++#endif
+ 
+ 		cgroup_writeback_umount(sb);
+@@ -643,5 +679,7 @@
+ 		 * the fscrypt keyring can be destroyed.
+ 		 */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_ENCRYPTION)
+ 		fscrypt_destroy_keyring(sb);
++#endif
+ 
+ 		if (CHECK_DATA_CORRUPTION(!list_empty(&sb->s_inodes), NULL,
+@@ -1025,5 +1063,9 @@
+ 	bool force = fc->sb_flags & SB_FORCE;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_flags_word_clear(fc->sb_flags_mask, K3_SB_REMOUNT))
++#else
+ 	if (fc->sb_flags_mask & ~MS_RMT_MASK)
++#endif
+ 		return -EINVAL;
+ 	if (sb->s_writers.frozen != SB_UNFROZEN)
+@@ -1088,5 +1130,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(sb->s_flags, ((k3_flags_word_clear(sb->s_flags, fc->sb_flags_mask)) |
++#else
+ 	WRITE_ONCE(sb->s_flags, ((sb->s_flags & ~fc->sb_flags_mask) |
++#endif
+ 				 (fc->sb_flags & fc->sb_flags_mask)));
+ 	sb_end_ro_state_change(sb);
+@@ -1269,5 +1315,9 @@
+ 	 * Always return at least 1 from get_anon_bdev.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	dev = ida_alloc_range(&unnamed_dev_ida, 1, MINORMASK,
++#else
+ 	dev = ida_alloc_range(&unnamed_dev_ida, 1, (1 << MINORBITS) - 1,
++#endif
+ 			GFP_ATOMIC);
+ 	if (dev == -ENOSPC)
+@@ -1698,5 +1748,9 @@
+ 	if (s->s_root) {
+ 		/* Don't summarily change the RO/RW state. */
++#ifdef __K3_NATIVE_T27__
++		if ((fc->sb_flags & SB_RDONLY) != (s->s_flags & SB_RDONLY)) {
++#else
+ 		if ((fc->sb_flags ^ s->s_flags) & SB_RDONLY) {
++#endif
+ 			warnf(fc, "%pg: Can't mount, would change RO state", s->s_bdev);
+ 			deactivate_locked_super(s);
+@@ -1803,6 +1857,12 @@
+ 	 * violate this rule.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	WARN(sb->s_maxbytes.high < 0 || (!sb->s_maxbytes.high && sb->s_maxbytes.low < 0),
++	     "%s set negative s_maxbytes (high=%ld low=%ld)\n",
++	     fc->fs_type->name, sb->s_maxbytes.high, sb->s_maxbytes.low);
++#else
+ 	WARN((sb->s_maxbytes < 0), "%s set sb->s_maxbytes to "
+ 		"negative value (%lld)\n", fc->fs_type->name, sb->s_maxbytes);
++#endif
+ 
+ 	return 0;
+@@ -1917,6 +1977,14 @@
+ static inline int freeze_inc(struct super_block *sb, enum freeze_holder who)
+ {
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE((k3_flags_word_clear(who, FREEZE_FLAGS)));
++#else
+ 	WARN_ON_ONCE((who & ~FREEZE_FLAGS));
++#endif
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(hweight_long(who & FREEZE_HOLDERS) > 1);
++#else
+ 	WARN_ON_ONCE(hweight32(who & FREEZE_HOLDERS) > 1);
++#endif
+ 
+ 	if (who & FREEZE_HOLDER_KERNEL)
+@@ -1929,6 +1997,14 @@
+ static inline int freeze_dec(struct super_block *sb, enum freeze_holder who)
+ {
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE((k3_flags_word_clear(who, FREEZE_FLAGS)));
++#else
+ 	WARN_ON_ONCE((who & ~FREEZE_FLAGS));
++#endif
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(hweight_long(who & FREEZE_HOLDERS) > 1);
++#else
+ 	WARN_ON_ONCE(hweight32(who & FREEZE_HOLDERS) > 1);
++#endif
+ 
+ 	if ((who & FREEZE_HOLDER_KERNEL) && sb->s_writers.freeze_kcount)
+@@ -1944,11 +2020,23 @@
+ 	lockdep_assert_held(&sb->s_umount);
+ 
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE((k3_flags_word_clear(who, FREEZE_FLAGS)));
++#else
+ 	WARN_ON_ONCE((who & ~FREEZE_FLAGS));
++#endif
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(hweight_long(who & FREEZE_HOLDERS) > 1);
++#else
+ 	WARN_ON_ONCE(hweight32(who & FREEZE_HOLDERS) > 1);
++#endif
+ 
+ 	if (who & FREEZE_EXCL) {
+ 		if (WARN_ON_ONCE(!(who & FREEZE_HOLDER_KERNEL)))
+ 			return false;
++#ifdef __K3_NATIVE_T27__
++		if (WARN_ON_ONCE(k3_flags_word_clear(who, (FREEZE_EXCL | FREEZE_HOLDER_KERNEL))))
++#else
+ 		if (WARN_ON_ONCE(who & ~(FREEZE_EXCL | FREEZE_HOLDER_KERNEL)))
++#endif
+ 			return false;
+ 		if (WARN_ON_ONCE(!freeze_owner))
+@@ -1981,11 +2069,23 @@
+ 	lockdep_assert_held(&sb->s_umount);
+ 
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE((k3_flags_word_clear(who, FREEZE_FLAGS)));
++#else
+ 	WARN_ON_ONCE((who & ~FREEZE_FLAGS));
++#endif
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(hweight_long(who & FREEZE_HOLDERS) > 1);
++#else
+ 	WARN_ON_ONCE(hweight32(who & FREEZE_HOLDERS) > 1);
++#endif
+ 
+ 	if (who & FREEZE_EXCL) {
+ 		if (WARN_ON_ONCE(!(who & FREEZE_HOLDER_KERNEL)))
+ 			return false;
++#ifdef __K3_NATIVE_T27__
++		if (WARN_ON_ONCE(k3_flags_word_clear(who, (FREEZE_EXCL | FREEZE_HOLDER_KERNEL))))
++#else
+ 		if (WARN_ON_ONCE(who & ~(FREEZE_EXCL | FREEZE_HOLDER_KERNEL)))
++#endif
+ 			return false;
+ 		if (WARN_ON_ONCE(!freeze_owner))
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -13,4 +13,7 @@
+ #include <linux/capability.h>
+ #include <linux/mnt_namespace.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_super.h>
++#endif
+ #include <linux/user_namespace.h>
+ #include <linux/namei.h>
+@@ -3326,5 +3329,9 @@
+ 		return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	fc = fs_context_for_reconfigure(path->dentry, sb_flags, K3_SB_REMOUNT);
++#else
+ 	fc = fs_context_for_reconfigure(path->dentry, sb_flags, MS_RMT_MASK);
++#endif
+ 	if (IS_ERR(fc))
+ 		return PTR_ERR(fc);
+@@ -4114,4 +4121,7 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	sb_flags = k3_mount_sb_flags(flags);
++#else
+ 	sb_flags = flags & (SB_RDONLY |
+ 			    SB_SYNCHRONOUS |
+@@ -4122,4 +4132,5 @@
+ 			    SB_LAZYTIME |
+ 			    SB_I_VERSION);
++#endif
+ 
+ 	if ((flags & (MS_REMOUNT | MS_BIND)) == (MS_REMOUNT | MS_BIND))

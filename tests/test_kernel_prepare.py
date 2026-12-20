@@ -1090,6 +1090,25 @@ halt
     (source/'arch/k3/lib/k3-irq-claim.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-irq-claim')
     extra.append(('k3-irq-claim',[start,out/'arch/k3/lib/k3-irq-claim.o',*native],2000000))
+    wheel=(source/'kernel/time/timer.c').read_text()
+    geo=wheel[wheel.index('/* Clock divisor for the next level */'):wheel.index('#define WHEEL_SIZE')]
+    states=wheel.index('static inline unsigned int k3_timer_bits(')
+    code=wheel[states:wheel.index('\n#else',states)]
+    index=wheel.index('static inline unsigned calc_index(')
+    code+='\n'+wheel[index:wheel.index('\n}',wheel.index('static int calc_wheel_index(',index))+2]
+    hrt=(source/'kernel/time/hrtimer.c').read_text()
+    def timer_body(signature):
+        begin=hrt.index(signature)
+        return hrt[begin:hrt.index('\n}',begin)+2]
+    advance=timer_body('static inline int k3_hr_compare(')+'\n'+timer_body('static hrtimer_delta_t k3_hrtimer_advance(')
+    build_unit('arch/k3/kernel','jiffies')
+    for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
+        fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
+        fixture=fixture.replace('/* upstream wheel */',geo+code)
+        fixture=fixture.replace('/* upstream advance */',advance)
+        (source/'arch/k3/lib'/(stem+'.c')).write_text(fixture)
+        build_unit('arch/k3/lib',stem)
+        extra.append((stem,[start,out/('arch/k3/lib/'+stem+'.o'),out/'arch/k3/kernel/jiffies.o',*native],2000000))
     iomem=(source/'kernel/iomem.c').read_text()
     policy=iomem.index('static bool k3_memremap_supported(')
     fixture=(ROOT/'tests/linux/k3-memremap.c').read_text()
@@ -1237,6 +1256,15 @@ halt
         for directory, unit, deps, providers in (
             ('lib','string_helpers',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word','fn_snprintf','fn_hex_to_bin'},
              {'fn_strim','fn_skip_spaces','fn_match_string','fn_sysfs_streq','fn_string_get_size'}),
+            ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
+             {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
+            ('kernel/time','timer',{'fn_find_next_bit','fn_hrtimer_run_queues',
+                                    'fn_k3_flags_word_clear','g_jiffies'},
+             {'fn_timer_init_key','fn_mod_timer','fn_timer_shutdown_sync','fn_timers_init'}),
+            ('kernel/time','hrtimer',{'fn_k3_s54_compare','fn_k3_u54_divmod','fn_k3_u54_mul_wrap',
+                                      'fn_k3_ktime_add_safe','fn_ktime_get_update_offsets_now',
+                                      'fn_timerqueue_add','fn_timerqueue_del'},
+             {'fn_hrtimer_forward','fn_hrtimer_start_range_ns','fn_hrtimers_init'}),
             ('kernel','iomem',{'fn_region_intersects','fn_ioremap','fn_iounmap','fn_devres_release'},
              {'fn_memremap','fn_memunmap','fn_devm_memremap','fn_devm_memunmap'}),
             ('kernel','irq_work',{'fn_k3_flags_word_clear','fn_k3_atomic_try_cmpxchg',

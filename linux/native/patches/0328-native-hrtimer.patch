@@ -1,0 +1,324 @@
+--- a/include/linux/restart_block.h
++++ b/include/linux/restart_block.h
+@@ -44,5 +44,9 @@
+ 				struct old_timespec32 __user *compat_rmtp;
+ 			};
++#ifdef __K3_NATIVE_T27__
++			__k3_s54 expires;
++#else
+ 			u64 expires;
++#endif
+ 		} nanosleep;
+ 		/* For poll */
+--- a/include/linux/hrtimer.h
++++ b/include/linux/hrtimer.h
+@@ -407,5 +407,5 @@
+ 
+ /* Forward a hrtimer so it expires after now: */
+-extern u64
++extern hrtimer_delta_t
+ hrtimer_forward(struct hrtimer *timer, ktime_t now, ktime_t interval);
+ 
+@@ -418,5 +418,5 @@
+  * time of the hrtimer clock base. See hrtimer_forward() for details.
+  */
+-static inline u64 hrtimer_forward_now(struct hrtimer *timer,
++static inline hrtimer_delta_t hrtimer_forward_now(struct hrtimer *timer,
+ 				      ktime_t interval)
+ {
+--- a/kernel/time/hrtimer.c
++++ b/kernel/time/hrtimer.c
+@@ -23,4 +23,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/cpu.h>
+ #include <linux/export.h>
+@@ -42,9 +45,26 @@
+ #include <linux/timer.h>
+ #include <linux/freezer.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ 
+ #include <linux/uaccess.h>
+ 
+ #include <trace/events/timer.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#include <asm/k3_div54.h>
++#include <asm/k3_math54.h>
++
++#define KTIME_MAX ((ktime_t)K3_TIME_MAX_INIT)
++#define ktime_add(a, b) k3_hrtimer_sum((a), (b), false)
++#define ktime_sub(a, b) k3_hrtimer_sum((a), (b), true)
++#define ktime_before(a, b) (k3_hr_compare((a), (b)) < 0)
++
++static inline int k3_hr_compare(ktime_t a, ktime_t b)
++{
++	return k3_s54_compare(&a, &b);
++}
++#endif
+ 
+ #include "tick-internal.h"
+@@ -55,5 +75,9 @@
+  */
+ #define MASK_SHIFT		(HRTIMER_BASE_MONOTONIC_SOFT)
++#ifdef __K3_NATIVE_T27__
++#define HRTIMER_ACTIVE_HARD	(((1U << MASK_SHIFT) - 1) / 2)
++#else
+ #define HRTIMER_ACTIVE_HARD	((1U << MASK_SHIFT) - 1)
++#endif
+ #define HRTIMER_ACTIVE_SOFT	(HRTIMER_ACTIVE_HARD << MASK_SHIFT)
+ #define HRTIMER_ACTIVE_ALL	(HRTIMER_ACTIVE_SOFT | HRTIMER_ACTIVE_HARD)
+@@ -310,5 +334,5 @@
+  * too large for inlining:
+  */
+-#if BITS_PER_LONG < 64
++#if !defined(__K3_NATIVE_T27__) && BITS_PER_LONG < 64
+ /*
+  * Divide a ktime value by a nanosecond value
+@@ -491,5 +515,9 @@
+ 
+ 	idx = __ffs(*active);
++#ifdef __K3_NATIVE_T27__
++	*active = k3_flags_word_clear(*active, 1U << idx);
++#else
+ 	*active &= ~(1U << idx);
++#endif
+ 
+ 	return &cpu_base->clock_base[idx];
+@@ -522,5 +550,9 @@
+ 		}
+ 		expires = ktime_sub(hrtimer_get_expires(timer), base->offset);
++#ifdef __K3_NATIVE_T27__
++		if (k3_hr_compare(expires, expires_next) < 0) {
++#else
+ 		if (expires < expires_next) {
++#endif
+ 			expires_next = expires;
+ 
+@@ -540,6 +572,14 @@
+ 	 * to prevent a false positive in clockevents_program_event().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_hr_compare(expires_next, (ktime_t){ 0 }) < 0)
++#else
+ 	if (expires_next < 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++		expires_next = (ktime_t){ 0 };
++#else
+ 		expires_next = 0;
++#endif
+ 	return expires_next;
+ }
+@@ -614,5 +654,9 @@
+ 	 * and program the hardware with the soft expiry time.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_hr_compare(expires_next, soft) > 0) {
++#else
+ 	if (expires_next > soft) {
++#endif
+ 		cpu_base->next_timer = cpu_base->softirq_next_timer;
+ 		expires_next = soft;
+@@ -688,5 +732,9 @@
+ 	expires_next = hrtimer_update_next_event(cpu_base);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (skip_equal && k3_hr_compare(expires_next, cpu_base->expires_next) == 0)
++#else
+ 	if (skip_equal && expires_next == cpu_base->expires_next)
++#endif
+ 		return;
+ 
+@@ -804,5 +852,9 @@
+ 	ktime_t expires = ktime_sub(hrtimer_get_expires(timer), base->offset);
+ 
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE(k3_hr_compare(hrtimer_get_expires_tv64(timer), (ktime_t){ 0 }) < 0);
++#else
+ 	WARN_ON_ONCE(hrtimer_get_expires_tv64(timer) < 0);
++#endif
+ 
+ 	/*
+@@ -810,6 +862,14 @@
+ 	 * expiry time which is less than base->offset. Set it to 0.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_hr_compare(expires, (ktime_t){ 0 }) < 0)
++#else
+ 	if (expires < 0)
++#endif
++#ifdef __K3_NATIVE_T27__
++		expires = (ktime_t){ 0 };
++#else
+ 		expires = 0;
++#endif
+ 
+ 	if (timer->is_soft) {
+@@ -844,5 +904,9 @@
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_hr_compare(expires, cpu_base->expires_next) >= 0)
++#else
+ 	if (expires >= cpu_base->expires_next)
++#endif
+ 		return;
+ 
+@@ -907,5 +971,9 @@
+ 		next = timerqueue_getnext(&base->active);
+ 		expires = ktime_sub(next->expires, base->offset);
++#ifdef __K3_NATIVE_T27__
++		if (k3_hr_compare(expires, cpu_base->expires_next) < 0)
++#else
+ 		if (expires < cpu_base->expires_next)
++#endif
+ 			return true;
+ 
+@@ -915,5 +983,9 @@
+ 		if (cpu_base->softirq_activated)
+ 			continue;
++#ifdef __K3_NATIVE_T27__
++		if (k3_hr_compare(expires, cpu_base->softirq_expires_next) < 0)
++#else
+ 		if (expires < cpu_base->softirq_expires_next)
++#endif
+ 			return true;
+ 	}
+@@ -1030,4 +1102,42 @@
+  * Return: The number of overruns are returned.
+  */
++#ifdef __K3_NATIVE_T27__
++static hrtimer_delta_t k3_hrtimer_advance(struct hrtimer *timer, ktime_t now,
++					   ktime_t interval, ktime_t delta)
++{
++	ktime_t resolution = { hrtimer_resolution, 0 };
++	hrtimer_delta_t one = { 1, 0 }, overrun = one;
++
++	if (k3_hr_compare(interval, resolution) < 0)
++		interval = resolution;
++
++	if (k3_hr_compare(delta, interval) >= 0) {
++		hrtimer_delta_t elapsed = k3_ktime_unsigned_ns(delta);
++		hrtimer_delta_t period = k3_ktime_unsigned_ns(interval);
++		hrtimer_delta_t remainder, advance;
++
++		k3_u54_divmod(&elapsed, &period, &overrun, &remainder);
++		/* The product cannot exceed the nonnegative elapsed time. */
++		k3_u54_mul_wrap(&period, &overrun, &advance);
++		hrtimer_add_expires_ns(timer, advance);
++		if (k3_hr_compare(hrtimer_get_expires(timer), now) > 0)
++			return overrun;
++		if (!k3_u54_add(&overrun, &one, &overrun))
++			__builtin_trap();
++	}
++	hrtimer_add_expires(timer, interval);
++	return overrun;
++}
++
++hrtimer_delta_t hrtimer_forward(struct hrtimer *timer, ktime_t now, ktime_t interval)
++{
++	ktime_t delta = ktime_sub(now, hrtimer_get_expires(timer));
++
++	if (k3_hr_compare(delta, (ktime_t){ 0 }) < 0 ||
++	    WARN_ON(timer->state & HRTIMER_STATE_ENQUEUED))
++		return (hrtimer_delta_t){ 0 };
++	return k3_hrtimer_advance(timer, now, interval, delta);
++}
++#else
+ u64 hrtimer_forward(struct hrtimer *timer, ktime_t now, ktime_t interval)
+ {
+@@ -1063,4 +1173,5 @@
+ 	return orun;
+ }
++#endif
+ EXPORT_SYMBOL_GPL(hrtimer_forward);
+ 
+@@ -1099,8 +1210,16 @@
+ static void __remove_hrtimer(struct hrtimer *timer,
+ 			     struct hrtimer_clock_base *base,
++#ifdef __K3_NATIVE_T27__
++			     unsigned int newstate, int reprogram)
++#else
+ 			     u8 newstate, int reprogram)
++#endif
+ {
+ 	struct hrtimer_cpu_base *cpu_base = base->cpu_base;
++#ifdef __K3_NATIVE_T27__
++	unsigned int state = timer->state;
++#else
+ 	u8 state = timer->state;
++#endif
+ 
+ 	/* Pairs with the lockless read in hrtimer_is_queued() */
+@@ -1110,5 +1229,9 @@
+ 
+ 	if (!timerqueue_del(&base->active, &timer->node))
++#ifdef __K3_NATIVE_T27__
++		cpu_base->active_bases = k3_flags_word_clear(cpu_base->active_bases, 1U << base->index);
++#else
+ 		cpu_base->active_bases &= ~(1 << base->index);
++#endif
+ 
+ 	/*
+@@ -1131,5 +1254,9 @@
+ 	       bool restart, bool keep_local)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int state = timer->state;
++#else
+ 	u8 state = timer->state;
++#endif
+ 
+ 	if (state & HRTIMER_STATE_ENQUEUED) {
+@@ -1204,5 +1331,9 @@
+ 	 * hrtimer. cpu_base->softirq_expires_next needs to be updated!
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_hr_compare(expires, KTIME_MAX) == 0)
++#else
+ 	if (expires == KTIME_MAX)
++#endif
+ 		return;
+ 
+@@ -1328,7 +1459,15 @@
+ 	 */
+ 	if (!IS_ENABLED(CONFIG_PREEMPT_RT))
++#ifdef __K3_NATIVE_T27__
++		WARN_ON_ONCE(!(mode & HRTIMER_MODE_SOFT) != !timer->is_soft);
++#else
+ 		WARN_ON_ONCE(!(mode & HRTIMER_MODE_SOFT) ^ !timer->is_soft);
++#endif
+ 	else
++#ifdef __K3_NATIVE_T27__
++		WARN_ON_ONCE(!(mode & HRTIMER_MODE_HARD) != !timer->is_hard);
++#else
+ 		WARN_ON_ONCE(!(mode & HRTIMER_MODE_HARD) ^ !timer->is_hard);
++#endif
+ 
+ 	base = lock_hrtimer_base(timer, &flags);
+@@ -1853,5 +1992,9 @@
+ 			 * timer will have to trigger a wakeup anyway.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			if (ktime_before(basenow, hrtimer_get_softexpires_tv64(timer)))
++#else
+ 			if (basenow < hrtimer_get_softexpires_tv64(timer))
++#endif
+ 				break;
+ 
+@@ -2148,5 +2291,9 @@
+ 		struct timespec64 rmt;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_hr_compare(rem, (ktime_t){ 0 }) <= 0)
++#else
+ 		if (rem <= 0)
++#endif
+ 			return 0;
+ 		rmt = ktime_to_timespec64(rem);
