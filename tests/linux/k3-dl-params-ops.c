@@ -1,7 +1,28 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include "../../../kernel/sched/sched.h"
-int k3_dl_params_ops(void);
-int k3_dl_params_ops(void)
+#include <asm/k3_sched_attr.h>
+static int check_attr_words(void)
+{
+    struct sched_attr attr = {};
+    if (sizeof(attr) != SCHED_ATTR_SIZE_VER1 || !k3_attr_valid(&attr)) return 50;
+    k3_put_attr_word(attr.sched_policy.octets, -1);
+    k3_put_attr_word(attr.sched_nice.octets, -20);
+    k3_put_attr_word(attr.sched_priority.octets, 99);
+    if (k3_attr_signed(attr.sched_policy.octets) != -1 ||
+        k3_attr_word(attr.sched_policy.octets) != 4294967295UL ||
+        k3_attr_signed(attr.sched_nice.octets) != -20 ||
+        k3_attr_word(attr.sched_priority.octets) != 99) return 51;
+    k3_put_attr_word(attr.sched_nice.octets, -2147483648L);
+    if (k3_attr_signed(attr.sched_nice.octets) != -2147483648L) return 52;
+    k3_dl_store(&attr.sched_runtime, (__k3_u54){3, 1});
+    if (k3_slice_changed(&attr, (__k3_u54){3, 1}) ||
+        !k3_slice_changed(&attr, (__k3_u54){3, 0})) return 53;
+    attr.sched_util_max.octets[3] = 256;
+    if (k3_attr_valid(&attr)) return 54;
+    return 0;
+}
+
+static int check_dl_params(void)
 {
     __k3_u54 runtime = {0, 1}, value;
     struct sched_attr dl = {};
@@ -29,4 +50,12 @@ int k3_dl_params_ops(void)
     dl.sched_period.octets[7] = 128;
     if (k3_dl_valid(&dl, 100, ULONG_MAX)) return 49;
     return 0;
+}
+
+int k3_dl_params_ops(void);
+int k3_dl_params_ops(void)
+{
+    int result = check_dl_params();
+    if (result) return result;
+    return check_attr_words();
 }

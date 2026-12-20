@@ -1,0 +1,382 @@
+--- a/kernel/sched/syscalls.c
++++ b/kernel/sched/syscalls.c
+@@ -18,4 +18,9 @@
+ 
+ #include "sched.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sched_attr.h>
++#include <linux/security.h>
++#include <linux/syscalls.h>
++#endif
+ #include "autogroup.h"
+ 
+@@ -255,5 +260,9 @@
+ 		const struct sched_attr *attr)
+ {
++#ifdef __K3_NATIVE_T27__
++	int policy = k3_attr_signed(attr->sched_policy.octets);
++#else
+ 	int policy = attr->sched_policy;
++#endif
+ 
+ 	if (policy == SETPARAM_POLICY)
+@@ -269,6 +278,11 @@
+ 	/* rt-policy tasks do not have a timerslack */
+ 	if (rt_or_dl_task_policy(p)) {
++#ifdef __K3_NATIVE_T27__
++		p->timer_slack_ns = (__k3_u54){};
++	} else if (!p->timer_slack_ns.low && !p->timer_slack_ns.high) {
++#else
+ 		p->timer_slack_ns = 0;
+ 	} else if (p->timer_slack_ns == 0) {
++#endif
+ 		/* when switching back to non-rt policy, restore timerslack */
+ 		p->timer_slack_ns = p->default_timer_slack_ns;
+@@ -280,5 +294,9 @@
+ 	 * getparam()/getattr() don't report silly values for !rt tasks.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	p->rt_priority = k3_attr_word(attr->sched_priority.octets);
++#else
+ 	p->rt_priority = attr->sched_priority;
++#endif
+ 	p->normal_prio = normal_prio(p);
+ 	set_load_weight(p, true);
+@@ -483,6 +501,14 @@
+ {
+ 	if (fair_policy(policy)) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_attr_signed(attr->sched_nice.octets) < task_nice(p) &&
++#else
+ 		if (attr->sched_nice < task_nice(p) &&
++#endif
++#ifdef __K3_NATIVE_T27__
++		    !is_nice_reduction(p, k3_attr_signed(attr->sched_nice.octets)))
++#else
+ 		    !is_nice_reduction(p, attr->sched_nice))
++#endif
+ 			goto req_priv;
+ 	}
+@@ -496,6 +522,14 @@
+ 
+ 		/* Can't increase priority: */
++#ifdef __K3_NATIVE_T27__
++		if (k3_attr_word(attr->sched_priority.octets) > p->rt_priority &&
++#else
+ 		if (attr->sched_priority > p->rt_priority &&
++#endif
++#ifdef __K3_NATIVE_T27__
++		    k3_attr_word(attr->sched_priority.octets) > rlim_rtprio)
++#else
+ 		    attr->sched_priority > rlim_rtprio)
++#endif
+ 			goto req_priv;
+ 	}
+@@ -540,5 +574,11 @@
+ 			 bool user, bool pi)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_attr_valid(attr))
++		return -EINVAL;
++	int oldpolicy = -1, policy = k3_attr_signed(attr->sched_policy.octets);
++#else
+ 	int oldpolicy = -1, policy = attr->sched_policy;
++#endif
+ 	int retval, oldprio, newprio;
+ 	const struct sched_class *prev_class, *next_class;
+@@ -587,8 +627,16 @@
+ 	 * SCHED_BATCH and SCHED_IDLE is 0.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_attr_word(attr->sched_priority.octets) > MAX_RT_PRIO-1)
++#else
+ 	if (attr->sched_priority > MAX_RT_PRIO-1)
++#endif
+ 		return -EINVAL;
+ 	if ((dl_policy(policy) && !__checkparam_dl(attr)) ||
++#ifdef __K3_NATIVE_T27__
++	    (rt_policy(policy) != (k3_attr_word(attr->sched_priority.octets) != 0)))
++#else
+ 	    (rt_policy(policy) != (attr->sched_priority != 0)))
++#endif
+ 		return -EINVAL;
+ 
+@@ -658,8 +706,20 @@
+ 	if (unlikely(policy == p->policy)) {
+ 		if (fair_policy(policy) &&
++#ifdef __K3_NATIVE_T27__
++		    (k3_attr_signed(attr->sched_nice.octets) != task_nice(p) ||
++#else
+ 		    (attr->sched_nice != task_nice(p) ||
++#endif
++#ifdef __K3_NATIVE_T27__
++		     (k3_slice_changed(attr, p->se.slice))))
++#else
+ 		     (attr->sched_runtime != p->se.slice)))
++#endif
+ 			goto change;
++#ifdef __K3_NATIVE_T27__
++		if (rt_policy(policy) && k3_attr_word(attr->sched_priority.octets) != p->rt_priority)
++#else
+ 		if (rt_policy(policy) && attr->sched_priority != p->rt_priority)
++#endif
+ 			goto change;
+ 		if (dl_policy(policy) && dl_param_changed(p, attr))
+@@ -706,5 +766,9 @@
+ 			 */
+ 			if (!cpumask_subset(span, &p->cpus_mask) ||
++#ifdef __K3_NATIVE_T27__
++			    (!rq->rd->dl_bw.bw.low && !rq->rd->dl_bw.bw.high)) {
++#else
+ 			    rq->rd->dl_bw.bw == 0) {
++#endif
+ 				retval = -EPERM;
+ 				goto unlock;
+@@ -737,5 +801,9 @@
+ 	oldprio = p->prio;
+ 
++#ifdef __K3_NATIVE_T27__
++	newprio = __normal_prio(policy, k3_attr_word(attr->sched_priority.octets), k3_attr_signed(attr->sched_nice.octets));
++#else
+ 	newprio = __normal_prio(policy, attr->sched_priority, attr->sched_nice);
++#endif
+ 	if (pi) {
+ 		/*
+@@ -751,5 +819,9 @@
+ 			queue_flags = k3_flags_word_clear(queue_flags, DEQUEUE_MOVE);
+ #else
++#ifdef __K3_NATIVE_T27__
++			queue_flags = k3_flags_word_clear(queue_flags, DEQUEUE_MOVE);
++#else
+ 			queue_flags &= ~DEQUEUE_MOVE;
++#endif
+ #endif
+ 	}
+@@ -818,4 +890,15 @@
+ 			       const struct sched_param *param, bool check)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct sched_attr attr = {};
++	if (policy < -1 || policy > 2147483647L || param->sched_priority < 0 ||
++	    param->sched_priority >= MAX_RT_PRIO)
++		return -EINVAL;
++	k3_put_attr_word(attr.sched_policy.octets, policy);
++	k3_put_attr_word(attr.sched_priority.octets, param->sched_priority);
++	k3_put_attr_word(attr.sched_nice.octets, PRIO_TO_NICE(p->static_prio));
++	if (p->se.custom_slice)
++		k3_dl_store(&attr.sched_runtime, p->se.slice);
++#else
+ 	struct sched_attr attr = {
+ 		.sched_policy   = policy,
+@@ -826,4 +909,5 @@
+ 	if (p->se.custom_slice)
+ 		attr.sched_runtime = p->se.slice;
++#endif
+ 
+ 	/* Fixup the legacy SCHED_RESET_ON_FORK hack. */
+@@ -929,8 +1013,14 @@
+ void sched_set_normal(struct task_struct *p, int nice)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct sched_attr attr = {};
++	k3_put_attr_word(attr.sched_policy.octets, SCHED_NORMAL);
++	k3_put_attr_word(attr.sched_nice.octets, nice);
++#else
+ 	struct sched_attr attr = {
+ 		.sched_policy = SCHED_NORMAL,
+ 		.sched_nice = nice,
+ 	};
++#endif
+ 	WARN_ON_ONCE(sched_setattr_nocheck(p, &attr) != 0);
+ }
+@@ -959,5 +1049,10 @@
+ static int sched_copy_attr(struct sched_attr __user *uattr, struct sched_attr *attr)
+ {
++#ifdef __K3_NATIVE_T27__
++	__u32 wire_size = {};
++	unsigned long size;
++#else
+ 	u32 size;
++#endif
+ 	int ret;
+ 
+@@ -965,7 +1060,14 @@
+ 	memset(attr, 0, sizeof(*attr));
+ 
++#ifdef __K3_NATIVE_T27__
++	if (copy_from_user(&wire_size, &uattr->size, sizeof(wire_size)))
++		return -EFAULT;
++	if (!k3_wire_get(wire_size.octets, 4, 0, 32, &size))
++		return -EINVAL;
++#else
+ 	ret = get_user(size, &uattr->size);
+ 	if (ret)
+ 		return ret;
++#endif
+ 
+ 	/* ABI compatibility quirk: */
+@@ -984,5 +1086,9 @@
+ #ifdef __K3_NATIVE_T27__
+ 	unsigned int check_flags;
++#ifdef __K3_NATIVE_T27__
++	if (!k3_attr_valid(attr) || !k3_sf_decode(&attr->sched_flags, &check_flags))
++#else
+ 	if (!k3_sf_decode(&attr->sched_flags, &check_flags))
++#endif
+ 		return -EINVAL;
+ 	if ((check_flags & (K3_SF_MIN | K3_SF_MAX)) &&
+@@ -997,10 +1103,22 @@
+ 	 * to be strict and return an error on out-of-bounds values?
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	long nice = k3_attr_signed(attr->sched_nice.octets);
++	k3_put_attr_word(attr->sched_nice.octets, clamp_t(long, nice, MIN_NICE, MAX_NICE));
++#else
+ 	attr->sched_nice = clamp(attr->sched_nice, MIN_NICE, MAX_NICE);
++#endif
+ 
+ 	return 0;
+ 
+ err_size:
++#ifdef __K3_NATIVE_T27__
++	k3_put_attr_word(wire_size.octets, sizeof(*attr));
++	/* Size feedback is best effort. Preserve the upstream E2BIG result. */
++	unsigned long uncopied = copy_to_user(&uattr->size, &wire_size, sizeof(wire_size));
++	(void)uncopied;
++#else
+ 	put_user(sizeof(*attr), &uattr->size);
++#endif
+ 	return -E2BIG;
+ }
+@@ -1011,8 +1129,20 @@
+ 		__getparam_dl(p, attr);
+ 	} else if (task_has_rt_policy(p)) {
++#ifdef __K3_NATIVE_T27__
++		k3_put_attr_word(attr->sched_priority.octets, p->rt_priority);
++#else
+ 		attr->sched_priority = p->rt_priority;
++#endif
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		k3_put_attr_word(attr->sched_nice.octets, task_nice(p));
++#else
+ 		attr->sched_nice = task_nice(p);
++#endif
++#ifdef __K3_NATIVE_T27__
++		k3_dl_store(&attr->sched_runtime, p->se.slice);
++#else
+ 		attr->sched_runtime = p->se.slice;
++#endif
+ 	}
+ }
+@@ -1065,5 +1195,9 @@
+ 		return retval;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_attr_signed(attr.sched_policy.octets) < 0)
++#else
+ 	if ((int)attr.sched_policy < 0)
++#endif
+ 		return -EINVAL;
+ #ifdef __K3_NATIVE_T27__
+@@ -1072,5 +1206,9 @@
+ 	if (attr.sched_flags & SCHED_FLAG_KEEP_POLICY)
+ #endif
++#ifdef __K3_NATIVE_T27__
++		k3_put_attr_word(attr.sched_policy.octets, SETPARAM_POLICY);
++#else
+ 		attr.sched_policy = SETPARAM_POLICY;
++#endif
+ 
+ 	CLASS(find_get_task, p)(pid);
+@@ -1184,5 +1322,9 @@
+ 			return retval;
+ 
++#ifdef __K3_NATIVE_T27__
++		k3_put_attr_word(kattr.sched_policy.octets, p->policy);
++#else
+ 		kattr.sched_policy = p->policy;
++#endif
+ 		if (p->sched_reset_on_fork)
+ #ifdef __K3_NATIVE_T27__
+@@ -1209,5 +1351,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_put_attr_word(kattr.size.octets, min(usize, sizeof(kattr)));
++#else
+ 	kattr.size = min(usize, sizeof(kattr));
++#endif
+ 	return copy_struct_to_user(uattr, usize, &kattr, sizeof(kattr), NULL);
+ }
+@@ -1313,5 +1459,9 @@
+ 		return -ESRCH;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&p->flags, &PF_NO_SETAFFINITY))
++#else
+ 	if (p->flags & PF_NO_SETAFFINITY)
++#endif
+ 		return -EINVAL;
+ 
+@@ -1419,8 +1569,13 @@
+ 	cpumask_var_t mask;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (len < BITS_TO_LONGS(nr_cpu_ids) * sizeof(unsigned long) || len % sizeof(unsigned long))
++		return -EINVAL;
++#else
+ 	if ((len * BITS_PER_BYTE) < nr_cpu_ids)
+ 		return -EINVAL;
+ 	if (len & (sizeof(unsigned long)-1))
+ 		return -EINVAL;
++#endif
+ 
+ 	if (!zalloc_cpumask_var(&mask, GFP_KERNEL))
+@@ -1470,4 +1625,40 @@
+ 		curr = rq->donor;
+ 
++#ifdef __K3_NATIVE_T27__
++		for (;;) {
++			p_rq = task_rq(p);
++			/*
++			 * If we're the only runnable task on the rq and target rq also
++			 * has only one task, there's absolutely no point in yielding.
++			 */
++			if (rq->nr_running == 1 && p_rq->nr_running == 1)
++				return -ESRCH;
++
++			guard(double_rq_lock)(rq, p_rq);
++			if (task_rq(p) != p_rq)
++				continue;
++
++			if (!curr->sched_class->yield_to_task)
++				return 0;
++
++			if (curr->sched_class != p->sched_class)
++				return 0;
++
++			if (task_on_cpu(p_rq, p) || !task_is_running(p))
++				return 0;
++
++			yielded = curr->sched_class->yield_to_task(rq, p);
++			if (yielded) {
++				schedstat_inc(rq->yld_count);
++				/*
++				 * Make p's CPU reschedule; pick_next_entity
++				 * takes care of fairness.
++				 */
++				if (preempt && rq != p_rq)
++					resched_curr(p_rq);
++			}
++			break;
++		}
++#else
+ again:
+ 		p_rq = task_rq(p);
+@@ -1502,4 +1693,5 @@
+ 				resched_curr(p_rq);
+ 		}
++#endif
+ 	}
+ 
