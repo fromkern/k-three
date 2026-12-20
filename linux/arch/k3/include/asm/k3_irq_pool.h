@@ -105,4 +105,30 @@ static inline void k3_blake2s_cells(struct blake2s_state *state, const void *buf
     }
     memzero_explicit(block, sizeof(block));
 }
+
+/* input_event carries u16 type/code and s32 value. The input layer
+ * passes negative values through an unsigned native parameter. */
+static inline bool k3_input_event_tag(unsigned int type, unsigned int code,
+                                      unsigned int value, unsigned int *tag, unsigned char *last)
+{
+    long signed_value = (long)value;
+    if (type > 65535 || code > 65535 || signed_value < -2147483648L ||
+        signed_value > 4294967295L)
+        return false;
+    long raw = signed_value < 0 ? signed_value + K3_B2_MOD : signed_value;
+    *tag = k3_b2_xor(k3_b2_xor(type * 16, code), k3_b2_xor(code / 16, raw));
+    *last = raw % 256;
+    return true;
+}
+
+/* Published GRND_NONBLOCK, GRND_RANDOM and GRND_INSECURE values are
+ * 1, 2 and 4. RANDOM and INSECURE are mutually exclusive. */
+static inline bool k3_getrandom_options(unsigned int flags, bool *nonblock, bool *insecure)
+{
+    if (flags > 7 || (flags >= 4 && (flags / 2) % 2))
+        return false;
+    *nonblock = flags % 2;
+    *insecure = flags >= 4;
+    return true;
+}
 #endif

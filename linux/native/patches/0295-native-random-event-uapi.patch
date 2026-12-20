@@ -1,0 +1,45 @@
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -55,5 +55,7 @@
+ #include <linux/uaccess.h>
+ #include <linux/suspend.h>
++#ifndef __K3_NATIVE_T27__
+ #include <linux/siphash.h>
++#endif
+ #include <linux/sched/isolation.h>
+ #include <crypto/chacha.h>
+@@ -1288,7 +1290,14 @@
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned int tag;
++	if (WARN_ON_ONCE(!k3_input_event_tag(type, code, value, &tag, &last_value)))
++		return;
++	add_timer_randomness(&input_timer_state, tag);
++#else
+ 	last_value = value;
+ 	add_timer_randomness(&input_timer_state,
+ 			     (type << 4) ^ code ^ (code >> 4) ^ value);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(add_input_randomness);
+@@ -1460,4 +1469,13 @@
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	bool nonblock, insecure;
++	if (!k3_getrandom_options(flags, &nonblock, &insecure))
++		return -EINVAL;
++
++	if (!crng_ready() && !insecure) {
++		if (nonblock)
++			return -EAGAIN;
++#else
+ 	if (flags & ~(GRND_NONBLOCK | GRND_RANDOM | GRND_INSECURE))
+ 		return -EINVAL;
+@@ -1473,4 +1491,5 @@
+ 		if (flags & GRND_NONBLOCK)
+ 			return -EAGAIN;
++#endif
+ 		ret = wait_for_random_bytes();
+ 		if (unlikely(ret))

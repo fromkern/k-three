@@ -45,8 +45,32 @@ static int check_cells(void)
     return 0;
 }
 
+static int check_input(void)
+{
+    unsigned int tag = 0;
+    unsigned char last = 0;
+    if (!k3_input_event_tag(1, 30, -1, &tag, &last) ||
+        tag != 4294967280UL || last != 255) return 12;
+    if (k3_input_event_tag(65536, 0, 0, &tag, &last) ||
+        k3_input_event_tag(0, 65536, 0, &tag, &last) ||
+        k3_input_event_tag(0, 0, 4294967296UL, &tag, &last) ||
+        tag != 4294967280UL || last != 255) return 13;
+    if (!k3_input_event_tag(65535, 65535, -2147483648L, &tag, &last) ||
+        tag != 2148470768UL || last) return 14;
+    for (int i = 0; i < 9; ++i) {
+        bool nonblock = false, insecure = false;
+        if (k3_getrandom_options(i, &nonblock, &insecure) != (i < 6))
+            return 15;
+        if (i < 6 && (nonblock != i % 2 || insecure != (i >= 4))) return 16;
+        if (i >= 6 && (nonblock || insecure)) return 17;
+    }
+    return 0;
+}
+
 int main(void)
 {
+    int check = check_input();
+    if (check) return -check;
     int ret = check_irq_pool();
     if (!ret) ret = check_cells();
     return ret ? -ret : 42;
