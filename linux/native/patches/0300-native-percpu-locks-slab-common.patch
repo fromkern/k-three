@@ -1,0 +1,106 @@
+--- a/kernel/locking/percpu-rwsem.c
++++ b/kernel/locking/percpu-rwsem.c
+@@ -1,3 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/atomic.h>
+ #include <linux/percpu.h>
+--- a/mm/slab_common.c
++++ b/mm/slab_common.c
+@@ -5,4 +5,9 @@
+  * (C) 2012 Christoph Lameter <cl@gentwo.org>
+  */
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/slab.h>
+ 
+@@ -18,6 +23,10 @@
+ #include <linux/uaccess.h>
+ #include <linux/seq_file.h>
++#ifdef __K3_NATIVE_T27__
++/* T27 builds the kmalloc DMA policy in kmalloc_boot.c. */
++#else
+ #include <linux/dma-mapping.h>
+ #include <linux/swiotlb.h>
++#endif
+ #include <linux/proc_fs.h>
+ #include <linux/debugfs.h>
+@@ -31,5 +40,9 @@
+ #include <trace/events/rcu.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <linux/rcupdate.h>
++#else
+ #include "../kernel/rcu/rcu.h"
++#endif
+ #include "internal.h"
+ #include "slab.h"
+@@ -148,6 +161,11 @@
+ 
+ 		ralign = cache_line_size();
++#ifdef __K3_NATIVE_T27__
++		while (size <= ralign / 3)
++			ralign /= 3;
++#else
+ 		while (size <= ralign / 2)
+ 			ralign /= 2;
++#endif
+ 		align = max(align, ralign);
+ 	}
+@@ -226,5 +244,9 @@
+ 		 * Courtesy of Adrian Drzewiecki
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (s->size % align)
++#else
+ 		if ((s->size & ~(align - 1)) != s->size)
++#endif
+ 			continue;
+ 
+@@ -345,5 +367,9 @@
+ 		stack_depot_init();
+ #else
++#ifdef __K3_NATIVE_T27__
++	flags = k3_flags_word_clear(flags, SLAB_DEBUG_FLAGS);
++#else
+ 	flags &= ~SLAB_DEBUG_FLAGS;
++#endif
+ #endif
+ 
+@@ -355,5 +381,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_flags_word_clear(flags, SLAB_FLAGS_PERMITTED)) {
++#else
+ 	if (flags & ~SLAB_FLAGS_PERMITTED) {
++#endif
+ 		err = -EINVAL;
+ 		goto out_unlock;
+@@ -432,5 +462,9 @@
+ 	kmem_buckets *b;
+ 
++#ifdef __K3_NATIVE_T27__
++	BUILD_BUG_ON(ARRAY_SIZE(kmalloc_caches[KMALLOC_NORMAL]) > __K3_WORD_TRITS__);
++#else
+ 	BUILD_BUG_ON(ARRAY_SIZE(kmalloc_caches[KMALLOC_NORMAL]) > BITS_PER_LONG);
++#endif
+ 
+ 	/*
+@@ -656,5 +690,9 @@
+ 
+ 	/* Some arches consider ZERO_SIZE_PTR to be a valid address. */
++#ifdef __K3_NATIVE_T27__
++	if (object < (void *)PAGE_SIZE || !pfn_valid(PFN_DOWN(__pa(object))))
++#else
+ 	if (object < (void *)PAGE_SIZE || !virt_addr_valid(object))
++#endif
+ 		return false;
+ 	slab = virt_to_slab(object);

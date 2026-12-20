@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
-from k3ld import active_sets, initial_stack, link, read_object
+from k3ld import active_sets, kernel_layout, initial_stack, link, read_object
 
 # Keep the scope explicit. This is a diagnostic link of the boot dependencies,
 # independent of Kbuild's complete vmlinux target.
@@ -30,7 +30,7 @@ TARGETS = [
     'kernel/sched/core.o', 'kernel/sched/fair.o',
     'kernel/sched/build_policy.o', 'kernel/sched/syscalls.o', 'kernel/sched/build_utility.o',
     'mm/init-mm.o', 'mm/maccess.o', 'mm/filemap.o', 'mm/swap.o', 'mm/truncate.o', 'mm/readahead.o', 'mm/fadvise.o', 'mm/oom_kill.o', 'kernel/resource.o', 'kernel/user.o', 'kernel/sysctl.o', 'kernel/capability.o', 'lib/errseq.o', 'kernel/nsproxy.o', 'kernel/nscommon.o', 'kernel/nstree.o', 'lib/rbtree.o', 'kernel/pid.o', 'kernel/cred.o',
-    'fs/file.o', 'kernel/fork.o', 'kernel/cpu.o', 'lib/parser.o', 'kernel/locking/mutex.o', 'kernel/locking/semaphore.o', 'fs/rw_scalar.o', 'fs/open.o', 'fs/open_flags.o', 'fs/file_table.o', 'fs/fs_struct.o', 'kernel/signal.o', 'kernel/ptrace.o', 'kernel/umh.o', 'kernel/workqueue.o',
+    'fs/file.o', 'kernel/fork.o', 'kernel/cpu.o', 'lib/parser.o', 'kernel/locking/mutex.o', 'kernel/locking/semaphore.o', 'kernel/locking/rwsem.o', 'mm/percpu.o', 'mm/mm_init.o', 'kernel/locking/percpu-rwsem.o', 'mm/slab_common.o', 'fs/rw_scalar.o', 'fs/open.o', 'fs/open_flags.o', 'fs/file_table.o', 'fs/fs_struct.o', 'kernel/signal.o', 'kernel/ptrace.o', 'kernel/umh.o', 'kernel/workqueue.o',
     'kernel/ucount.o', 'lib/rcuref.o', 'kernel/async.o', 'kernel/smpboot.o', 'mm/vmstat.o', 'kernel/groups.o', 'mm/util.o', 'mm/shmem.o', 'mm/vmscan.o', 'mm/shrinker.o', 'kernel/reboot.o', 'kernel/notifier.o', 'kernel/ksysfs.o', 'kernel/sys_ni.o', 'kernel/params.o', 'kernel/task_work.o', 'kernel/extable.o', 'lib/extable.o', 'lib/bsearch.o', 'lib/sort.o', 'kernel/sys.o', 'lib/strncpy_from_user.o', 'lib/strnlen_user.o', 'kernel/regset.o', 'mm/page-writeback.o', 'mm/backing-dev.o', 'kernel/restart_syscall.o', 'kernel/exit.o', 'kernel/time/sleep_timeout.o', 'kernel/irq/dummychip.o',
     'kernel/irq/irqdesc.o', 'kernel/irq/chip.o', 'kernel/softirq.o',
     'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o', 'kernel/printk/nbcon.o',
@@ -93,7 +93,10 @@ def audit(work, build):
         local = {s['name'] for s in obj['symbols']} | set(obj.get('weak', []))
         for name in sorted({r['symbol'] for r in obj['relocations'] if r['symbol']} - local):
             imports[name].append(target)
-    for _, layout in active_sets(sections):
+    kernel = kernel_layout(inputs.values())
+    if kernel:
+        exports['g__stext'].append('<linker>')
+    for _, layout in active_sets(sections,kernel):
         for name in layout[1:]:
             if name is not None:
                 exports[name].append('<linker>')

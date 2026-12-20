@@ -1053,6 +1053,18 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('kernel/locking','rwsem',{'fn_arch_local_irq_save','fn_arch_local_irq_restore',
+                                       'fn_k3_atomic_long_try_cmpxchg','fn_k3_atomic_long_add_return'},
+             {'fn___init_rwsem','fn_down_read','fn_up_read','fn_down_write','fn_up_write','fn_downgrade_write'}),
+            ('kernel/locking','percpu-rwsem',{'fn_free_percpu','fn_finish_rcuwait','fn___wake_up'},
+             {'fn___percpu_init_rwsem','fn___percpu_down_read','fn_percpu_down_write','fn_percpu_up_write'}),
+            ('mm','percpu',{'fn_k3_get_order','fn_k3_atomic_try_cmpxchg','fn_memblock_alloc_try_nid'},
+             {'fn_pcpu_alloc_noprof','fn_free_percpu','fn_pcpu_setup_first_chunk','fn_setup_per_cpu_areas'}),
+            ('mm','mm_init',{'fn_k3_u54_muldiv','fn_memblock_free_all','g_memblock','g___init_begin',
+                             'g___init_end','g___bss_start','g___bss_stop','g__stext','g__etext'},
+             {'fn_free_area_init','fn_alloc_large_system_hash','fn_mem_init','fn_mm_core_init','g_max_mapnr'}),
+            ('mm','slab_common',{'fn_do_kmem_cache_create','fn_k3_flags_word_clear','fn_call_rcu'},
+             {'fn___kmem_cache_create_args','fn_kmem_cache_destroy','fn_ksize','fn_kvfree_call_rcu','g_slab_mutex'}),
             ('kernel','reboot',{'fn_task_active_pid_ns','fn_k3_task_flags_set','fn_machine_restart'},
              {'fn_kernel_restart','fn_kernel_halt','fn_kernel_power_off','g_pm_power_off'}),
             ('kernel/sched','pelt',{'fn_k3_u54_div_word','fn_k3_u54_muldiv','g_sysctl_sched_features'},

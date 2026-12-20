@@ -1,0 +1,394 @@
+--- a/include/linux/rwsem.h
++++ b/include/linux/rwsem.h
+@@ -54,4 +54,7 @@
+ 	 */
+ 	atomic_long_t owner;
++#ifdef __K3_NATIVE_T27__
++	unsigned long k3_owner_flags; /* all pointer trits belong to owner */
++#endif
+ #ifdef CONFIG_RWSEM_SPIN_ON_OWNER
+ 	struct optimistic_spin_queue osq; /* spinner MCS lock */
+@@ -83,5 +86,9 @@
+ static inline void rwsem_assert_held_write_nolockdep(const struct rw_semaphore *sem)
+ {
++#ifdef __K3_NATIVE_T27__
++	WARN_ON(!((unsigned long)atomic_long_read(&sem->count) % 3 & RWSEM_WRITER_LOCKED));
++#else
+ 	WARN_ON(!(atomic_long_read(&sem->count) & RWSEM_WRITER_LOCKED));
++#endif
+ }
+ 
+--- a/kernel/locking/rwsem.c
++++ b/kernel/locking/rwsem.c
+@@ -16,4 +16,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/types.h>
+ #include <linux/kernel.h>
+@@ -128,4 +133,37 @@
+ #define RWSEM_READ_FAILED_MASK	(RWSEM_WRITER_MASK|RWSEM_FLAG_WAITERS|\
+ 				 RWSEM_FLAG_HANDOFF|RWSEM_FLAG_READFAIL)
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_SMP) || defined(CONFIG_RWSEM_SPIN_ON_OWNER) || defined(CONFIG_DEBUG_RWSEMS)
++#error "K3 rwsem owner snapshots require UP without owner spinning or debug tagging"
++#endif
++
++/* Protect the pointer and flags together against interrupt reentry on UP. */
++static inline void k3_set_owner(struct rw_semaphore *sem,
++				struct task_struct *owner, bool reader)
++{
++	unsigned long irq = arch_local_irq_save();
++
++	atomic_long_set(&sem->owner, (long)owner);
++	WRITE_ONCE(sem->k3_owner_flags, reader ? RWSEM_READER_OWNED +
++		   (sem->k3_owner_flags & RWSEM_NONSPINNABLE) : 0);
++	arch_local_irq_restore(irq);
++}
++
++/* Upper reader digits may have either sign. Isolate the low flag trits. */
++static inline unsigned long k3_rw_flags(unsigned long count)
++{
++	return count % RWSEM_READER_BIAS;
++}
++
++static inline bool k3_read_failed(long count)
++{
++	return count < 0 || k3_rw_flags(count);
++}
++
++static inline bool k3_locked(unsigned long count)
++{
++	return count >= RWSEM_READER_BIAS || count % 3;
++}
++#endif
+ 
+ /*
+@@ -142,5 +180,9 @@
+ {
+ 	lockdep_assert_preemption_disabled();
++#ifdef __K3_NATIVE_T27__
++	k3_set_owner(sem, current, false);
++#else
+ 	atomic_long_set(&sem->owner, (long)current);
++#endif
+ }
+ 
+@@ -148,5 +190,9 @@
+ {
+ 	lockdep_assert_preemption_disabled();
++#ifdef __K3_NATIVE_T27__
++	k3_set_owner(sem, NULL, false);
++#else
+ 	atomic_long_set(&sem->owner, 0);
++#endif
+ }
+ 
+@@ -156,5 +202,9 @@
+ static inline bool rwsem_test_oflags(struct rw_semaphore *sem, long flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	return READ_ONCE(sem->k3_owner_flags) & flags;
++#else
+ 	return atomic_long_read(&sem->owner) & flags;
++#endif
+ }
+ 
+@@ -172,8 +222,12 @@
+ 					    struct task_struct *owner)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_set_owner(sem, owner, true);
++#else
+ 	unsigned long val = (unsigned long)owner | RWSEM_READER_OWNED |
+ 		(atomic_long_read(&sem->owner) & RWSEM_NONSPINNABLE);
+ 
+ 	atomic_long_set(&sem->owner, val);
++#endif
+ }
+ 
+@@ -236,4 +290,11 @@
+ static inline void rwsem_set_nonspinnable(struct rw_semaphore *sem)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long irq = arch_local_irq_save();
++
++	if (sem->k3_owner_flags & RWSEM_READER_OWNED)
++		WRITE_ONCE(sem->k3_owner_flags, RWSEM_READER_OWNED + RWSEM_NONSPINNABLE);
++	arch_local_irq_restore(irq);
++#else
+ 	unsigned long owner = atomic_long_read(&sem->owner);
+ 
+@@ -245,4 +306,5 @@
+ 	} while (!atomic_long_try_cmpxchg(&sem->owner, &owner,
+ 					  owner | RWSEM_NONSPINNABLE));
++#endif
+ }
+ 
+@@ -254,5 +316,9 @@
+ 		rwsem_set_nonspinnable(sem);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_read_failed(*cntp)) {
++#else
+ 	if (!(*cntp & RWSEM_READ_FAILED_MASK)) {
++#endif
+ 		rwsem_set_reader_owned(sem);
+ 		return true;
+@@ -281,8 +347,17 @@
+ rwsem_owner_flags(struct rw_semaphore *sem, unsigned long *pflags)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long irq = arch_local_irq_save();
++	struct task_struct *owner = (struct task_struct *)atomic_long_read(&sem->owner);
++
++	*pflags = sem->k3_owner_flags;
++	arch_local_irq_restore(irq);
++	return owner;
++#else
+ 	unsigned long owner = atomic_long_read(&sem->owner);
+ 
+ 	*pflags = owner & RWSEM_OWNER_FLAGS_MASK;
+ 	return (struct task_struct *)(owner & ~RWSEM_OWNER_FLAGS_MASK);
++#endif
+ }
+ 
+@@ -323,5 +398,9 @@
+ 	raw_spin_lock_init(&sem->wait_lock);
+ 	INIT_LIST_HEAD(&sem->wait_list);
++#ifdef __K3_NATIVE_T27__
++	k3_set_owner(sem, NULL, false);
++#else
+ 	atomic_long_set(&sem->owner, 0L);
++#endif
+ #ifdef CONFIG_RWSEM_SPIN_ON_OWNER
+ 	osq_lock_init(&sem->osq);
+@@ -390,5 +469,11 @@
+ 		return true;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* Last waiter, under wait_lock. Reader updates do not touch flags. */
++	atomic_long_add(-((long)k3_rw_flags(atomic_long_read(&sem->count)) &
++			  (RWSEM_FLAG_HANDOFF | RWSEM_FLAG_WAITERS)), &sem->count);
++#else
+ 	atomic_long_andnot(RWSEM_FLAG_HANDOFF | RWSEM_FLAG_WAITERS, &sem->count);
++#endif
+ 	return false;
+ }
+@@ -456,5 +541,9 @@
+ 		adjustment = RWSEM_READER_BIAS;
+ 		oldcount = atomic_long_fetch_add(adjustment, &sem->count);
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_rw_flags(oldcount) & RWSEM_WRITER_MASK)) {
++#else
+ 		if (unlikely(oldcount & RWSEM_WRITER_MASK)) {
++#endif
+ 			/*
+ 			 * When we've been waiting "too" long (for writers
+@@ -463,5 +552,9 @@
+ 			 */
+ 			if (time_after(jiffies, waiter->timeout)) {
++#ifdef __K3_NATIVE_T27__
++				if (!(k3_rw_flags(oldcount) & RWSEM_FLAG_HANDOFF)) {
++#else
+ 				if (!(oldcount & RWSEM_FLAG_HANDOFF)) {
++#endif
+ 					adjustment -= RWSEM_FLAG_HANDOFF;
+ 					lockevent_inc(rwsem_rlock_handoff);
+@@ -531,5 +624,9 @@
+ 		 */
+ 		adjustment -= RWSEM_FLAG_WAITERS;
++#ifdef __K3_NATIVE_T27__
++		if (k3_rw_flags(oldcount) & RWSEM_FLAG_HANDOFF)
++#else
+ 		if (oldcount & RWSEM_FLAG_HANDOFF)
++#endif
+ 			adjustment -= RWSEM_FLAG_HANDOFF;
+ 	} else if (woken) {
+@@ -538,5 +635,9 @@
+ 		 * writers to give up the lock and we can clear HANDOFF.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (k3_rw_flags(oldcount) & RWSEM_FLAG_HANDOFF)
++#else
+ 		if (oldcount & RWSEM_FLAG_HANDOFF)
++#endif
+ 			adjustment -= RWSEM_FLAG_HANDOFF;
+ 	}
+@@ -611,5 +712,9 @@
+ 	count = atomic_long_read(&sem->count);
+ 	do {
++#ifdef __K3_NATIVE_T27__
++		bool has_handoff = !!(k3_rw_flags(count) & RWSEM_FLAG_HANDOFF);
++#else
+ 		bool has_handoff = !!(count & RWSEM_FLAG_HANDOFF);
++#endif
+ 
+ 		if (has_handoff) {
+@@ -625,5 +730,9 @@
+ 		new = count;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_locked(count)) {
++#else
+ 		if (count & RWSEM_LOCK_MASK) {
++#endif
+ 			/*
+ 			 * A waiter (first or not) can set the handoff bit
+@@ -635,4 +744,13 @@
+ 				return false;
+ 
++#ifdef __K3_NATIVE_T27__
++			new += RWSEM_FLAG_HANDOFF;
++		} else {
++			new += RWSEM_WRITER_LOCKED;
++			if (has_handoff)
++				new -= RWSEM_FLAG_HANDOFF;
++			if (list_is_singular(&sem->wait_list))
++				new -= RWSEM_FLAG_WAITERS;
++#else
+ 			new |= RWSEM_FLAG_HANDOFF;
+ 		} else {
+@@ -642,4 +760,5 @@
+ 			if (list_is_singular(&sem->wait_list))
+ 				new &= ~RWSEM_FLAG_WAITERS;
++#endif
+ 		}
+ 	} while (!atomic_long_try_cmpxchg_acquire(&sem->count, &count, new));
+@@ -650,5 +769,9 @@
+ 	 * set here to enable optimistic spinning in slowpath loop.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_rw_flags(new) & RWSEM_FLAG_HANDOFF) {
++#else
+ 	if (new & RWSEM_FLAG_HANDOFF) {
++#endif
+ 		first->handoff_set = true;
+ 		lockevent_inc(rwsem_wlock_handoff);
+@@ -975,8 +1098,16 @@
+ 	enum rwsem_wake_type wake_type;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_rw_flags(count) & RWSEM_WRITER_MASK)
++#else
+ 	if (count & RWSEM_WRITER_MASK)
++#endif
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((unsigned long)count >= RWSEM_READER_BIAS) {
++#else
+ 	if (count & RWSEM_READER_MASK) {
++#endif
+ 		wake_type = RWSEM_WAKE_READERS;
+ 	} else {
+@@ -994,5 +1125,9 @@
+ {
+ 	long adjustment = -RWSEM_READER_BIAS;
++#ifdef __K3_NATIVE_T27__
++	long rcnt = (unsigned long)count / RWSEM_READER_BIAS;
++#else
+ 	long rcnt = (count >> RWSEM_READER_SHIFT);
++#endif
+ 	struct rwsem_waiter waiter;
+ 	DEFINE_WAKE_Q(wake_q);
+@@ -1003,6 +1138,14 @@
+ 	 * very likely owned by readers.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (rwsem_test_oflags(sem, RWSEM_READER_OWNED) &&
++#else
+ 	if ((atomic_long_read(&sem->owner) & RWSEM_READER_OWNED) &&
++#endif
++#ifdef __K3_NATIVE_T27__
++	    (rcnt > 1) && !(k3_rw_flags(count) & RWSEM_WRITER_LOCKED))
++#else
+ 	    (rcnt > 1) && !(count & RWSEM_WRITER_LOCKED))
++#endif
+ 		goto queue;
+ 
+@@ -1010,5 +1153,9 @@
+ 	 * Reader optimistic lock stealing.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_rw_flags(count) & (RWSEM_WRITER_LOCKED | RWSEM_FLAG_HANDOFF))) {
++#else
+ 	if (!(count & (RWSEM_WRITER_LOCKED | RWSEM_FLAG_HANDOFF))) {
++#endif
+ 		rwsem_set_reader_owned(sem);
+ 		lockevent_inc(rwsem_rlock_steal);
+@@ -1018,5 +1165,9 @@
+ 		 * the first reader.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if ((rcnt == 1) && (k3_rw_flags(count) & RWSEM_FLAG_WAITERS)) {
++#else
+ 		if ((rcnt == 1) && (count & RWSEM_FLAG_WAITERS)) {
++#endif
+ 			raw_spin_lock_irq(&sem->wait_lock);
+ 			if (!list_empty(&sem->wait_list))
+@@ -1043,5 +1194,9 @@
+ 		 * in the count.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!(k3_rw_flags(atomic_long_read(&sem->count)) & RWSEM_WRITER_MASK)) {
++#else
+ 		if (!(atomic_long_read(&sem->count) & RWSEM_WRITER_MASK)) {
++#endif
+ 			/* Provide lock ACQUIRE */
+ 			smp_acquire__after_ctrl_dep();
+@@ -1146,5 +1301,9 @@
+ 		}
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		atomic_long_add(RWSEM_FLAG_WAITERS, &sem->count);
++#else
+ 		atomic_long_or(RWSEM_FLAG_WAITERS, &sem->count);
++#endif
+ 	}
+ 
+@@ -1294,5 +1453,9 @@
+ 	preempt_disable();
+ 	tmp = atomic_long_read(&sem->count);
++#ifdef __K3_NATIVE_T27__
++	while (!k3_read_failed(tmp)) {
++#else
+ 	while (!(tmp & RWSEM_READ_FAILED_MASK)) {
++#endif
+ 		if (atomic_long_try_cmpxchg_acquire(&sem->count, &tmp,
+ 						    tmp + RWSEM_READER_BIAS)) {
+@@ -1358,6 +1521,10 @@
+ 	tmp = atomic_long_add_return_release(-RWSEM_READER_BIAS, &sem->count);
+ 	DEBUG_RWSEMS_WARN_ON(tmp < 0, sem);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!k3_locked(tmp) && (k3_rw_flags(tmp) & RWSEM_FLAG_WAITERS))) {
++#else
+ 	if (unlikely((tmp & (RWSEM_LOCK_MASK|RWSEM_FLAG_WAITERS)) ==
+ 		      RWSEM_FLAG_WAITERS)) {
++#endif
+ 		clear_nonspinnable(sem);
+ 		rwsem_wake(sem);
+@@ -1384,5 +1551,9 @@
+ 	rwsem_clear_owner(sem);
+ 	tmp = atomic_long_fetch_add_release(-RWSEM_WRITER_LOCKED, &sem->count);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_rw_flags(tmp) & RWSEM_FLAG_WAITERS))
++#else
+ 	if (unlikely(tmp & RWSEM_FLAG_WAITERS))
++#endif
+ 		rwsem_wake(sem);
+ 	preempt_enable();
+@@ -1408,5 +1579,9 @@
+ 		-RWSEM_WRITER_LOCKED+RWSEM_READER_BIAS, &sem->count);
+ 	rwsem_set_reader_owned(sem);
++#ifdef __K3_NATIVE_T27__
++	if (k3_rw_flags(tmp) & RWSEM_FLAG_WAITERS)
++#else
+ 	if (tmp & RWSEM_FLAG_WAITERS)
++#endif
+ 		rwsem_downgrade_wake(sem);
+ 	preempt_enable();

@@ -1,0 +1,475 @@
+--- a/include/linux/memblock.h
++++ b/include/linux/memblock.h
+@@ -63,4 +63,13 @@
+ enum memblock_flags {
+ 	MEMBLOCK_NONE		= 0x0,	/* No special request */
++#ifdef __K3_NATIVE_T27__
++	MEMBLOCK_HOTPLUG	= 1,	/* hotpluggable region */
++	MEMBLOCK_MIRROR		= 3,	/* mirrored region */
++	MEMBLOCK_NOMAP		= 9,	/* don't add to kernel direct mapping */
++	MEMBLOCK_DRIVER_MANAGED = 27,	/* always detected via a driver */
++	MEMBLOCK_RSRV_NOINIT	= 81,	/* don't initialize struct pages */
++	MEMBLOCK_RSRV_KERN	= 243,	/* memory reserved for kernel use */
++	MEMBLOCK_KHO_SCRATCH	= 729,	/* scratch memory for kexec handover */
++#else
+ 	MEMBLOCK_HOTPLUG	= 0x1,	/* hotpluggable region */
+ 	MEMBLOCK_MIRROR		= 0x2,	/* mirrored region */
+@@ -70,4 +79,5 @@
+ 	MEMBLOCK_RSRV_KERN	= 0x20,	/* memory reserved for kernel use */
+ 	MEMBLOCK_KHO_SCRATCH	= 0x40,	/* scratch memory for kexec handover */
++#endif
+ };
+ 
+--- a/mm/mm_init.c
++++ b/mm/mm_init.c
+@@ -7,4 +7,9 @@
+  *
+  */
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/kernel.h>
+ #include <linux/init.h>
+@@ -28,5 +33,11 @@
+ #include <linux/swap.h>
+ #include <linux/cma.h>
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_CRASH_DUMP) || defined(CONFIG_PROC_VMCORE)
+ #include <linux/crash_dump.h>
++#endif
++#else
++#include <linux/crash_dump.h>
++#endif
+ #include <linux/execmem.h>
+ #include <linux/vmstat.h>
+@@ -253,5 +264,9 @@
+ 				     unsigned long *percent)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 coremem;
++#else
+ 	unsigned long long coremem;
++#endif
+ 	char *endptr;
+ 
+@@ -263,13 +278,25 @@
+ 	if (*endptr == '%') {
+ 		/* Paranoid check for percent values greater than 100 */
++#ifdef __K3_NATIVE_T27__
++		if (WARN_ON(coremem.high || coremem.low > 100))
++			return -EINVAL;
++		*percent = coremem.low;
++#else
+ 		WARN_ON(coremem > 100);
+ 
+ 		*percent = coremem;
++#endif
+ 	} else {
+ 		coremem = memparse(p, &p);
++#ifdef __K3_NATIVE_T27__
++		if (coremem.high)
++			return -ERANGE;
++		*core = coremem.low / PAGE_SIZE;
++#else
+ 		/* Paranoid check that UL is enough for the coremem value */
+ 		WARN_ON((coremem >> PAGE_SHIFT) > ULONG_MAX);
+ 
+ 		*core = coremem >> PAGE_SHIFT;
++#endif
+ 		*percent = 0UL;
+ 	}
+@@ -400,8 +427,17 @@
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_CRASH_DUMP) || defined(CONFIG_PROC_VMCORE)
+ 		if (is_kdump_kernel()) {
+ 			pr_warn("The system is under kdump, ignore kernelcore=mirror.\n");
+ 			goto out;
+ 		}
++#endif
++#else
++		if (is_kdump_kernel()) {
++			pr_warn("The system is under kdump, ignore kernelcore=mirror.\n");
++			goto out;
++		}
++#endif
+ 
+ 		for_each_mem_region(r) {
+@@ -413,5 +449,9 @@
+ 			usable_startpfn = memblock_region_memory_base_pfn(r);
+ 
++#ifdef __K3_NATIVE_T27__
++			if (usable_startpfn < PHYS_PFN(4294967296UL)) {
++#else
+ 			if (usable_startpfn < PHYS_PFN(SZ_4G)) {
++#endif
+ 				mem_below_4gb_not_mirrored = true;
+ 				continue;
+@@ -456,5 +496,9 @@
+ 		 */
+ 		required_movablecore =
++#ifdef __K3_NATIVE_T27__
++			roundup(required_movablecore, MAX_ORDER_NR_PAGES);
++#else
+ 			round_up(required_movablecore, MAX_ORDER_NR_PAGES);
++#endif
+ 		required_movablecore = min(totalpages, required_movablecore);
+ 		corepages = totalpages - required_movablecore;
+@@ -567,5 +611,9 @@
+ 
+ 		zone_movable_pfn[nid] =
++#ifdef __K3_NATIVE_T27__
++			roundup(zone_movable_pfn[nid], MAX_ORDER_NR_PAGES);
++#else
+ 			round_up(zone_movable_pfn[nid], MAX_ORDER_NR_PAGES);
++#endif
+ 
+ 		get_pfn_range_for_nid(nid, &start_pfn, &end_pfn);
+@@ -865,5 +913,9 @@
+ {
+ 	unsigned long pfn;
++#ifdef __K3_NATIVE_T27__
++	unsigned long pgcnt = 0;
++#else
+ 	u64 pgcnt = 0;
++#endif
+ 
+ 	for_each_valid_pfn(pfn, spfn, epfn) {
+@@ -874,5 +926,9 @@
+ 
+ 	if (pgcnt)
++#ifdef __K3_NATIVE_T27__
++		pr_info("On node %d, zone %s: %lu pages in unavailable ranges\n",
++#else
+ 		pr_info("On node %d, zone %s: %lld pages in unavailable ranges\n",
++#endif
+ 			node, zone_names[zone], pgcnt);
+ }
+@@ -1010,7 +1066,15 @@
+ 	 */
+ #ifdef CONFIG_SPARSEMEM
++#ifdef __K3_NATIVE_T27__
++	end_pfn = roundup(end_pfn, PAGES_PER_SECTION);
++#else
+ 	end_pfn = round_up(end_pfn, PAGES_PER_SECTION);
++#endif
++#else
++#ifdef __K3_NATIVE_T27__
++	end_pfn = roundup(end_pfn, MAX_ORDER_NR_PAGES);
+ #else
+ 	end_pfn = round_up(end_pfn, MAX_ORDER_NR_PAGES);
++#endif
+ #endif
+ 	if (hole_pfn < end_pfn)
+@@ -1324,14 +1388,60 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Forward MEMBLOCK_NONE iteration for all nodes. Keep the two cursors
++ * separate instead of packing binary indices into a single u64.
++ */
++struct k3_free_cursor {
++	unsigned long ram, gap;
++};
++
++static bool __init k3_next_free(struct k3_free_cursor *it,
++				phys_addr_t *start, phys_addr_t *end)
++{
++	struct memblock_type *ram = &memblock.memory;
++	struct memblock_type *reserved = &memblock.reserved;
++
++	while (it->ram < ram->cnt && it->gap <= reserved->cnt) {
++		struct memblock_region *m = &ram->regions[it->ram];
++		struct memblock_region *r = reserved->regions + it->gap;
++		phys_addr_t top = m->base + m->size;
++		phys_addr_t lo = it->gap ? r[-1].base + r[-1].size : 0;
++		phys_addr_t hi = it->gap < reserved->cnt ? r->base : PHYS_ADDR_MAX;
++
++		if (memblock_is_nomap(m) || memblock_is_driver_managed(m) ||
++		    (movable_node_is_enabled() && memblock_is_hotpluggable(m))) {
++			it->ram++;
++			continue;
++		}
++		if (top <= hi)
++			it->ram++;
++		else
++			it->gap++;
++		*start = max(m->base, lo);
++		*end = min(top, hi);
++		if (*start < *end)
++			return true;
++	}
++	return false;
++}
++#endif
+ static void __init calc_nr_kernel_pages(void)
+ {
+ 	unsigned long start_pfn, end_pfn;
+ 	phys_addr_t start_addr, end_addr;
++#ifdef __K3_NATIVE_T27__
++	struct k3_free_cursor u = { 0, 0 };
++#else
+ 	u64 u;
++#endif
+ #ifdef CONFIG_HIGHMEM
+ 	unsigned long high_zone_low = arch_zone_lowest_possible_pfn[ZONE_HIGHMEM];
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++	while (k3_next_free(&u, &start_addr, &end_addr)) {
++#else
+ 	for_each_free_mem_range(u, NUMA_NO_NODE, MEMBLOCK_NONE, &start_addr, &end_addr, NULL) {
++#endif
+ 		start_pfn = PFN_UP(start_addr);
+ 		end_pfn   = PFN_DOWN(end_addr);
+@@ -1491,4 +1601,9 @@
+ 	unsigned long usemapsize;
+ 
++#ifdef __K3_NATIVE_T27__
++	zonesize += zone_start_pfn % pageblock_nr_pages;
++	usemapsize = DIV_ROUND_UP(zonesize, pageblock_nr_pages);
++	return BITS_TO_LONGS(usemapsize * NR_PAGEBLOCK_BITS) * sizeof(unsigned long);
++#else
+ 	zonesize += zone_start_pfn & (pageblock_nr_pages-1);
+ 	usemapsize = round_up(zonesize, pageblock_nr_pages);
+@@ -1498,4 +1613,5 @@
+ 
+ 	return usemapsize / BITS_PER_BYTE;
++#endif
+ }
+ 
+@@ -1679,5 +1795,9 @@
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	start = ALIGN_DOWN(pgdat->node_start_pfn, MAX_ORDER_NR_PAGES);
++#else
+ 	start = pgdat->node_start_pfn & ~(MAX_ORDER_NR_PAGES - 1);
++#endif
+ 	offset = pgdat->node_start_pfn - start;
+ 	/*
+@@ -1756,7 +1876,13 @@
+ 
+ 	if (start_pfn != end_pfn) {
++#ifdef __K3_NATIVE_T27__
++		pr_info("Initmem setup node %d [mem %#018lx-%#018lx]\n", nid,
++			(unsigned long)start_pfn * PAGE_SIZE,
++			end_pfn ? ((unsigned long)end_pfn * PAGE_SIZE) - 1 : 0);
++#else
+ 		pr_info("Initmem setup node %d [mem %#018Lx-%#018Lx]\n", nid,
+ 			(u64)start_pfn << PAGE_SHIFT,
+ 			end_pfn ? ((u64)end_pfn << PAGE_SHIFT) - 1 : 0);
++#endif
+ 
+ 		calculate_node_totalpages(pgdat, start_pfn, end_pfn);
+@@ -1831,5 +1957,9 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++	high_memory = __va(highmem - 1) + 1;
++#else
+ 	high_memory = phys_to_virt(highmem - 1) + 1;
++#endif
+ }
+ 
+@@ -1892,4 +2022,11 @@
+ 			pr_cont("empty\n");
+ 		else
++#ifdef __K3_NATIVE_T27__
++			pr_cont("[mem %#018lx-%#018lx]\n",
++				(unsigned long)arch_zone_lowest_possible_pfn[i]
++					* PAGE_SIZE,
++				((unsigned long)arch_zone_highest_possible_pfn[i]
++					* PAGE_SIZE) - 1);
++#else
+ 			pr_cont("[mem %#018Lx-%#018Lx]\n",
+ 				(u64)arch_zone_lowest_possible_pfn[i]
+@@ -1897,4 +2034,5 @@
+ 				((u64)arch_zone_highest_possible_pfn[i]
+ 					<< PAGE_SHIFT) - 1);
++#endif
+ 	}
+ 
+@@ -1903,6 +2041,11 @@
+ 	for (i = 0; i < MAX_NUMNODES; i++) {
+ 		if (zone_movable_pfn[i])
++#ifdef __K3_NATIVE_T27__
++			pr_info("  Node %d: %#018lx\n", i,
++			       (unsigned long)zone_movable_pfn[i] * PAGE_SIZE);
++#else
+ 			pr_info("  Node %d: %#018Lx\n", i,
+ 			       (u64)zone_movable_pfn[i] << PAGE_SHIFT);
++#endif
+ 	}
+ 
+@@ -1914,7 +2057,13 @@
+ 	pr_info("Early memory node ranges\n");
+ 	for_each_mem_pfn_range(i, MAX_NUMNODES, &start_pfn, &end_pfn, &nid) {
++#ifdef __K3_NATIVE_T27__
++		pr_info("  node %3d: [mem %#018lx-%#018lx]\n", nid,
++			(unsigned long)start_pfn * PAGE_SIZE,
++			((unsigned long)end_pfn * PAGE_SIZE) - 1);
++#else
+ 		pr_info("  node %3d: [mem %#018Lx-%#018Lx]\n", nid,
+ 			(u64)start_pfn << PAGE_SHIFT,
+ 			((u64)end_pfn << PAGE_SHIFT) - 1);
++#endif
+ 		subsection_map_init(start_pfn, end_pfn - start_pfn);
+ 	}
+@@ -1998,4 +2147,13 @@
+ 		 * too coarse to separate the current node from the last.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		/* Largest ternary block separating this node from the previous one. */
++		mask = 1;
++		while (mask <= K3_TOTAL_PAGES / 3 &&
++		       last_end <= start - start % (mask * 3))
++			mask *= 3;
++		if (!accl_mask || mask < accl_mask)
++			accl_mask = mask;
++#else
+ 		mask = ~((1 << __ffs(start)) - 1);
+ 		while (mask && last_end <= (start & (mask << 1)))
+@@ -2004,8 +2162,13 @@
+ 		/* accumulate all internode masks */
+ 		accl_mask |= mask;
++#endif
+ 	}
+ 
+ 	/* convert mask to number of pages */
++#ifdef __K3_NATIVE_T27__
++	return accl_mask;
++#else
+ 	return ~accl_mask + 1;
++#endif
+ }
+ 
+@@ -2402,4 +2565,31 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math54.h>
++
++/* System hash consumers use numeric powers of two even on a T27 target. */
++static unsigned long __init k3_hash_power(unsigned int exponent)
++{
++	unsigned long n = 1;
++
++	while (exponent--)
++		n *= 2;
++	return n;
++}
++
++static unsigned long __init k3_hash_scale(unsigned long pages, int scale)
++{
++	__k3_u54 count = { pages, 0 }, cells = { PAGE_SIZE, 0 };
++	__k3_u54 divisor, result;
++
++	BUG_ON(scale < 0);
++	if (scale > 42)
++		return 0;
++	divisor.low = k3_hash_power(scale);
++	divisor.high = 0;
++	BUG_ON(!k3_u54_muldiv(&count, &cells, &divisor, &result));
++	return result.high ? ULONG_MAX : result.low;
++}
++#endif
+ /*
+  * allocate a large system hash table from bootmem
+@@ -2418,5 +2608,9 @@
+ 				     unsigned long high_limit)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long max = high_limit;
++#else
+ 	unsigned long long max = high_limit;
++#endif
+ 	unsigned long log2qty, size;
+ 	void *table;
+@@ -2431,6 +2625,10 @@
+ 
+ 		/* It isn't necessary when PAGE_SIZE >= 1MB */
++#ifdef __K3_NATIVE_T27__
++		numentries = roundup(numentries, DIV_ROUND_UP(1048576UL, PAGE_SIZE));
++#else
+ 		if (PAGE_SIZE < SZ_1M)
+ 			numentries = round_up(numentries, SZ_1M / PAGE_SIZE);
++#endif
+ 
+ #if __BITS_PER_LONG > 32
+@@ -2445,20 +2643,40 @@
+ 
+ 		/* limit to 1 bucket per 2^scale bytes of low memory */
++#ifdef __K3_NATIVE_T27__
++		numentries = k3_hash_scale(numentries, scale);
++#else
+ 		if (scale > PAGE_SHIFT)
+ 			numentries >>= (scale - PAGE_SHIFT);
+ 		else
+ 			numentries <<= (PAGE_SHIFT - scale);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(numentries < DIV_ROUND_UP(PAGE_SIZE, bucketsize)))
++#else
+ 		if (unlikely((numentries * bucketsize) < PAGE_SIZE))
++#endif
+ 			numentries = PAGE_SIZE / bucketsize;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	numentries = roundup_pow_of_two(min(numentries, 2147483648UL));
++#else
+ 	numentries = roundup_pow_of_two(numentries);
++#endif
+ 
+ 	/* limit allocation size to 1/16 total memory by default */
+ 	if (max == 0) {
++#ifdef __K3_NATIVE_T27__
++		max = k3_hash_scale(nr_all_pages, 4) / bucketsize;
++#else
+ 		max = ((unsigned long long)nr_all_pages << PAGE_SHIFT) >> 4;
+ 		do_div(max, bucketsize);
+-	}
++#endif
++	}
++#ifdef __K3_NATIVE_T27__
++	max = min(max, 0x80000000UL);
++#else
+ 	max = min(max, 0x80000000ULL);
++#endif
+ 
+ 	if (numentries < low_limit)
+@@ -2472,5 +2690,9 @@
+ 	do {
+ 		virt = false;
++#ifdef __K3_NATIVE_T27__
++		size = bucketsize * k3_hash_power(log2qty);
++#else
+ 		size = bucketsize << log2qty;
++#endif
+ 		if (flags & HASH_EARLY) {
+ 			if (flags & HASH_ZERO)
+@@ -2499,5 +2721,9 @@
+ 
+ 	pr_info("%s hash table entries: %ld (order: %d, %lu bytes, %s)\n",
++#ifdef __K3_NATIVE_T27__
++		tablename, 1UL * k3_hash_power(log2qty), get_order(size), size,
++#else
+ 		tablename, 1UL << log2qty, get_order(size), size,
++#endif
+ 		virt ? (huge ? "vmalloc hugepage" : "vmalloc") : "linear");
+ 
+@@ -2505,5 +2731,9 @@
+ 		*_hash_shift = log2qty;
+ 	if (_hash_mask)
++#ifdef __K3_NATIVE_T27__
++		*_hash_mask = (1 * k3_hash_power(log2qty)) - 1;
++#else
+ 		*_hash_mask = (1 << log2qty) - 1;
++#endif
+ 
+ 	return table;

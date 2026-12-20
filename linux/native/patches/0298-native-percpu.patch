@@ -1,0 +1,333 @@
+--- a/include/linux/percpu.h
++++ b/include/linux/percpu.h
+@@ -16,5 +16,9 @@
+ /* enough to cover all DEFINE_PER_CPUs in modules */
+ #ifdef CONFIG_MODULES
++#ifdef __K3_NATIVE_T27__
++#define PERCPU_MODULE_RESERVE		(8192UL)
++#else
+ #define PERCPU_MODULE_RESERVE		(8 << 10)
++#endif
+ #else
+ #define PERCPU_MODULE_RESERVE		0
+@@ -22,5 +26,9 @@
+ 
+ /* minimum unit size, also is the maximum supported allocation size */
++#ifdef __K3_NATIVE_T27__
++#define PCPU_MIN_UNIT_SIZE		PFN_ALIGN(32768UL)
++#else
+ #define PCPU_MIN_UNIT_SIZE		PFN_ALIGN(32 << 10)
++#endif
+ 
+ /* minimum allocation size and shift in bytes */
+@@ -46,4 +54,13 @@
+ #define PERCPU_DYNAMIC_SIZE_SHIFT      10
+ #endif
++#ifdef __K3_NATIVE_T27__
++#if PERCPU_DYNAMIC_SIZE_SHIFT == 13
++#define K3_PCPU_RESERVE_UNIT 8192UL
++#elif PERCPU_DYNAMIC_SIZE_SHIFT == 12
++#define K3_PCPU_RESERVE_UNIT 4096UL
++#else
++#define K3_PCPU_RESERVE_UNIT 1024UL
++#endif
++#endif
+ 
+ /*
+@@ -54,5 +71,9 @@
+  * PERCPU_DYNAMIC_EARLY_SIZE.
+  */
++#ifdef __K3_NATIVE_T27__
++#define PERCPU_DYNAMIC_EARLY_SIZE	(20 * K3_PCPU_RESERVE_UNIT)
++#else
+ #define PERCPU_DYNAMIC_EARLY_SIZE	(20 << PERCPU_DYNAMIC_SIZE_SHIFT)
++#endif
+ 
+ /*
+@@ -68,7 +89,15 @@
+  */
+ #if BITS_PER_LONG > 32
++#ifdef __K3_NATIVE_T27__
++#define PERCPU_DYNAMIC_RESERVE		(28 * K3_PCPU_RESERVE_UNIT)
++#else
+ #define PERCPU_DYNAMIC_RESERVE		(28 << PERCPU_DYNAMIC_SIZE_SHIFT)
++#endif
++#else
++#ifdef __K3_NATIVE_T27__
++#define PERCPU_DYNAMIC_RESERVE		(20 * K3_PCPU_RESERVE_UNIT)
+ #else
+ #define PERCPU_DYNAMIC_RESERVE		(20 << PERCPU_DYNAMIC_SIZE_SHIFT)
++#endif
+ #endif
+ 
+--- a/mm/percpu.c
++++ b/mm/percpu.c
+@@ -1,3 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ /*
+  * mm/percpu.c - percpu memory allocator
+@@ -227,4 +232,17 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Alignment rank in units of the native allocation granule. */
++static unsigned int pcpu_rank(unsigned long n)
++{
++	unsigned int rank = 0;
++
++	while (n && n % 3 == 0) {
++		n /= 3;
++		rank++;
++	}
++	return rank;
++}
++#endif
+ static int __pcpu_size_to_slot(int size)
+ {
+@@ -270,5 +288,9 @@
+ static unsigned long pcpu_unit_page_offset(unsigned int cpu, int page_idx)
+ {
++#ifdef __K3_NATIVE_T27__
++	return pcpu_unit_offsets[cpu] + (page_idx * PAGE_SIZE);
++#else
+ 	return pcpu_unit_offsets[cpu] + (page_idx << PAGE_SHIFT);
++#endif
+ }
+ 
+@@ -287,5 +309,9 @@
+ {
+ 	return chunk->alloc_map +
++#ifdef __K3_NATIVE_T27__
++	       (index * PCPU_BITMAP_BLOCK_BITS / __K3_WORD_TRITS__);
++#else
+ 	       (index * PCPU_BITMAP_BLOCK_BITS / BITS_PER_LONG);
++#endif
+ }
+ 
+@@ -297,5 +323,9 @@
+ static unsigned long pcpu_off_to_block_off(int off)
+ {
++#ifdef __K3_NATIVE_T27__
++	return off % PCPU_BITMAP_BLOCK_BITS;
++#else
+ 	return off & (PCPU_BITMAP_BLOCK_BITS - 1);
++#endif
+ }
+ 
+@@ -662,5 +692,9 @@
+ 		if (block->contig_hint_start &&
+ 		    (!start ||
++#ifdef __K3_NATIVE_T27__
++		     pcpu_rank(start) > pcpu_rank(block->contig_hint_start))) {
++#else
+ 		     __ffs(start) > __ffs(block->contig_hint_start))) {
++#endif
+ 			/* start has a better alignment so use it */
+ 			block->contig_hint_start = start;
+@@ -1184,5 +1218,9 @@
+ 		if (area_bits > *largest_bits ||
+ 		    (area_bits == *largest_bits && *largest_off &&
++#ifdef __K3_NATIVE_T27__
++		     (!area_off || pcpu_rank(area_off) > pcpu_rank(*largest_off)))) {
++#else
+ 		     (!area_off || __ffs(area_off) > __ffs(*largest_off)))) {
++#endif
+ 			*largest_off = area_off;
+ 			*largest_bits = area_bits;
+@@ -1352,5 +1390,9 @@
+ 
+ 	/* region calculations */
++#ifdef __K3_NATIVE_T27__
++	aligned_addr = K3_PAGE_DOWN(tmp_addr);
++#else
+ 	aligned_addr = tmp_addr & PAGE_MASK;
++#endif
+ 
+ 	start_offset = tmp_addr - aligned_addr;
+@@ -1359,5 +1401,9 @@
+ 	/* allocate chunk */
+ 	alloc_size = struct_size(chunk, populated,
++#ifdef __K3_NATIVE_T27__
++				 BITS_TO_LONGS(region_size / PAGE_SIZE));
++#else
+ 				 BITS_TO_LONGS(region_size >> PAGE_SHIFT));
++#endif
+ 	chunk = memblock_alloc_or_panic(alloc_size, SMP_CACHE_BYTES);
+ 
+@@ -1368,5 +1414,9 @@
+ 	chunk->end_offset = region_size - chunk->start_offset - map_size;
+ 
++#ifdef __K3_NATIVE_T27__
++	chunk->nr_pages = region_size / PAGE_SIZE;
++#else
+ 	chunk->nr_pages = region_size >> PAGE_SHIFT;
++#endif
+ 	region_bits = pcpu_chunk_map_bits(chunk);
+ 
+@@ -1759,10 +1809,19 @@
+ 		align = PCPU_MIN_ALLOC_SIZE;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (size <= PCPU_MIN_UNIT_SIZE)
++		size = ALIGN(size, PCPU_MIN_ALLOC_SIZE);
++#else
+ 	size = ALIGN(size, PCPU_MIN_ALLOC_SIZE);
++#endif
+ 	bits = size >> PCPU_MIN_ALLOC_SHIFT;
+ 	bit_align = align >> PCPU_MIN_ALLOC_SHIFT;
+ 
+ 	if (unlikely(!size || size > PCPU_MIN_UNIT_SIZE || align > PAGE_SIZE ||
++#ifdef __K3_NATIVE_T27__
++		     PAGE_SIZE % align)) {
++#else
+ 		     !is_power_of_2(align))) {
++#endif
+ 		WARN(do_warn, "illegal size (%zu) or align (%zu) for percpu allocation\n",
+ 		     size, align);
+@@ -1907,5 +1966,14 @@
+ 
+ 	if (do_warn) {
++#ifdef __K3_NATIVE_T27__
++		int remaining = atomic_read(&warn_limit);
++
++		while (remaining > 0 &&
++		       !k3_atomic_try_cmpxchg(&warn_limit, &remaining, remaining - 1))
++			cpu_relax();
++		remaining--;
++#else
+ 		int remaining = atomic_dec_if_positive(&warn_limit);
++#endif
+ 
+ 		if (remaining >= 0) {
+@@ -2654,6 +2722,14 @@
+ 
+ 	/* determine basic parameters */
++#ifdef __K3_NATIVE_T27__
++	pcpu_unit_pages = ai->unit_size / PAGE_SIZE;
++#else
+ 	pcpu_unit_pages = ai->unit_size >> PAGE_SHIFT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	pcpu_unit_size = pcpu_unit_pages * PAGE_SIZE;
++#else
+ 	pcpu_unit_size = pcpu_unit_pages << PAGE_SHIFT;
++#endif
+ 	pcpu_atom_size = ai->atom_size;
+ 	pcpu_chunk_struct_size = struct_size((struct pcpu_chunk *)0, populated,
+@@ -3192,5 +3268,9 @@
+ 	int nr_g0_units;
+ 
++#ifdef __K3_NATIVE_T27__
++	snprintf(psize_str, sizeof(psize_str), "%luK", PAGE_SIZE / 1024);
++#else
+ 	snprintf(psize_str, sizeof(psize_str), "%luK", PAGE_SIZE >> 10);
++#endif
+ 
+ 	ai = pcpu_build_alloc_info(reserved_size, 0, PAGE_SIZE, NULL);
+@@ -3205,5 +3285,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	unit_pages = ai->unit_size / PAGE_SIZE;
++#else
+ 	unit_pages = ai->unit_size >> PAGE_SHIFT;
++#endif
+ 
+ 	/* unaligned allocations can't be freed, round up to page size */
+@@ -3241,5 +3325,9 @@
+ 
+ 		for (i = 0; i < unit_pages; i++)
++#ifdef __K3_NATIVE_T27__
++			pcpu_populate_pte(unit_addr + (i * PAGE_SIZE));
++#else
+ 			pcpu_populate_pte(unit_addr + (i << PAGE_SHIFT));
++#endif
+ 
+ 		/* pte already populated, the following shouldn't fail */
+@@ -3322,12 +3410,24 @@
+ void __init setup_per_cpu_areas(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	const size_t required = max_t(size_t, PCPU_MIN_UNIT_SIZE, PERCPU_DYNAMIC_RESERVE);
++	const size_t unit_size = PAGE_SIZE << get_order(required);
++#else
+ 	const size_t unit_size =
+ 		roundup_pow_of_two(max_t(size_t, PCPU_MIN_UNIT_SIZE,
+ 					 PERCPU_DYNAMIC_RESERVE));
++#endif
+ 	struct pcpu_alloc_info *ai;
+ 	void *fc;
+ 
+ 	ai = pcpu_alloc_alloc_info(1, 1);
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_ZONE_DMA
++#error "K3 needs a DMA allocation boundary for percpu areas"
++#endif
++	fc = memblock_alloc_from(unit_size, PAGE_SIZE, MEMBLOCK_LOW_LIMIT);
++#else
+ 	fc = memblock_alloc_from(unit_size, PAGE_SIZE, __pa(MAX_DMA_ADDRESS));
++#endif
+ 	if (!ai || !fc)
+ 		panic("Failed to allocate memory for percpu areas.");
+--- a/mm/percpu-km.c
++++ b/mm/percpu-km.c
+@@ -53,5 +53,9 @@
+ static struct pcpu_chunk *pcpu_create_chunk(gfp_t gfp)
+ {
++#ifdef __K3_NATIVE_T27__
++	const int nr_pages = pcpu_group_sizes[0] / PAGE_SIZE;
++#else
+ 	const int nr_pages = pcpu_group_sizes[0] >> PAGE_SHIFT;
++#endif
+ 	struct pcpu_chunk *chunk;
+ 	struct page *pages;
+@@ -63,5 +67,9 @@
+ 		return NULL;
+ 
++#ifdef __K3_NATIVE_T27__
++	pages = alloc_pages(gfp, get_order(nr_pages * PAGE_SIZE));
++#else
+ 	pages = alloc_pages(gfp, order_base_2(nr_pages));
++#endif
+ 	if (!pages) {
+ 		pcpu_free_chunk(chunk);
+@@ -87,5 +95,9 @@
+ static void pcpu_destroy_chunk(struct pcpu_chunk *chunk)
+ {
++#ifdef __K3_NATIVE_T27__
++	const int nr_pages = pcpu_group_sizes[0] / PAGE_SIZE;
++#else
+ 	const int nr_pages = pcpu_group_sizes[0] >> PAGE_SHIFT;
++#endif
+ 
+ 	if (!chunk)
+@@ -96,5 +108,9 @@
+ 
+ 	if (chunk->data)
++#ifdef __K3_NATIVE_T27__
++		__free_pages(chunk->data, get_order(nr_pages * PAGE_SIZE));
++#else
+ 		__free_pages(chunk->data, order_base_2(nr_pages));
++#endif
+ 	pcpu_free_chunk(chunk);
+ }
+@@ -115,6 +131,14 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	nr_pages = (ai->groups[0].nr_units * ai->unit_size) / PAGE_SIZE;
++#else
+ 	nr_pages = (ai->groups[0].nr_units * ai->unit_size) >> PAGE_SHIFT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	alloc_pages = 1UL << get_order(nr_pages * PAGE_SIZE);
++#else
+ 	alloc_pages = roundup_pow_of_two(nr_pages);
++#endif
+ 
+ 	if (alloc_pages > nr_pages)
