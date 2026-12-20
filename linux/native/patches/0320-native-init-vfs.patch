@@ -1,0 +1,97 @@
+--- a/fs/init.c
++++ b/fs/init.c
+@@ -13,4 +13,7 @@
+ #include <linux/security.h>
+ #include "internal.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
+ 
+ int __init init_mount(const char *dev_name, const char *dir_name,
+@@ -34,6 +37,11 @@
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(flags, UMOUNT_NOFOLLOW))
++		lookup_flags += LOOKUP_FOLLOW;
++#else
+ 	if (!(flags & UMOUNT_NOFOLLOW))
+ 		lookup_flags |= LOOKUP_FOLLOW;
++#endif
+ 	ret = kern_path(name, lookup_flags, &path);
+ 	if (ret)
+@@ -47,8 +55,16 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	error = kern_path(filename, LOOKUP_FOLLOW + LOOKUP_DIRECTORY, &path);
++#else
+ 	error = kern_path(filename, LOOKUP_FOLLOW | LOOKUP_DIRECTORY, &path);
+-	if (error)
+-		return error;
++#endif
++	if (error)
++		return error;
++#ifdef __K3_NATIVE_T27__
++	error = path_permission(&path, MAY_EXEC + MAY_CHDIR);
++#else
+ 	error = path_permission(&path, MAY_EXEC | MAY_CHDIR);
++#endif
+ 	if (!error)
+ 		set_fs_pwd(current->fs, &path);
+@@ -62,8 +78,16 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	error = kern_path(filename, LOOKUP_FOLLOW + LOOKUP_DIRECTORY, &path);
++#else
+ 	error = kern_path(filename, LOOKUP_FOLLOW | LOOKUP_DIRECTORY, &path);
+-	if (error)
+-		return error;
++#endif
++	if (error)
++		return error;
++#ifdef __K3_NATIVE_T27__
++	error = path_permission(&path, MAY_EXEC + MAY_CHDIR);
++#else
+ 	error = path_permission(&path, MAY_EXEC | MAY_CHDIR);
++#endif
+ 	if (error)
+ 		goto dput_and_out;
+@@ -82,5 +106,9 @@
+ int __init init_chown(const char *filename, uid_t user, gid_t group, int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	int lookup_flags = k3_abi_has(flags, AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#else
+ 	int lookup_flags = (flags & AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#endif
+ 	struct path path;
+ 	int error;
+@@ -126,5 +154,9 @@
+ int __init init_stat(const char *filename, struct kstat *stat, int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	int lookup_flags = k3_abi_has(flags, AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#else
+ 	int lookup_flags = (flags & AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#endif
+ 	struct path path;
+ 	int error;
+@@ -133,6 +165,16 @@
+ 	if (error)
+ 		return error;
++#ifdef __K3_NATIVE_T27__
++	u32 request;
++
++	if (!k3_wire_put(request.octets, 4, 0, 32, STATX_BASIC_STATS))
++		error = -EOVERFLOW;
++	else
++		error = vfs_getattr(&path, stat, request,
++				    k3_abi_enable(flags, AT_NO_AUTOMOUNT));
++#else
+ 	error = vfs_getattr(&path, stat, STATX_BASIC_STATS,
+ 			    flags | AT_NO_AUTOMOUNT);
++#endif
+ 	path_put(&path);
+ 	return error;
