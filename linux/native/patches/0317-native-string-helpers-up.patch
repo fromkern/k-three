@@ -1,0 +1,238 @@
+--- a/include/linux/string_helpers.h
++++ b/include/linux/string_helpers.h
+@@ -25,9 +25,18 @@
+ 
+ 	/* Modifiers */
++#ifdef __K3_NATIVE_T27__
++	STRING_UNITS_NO_SPACE	= BIT(1),
++	STRING_UNITS_NO_BYTES	= BIT(2),
++#else
+ 	STRING_UNITS_NO_SPACE	= BIT(30),
+ 	STRING_UNITS_NO_BYTES	= BIT(31),
++#endif
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++int string_get_size(__k3_u54 size, __k3_u54 blk_size, const enum string_size_units units,
++#else
+ int string_get_size(u64 size, u64 blk_size, const enum string_size_units units,
++#endif
+ 		    char *buf, int len);
+ 
+--- a/lib/string_helpers.c
++++ b/lib/string_helpers.c
+@@ -6,4 +6,7 @@
+  * Copyright (C) 2013, Intel Corporation
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/bug.h>
+ #include <linux/kernel.h>
+@@ -19,6 +22,14 @@
+ #include <linux/string.h>
+ #include <linux/string_helpers.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math54.h>
++#ifdef CONFIG_KUNIT
+ #include <kunit/test.h>
+ #include <kunit/test-bug.h>
++#endif
++#else
++#include <kunit/test.h>
++#include <kunit/test-bug.h>
++#endif
+ 
+ /**
+@@ -37,5 +48,9 @@
+  * (which may be greater than len, if output was truncated).
+  */
++#ifdef __K3_NATIVE_T27__
++int string_get_size(__k3_u54 size, __k3_u54 blk_size, const enum string_size_units units,
++#else
+ int string_get_size(u64 size, u64 blk_size, const enum string_size_units units,
++#endif
+ 		    char *buf, int len)
+ {
+@@ -47,9 +62,9 @@
+ 		"", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi", "Yi",
+ 	};
+-	static const char *const *const units_str[] = {
++	static const char *const *const units_str[2] = {
+ 		[STRING_UNITS_10] = units_10,
+ 		[STRING_UNITS_2] = units_2,
+ 	};
+-	static const unsigned int divisor[] = {
++	static const unsigned int divisor[2] = {
+ 		[STRING_UNITS_10] = 1000,
+ 		[STRING_UNITS_2] = 1024,
+@@ -57,5 +72,9 @@
+ 	static const unsigned int rounding[] = { 500, 50, 5 };
+ 	int i = 0, j;
++#ifdef __K3_NATIVE_T27__
++	unsigned int remainder = 0, sf_cap;
++#else
+ 	u32 remainder = 0, sf_cap;
++#endif
+ 	char tmp[12];
+ 	const char *unit;
+@@ -63,4 +82,27 @@
+ 	tmp[0] = '\0';
+ 
++#ifdef __K3_NATIVE_T27__
++	/* Reduce the two coefficients to one natural word apiece.
++	 * Their product is then exact in the two-limb accumulator.
++	 */
++	if ((!blk_size.high && !blk_size.low) || (!size.high && !size.low)) {
++		size.low = 0;
++		goto out;
++	}
++	while (blk_size.high) {
++		k3_u54_div_word(&blk_size, divisor[units_base]);
++		i++;
++	}
++	while (size.high) {
++		k3_u54_div_word(&size, divisor[units_base]);
++		i++;
++	}
++	k3_u54_mul_wrap(&size, &blk_size, &size);
++	while (size.high || size.low >= divisor[units_base]) {
++		remainder = k3_u54_div_word(&size, divisor[units_base]);
++		i++;
++	}
++	sf_cap = size.low;
++#else
+ 	if (blk_size == 0)
+ 		size = 0;
+@@ -102,4 +144,5 @@
+ 	 * remainder */
+ 	sf_cap = size;
++#endif
+ 	for (j = 0; sf_cap*10 < 1000; j++)
+ 		sf_cap *= 10;
+@@ -110,5 +153,9 @@
+ 		 * divisor[units_base], which is 1 << 10 for STRING_UNITS_2 */
+ 		remainder *= 1000;
++#ifdef __K3_NATIVE_T27__
++		remainder /= 1024;
++#else
+ 		remainder >>= 10;
++#endif
+ 	}
+ 
+@@ -118,5 +165,9 @@
+ 	if (remainder >= 1000) {
+ 		remainder -= 1000;
++#ifdef __K3_NATIVE_T27__
++		size.low += 1;
++#else
+ 		size += 1;
++#endif
+ 	}
+ 
+@@ -132,5 +183,9 @@
+ 		unit = units_str[units_base][i];
+ 
++#ifdef __K3_NATIVE_T27__
++	return snprintf(buf, len, "%u%s%s%s%s", size.low, tmp,
++#else
+ 	return snprintf(buf, len, "%u%s%s%s%s", (u32)size, tmp,
++#endif
+ 			(units & STRING_UNITS_NO_SPACE) ? "" : " ",
+ 			unit,
+@@ -217,13 +272,29 @@
+ {
+ 	char *p = *dst, *q = *src;
++#ifdef __K3_NATIVE_T27__
++	unsigned int num;
++#else
+ 	u8 num;
++#endif
+ 
+ 	if (isodigit(*q) == 0)
+ 		return false;
+ 
++#ifdef __K3_NATIVE_T27__
++	num = *q++ - '0';
++#else
+ 	num = (*q++) & 7;
++#endif
+ 	while (num < 32 && isodigit(*q) && (q - *src < 3)) {
++#ifdef __K3_NATIVE_T27__
++		num *= 8;
++#else
+ 		num <<= 3;
++#endif
++#ifdef __K3_NATIVE_T27__
++		num += *q++ - '0';
++#else
+ 		num += (*q++) & 7;
++#endif
+ 	}
+ 	*p = num;
+@@ -237,5 +308,9 @@
+ 	char *p = *dst, *q = *src;
+ 	int digit;
++#ifdef __K3_NATIVE_T27__
++	unsigned int num;
++#else
+ 	u8 num;
++#endif
+ 
+ 	if (*q++ != 'x')
+@@ -249,5 +324,9 @@
+ 	if (digit >= 0) {
+ 		q++;
++#ifdef __K3_NATIVE_T27__
++		num = num * 16 + digit;
++#else
+ 		num = (num << 4) | digit;
++#endif
+ 	}
+ 	*p = num;
+@@ -459,4 +538,7 @@
+ {
+ 	char *out = *dst;
++#ifdef __K3_NATIVE_T27__
++	k3_hex_octet(c);
++#endif
+ 
+ 	if (out < end)
+@@ -464,11 +546,23 @@
+ 	++out;
+ 	if (out < end)
++#ifdef __K3_NATIVE_T27__
++		*out = ((c / 64) % 8) + '0';
++#else
+ 		*out = ((c >> 6) & 0x07) + '0';
+-	++out;
+-	if (out < end)
++#endif
++	++out;
++	if (out < end)
++#ifdef __K3_NATIVE_T27__
++		*out = ((c / 8) % 8) + '0';
++#else
+ 		*out = ((c >> 3) & 0x07) + '0';
+-	++out;
+-	if (out < end)
++#endif
++	++out;
++	if (out < end)
++#ifdef __K3_NATIVE_T27__
++		*out = (c % 8) + '0';
++#else
+ 		*out = ((c >> 0) & 0x07) + '0';
++#endif
+ 	++out;
+ 
+--- a/kernel/up.c
++++ b/kernel/up.c
+@@ -4,4 +4,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/interrupt.h>
+ #include <linux/kernel.h>

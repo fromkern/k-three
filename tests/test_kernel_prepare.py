@@ -1084,6 +1084,18 @@ halt
     (source/'arch/k3/lib/k3-dma-span.c').write_bytes((ROOT/'tests/linux/k3-dma-span.c').read_bytes())
     build_unit('arch/k3/lib','k3-dma-span')
     extra.append(('k3-dma-span',[start,out/'arch/k3/lib/k3-dma-span.o'],2000000))
+    helpers=(source/'lib/string_helpers.c').read_text()
+    routines=[]
+    for text, signature in [(helpers,'char *skip_spaces('),
+                            (helpers,'char *strim('),(helpers,'static bool escape_octal('),
+                            (helpers,'static bool unescape_octal(')]:
+        begin=text.index(signature)
+        routines.append(text[begin:text.index('\n}',begin)+2])
+    fixture=(ROOT/'tests/linux/k3-string-core.c').read_text()
+    (source/'arch/k3/lib/k3-string-core.c').write_text(
+        fixture.replace('/* upstream functions */','\n'.join(routines)))
+    build_unit('arch/k3/lib','k3-string-core')
+    extra.append(('k3-string-core',[start,out/'arch/k3/lib/k3-string-core.o',out/'lib/ctype.o'],2000000))
     frag=build_unit('mm','page_frag_cache')
     requires(frag,{'fn___alloc_pages_noprof','fn_free_frozen_pages','fn_k3_atomic_sub_and_test',
                    'fn_k3_atomic_add','fn_k3_flags_word_clear'})
@@ -1174,6 +1186,10 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('lib','string_helpers',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word','fn_snprintf','fn_hex_to_bin'},
+             {'fn_strim','fn_skip_spaces','fn_match_string','fn_sysfs_streq','fn_string_get_size'}),
+            ('kernel','up',{'fn_arch_local_irq_save','fn_arch_local_irq_restore'},
+             {'fn_smp_call_function_single','fn_smp_call_function_single_async','fn_on_each_cpu_cond_mask'}),
             ('mm','dmapool',{'fn_dma_alloc_attrs','fn_dma_free_attrs','fn_k3_flags_word_clear'},
              {'fn_dma_pool_alloc','fn_dma_pool_free','fn_dma_pool_create_node','fn_dma_pool_destroy'}),
             ('kernel/dma','mapping',{'fn_dma_direct_alloc','fn_dma_direct_free','fn_dma_direct_map_sg'},

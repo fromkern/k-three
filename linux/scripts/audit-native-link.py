@@ -36,7 +36,7 @@ TARGETS = [
     'kernel/irq/irqdesc.o', 'kernel/irq/chip.o', 'kernel/softirq.o',
     'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o', 'kernel/printk/nbcon.o',
     'kernel/panic.o', 'lib/cmdline.o', 'lib/find_bit.o',
-    'kernel/printk/printk_safe.o', 'lib/refcount.o', 'lib/dump_stack.o', 'lib/irq_regs.o', 'lib/ctype.o', 'lib/string.o', 'lib/ratelimit.o', 'mm/mempool.o',
+    'kernel/printk/printk_safe.o', 'lib/refcount.o', 'lib/dump_stack.o', 'lib/irq_regs.o', 'lib/ctype.o', 'lib/string.o', 'lib/string_helpers.o', 'kernel/up.o', 'lib/ratelimit.o', 'mm/mempool.o',
     'drivers/char/random.o', 'arch/k3/lib/random_linux.o',
 ]
 
