@@ -21,7 +21,7 @@ TARGETS = [
     'arch/k3/kernel/irq.o', 'arch/k3/kernel/signal.o',
     'arch/k3/kernel/time.o', 'arch/k3/kernel/sys_k3.o',
     'arch/k3/kernel/ptrace.o',
-    'init/main.o', 'init/do_mounts.o', 'init/version.o', 'init/version-timestamp.o', 'init/init_task.o',
+    'init/main.o', 'init/calibrate.o', 'init/do_mounts.o', 'init/version.o', 'init/version-timestamp.o', 'init/init_task.o',
     # K3 builds the upstream yield operations and runqueue locks separately.
     'kernel/sched/wchan.o', 'mm/kmalloc_boot.o', 'mm/slub.o', 'mm/slab_large.o',
     'kernel/sched/cputime.o', 'kernel/sched/cpudeadline.o', 'lib/crypto/blake2s.o', 'lib/crypto/chacha-block-generic.o', 'kernel/sched/runtime.o','kernel/sched/rt_policy.o', 'kernel/sched/stop_task.o',

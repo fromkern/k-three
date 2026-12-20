@@ -1,0 +1,56 @@
+--- a/init/main.c
++++ b/init/main.c
+@@ -270,3 +270,7 @@
+  */
++#ifdef __K3_NATIVE_T27__
++unsigned long loops_per_jiffy = 4096;
++#else
+ unsigned long loops_per_jiffy = (1<<12);
++#endif
+ EXPORT_SYMBOL(loops_per_jiffy);
+--- a/init/calibrate.c
++++ b/init/calibrate.c
+@@ -192,3 +192,9 @@
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long band_trials = 1;
++
++	lpj = 4096;
++#else
+ 	lpj = (1<<12);
++#endif
+ 
+@@ -201,3 +207,8 @@
+ 	do {
++#ifdef __K3_NATIVE_T27__
++		if (++trial_in_band == band_trials) {
++			band_trials *= 2;
++#else
+ 		if (++trial_in_band == (1<<band)) {
++#endif
+ 			++band;
+@@ -224,3 +235,8 @@
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* Keep the upstream 1/256 precision on a radix-three machine. */
++	chop_limit = lpj / 256;
++#else
+ 	chop_limit = lpj >> LPS_PREC;
++#endif
+ 	while (loopadd > chop_limit) {
+@@ -234,3 +250,7 @@
+ 			lpj -= loopadd;
++#ifdef __K3_NATIVE_T27__
++		loopadd /= 2;
++#else
+ 		loopadd >>= 1;
++#endif
+ 	}
+@@ -243,3 +263,7 @@
+ 		lpj_base = lpj;
++#ifdef __K3_NATIVE_T27__
++		loopadd_base *= 4;
++#else
+ 		loopadd_base <<= 2;
++#endif
+ 		goto recalibrate;

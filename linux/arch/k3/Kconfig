@@ -22,6 +22,9 @@ config K3
 	  The architecture overlay is experimental and cannot boot upstream Linux.
 	  The Linux C ABI, target toolchain and native entry layer are incomplete.
 
+config GENERIC_CALIBRATE_DELAY
+	def_bool y
+
 config BALANCED_TERNARY
 	def_bool y
 	help

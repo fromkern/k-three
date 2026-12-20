@@ -755,11 +755,15 @@ int k3_verify_mm_inherit(void)
     if 'CONFIG_LOG_BUF_SHIFT=12' in (out/'.config').read_text().splitlines():
         archive=run(['ar','t','init/built-in.a'],'init-archive')
         members=archive.stdout.splitlines()
-        required={'init/main.o','init/version.o','init/do_mounts.o','init/init_task.o'}
+        required={'init/main.o','init/calibrate.o','init/version.o','init/do_mounts.o','init/init_task.o'}
         if not required<=set(members) or 'init/version-timestamp.o' in members:
             raise ValueError('wrong archive members for the preliminary kernel link')
         main_obj=build_unit('init','main')
         check_kernel_entry(main_obj)
+        seed=next(s for s in main_obj['symbols'] if s['name']=='g_loops_per_jiffy')
+        if main_obj['words'][seed['offset']]!=4096:
+            raise ValueError('wrong initial calibration scale')
+        requires(main_obj,{'fn_calibrate_delay'})
         if 'CONFIG_STRICT_KERNEL_RWX=y' not in (out/'.config').read_text().splitlines():
             inactive={'fn_mark_rodata_ro','fn_ptdump_check_wx','g_rodata_enabled'}
             if inactive & {r['symbol'] for r in main_obj['relocations']}:
@@ -1156,6 +1160,8 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('init','calibrate',{'g_jiffies','g_loops_per_jiffy','fn_simple_strtoul','fn__printk'},
+             {'fn_calibrate_delay','g_lpj_fine','g_preset_lpj'}),
             ('kernel','kthread',{'fn_kvasprintf','fn_kernel_thread','fn_current_thread_info'},
              {'fn_kthreadd','g_kthreadd_task','fn_kthread_create_on_node','fn_kthread_stop'}),
             ('mm','mmzone',{'g_contig_page_data'},
