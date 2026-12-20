@@ -1,0 +1,57 @@
+--- a/kernel/iomem.c
++++ b/kernel/iomem.c
+@@ -1,3 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/device.h>
+ #include <linux/types.h>
+@@ -39,4 +42,20 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Only the normal coherent mapping is available. WT and WC can be
++ * requested as fallbacks, but no mapping may claim either attribute.
++ * Reject encryption modifiers and non-Boolean trit masks as well. */
++static bool k3_memremap_supported(resource_size_t offset, size_t size,
++				  unsigned long flags)
++{
++	if (!size || size - 1 > ULONG_MAX - offset)
++		return false;
++	return flags == MEMREMAP_WB ||
++	       flags == MEMREMAP_WB + MEMREMAP_WT ||
++	       flags == MEMREMAP_WB + MEMREMAP_WC ||
++	       flags == MEMREMAP_WB + MEMREMAP_WT + MEMREMAP_WC;
++}
++#endif
++
+ /**
+  * memremap() - remap an iomem_resource as cacheable memory
+@@ -69,6 +88,14 @@
+ void *memremap(resource_size_t offset, size_t size, unsigned long flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_memremap_supported(offset, size, flags))
++		return NULL;
++#endif
+ 	int is_ram = region_intersects(offset, size,
++#ifdef __K3_NATIVE_T27__
++				       k3_resource_low(IORESOURCE_SYSTEM_RAM), IORES_DESC_NONE);
++#else
+ 				       IORESOURCE_SYSTEM_RAM, IORES_DESC_NONE);
++#endif
+ 	void *addr = NULL;
+ 
+@@ -108,4 +135,5 @@
+ 	}
+ 
++#ifndef __K3_NATIVE_T27__
+ 	if (!addr && (flags & MEMREMAP_WT))
+ 		addr = ioremap_wt(offset, size);
+@@ -113,4 +141,5 @@
+ 	if (!addr && (flags & MEMREMAP_WC))
+ 		addr = ioremap_wc(offset, size);
++#endif
+ 
+ 	return addr;

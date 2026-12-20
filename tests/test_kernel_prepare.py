@@ -1090,6 +1090,13 @@ halt
     (source/'arch/k3/lib/k3-irq-claim.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-irq-claim')
     extra.append(('k3-irq-claim',[start,out/'arch/k3/lib/k3-irq-claim.o',*native],2000000))
+    iomem=(source/'kernel/iomem.c').read_text()
+    policy=iomem.index('static bool k3_memremap_supported(')
+    fixture=(ROOT/'tests/linux/k3-memremap.c').read_text()
+    fixture=fixture.replace('/* upstream mapping policy */',iomem[policy:iomem.index('\n}',policy)+2])
+    (source/'arch/k3/lib/k3-memremap.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-memremap')
+    extra.append(('k3-memremap',[start,out/'arch/k3/lib/k3-memremap.o'],2000000))
     exec_src=(source/'fs/exec.c').read_text()
     begin=exec_src.rindex('static bool valid_arg_len(')
     limits=exec_src[begin:exec_src.index('\n}',begin)+2]
@@ -1230,6 +1237,8 @@ halt
         for directory, unit, deps, providers in (
             ('lib','string_helpers',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word','fn_snprintf','fn_hex_to_bin'},
              {'fn_strim','fn_skip_spaces','fn_match_string','fn_sysfs_streq','fn_string_get_size'}),
+            ('kernel','iomem',{'fn_region_intersects','fn_ioremap','fn_iounmap','fn_devres_release'},
+             {'fn_memremap','fn_memunmap','fn_devm_memremap','fn_devm_memunmap'}),
             ('kernel','irq_work',{'fn_k3_flags_word_clear','fn_k3_atomic_try_cmpxchg',
                                   'fn_k3_atomic_cmpxchg','fn_rcuwait_wake_up'},
              {'fn_irq_work_queue','fn_irq_work_run','fn_irq_work_single','fn_irq_work_tick'}),
