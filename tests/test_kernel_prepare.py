@@ -1070,6 +1070,17 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    exec_src=(source/'fs/exec.c').read_text()
+    begin=exec_src.rindex('static bool valid_arg_len(')
+    limits=exec_src[begin:exec_src.index('\n}',begin)+2]
+    begin=exec_src.index('static inline int bprm_set_stack_limit(')
+    end=exec_src.index('\n}',exec_src.index('static int bprm_stack_limits(',begin))+2
+    fixture=(ROOT/'tests/linux/k3-exec-limits.c').read_text()
+    (source/'arch/k3/lib/k3-exec-limits.c').write_text(
+        fixture.replace('/* upstream limits */',limits+'\n'+exec_src[begin:end]))
+    build_unit('arch/k3/lib','k3-exec-limits')
+    extra.append(('k3-exec-limits',[start,out/'arch/k3/lib/k3-exec-limits.o',
+                                    out/'arch/k3/lib/size_native.o'],2000000))
     frag=build_unit('mm','page_frag_cache')
     requires(frag,{'fn___alloc_pages_noprof','fn_free_frozen_pages','fn_k3_atomic_sub_and_test',
                    'fn_k3_atomic_add','fn_k3_flags_word_clear'})
@@ -1160,6 +1171,10 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('fs','exec',{'fn_do_filp_open','fn_fput','fn_kernel_read','fn_getname_kernel',
+                          'fn_putname','fn_k3_task_flags_clear','fn_k3_task_flags_test','fn_flush_thread'},
+             {'fn_kernel_execve','fn_copy_string_kernel','fn_begin_new_exec','fn_sys_execve',
+              'fn_sys_execveat','fn_path_noexec','fn_set_dumpable'}),
             ('init','calibrate',{'g_jiffies','g_loops_per_jiffy','fn_simple_strtoul','fn__printk'},
              {'fn_calibrate_delay','g_lpj_fine','g_preset_lpj'}),
             ('kernel','kthread',{'fn_kvasprintf','fn_kernel_thread','fn_current_thread_info'},

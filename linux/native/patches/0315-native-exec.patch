@@ -1,0 +1,337 @@
+--- a/include/linux/mm_types.h
++++ b/include/linux/mm_types.h
+@@ -1018,5 +1018,9 @@
+ 		unsigned long mmap_compat_legacy_base;
+ #endif
++#ifdef __K3_NATIVE_T27__
++		__k3_u54 task_size;	/* size of task vm space */
++#else
+ 		unsigned long task_size;	/* size of task vm space */
++#endif
+ 		pgd_t * pgd;
+ 
+--- a/mm/debug.c
++++ b/mm/debug.c
+@@ -240,5 +240,9 @@
+ void dump_mm(const struct mm_struct *mm)
+ {
++#ifdef __K3_NATIVE_T27__
++	pr_emerg("mm %px task_size %lu*3^27+%lu\n"
++#else
+ 	pr_emerg("mm %px task_size %lu\n"
++#endif
+ 		"mmap_base %lu mmap_legacy_base %lu\n"
+ 		"pgd %px mm_users %d mm_count %d pgtables_bytes %lu map_count %d\n"
+@@ -265,5 +269,9 @@
+ 		"def_flags: %#lx(%pGv)\n",
+ 
++#ifdef __K3_NATIVE_T27__
++		mm, (unsigned long)mm->task_size.high, (unsigned long)mm->task_size.low,
++#else
+ 		mm, mm->task_size,
++#endif
+ 		mm->mmap_base, mm->mmap_legacy_base,
+ 		mm->pgd, atomic_read(&mm->mm_users),
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -24,4 +24,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kernel_read_file.h>
+ #include <linux/slab.h>
+@@ -61,5 +64,12 @@
+ #include <linux/fs_struct.h>
+ #include <linux/oom.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#ifdef CONFIG_COMPAT
+ #include <linux/compat.h>
++#endif
++#else
++#include <linux/compat.h>
++#endif
+ #include <linux/vmalloc.h>
+ #include <linux/io_uring.h>
+@@ -119,5 +129,9 @@
+ 	VFS_WARN_ON_ONCE(IS_ANON_FILE(d_inode(path->dentry)) &&
+ 			 !(path->mnt->mnt_sb->s_iflags & SB_I_NOEXEC));
++#ifdef __K3_NATIVE_T27__
++	return (k3_abi_has(path->mnt->mnt_flags, MNT_NOEXEC)) ||
++#else
+ 	return (path->mnt->mnt_flags & MNT_NOEXEC) ||
++#endif
+ 	       (path->mnt->mnt_sb->s_iflags & SB_I_NOEXEC);
+ }
+@@ -432,6 +446,14 @@
+ 	 * See do_execveat_common().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (check_add_overflow((unsigned long)max(bprm->argc, 1), (unsigned long)bprm->envc, &ptr_size) ||
++#else
+ 	if (check_add_overflow(max(bprm->argc, 1), bprm->envc, &ptr_size) ||
++#endif
++#ifdef __K3_NATIVE_T27__
++	    check_mul_overflow(ptr_size, (unsigned long)sizeof(void *), &ptr_size))
++#else
+ 	    check_mul_overflow(ptr_size, sizeof(void *), &ptr_size))
++#endif
+ 		return -E2BIG;
+ 	if (limit <= ptr_size)
+@@ -502,5 +524,9 @@
+ 			len -= bytes_to_copy;
+ 
++#ifdef __K3_NATIVE_T27__
++			if (!kmapped_page || kpos != (K3_PAGE_DOWN(pos))) {
++#else
+ 			if (!kmapped_page || kpos != (pos & PAGE_MASK)) {
++#endif
+ 				struct page *page;
+ 
+@@ -518,5 +544,9 @@
+ 				kmapped_page = page;
+ 				kaddr = kmap_local_page(kmapped_page);
++#ifdef __K3_NATIVE_T27__
++				kpos = K3_PAGE_DOWN(pos);
++#else
+ 				kpos = pos & PAGE_MASK;
++#endif
+ 				flush_arg_page(bprm, kpos, kmapped_page);
+ 			}
+@@ -568,5 +598,9 @@
+ 		if (!page)
+ 			return -E2BIG;
++#ifdef __K3_NATIVE_T27__
++		flush_arg_page(bprm, K3_PAGE_DOWN(pos), page);
++#else
+ 		flush_arg_page(bprm, pos & PAGE_MASK, page);
++#endif
+ 		memcpy_to_page(page, offset_in_page(pos), arg, bytes_to_copy);
+ 		put_arg_page(page);
+@@ -735,9 +769,17 @@
+ 	int ret = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	stop = bprm->p / PAGE_SIZE;
++#else
+ 	stop = bprm->p >> PAGE_SHIFT;
++#endif
+ 	sp = *sp_location;
+ 
+ 	for (index = MAX_ARG_PAGES; index-- > stop; ) {
++#ifdef __K3_NATIVE_T27__
++		unsigned int offset = index == stop ? offset_in_page(bprm->p) : 0;
++#else
+ 		unsigned int offset = index == stop ? bprm->p & ~PAGE_MASK : 0;
++#endif
+ 		char *src = kmap_local_page(bprm->page[index]) + offset;
+ 		sp -= PAGE_SIZE - offset;
+@@ -768,5 +810,9 @@
+ 	struct file *file __free(fput) = NULL;
+ 	struct open_flags open_exec_flags = {
++#ifdef __K3_NATIVE_T27__
++		.open_flag = O_LARGEFILE + O_RDONLY + __FMODE_EXEC,
++#else
+ 		.open_flag = O_LARGEFILE | O_RDONLY | __FMODE_EXEC,
++#endif
+ 		.acc_mode = MAY_EXEC,
+ 		.intent = LOOKUP_OPEN,
+@@ -774,4 +820,12 @@
+ 	};
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(k3_abi_drop(flags, AT_EXECVE_CHECK), false))
++		return ERR_PTR(-EINVAL);
++	if (k3_abi_has(flags, AT_SYMLINK_NOFOLLOW))
++		open_exec_flags.lookup_flags = 0;
++	if (k3_abi_has(flags, AT_EMPTY_PATH))
++		open_exec_flags.lookup_flags |= LOOKUP_EMPTY;
++#else
+ 	if ((flags &
+ 	     ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH | AT_EXECVE_CHECK)) != 0)
+@@ -781,4 +835,5 @@
+ 	if (flags & AT_EMPTY_PATH)
+ 		open_exec_flags.lookup_flags |= LOOKUP_EMPTY;
++#endif
+ 
+ 	file = do_filp_open(fd, name, &open_exec_flags);
+@@ -1213,8 +1268,25 @@
+ 		goto out_unlock;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* Assemble privately before the single IRQ-serialized update. */
++	struct k3_task_flags clear;
++	k3_task_flags_copy(&clear, &PF_RANDOMIZE);
++	k3_task_flags_set(&clear, &PF_FORKNOEXEC);
++	k3_task_flags_set(&clear, &PF_NOFREEZE);
++	k3_task_flags_set(&clear, &PF_NO_SETAFFINITY);
++	k3_task_flags_clear(&me->flags, &clear);
++#else
+ 	me->flags &= ~(PF_RANDOMIZE | PF_FORKNOEXEC |
+ 					PF_NOFREEZE | PF_NO_SETAFFINITY);
++#endif
+ 	flush_thread();
++#ifdef __K3_NATIVE_T27__
++	/* Personality selectors have published binary UAPI values. */
++	for (unsigned long bit = 1; bit <= 2147483648UL; bit *= 2)
++		if (k3_abi_has(bprm->per_clear, bit))
++			me->personality = k3_abi_drop(me->personality, bit);
++#else
+ 	me->personality &= ~bprm->per_clear;
++#endif
+ 
+ 	clear_syscall_work_syscall_user_dispatch(me);
+@@ -1266,5 +1338,9 @@
+ 		 */
+ 		rcu_read_lock();
++#ifdef __K3_NATIVE_T27__
++		__set_task_comm(me, (const char *)smp_load_acquire(&bprm->file->f_path.dentry->d_name.name),
++#else
+ 		__set_task_comm(me, smp_load_acquire(&bprm->file->f_path.dentry->d_name.name),
++#endif
+ 				true);
+ 		rcu_read_unlock();
+@@ -1365,5 +1441,9 @@
+ 	 * some architectures like powerpc
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	me->mm->task_size = (__k3_u54){ .low = 0, .high = 1 };
++#else
+ 	me->mm->task_size = TASK_SIZE;
++#endif
+ 	up_write(&me->signal->exec_update_lock);
+ 	mutex_unlock(&me->signal->cred_guard_mutex);
+@@ -1492,5 +1572,9 @@
+ 	 * - security_bprm_committed_creds()
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	bprm->is_check = k3_abi_has(flags, AT_EXECVE_CHECK);
++#else
+ 	bprm->is_check = !!(flags & AT_EXECVE_CHECK);
++#endif
+ 
+ 	retval = bprm_mm_init(bprm);
+@@ -1526,5 +1610,9 @@
+ 
+ 	if (p->ptrace)
++#ifdef __K3_NATIVE_T27__
++		bprm->unsafe = k3_abi_enable(bprm->unsafe, LSM_UNSAFE_PTRACE);
++#else
+ 		bprm->unsafe |= LSM_UNSAFE_PTRACE;
++#endif
+ 
+ 	/*
+@@ -1533,5 +1621,9 @@
+ 	 */
+ 	if (task_no_new_privs(current))
++#ifdef __K3_NATIVE_T27__
++		bprm->unsafe = k3_abi_enable(bprm->unsafe, LSM_UNSAFE_NO_NEW_PRIVS);
++#else
+ 		bprm->unsafe |= LSM_UNSAFE_NO_NEW_PRIVS;
++#endif
+ 
+ 	/*
+@@ -1556,5 +1648,9 @@
+ 	/* "users" and "in_exec" locked for copy_fs() */
+ 	if (p->fs->users > n_fs)
++#ifdef __K3_NATIVE_T27__
++		bprm->unsafe = k3_abi_enable(bprm->unsafe, LSM_UNSAFE_SHARE);
++#else
+ 		bprm->unsafe |= LSM_UNSAFE_SHARE;
++#endif
+ 	else
+ 		p->fs->in_exec = 1;
+@@ -1579,5 +1675,9 @@
+ 
+ 	mode = READ_ONCE(inode->i_mode);
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(mode, S_ISUID) && !k3_abi_has(mode, S_ISGID))
++#else
+ 	if (!(mode & (S_ISUID|S_ISGID)))
++#endif
+ 		return;
+ 
+@@ -1603,11 +1703,31 @@
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(mode, S_ISUID)) {
++#else
+ 	if (mode & S_ISUID) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		bprm->per_clear = k3_abi_enable(k3_abi_enable(
++			k3_abi_enable(k3_abi_enable(bprm->per_clear, READ_IMPLIES_EXEC),
++			ADDR_NO_RANDOMIZE), ADDR_COMPAT_LAYOUT), MMAP_PAGE_ZERO);
++#else
+ 		bprm->per_clear |= PER_CLEAR_ON_SETID;
++#endif
+ 		bprm->cred->euid = vfsuid_into_kuid(vfsuid);
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(mode, S_ISGID) && k3_abi_has(mode, S_IXGRP)) {
++#else
+ 	if ((mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		bprm->per_clear = k3_abi_enable(k3_abi_enable(
++			k3_abi_enable(k3_abi_enable(bprm->per_clear, READ_IMPLIES_EXEC),
++			ADDR_NO_RANDOMIZE), ADDR_COMPAT_LAYOUT), MMAP_PAGE_ZERO);
++#else
+ 		bprm->per_clear |= PER_CLEAR_ON_SETID;
++#endif
+ 		bprm->cred->egid = vfsgid_into_kgid(vfsgid);
+ 	}
+@@ -1634,5 +1754,9 @@
+ static int prepare_binprm(struct linux_binprm *bprm)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t pos = { 0 };
++#else
+ 	loff_t pos = 0;
++#endif
+ 
+ 	memset(bprm->buf, 0, BINPRM_BUF_SIZE);
+@@ -1655,5 +1779,9 @@
+ 
+ 	do {
++#ifdef __K3_NATIVE_T27__
++		offset = offset_in_page(bprm->p);
++#else
+ 		offset = bprm->p & ~PAGE_MASK;
++#endif
+ 		page = get_arg_page(bprm, bprm->p, 0);
+ 		if (!page)
+@@ -1829,5 +1957,9 @@
+ 	 * whether NPROC limit is still exceeded.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_task_flags_test(&current->flags, &PF_NPROC_EXCEEDED)) &&
++#else
+ 	if ((current->flags & PF_NPROC_EXCEEDED) &&
++#endif
+ 	    is_rlimit_overlimit(current_ucounts(), UCOUNT_RLIMIT_NPROC, rlimit(RLIMIT_NPROC))) {
+ 		retval = -EAGAIN;
+@@ -1837,5 +1969,9 @@
+ 	/* We're below the limit (still or again), so we don't want to make
+ 	 * further execve() calls fail. */
++#ifdef __K3_NATIVE_T27__
++	k3_task_flags_clear(&current->flags, &PF_NPROC_EXCEEDED);
++#else
+ 	current->flags &= ~PF_NPROC_EXCEEDED;
++#endif
+ 
+ 	bprm = alloc_bprm(fd, filename, flags);
+@@ -1906,5 +2042,9 @@
+ 
+ 	/* It is non-sense for kernel threads to call execve */
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON_ONCE(k3_task_flags_test(&current->flags, &PF_KTHREAD)))
++#else
+ 	if (WARN_ON_ONCE(current->flags & PF_KTHREAD))
++#endif
+ 		return -EINVAL;
+ 
