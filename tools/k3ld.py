@@ -14,7 +14,7 @@ from k3elf_sections import INITCALLS, INITCALL_LEVELS, SCHED_CLASSES, PROPERTIES
 ROOT=Path(__file__).resolve().parents[1]
 R=3**27
 MAX=(R-1)//2
-WORDS=1594323 # 3**13; bounded tool storage, matching core/image.h
+WORDS=2125764 # 4 * 3**12; bounded tool storage, matching core/image.h
 NAME=re.compile(r'[A-Za-z_.$][A-Za-z0-9_.$]{0,62}\Z',re.ASCII)
 
 def require(condition,message):
@@ -506,6 +506,22 @@ def link(objects,base,entry,*,footprint=None):
                         'word_count':len(words),'exports':exports,
                         'modules':[{'base':address,'symbols':symbols} for address,symbols in modules]}
 
+def write_payload(source,words):
+    # .space emits real zero cells. Avoid millions of assembly lines for
+    # linker alignment and NOBITS payloads while preserving every offset.
+    zeros=0
+    with source.open('w',encoding='ascii') as stream:
+        for word in words:
+            if word==0:
+                zeros+=1
+                continue
+            if zeros:
+                stream.write(f'.space {zeros}\n')
+                zeros=0
+            stream.write(f'.word {word}\n')
+        if zeros:
+            stream.write(f'.space {zeros}\n')
+
 def main():
     if sys.argv[1:]==['-v']:
         print('K3 linker 0.1.0');return 0
@@ -531,7 +547,7 @@ def main():
         with tempfile.TemporaryDirectory(dir=args.output.parent,prefix='.k3ld-') as directory:
             scratch=Path(directory)
             source=scratch/'linked.s'; image=scratch/'linked.k3b'
-            source.write_text(''.join(f'.word {word}\n' for word in words))
+            write_payload(source,words)
             result=subprocess.run([args.assembler,'--base',str(args.base),'--entry',str(entry),
                                    '-b',str(source),'-o',str(image)],check=False)
             if result.returncode: return result.returncode
