@@ -13,6 +13,67 @@ from k3ld import link,read_object
 from k3elf import EH,SH
 ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
 class Sections(unittest.TestCase):
+    def test_kernel_lifetime_ranges(self):
+        entry=self.path/'entry.s'
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        unit=self.path/'ranges.c'
+        unit.write_text("""
+extern char __init_begin[], __init_end[], __start_rodata[], __end_rodata[];
+extern char __con_initcall_start[], __con_initcall_end[];
+extern char __start___ex_table[], __stop___ex_table[];
+int ordinary = 3;
+int zeros[5];
+struct Info { int *task; unsigned long flags; int count; int cpu; };
+extern int init_stack[];
+struct Info init_thread_info __attribute__((section(".data..init_thread_info"))) = {&ordinary,0,1,0};
+const int stable = 39;
+int __attribute__((section(".init.data"))) early = 1;
+int plus(int n) {return n+ordinary;}
+int __attribute__((section(".init.text"))) boot(int n) {return plus(n)+early;}
+int main(void) {
+ if ((unsigned long)__init_begin % 729 || (unsigned long)__init_end % 729) return 1;
+ if ((unsigned long)boot < (unsigned long)__init_begin ||
+     (unsigned long)&early >= (unsigned long)__init_end) return 2;
+ if ((unsigned long)&stable < (unsigned long)__start_rodata ||
+     (unsigned long)&stable >= (unsigned long)__end_rodata) return 3;
+ if (__con_initcall_start != __con_initcall_end || __start___ex_table != __stop___ex_table) return 4;
+ if ((int *)&init_thread_info != init_stack || init_stack[6560] || zeros[4]) return 5;
+ init_stack[6560] = *init_thread_info.task;
+ if (init_stack[6560] != ordinary) return 6;
+ return boot(stable)-early;
+}
+""")
+        start=entry.with_suffix('.o')
+        obj=unit.with_suffix('.o')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+        native=read_object(obj)
+        edges={r['symbol'] for r in native['relocations'] if r['type']=='REL17'}
+        self.assertTrue({'fn_plus','fn_boot'} <= edges)
+        for base in (1000000,3**27//2+1000):
+            footprint={}
+            words,_,layout=link([read_object(start),native],base,'_start',footprint=footprint)
+            self.assertEqual(len(words),footprint['required_cells'])
+            symbols=layout['exports']
+            for name in ('fn_boot','g_early'):
+                self.assertLessEqual(symbols['g___init_begin'],symbols[name])
+                self.assertLess(symbols[name],symbols['g___init_end'])
+            for name,lo,hi in [('g_ordinary','g__sdata','g__edata'),
+                               ('fn_plus','g__stext','g__etext'),
+                               ('fn_boot','g__sinittext','g__einittext'),
+                               ('g_zeros','g___bss_start','g___bss_stop')]:
+                self.assertLessEqual(symbols[lo],symbols[name])
+                self.assertLess(symbols[name],symbols[hi])
+            self.assertEqual(symbols['g_init_stack']%6561,0)
+            self.assertEqual(symbols['g___end_init_stack']-symbols['g_init_stack'],6561)
+            self.assertLessEqual(symbols['g__edata'],symbols['g___init_begin'])
+            self.assertLessEqual(symbols['g___init_end'],symbols['g___bss_start'])
+            image=self.path/'ranges.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+
     def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)
     def tearDown(self):self.tmp.cleanup()
     def run_tool(self,args,good=True):

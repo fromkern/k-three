@@ -184,6 +184,7 @@ def linker_sets():
              '.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
              '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
              '.k3.linux.notes':(1,'g___start_notes','g___stop_notes'),
+             '__ex_table':(2,'g___start___ex_table','g___stop___ex_table'),
              '__param':(7,'g___start___param','g___stop___param'),
              '.init.setup':(3,'g___setup_start','g___setup_end')}
     layouts['.con_initcall.init']=(1,'g___con_initcall_start','g___con_initcall_end')
@@ -196,7 +197,44 @@ def linker_sets():
                        'g___sched_class_lowest' if name==SCHED_CLASSES[-1] else None)
     return layouts
 
-def active_sets(payloads):
+STACK_SECTION='.data..init_thread_info'
+LIFETIME_SECTIONS=(STACK_SECTION,'.data','.data..once','.bss','.modinfo','.rodata','.init.text','.init.rodata','.init.data')
+KERNEL_BOUNDS={'g___init_begin','g___init_end','g___start_rodata','g___end_rodata',
+               'g__stext','g__etext','g__sdata','g__edata','g___bss_start','g___bss_stop',
+               'g__sinittext','g__einittext'}
+PAGE_CELLS=729
+
+def kernel_layout(objects):
+    return any(r['symbol'] in KERNEL_BOUNDS for obj in objects for r in obj['relocations'])
+
+def active_sets(payloads,kernel=False):
+    if kernel:
+        # Resident code and read-only records precede the reclaimable pages.
+        layouts=linker_sets()
+        for name in (*RUNTIME_SETS,*TEXT_SETS):
+            if payloads.get(name): yield name,layouts[name]
+        yield 'rodata.prefix',(1,'g__etext',None)
+        yield '.rodata',(1,'g___start_rodata',None)
+        yield LITERALS,layouts[LITERALS]
+        yield '.modinfo',(1,None,None)
+        for name in (*SCHED_CLASSES,'.k3.linux.notes','__param','__ex_table'):
+            if payloads.get(name) or name=='__ex_table' or (name in SCHED_CLASSES and
+                                                           any(payloads.get(k) for k in SCHED_CLASSES)):
+                yield name,layouts[name]
+        yield 'data.prefix',(1,'g___end_rodata',None)
+        yield STACK_SECTION,(1,'g__sdata',None)
+        yield '.data',(1,None,None)
+        yield '.data..once',(1,None,'g__edata')
+        yield 'init.prefix',(1,None,'g___init_begin')
+        yield '.init.text',(1,'g__sinittext','g__einittext')
+        yield '.init.rodata',(1,None,None)
+        yield '.init.setup',layouts['.init.setup']
+        yield '.init.data',(1,None,None)
+        for name in ('.con_initcall.init',*INITCALLS):
+            yield name,layouts[name]
+        yield 'init.suffix',(1,None,'g___init_end')
+        yield '.bss',(1,'g___bss_start','g___bss_stop')
+        return
     has_classes=any(payloads.get(name) for name in SCHED_CLASSES)
     has_initcalls=any(payloads.get(name) for name in INITCALLS)
     for name,layout in linker_sets().items():
@@ -214,6 +252,9 @@ def plan_sections(objects,base,footprint):
     plan=[]
     layouts=linker_sets()
     payloads={name:[] for name in layouts}
+    kernel=kernel_layout(objects)
+    if kernel:
+        payloads.update({name:[] for name in LIFETIME_SECTIONS})
     literals={}
     runtimes={name:{} for name in RUNTIME_SETS}
     collected=0
@@ -260,9 +301,25 @@ def plan_sections(objects,base,footprint):
                         for first,last,name,_ in spans
                         if name not in TEXT_SETS and name not in SCHED_CLASSES and first<=sym['offset']<last),
                     'linker set records must be private')
+        # Keep offsets in the input coordinate system until relocation.
+        # A None span denotes a retained fragment of the compacted module.
+        if kernel and any(sec['name'] in LIFETIME_SECTIONS for sec in obj.get('sections',())):
+            require(obj['alignment']==1,'cannot split an over-aligned kernel object')
+            retained=0
+            for sec in obj['sections']:
+                first,size,name=sec['offset'],sec['size'],sec['name']
+                if first>=end or not size:continue
+                if name in LIFETIME_SECTIONS:
+                    spans.append((first,first+size,name,len(payloads[name])))
+                    payloads[name].extend(obj['words'][first:first+size])
+                    collected+=size
+                else:
+                    spans.append((first,first+size,None,retained))
+                    retained+=size
+            end=retained
         pos=base+placed
         padding=(-pos)%obj['alignment']
-        if stack:
+        if stack and not kernel:
             if obj['alignment']<=THREAD_WORDS:
                 padding=(-pos-stack['offset'])%THREAD_WORDS
             require((pos+padding)%obj['alignment']==0 and
@@ -285,14 +342,34 @@ def plan_sections(objects,base,footprint):
                                       required_cells=end+unique+padding+growth))
         require(base+placed+collected<=R,'linked image exceeds architectural namespace')
         plan.append((stack,end,spans,padding))
-    total=placed+collected
+    page_padding=0
+    if kernel:
+        # The initial thread_info is the bottom of a full, aligned stack.
+        stack=payloads[STACK_SECTION]
+        if stack:
+            require(len(stack)==4,'multiple initial stacks')
+            stack.extend([0]*(THREAD_WORDS-len(stack)))
+        cursor=base+sum(end+padding for _,end,_,padding in plan)
+        for name,_ in active_sets(payloads,True):
+            if name.endswith(('.prefix','.suffix')):
+                alignment=THREAD_WORDS if name=='data.prefix' and stack else PAGE_CELLS
+                pad=(-cursor)%alignment
+                payloads[name]=[0]*pad
+                page_padding+=pad
+            cursor+=len(payloads[name])
+        require(cursor==base+placed+collected+page_padding,'inconsistent kernel layout')
+        require(cursor<R,'kernel image exceeds architectural namespace')
+        if contributions:
+            contributions[-1]['padding_cells']+=page_padding
+            contributions[-1]['required_cells']+=page_padding
+    total=placed+collected+page_padding
     if footprint is not None:
         # Attribute every cell before relocation, even on an oversized plan.
         # The object's initial thread_info already occupies part of the stack.
         raw=sum(len(obj['words']) for obj in objects)
-        padding_cells=sum(item[3] for item in plan)
+        padding_cells=page_padding+sum(item[3] for item in plan)
         stack_cells=sum(THREAD_WORDS-stack['size'] for stack,_,_,_ in plan if stack)
-        saved=sum(last-first for _,_,spans,_ in plan for first,last,_,_ in spans)-collected
+        saved=sum(last-first for _,_,spans,_ in plan for first,last,name,_ in spans if name is not None)-collected
         note_cells=len(payloads['.k3.linux.notes'])
         saved+=note_cells
         require(raw+padding_cells+stack_cells+note_cells-saved==total,'inconsistent image accounting')
@@ -319,6 +396,8 @@ def link(objects,base,entry,*,footprint=None):
     exports={}
     weak_exports=set()
     plan,payloads=plan_sections(objects,base,footprint)
+    kernel=kernel_layout(objects)
+    if kernel:exports['g__stext']=base
     moves=[]
     for obj,(stack,end,spans,padding) in zip(objects,plan):
         moves.append(spans)
@@ -341,11 +420,20 @@ def link(objects,base,entry,*,footprint=None):
                 exports[name]=address
                 for first,last,section,position in spans:
                     if first<=symbol['offset']<last:
-                        exports[name]=(section,position+symbol['offset']-first)
+                        offset=position+symbol['offset']-first
+                        exports[name]=module_base+offset if section is None else (section,offset)
                         break
         modules.append((module_base,local))
-        words.extend(obj['words'][:end])
-        if stack:
+        if any(section is None for _,_,section,_ in spans):
+            for first,last,section,_ in spans:
+                if section is None: words.extend(obj['words'][first:last])
+        else:
+            words.extend(obj['words'][:end])
+        if stack and kernel:
+            for name in ('g_init_stack','g_init_thread_union','g___start_init_stack','g___end_init_stack'):
+                require(name not in exports,'duplicate export: '+name)
+                exports[name]=(STACK_SECTION,THREAD_WORDS if name=='g___end_init_stack' else 0)
+        elif stack:
             low=module_base+stack['offset']
             high=low+THREAD_WORDS
             require(high<R and high-base<=WORDS,'initial stack exceeds image capacity')
@@ -355,7 +443,7 @@ def link(objects,base,entry,*,footprint=None):
                 require(name not in exports,'duplicate export: '+name)
                 exports[name]=value
     origins={}
-    for name,layout in active_sets(payloads):
+    for name,layout in active_sets(payloads,kernel):
         records=payloads[name]
         require(len(words)+len(records)<=WORDS and base+len(words)+len(records)<R,
                 'linker set exceeds image capacity')
@@ -374,11 +462,13 @@ def link(objects,base,entry,*,footprint=None):
     require(words,'cannot link an empty executable')
     require(entry in exports,'entry symbol is not exported: '+entry)
     start=exports[entry]
+    if kernel and entry=='start': require(start==base,'kernel entry must be first')
     require(base<=start<base+len(words),'entry symbol is outside payload')
     for obj,(module_base,local),spans in zip(objects,modules,moves):
         def relocated(offset):
             for first,last,section,position in spans:
                 if first<=offset<last or offset==last==len(obj['words']):
+                    if section is None:return module_base+position+offset-first
                     if section==LITERALS:
                         require(offset in position,'literal reference must use a record symbol and addend')
                         return origins[section]+position[offset]
@@ -402,7 +492,7 @@ def link(objects,base,entry,*,footprint=None):
             require(0<=target<R,'relocated target exceeds architectural namespace')
             site=relocated(relocation['offset'])
             if kind=='REL17' and spans:
-                require(not any(first<=relocation['offset']<last and section not in TEXT_SETS and section not in RUNTIME_SETS
+                require(not any(first<=relocation['offset']<last and section not in (None,'.init.text',*TEXT_SETS,*RUNTIME_SETS)
                                 for first,last,section,_ in spans),'branch inside linker set')
             index=site-base
             if kind=='REL17':
