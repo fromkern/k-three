@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise actual git-apply compatibility and compiler/source rejection paths."""
 from pathlib import Path
+import os
 import runpy
 import subprocess
 import sys
@@ -11,7 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(*args, cwd=ROOT):
-    return subprocess.run(args, cwd=cwd, capture_output=True, check=False)
+    env = None
+    if args[:2] == ("git", "apply"):
+        # TMPDIR can be below the checkout. Git would otherwise discover
+        # the outer repository and silently skip paths outside its prefix.
+        env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(cwd.resolve().parent))
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, check=False)
 
 
 class LinuxTools(unittest.TestCase):
