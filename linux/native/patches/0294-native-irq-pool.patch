@@ -1,0 +1,138 @@
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -59,4 +59,7 @@
+ #include <crypto/chacha.h>
+ #include <crypto/blake2s.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_irq_pool.h>
++#endif
+ #ifdef CONFIG_VDSO_GETRANDOM
+ #include <vdso/getrandom.h>
+@@ -659,5 +662,9 @@
+ static void _mix_pool_bytes(const void *buf, size_t len)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_blake2s_cells(&input_pool.hash, buf, len);
++#else
+ 	blake2s_update(&input_pool.hash, buf, len);
++#endif
+ }
+ 
+@@ -1027,7 +1034,14 @@
+ 
+ struct fast_pool {
++#ifdef __K3_NATIVE_T27__
++	struct k3_sip_lane pool[4];
++#else
+ 	unsigned long pool[4];
++#endif
+ 	unsigned long last;
+ 	unsigned int count;
++#ifdef __K3_NATIVE_T27__
++	bool inflight;
++#endif
+ 	struct timer_list mix;
+ };
+@@ -1036,4 +1050,7 @@
+ 
+ static DEFINE_PER_CPU(struct fast_pool, irq_randomness) = {
++#ifdef __K3_NATIVE_T27__
++	.pool = K3_IRQ_POOL_INIT,
++#else
+ #ifdef CONFIG_64BIT
+ #define FASTMIX_PERM SIPHASH_PERMUTATION
+@@ -1043,4 +1060,5 @@
+ 	.pool = { HSIPHASH_CONST_0, HSIPHASH_CONST_1, HSIPHASH_CONST_2, HSIPHASH_CONST_3 },
+ #endif
++#endif
+ 	.mix = __TIMER_INITIALIZER(mix_interrupt_randomness, 0)
+ };
+@@ -1052,4 +1070,11 @@
+  * four-word SipHash state, while v represents a two-word input.
+  */
++#ifdef __K3_NATIVE_T27__
++static void fast_mix(struct k3_sip_lane s[4], unsigned long v1, unsigned long v2)
++{
++	k3_sip_absorb(s, k3_sip_cell(v1));
++	k3_sip_absorb(s, k3_sip_cell(v2));
++}
++#else
+ static void fast_mix(unsigned long s[4], unsigned long v1, unsigned long v2)
+ {
+@@ -1061,4 +1086,5 @@
+ 	s[0] ^= v2;
+ }
++#endif
+ 
+ #ifdef CONFIG_SMP
+@@ -1095,5 +1121,9 @@
+ 	 * we don't wind up "losing" some.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	struct k3_sip_lane pool[2];
++#else
+ 	unsigned long pool[2];
++#endif
+ 	unsigned int count;
+ 
+@@ -1112,9 +1142,16 @@
+ 	count = fast_pool->count;
+ 	fast_pool->count = 0;
++#ifdef __K3_NATIVE_T27__
++	fast_pool->inflight = false;
++#endif
+ 	fast_pool->last = jiffies;
+ 	local_irq_enable();
+ 
+ 	mix_pool_bytes(pool, sizeof(pool));
++#ifdef __K3_NATIVE_T27__
++	credit_init_bits(k3_irq_credit(count));
++#else
+ 	credit_init_bits(clamp_t(unsigned int, (count & U16_MAX) / 64, 1, sizeof(pool) * 8));
++#endif
+ 
+ 	memzero_explicit(pool, sizeof(pool));
+@@ -1123,5 +1160,7 @@
+ void add_interrupt_randomness(int irq)
+ {
++#ifndef __K3_NATIVE_T27__
+ 	enum { MIX_INFLIGHT = 1U << 31 };
++#endif
+ 	unsigned long entropy = random_get_entropy();
+ 	struct fast_pool *fast_pool = this_cpu_ptr(&irq_randomness);
+@@ -1129,4 +1168,9 @@
+ 	unsigned int new_count;
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_irq_mix(fast_pool->pool, entropy, regs ? instruction_pointer(regs) : _RET_IP_, irq);
++	new_count = ++fast_pool->count;
++	if (fast_pool->inflight)
++#else
+ 	fast_mix(fast_pool->pool, entropy,
+ 		 (regs ? instruction_pointer(regs) : _RET_IP_) ^ swab(irq));
+@@ -1134,4 +1178,5 @@
+ 
+ 	if (new_count & MIX_INFLIGHT)
++#endif
+ 		return;
+ 
+@@ -1139,5 +1184,9 @@
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	fast_pool->inflight = true;
++#else
+ 	fast_pool->count |= MIX_INFLIGHT;
++#endif
+ 	if (!timer_pending(&fast_pool->mix)) {
+ 		fast_pool->mix.expires = jiffies;
+@@ -1211,5 +1260,9 @@
+ 	 * on general principles, and limit entropy estimate to 11 bits.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	bits = k3_delta_credit(delta);
++#else
+ 	bits = min(fls(delta >> 1), 11);
++#endif
+ 
+ 	/*
