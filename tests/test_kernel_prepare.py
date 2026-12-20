@@ -1035,6 +1035,9 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    (source/'kernel/rcu/k3-rcu-sequence.c').write_bytes((ROOT/'tests/linux/k3-rcu-sequence.c').read_bytes())
+    build_unit('kernel/rcu','k3-rcu-sequence')
+    extra.append(('k3-rcu-sequence',[start,out/'kernel/rcu/k3-rcu-sequence.o'],2000000))
     # Exercise Linux's policy function with the real native mask operators.
     nommu=(source/'mm/nommu.c').read_text()
     begin=nommu.index('static vm_flags_t determine_vm_flags(')
@@ -1095,6 +1098,14 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('kernel/rcu','tiny',{'fn_open_softirq','fn_rcu_early_boot_tests','fn_raise_softirq_irqoff'},
+             {'fn_rcu_init','fn_call_rcu','fn_rcu_qs','fn_synchronize_rcu','fn_poll_state_synchronize_rcu'}),
+            ('kernel/rcu','sync',{'fn_synchronize_rcu','fn_rcu_barrier','fn_call_rcu'},
+             {'fn_rcu_sync_enter','fn_rcu_sync_exit','fn_rcu_sync_dtor'}),
+            ('kernel/rcu','update',{'fn_call_rcu','fn_complete'},
+             {'fn_wakeme_after_rcu','fn_rcu_early_boot_tests','fn_get_completed_synchronize_rcu'}),
+            ('kernel/rcu','srcutiny',{'fn_flush_work','fn_irq_work_queue'},
+             {'fn_srcu_init','fn_call_srcu','fn_synchronize_srcu','fn_rcu_scheduler_starting'}),
             ('mm','nommu',{'fn_vma_state_init','fn_vm_area_alloc','fn_vm_area_free','fn_alloc_pages_exact_noprof'},
              {'fn_mmap_init','fn_do_mmap','fn_exit_mmap','fn_dup_mmap','fn_ksys_mmap_pgoff'}),
             ('mm','vma_init',{'fn___kmem_cache_create_args','fn_kmem_cache_free','fn_k3_task_flags_copy'},

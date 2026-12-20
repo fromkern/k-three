@@ -1,0 +1,217 @@
+--- a/kernel/rcu/rcu.h
++++ b/kernel/rcu/rcu.h
+@@ -69,5 +69,9 @@
+ static inline unsigned long rcu_seq_ctr(unsigned long s)
+ {
++#ifdef __K3_NATIVE_T27__
++	return s / RCU_SEQ_GP;
++#else
+ 	return s >> RCU_SEQ_CTR_SHIFT;
++#endif
+ }
+ 
+@@ -78,5 +82,9 @@
+ static inline int rcu_seq_state(unsigned long s)
+ {
++#ifdef __K3_NATIVE_T27__
++	return s % RCU_SEQ_GP;
++#else
+ 	return s & RCU_SEQ_STATE_MASK;
++#endif
+ }
+ 
+@@ -85,8 +93,20 @@
+  * The caller is responsible for preventing conflicting updates.
+  */
++#ifdef __K3_NATIVE_T27__
++/* One stride spans nine states, so wrapping at 3^27 preserves phase. */
++static inline unsigned long k3_rcu_base(unsigned long s)
++{
++	return s - s % RCU_SEQ_GP;
++}
++#endif
+ static inline void rcu_seq_set_state(unsigned long *sp, int newstate)
+ {
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE((unsigned int)newstate > RCU_SEQ_STATE_MASK);
++	WRITE_ONCE(*sp, (k3_rcu_base(*sp)) + newstate);
++#else
+ 	WARN_ON_ONCE(newstate & ~RCU_SEQ_STATE_MASK);
+ 	WRITE_ONCE(*sp, (*sp & ~RCU_SEQ_STATE_MASK) + newstate);
++#endif
+ }
+ 
+@@ -102,5 +122,9 @@
+ static inline unsigned long rcu_seq_endval(unsigned long *sp)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_rcu_base(*sp) + RCU_SEQ_GP;
++#else
+ 	return (*sp | RCU_SEQ_STATE_MASK) + 1;
++#endif
+ }
+ 
+@@ -128,5 +152,9 @@
+ 	unsigned long s;
+ 
++#ifdef __K3_NATIVE_T27__
++	s = k3_rcu_base(READ_ONCE(*sp) + 2 * RCU_SEQ_STATE_MASK + 1);
++#else
+ 	s = (READ_ONCE(*sp) + 2 * RCU_SEQ_STATE_MASK + 1) & ~RCU_SEQ_STATE_MASK;
++#endif
+ 	smp_mb(); /* Above access must not bleed into critical section. */
+ 	return s;
+@@ -145,5 +173,9 @@
+ static inline bool rcu_seq_started(unsigned long *sp, unsigned long s)
+ {
++#ifdef __K3_NATIVE_T27__
++	return ULONG_CMP_LT(k3_rcu_base(s - 1), READ_ONCE(*sp));
++#else
+ 	return ULONG_CMP_LT((s - 1) & ~RCU_SEQ_STATE_MASK, READ_ONCE(*sp));
++#endif
+ }
+ 
+@@ -183,5 +215,9 @@
+ static inline bool rcu_seq_completed_gp(unsigned long old, unsigned long new)
+ {
++#ifdef __K3_NATIVE_T27__
++	return ULONG_CMP_LT(old, k3_rcu_base(new));
++#else
+ 	return ULONG_CMP_LT(old, new & ~RCU_SEQ_STATE_MASK);
++#endif
+ }
+ 
+@@ -191,5 +227,9 @@
+ static inline bool rcu_seq_new_gp(unsigned long old, unsigned long new)
+ {
++#ifdef __K3_NATIVE_T27__
++	return ULONG_CMP_LT(k3_rcu_base(old + RCU_SEQ_STATE_MASK),
++#else
+ 	return ULONG_CMP_LT((old + RCU_SEQ_STATE_MASK) & ~RCU_SEQ_STATE_MASK,
++#endif
+ 			    new);
+ }
+@@ -209,10 +249,20 @@
+ 	 * one if either of new and old is not an exact grace period.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	rnd_diff = (k3_rcu_base(new)) -
++		   (k3_rcu_base(old + RCU_SEQ_STATE_MASK)) +
++		   ((rcu_seq_state(new)) || (rcu_seq_state(old)));
++#else
+ 	rnd_diff = (new & ~RCU_SEQ_STATE_MASK) -
+ 		   ((old + RCU_SEQ_STATE_MASK) & ~RCU_SEQ_STATE_MASK) +
+ 		   ((new & RCU_SEQ_STATE_MASK) || (old & RCU_SEQ_STATE_MASK));
++#endif
+ 	if (ULONG_CMP_GE(RCU_SEQ_STATE_MASK, rnd_diff))
+ 		return 1; /* Definitely no grace period has elapsed. */
++#ifdef __K3_NATIVE_T27__
++	return ((rnd_diff - RCU_SEQ_STATE_MASK - 1) / RCU_SEQ_GP) + 2;
++#else
+ 	return ((rnd_diff - RCU_SEQ_STATE_MASK - 1) >> RCU_SEQ_CTR_SHIFT) + 2;
++#endif
+ }
+ 
+@@ -607,6 +657,8 @@
+ static inline int rcu_get_gpwrap_count(int cpu) { return 0; }
+ #endif
++#if !defined(__K3_NATIVE_T27__) || IS_ENABLED(CONFIG_RCU_TORTURE_TEST)
+ unsigned long long rcutorture_gather_gp_seqs(void);
+ void rcutorture_format_gp_seqs(unsigned long long seqs, char *cp, size_t len);
++#endif
+ 
+ #ifdef CONFIG_TINY_SRCU
+--- a/kernel/rcu/update.c
++++ b/kernel/rcu/update.c
+@@ -18,4 +18,10 @@
+  *
+  */
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#include <linux/string.h>
++#endif
+ #include <linux/types.h>
+ #include <linux/kernel.h>
+@@ -41,5 +47,7 @@
+ #include <linux/rcupdate_wait.h>
+ #include <linux/sched/isolation.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_KPROBES)
+ #include <linux/kprobes.h>
++#endif
+ #include <linux/slab.h>
+ #include <linux/irq_work.h>
+--- a/kernel/rcu/tiny.c
++++ b/kernel/rcu/tiny.c
+@@ -10,4 +10,10 @@
+  *		Documentation/RCU
+  */
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++/* A stride of three keeps RCU_GET_STATE_COMPLETED unreachable at wrap. */
++#endif
+ #include <linux/completion.h>
+ #include <linux/interrupt.h>
+@@ -59,5 +65,9 @@
+ 		raise_softirq_irqoff(RCU_SOFTIRQ);
+ 	}
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(rcu_ctrlblk.gp_seq, rcu_ctrlblk.gp_seq + 3);
++#else
+ 	WRITE_ONCE(rcu_ctrlblk.gp_seq, rcu_ctrlblk.gp_seq + 2);
++#endif
+ 	local_irq_restore(flags);
+ }
+@@ -122,5 +132,8 @@
+ 	while (list) {
+ 		next = list->next;
++#ifndef __K3_NATIVE_T27__
++		/* The T27 VM has no cache and prefetch must never fault. */
+ 		prefetch(next);
++#endif
+ 		debug_rcu_head_unqueue(list);
+ 		rcu_reclaim_tiny(list);
+@@ -148,5 +161,9 @@
+ 			 "Illegal synchronize_rcu() in RCU read-side critical section");
+ 	preempt_disable();
++#ifdef __K3_NATIVE_T27__
++	WRITE_ONCE(rcu_ctrlblk.gp_seq, rcu_ctrlblk.gp_seq + 3);
++#else
+ 	WRITE_ONCE(rcu_ctrlblk.gp_seq, rcu_ctrlblk.gp_seq + 2);
++#endif
+ 	preempt_enable();
+ }
+--- a/kernel/rcu/sync.c
++++ b/kernel/rcu/sync.c
+@@ -8,4 +8,10 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#include <linux/string.h>
++#endif
+ #include <linux/rcu_sync.h>
+ #include <linux/sched.h>
+--- a/kernel/rcu/srcutiny.c
++++ b/kernel/rcu/srcutiny.c
+@@ -9,4 +9,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/irq_work.h>
+@@ -22,5 +25,7 @@
+ 
+ #include <linux/rcu_node_tree.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_RCU_NEED_SEGCBLIST)
+ #include "rcu_segcblist.h"
++#endif
+ #include "rcu.h"
+ 
