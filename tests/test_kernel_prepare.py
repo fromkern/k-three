@@ -7,6 +7,32 @@ The full prepare exit is reported independently, never converted into success.
 from pathlib import Path
 import argparse,json,os,random,re,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
+def allocator_probe(src):
+    """Use production page allocator functions with fixture-owned page arrays."""
+    def function(signature):
+        begin=src.index(signature)
+        return src[begin:src.index('\n}',begin)+2]+'\n'
+    def between(start,end):
+        begin=src.index(start)
+        return src[begin:src.index(end,begin)]
+    return ''.join([
+        between('static inline unsigned long *get_pageblock_bitmap(', '/**\n * get_pfnblock_bit'),
+        between('/**\n * get_pfnblock_migratetype', '/**\n * set_pfnblock_bit'),
+        between('#ifdef CONFIG_DEBUG_VM\nstatic int page_outside_zone_boundaries','static void bad_page('),
+        function('static inline void set_buddy_order('),
+        function('static inline void __add_to_free_list('),
+        function('static bool k3_free_siblings('),
+        function('static inline unsigned int expand('),
+        between('typedef int __bitwise fpi_t;', '#define MIN_PERCPU_PAGELIST_HIGH_FRACTION'),
+        between('#ifdef CONFIG_COMPACTION\nstatic inline struct capture_control',
+                '/* Used for pages not on another list */'),
+        function('static inline void __del_page_from_free_list('),
+        function('static inline bool buddy_merge_likely('),
+        function('static void set_pageblock_migratetype('),
+        function('static void change_pageblock_range('),
+        function('static inline void __free_one_page('),
+    ])
+
 def local_call(obj,name):
     # Same-section BRNZ is resolved by the assembler. Require a real
     # li r6, resume / brnz r6, target pair with the correct continuation.
@@ -1035,6 +1061,24 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    allocator=build_unit('mm','page_alloc')
+    requires(allocator,{'fn_k3_flags_word_clear','fn_k3_u54_muldiv','fn_k3_task_flags_test2',
+                        'fn_k3_get_order','fn_k3_page_align'})
+    providers={s['name'] for s in allocator['symbols'] if s['global']}
+    if not {'fn_free_reserved_area','fn___alloc_pages_noprof','fn___free_pages_core',
+            'fn_alloc_pages_exact_noprof','fn_get_pfnblock_migratetype'}<=providers:
+        raise ValueError('missing native page allocator providers')
+    # A local registration must still point to the actual init function.
+    registrations=[s for s in allocator['sections'] if s['name']=='.initcall2.init']
+    if not any(r['symbol']=='fn_init_per_zone_wmark_min' and r['type']=='WRAP27' and r['addend']==0
+               and sec['offset']<=r['offset']<sec['offset']+sec['size']
+               for sec in registrations for r in allocator['relocations']):
+        raise ValueError('lost native watermark initcall')
+    fixture=(ROOT/'tests/linux/k3-buddy.c').read_text()
+    procedures=allocator_probe((source/'mm/page_alloc.c').read_text())
+    (source/'mm/k3-buddy.c').write_text(fixture.replace('/* upstream functions */',procedures))
+    build_unit('mm','k3-buddy')
+    extra.append(('k3-buddy',[start,out/'mm/k3-buddy.o',*native],2000000))
     (source/'kernel/rcu/k3-rcu-sequence.c').write_bytes((ROOT/'tests/linux/k3-rcu-sequence.c').read_bytes())
     build_unit('kernel/rcu','k3-rcu-sequence')
     extra.append(('k3-rcu-sequence',[start,out/'kernel/rcu/k3-rcu-sequence.o'],2000000))

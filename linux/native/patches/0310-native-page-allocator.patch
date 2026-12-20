@@ -1,0 +1,1134 @@
+--- a/include/linux/nodemask.h
++++ b/include/linux/nodemask.h
+@@ -300,5 +300,10 @@
+ #define NODE_MASK_LAST_WORD BITMAP_LAST_WORD_MASK(MAX_NUMNODES)
+ 
+-#if MAX_NUMNODES <= BITS_PER_LONG
++#ifdef __K3_NATIVE_T27__
++#if MAX_NUMNODES > 27
++#error T27 NODE_MASK_ALL requires a multi-cell initializer for this configuration
++#endif
++#define NODE_MASK_ALL ((nodemask_t) { { NODE_MASK_LAST_WORD } })
++#elif MAX_NUMNODES <= BITS_PER_LONG
+ 
+ #define NODE_MASK_ALL							\
+--- a/include/linux/pageblock-flags.h
++++ b/include/linux/pageblock-flags.h
+@@ -19,4 +19,7 @@
+ 	PB_migrate_1,
+ 	PB_migrate_2,
++#ifdef __K3_NATIVE_T27__
++	PB_migrate_3,
++#endif
+ 	PB_compact_skip,/* If set the block is skipped by compaction */
+ 
+@@ -35,7 +38,37 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++/* Three nine-trit slots fit a T27 atomic word without straddling.
++ * Zero means unmovable. The other migration types have one trit each,
++ * independent of compact-skip and isolation. */
++#define NR_PAGEBLOCK_BITS 9
++#define PAGEBLOCK_MIGRATETYPE_MASK 40UL
++#else
+ #define NR_PAGEBLOCK_BITS (roundup_pow_of_two(__NR_PAGEBLOCK_BITS))
++#endif
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned long k3_pb_encode(unsigned int type)
++{
++	if (type > 4)
++		__builtin_trap();
++	return type ? 1UL << (type - 1) : 0;
++}
++
++static inline unsigned int k3_pb_decode(unsigned long flags)
++{
++	unsigned long tag = flags & PAGEBLOCK_MIGRATETYPE_MASK;
++
++	if (!tag)
++		return 0;
++	for (unsigned int i = 1; i <= 4; i++)
++		if (tag == k3_pb_encode(i))
++			return i;
++	__builtin_trap();
++}
++
++#else
+ #define PAGEBLOCK_MIGRATETYPE_MASK (BIT(PB_migrate_0)|BIT(PB_migrate_1)|BIT(PB_migrate_2))
++#endif
+ 
+ #ifdef CONFIG_MEMORY_ISOLATION
+--- a/include/linux/page-flags.h
++++ b/include/linux/page-flags.h
+@@ -195,5 +195,9 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#define PAGEFLAGS_MASK		(((1UL << NR_PAGEFLAGS) - 1UL) / 2UL)
++#else
+ #define PAGEFLAGS_MASK		((1UL << NR_PAGEFLAGS) - 1)
++#endif
+ 
+ #ifndef __GENERATING_BOUNDS_H
+@@ -1305,6 +1309,11 @@
+  * alloc-free cycle to prevent from reusing the page.
+  */
++#ifdef __K3_NATIVE_T27__
++#define PAGE_FLAGS_CHECK_AT_PREP \
++	((PAGEFLAGS_MASK - __PG_HWPOISON) | LRU_GEN_MASK | LRU_REFS_MASK)
++#else
+ #define PAGE_FLAGS_CHECK_AT_PREP	\
+ 	((PAGEFLAGS_MASK & ~__PG_HWPOISON) | LRU_GEN_MASK | LRU_REFS_MASK)
++#endif
+ 
+ /*
+@@ -1312,7 +1321,13 @@
+  * the CHECK_AT_FREE flags above, so need to be cleared.
+  */
++#ifdef __K3_NATIVE_T27__
++#define PAGE_FLAGS_SECOND 					\
++	(3280UL /* low eight flag positions after ordinal removal */		| 1UL << PG_has_hwpoisoned |	\
++	 1UL << PG_large_rmappable	| (1UL << PG_partially_mapped))
++#else
+ #define PAGE_FLAGS_SECOND						\
+ 	(0xffUL /* order */		| 1UL << PG_has_hwpoisoned |	\
+ 	 1UL << PG_large_rmappable	| 1UL << PG_partially_mapped)
++#endif
+ 
+ #define PAGE_FLAGS_PRIVATE				\
+--- a/include/linux/page_table_check.h
++++ b/include/linux/page_table_check.h
+@@ -115,4 +115,5 @@
+ }
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ static inline void page_table_check_pte_clear(struct mm_struct *mm, pte_t pte)
+ {
+@@ -148,4 +149,5 @@
+ }
+ 
++#endif /* page-table entry operations */
+ #endif /* CONFIG_PAGE_TABLE_CHECK */
+ 
+--- a/include/linux/mmzone.h
++++ b/include/linux/mmzone.h
+@@ -749,6 +749,11 @@
+ 	int high_max;		/* max high watermark */
+ 	int batch;		/* chunk size for buddy add/remove */
++#ifdef __K3_NATIVE_T27__
++	unsigned int flags;		/* protected by pcp->lock */
++	unsigned int alloc_factor;	/* batch scaling factor during allocate */
++#else
+ 	u8 flags;		/* protected by pcp->lock */
+ 	u8 alloc_factor;	/* batch scaling factor during allocate */
++#endif
+ #ifdef CONFIG_NUMA
+ 	u8 expire;		/* When 0, remote pagesets are drained */
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -85,5 +85,9 @@
+ 
+ /* The GFP flags allowed during early boot */
++#ifdef __K3_NATIVE_T27__
++#define GFP_BOOT_MASK (__GFP_BITS_MASK - (__GFP_RECLAIM | __GFP_IO | __GFP_FS))
++#else
+ #define GFP_BOOT_MASK (__GFP_BITS_MASK & ~(__GFP_RECLAIM|__GFP_IO|__GFP_FS))
++#endif
+ 
+ /* Control allocation cpuset and node placement constraints */
+@@ -1369,4 +1373,36 @@
+ unsigned int reclaim_clean_pages_from_list(struct zone *zone,
+ 					    struct list_head *folio_list);
++#ifdef __K3_NATIVE_T27__
++/* Use one Boolean trit per independent flag. Translate the high
++ * watermark back to its enum index only when indexing _watermark. */
++#define ALLOC_WMARK_MIN		0U
++#define ALLOC_WMARK_LOW		1U
++#define ALLOC_WMARK_HIGH	3U
++#define ALLOC_WMARK_MASK	4U
++#define ALLOC_NO_WATERMARKS	(1U << 2)
++#define ALLOC_OOM		ALLOC_NO_WATERMARKS
++#define ALLOC_NON_BLOCK		(1U << 4)
++#define ALLOC_MIN_RESERVE	(1U << 5)
++#define ALLOC_CPUSET		(1U << 6)
++#define ALLOC_CMA		(1U << 7)
++#ifdef CONFIG_ZONE_DMA32
++#define ALLOC_NOFRAGMENT	(1U << 8)
++#else
++#define ALLOC_NOFRAGMENT	0U
++#endif
++#define ALLOC_HIGHATOMIC	(1U << 9)
++#define ALLOC_TRYLOCK		(1U << 10)
++#define ALLOC_KSWAPD		(1U << 11)
++
++static inline unsigned int k3_alloc_wmark(unsigned int flags)
++{
++	unsigned int mark = flags & ALLOC_WMARK_MASK;
++
++	if (mark == ALLOC_WMARK_MASK)
++		__builtin_trap();
++	return mark == ALLOC_WMARK_HIGH ? WMARK_HIGH : mark;
++}
++
++#else
+ /* The ALLOC_WMARK bits are used as an index to zone->watermark */
+ #define ALLOC_WMARK_MIN		WMARK_MIN
+@@ -1406,4 +1442,5 @@
+ #define ALLOC_KSWAPD		0x800 /* allow waking of kswapd, __GFP_KSWAPD_RECLAIM set */
+ 
++#endif
+ /* Flags that allow allocations below the min watermark. */
+ #define ALLOC_RESERVES (ALLOC_MIN_RESERVE|ALLOC_HIGHATOMIC|ALLOC_OOM)
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -17,4 +17,7 @@
+ 
+ #include <linux/stddef.h>
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mm.h>
+ #include <linux/highmem.h>
+@@ -39,5 +42,7 @@
+ #include <linux/fault-inject.h>
+ #include <linux/compaction.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_CRASH_DUMP)
+ #include <linux/crash_dump.h>
++#endif
+ #include <trace/events/kmem.h>
+ #include <trace/events/oom.h>
+@@ -59,4 +64,16 @@
+ #include <asm/div64.h>
+ #include "internal.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_page_units.h>
++#include <asm/k3_math54.h>
++
++/* The per-CPU batch policy doubles independently of the page order. */
++static unsigned int k3_pcp_batch(unsigned int batch, unsigned int scale)
++{
++	while (scale--)
++		batch *= 2;
++	return batch;
++}
++#endif
+ #include "shuffle.h"
+ #include "page_reporting.h"
+@@ -374,5 +391,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned long pfn_to_bitidx(const struct page *page, unsigned long pfn)
++#else
+ static inline int pfn_to_bitidx(const struct page *page, unsigned long pfn)
++#endif
+ {
+ #ifdef CONFIG_SPARSEMEM
+@@ -381,5 +402,9 @@
+ 	pfn = pfn - pageblock_start_pfn(page_zone(page)->zone_start_pfn);
+ #endif /* CONFIG_SPARSEMEM */
++#ifdef __K3_NATIVE_T27__
++	return pfn / pageblock_nr_pages * NR_PAGEBLOCK_BITS;
++#else
+ 	return (pfn >> pageblock_order) * NR_PAGEBLOCK_BITS;
++#endif
+ }
+ 
+@@ -396,4 +421,9 @@
+ 	unsigned long word_bitidx;
+ 
++#ifdef __K3_NATIVE_T27__
++	BUILD_BUG_ON(__NR_PAGEBLOCK_BITS > NR_PAGEBLOCK_BITS);
++	BUILD_BUG_ON(27 % NR_PAGEBLOCK_BITS);
++	BUILD_BUG_ON(__MIGRATE_TYPE_END > 4);
++#else
+ #ifdef CONFIG_MEMORY_ISOLATION
+ 	BUILD_BUG_ON(NR_PAGEBLOCK_BITS != 8);
+@@ -402,9 +432,15 @@
+ #endif
+ 	BUILD_BUG_ON(__MIGRATE_TYPE_END > PAGEBLOCK_MIGRATETYPE_MASK);
++#endif
+ 
+ 	bitmap = get_pageblock_bitmap(page, pfn);
+ 	*bitidx = pfn_to_bitidx(page, pfn);
++#ifdef __K3_NATIVE_T27__
++	word_bitidx = *bitidx / 27;
++	*bitidx %= 27;
++#else
+ 	word_bitidx = *bitidx / BITS_PER_LONG;
+ 	*bitidx &= (BITS_PER_LONG - 1);
++#endif
+ 	*bitmap_word = &bitmap[word_bitidx];
+ }
+@@ -470,6 +506,11 @@
+  * to save a call to page_to_pfn().
+  */
++#ifdef __K3_NATIVE_T27__
++enum migratetype
++get_pfnblock_migratetype(const struct page *page, unsigned long pfn)
++#else
+ __always_inline enum migratetype
+ get_pfnblock_migratetype(const struct page *page, unsigned long pfn)
++#endif
+ {
+ 	unsigned long mask = PAGEBLOCK_MIGRATETYPE_MASK | PAGEBLOCK_ISO_MASK;
+@@ -482,5 +523,9 @@
+ 		return MIGRATE_ISOLATE;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	return k3_pb_decode(flags);
++#else
+ 	return flags & PAGEBLOCK_MIGRATETYPE_MASK;
++#endif
+ }
+ 
+@@ -502,10 +547,19 @@
+ 	get_pfnblock_bitmap_bitidx(page, pfn, &bitmap_word, &bitidx);
+ 
++#ifdef __K3_NATIVE_T27__
++	mask = mask << bitidx;
++	flags = flags << bitidx;
++#else
+ 	mask <<= bitidx;
+ 	flags <<= bitidx;
++#endif
+ 
+ 	word = READ_ONCE(*bitmap_word);
+ 	do {
++#ifdef __K3_NATIVE_T27__
++	} while (!try_cmpxchg(bitmap_word, &word, k3_flags_word_clear(word, mask) | flags));
++#else
+ 	} while (!try_cmpxchg(bitmap_word, &word, (word & ~mask) | flags));
++#endif
+ }
+ 
+@@ -573,5 +627,9 @@
+ #endif
+ 	__set_pfnblock_flags_mask(page, page_to_pfn(page),
++#ifdef __K3_NATIVE_T27__
++				  k3_pb_encode(migratetype),
++#else
+ 				  (unsigned long)migratetype,
++#endif
+ 				  PAGEBLOCK_MIGRATETYPE_MASK | PAGEBLOCK_ISO_MASK);
+ }
+@@ -587,5 +645,9 @@
+ 		migratetype = MIGRATE_UNMOVABLE;
+ 
++#ifdef __K3_NATIVE_T27__
++	flags = k3_pb_encode(migratetype);
++#else
+ 	flags = migratetype;
++#endif
+ 
+ #ifdef CONFIG_MEMORY_ISOLATION
+@@ -777,5 +839,9 @@
+ 
+ 	return unlikely(capc) &&
++#ifdef __K3_NATIVE_T27__
++		!(k3_task_flags_test(&current->flags, &PF_KTHREAD)) &&
++#else
+ 		!(current->flags & PF_KTHREAD) &&
++#endif
+ 		!capc->page &&
+ 		capc->zone == zone ? capc : NULL;
+@@ -939,4 +1005,38 @@
+  * as a 2-level higher order page
+  */
++#ifdef __K3_NATIVE_T27__
++/* Caller holds the zone lock. Never inspect a descriptor outside its
++ * zone, or remove the first sibling before validating the second. */
++static bool k3_free_siblings(struct zone *zone, struct page *page,
++			     unsigned long pfn, unsigned int order,
++			     unsigned long *siblings)
++{
++	unsigned long size = 1UL << order;
++
++	if (!k3_buddy_pfns(pfn, order, &siblings[0], &siblings[1]))
++		return false;
++	for (int i = 0; i < 2; i++) {
++		unsigned long n = siblings[i];
++
++		if (!zone_spans_pfn(zone, n) || size > zone_end_pfn(zone) - n ||
++		    !pfn_valid(n) || !page_is_buddy(page, pfn_to_page(n), order))
++			return false;
++	}
++	return true;
++}
++
++static inline bool buddy_merge_likely(unsigned long pfn, struct page *page,
++				       unsigned int order)
++{
++	unsigned long siblings[2], parent;
++
++	if (order >= MAX_PAGE_ORDER - 1)
++		return false;
++	parent = ALIGN_DOWN(pfn, 1UL << (order + 1));
++	if (!zone_spans_pfn(page_zone(page), parent) || !pfn_valid(parent))
++		return false;
++	return k3_free_siblings(page_zone(page), page, parent, order + 1, siblings);
++}
++#else
+ static inline bool
+ buddy_merge_likely(unsigned long pfn, unsigned long buddy_pfn,
+@@ -955,4 +1055,5 @@
+ 			NULL) != NULL;
+ }
++#endif
+ 
+ static void change_pageblock_range(struct page *pageblock_page,
+@@ -997,7 +1098,11 @@
+ {
+ 	struct capture_control *capc = task_capc(zone);
++#ifdef __K3_NATIVE_T27__
++	unsigned long siblings[2];
++#else
+ 	unsigned long buddy_pfn = 0;
+ 	unsigned long combined_pfn;
+ 	struct page *buddy;
++#endif
+ 	bool to_tail;
+ 
+@@ -1006,5 +1111,9 @@
+ 
+ 	VM_BUG_ON(migratetype == -1);
++#ifdef __K3_NATIVE_T27__
++	VM_BUG_ON_PAGE(pfn % (1UL << order), page);
++#else
+ 	VM_BUG_ON_PAGE(pfn & ((1 << order) - 1), page);
++#endif
+ 	VM_BUG_ON_PAGE(bad_range(zone, page), page);
+ 
+@@ -1012,5 +1121,9 @@
+ 
+ 	while (order < MAX_PAGE_ORDER) {
++#ifdef __K3_NATIVE_T27__
++		int types[2];
++#else
+ 		int buddy_mt = migratetype;
++#endif
+ 
+ 		if (compaction_capture(capc, page, order, migratetype)) {
+@@ -1019,4 +1132,33 @@
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		if (!k3_free_siblings(zone, page, pfn, order, siblings))
++			goto done_merging;
++		for (int i = 0; i < 2; i++) {
++			types[i] = migratetype;
++			if (order < pageblock_order)
++				continue;
++			types[i] = get_pfnblock_migratetype(pfn_to_page(siblings[i]),
++							      siblings[i]);
++			if (types[i] != migratetype &&
++			    (!migratetype_is_mergeable(migratetype) ||
++			     !migratetype_is_mergeable(types[i])))
++				goto done_merging;
++		}
++		for (int i = 0; i < 2; i++) {
++			struct page *buddy = pfn_to_page(siblings[i]);
++
++			if (page_is_guard(buddy)) {
++				clear_page_guard(zone, buddy, order);
++				account_freepages(zone, 1 << order, migratetype);
++			} else {
++				__del_page_from_free_list(buddy, zone, order, types[i]);
++			}
++			if (types[i] != migratetype)
++				change_pageblock_range(buddy, order, migratetype);
++		}
++		pfn = min(pfn, siblings[0]);
++		page = pfn_to_page(pfn);
++#else
+ 		buddy = find_buddy_page_pfn(page, pfn, order, &buddy_pfn);
+ 		if (!buddy)
+@@ -1061,4 +1203,5 @@
+ 		page = page + (combined_pfn - pfn);
+ 		pfn = combined_pfn;
++#endif
+ 		order++;
+ 	}
+@@ -1072,5 +1215,9 @@
+ 		to_tail = shuffle_pick_tail();
+ 	else
++#ifdef __K3_NATIVE_T27__
++		to_tail = buddy_merge_likely(pfn, page, order);
++#else
+ 		to_tail = buddy_merge_likely(pfn, buddy_pfn, page, order);
++#endif
+ 
+ 	__add_to_free_list(page, zone, order, migratetype, to_tail);
+@@ -1270,5 +1417,11 @@
+ 		return deferred_pages_enabled();
+ 
++#ifdef __K3_NATIVE_T27__
++	u8 tag = page_kasan_tag(page);
++
++	return tag.octets[0] == KASAN_TAG_KERNEL;
++#else
+ 	return page_kasan_tag(page) == KASAN_TAG_KERNEL;
++#endif
+ }
+ 
+@@ -1365,5 +1518,9 @@
+ #endif /* CONFIG_MEM_ALLOC_PROFILING */
+ 
++#ifdef __K3_NATIVE_T27__
++bool __free_pages_prepare(struct page *page,
++#else
+ __always_inline bool __free_pages_prepare(struct page *page,
++#endif
+ 					  unsigned int order, fpi_t fpi_flags)
+ {
+@@ -1421,5 +1578,10 @@
+ 
+ 		if (compound) {
++#ifdef __K3_NATIVE_T27__
++			page[1].flags.f = k3_flags_word_clear(
++				k3_folio_with_order(page[1].flags.f, 0), PAGE_FLAGS_SECOND);
++#else
+ 			page[1].flags.f &= ~PAGE_FLAGS_SECOND;
++#endif
+ #ifdef NR_PAGES_IN_LARGE_FOLIO
+ 			folio->_nr_pages = 0;
+@@ -1435,5 +1597,9 @@
+ 				}
+ 			}
++#ifdef __K3_NATIVE_T27__
++			(page + i)->flags.f = k3_flags_word_clear((page + i)->flags.f, PAGE_FLAGS_CHECK_AT_PREP);
++#else
+ 			(page + i)->flags.f &= ~PAGE_FLAGS_CHECK_AT_PREP;
++#endif
+ 		}
+ 	}
+@@ -1454,5 +1620,9 @@
+ 
+ 	page_cpupid_reset_last(page);
++#ifdef __K3_NATIVE_T27__
++	page->flags.f = k3_flags_word_clear(page->flags.f, PAGE_FLAGS_CHECK_AT_PREP);
++#else
+ 	page->flags.f &= ~PAGE_FLAGS_CHECK_AT_PREP;
++#endif
+ 	page->private = 0;
+ 	reset_page_owner(page, order);
+@@ -1770,4 +1940,19 @@
+ 	while (high > low) {
+ 		high--;
++#ifdef __K3_NATIVE_T27__
++		size /= 3;
++		/* Insert the far sibling first, leaving the nearer one at
++		 * the head for subsequent contiguous allocations. */
++		for (int child = 2; child > 0; child--) {
++			struct page *other = &page[child * size];
++
++			VM_BUG_ON_PAGE(bad_range(zone, other), other);
++			if (set_page_guard(zone, other, high))
++				continue;
++			__add_to_free_list(other, zone, high, migratetype, false);
++			set_buddy_order(other, high);
++			nr_added += size;
++		}
++#else
+ 		size >>= 1;
+ 		VM_BUG_ON_PAGE(bad_range(zone, &page[size]), &page[size]);
+@@ -1785,4 +1970,5 @@
+ 		set_buddy_order(&page[size], high);
+ 		nr_added += size;
++#endif
+ 	}
+ 
+@@ -1869,5 +2055,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++void post_alloc_hook(struct page *page, unsigned int order,
++#else
+ inline void post_alloc_hook(struct page *page, unsigned int order,
++#endif
+ 				gfp_t gfp_flags)
+ {
+@@ -2010,5 +2200,9 @@
+ 	int pages_moved = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	VM_WARN_ON(start_pfn % pageblock_nr_pages);
++#else
+ 	VM_WARN_ON(start_pfn & (pageblock_nr_pages - 1));
++#endif
+ 	end_pfn = pageblock_end_pfn(start_pfn);
+ 
+@@ -2119,5 +2313,9 @@
+ 		if (++order > MAX_PAGE_ORDER)
+ 			return start_pfn;
++#ifdef __K3_NATIVE_T27__
++		pfn = ALIGN_DOWN(pfn, 1UL << order);
++#else
+ 		pfn &= ~0UL << order;
++#endif
+ 	}
+ 
+@@ -2205,4 +2403,10 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (isolate)
++		from_mt = k3_pb_decode(from_mt);
++	else
++		to_mt = k3_pb_decode(to_mt);
++#endif
+ 	__move_freepages_block(zone, start_pfn, from_mt, to_mt);
+ 	toggle_pageblock_isolate(pfn_to_page(start_pfn), isolate);
+@@ -2234,6 +2438,8 @@
+ 	 * the raised watermark can exceed the memory left for the dump.
+ 	 */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_CRASH_DUMP)
+ 	if (is_kdump_kernel())
+ 		return false;
++#endif
+ 
+ 	/*
+@@ -2405,5 +2611,9 @@
+ 	 * compatible migratability as our allocation, claim the whole block.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (free_pages + alike_pages >= (pageblock_nr_pages + 1) / 2 ||
++#else
+ 	if (free_pages + alike_pages >= (1 << (pageblock_order-1)) ||
++#endif
+ 			page_group_by_mobility_disabled) {
+ 		__move_freepages_block(zone, start_pfn, block_type, start_type);
+@@ -2639,6 +2849,11 @@
+ 	 */
+ 	if (pcp->high > high_min) {
++#ifdef __K3_NATIVE_T27__
++		pcp->high = max3(pcp->count - (k3_pcp_batch(batch, CONFIG_PCP_BATCH_SCALE_MAX)),
++				 pcp->high - (pcp->high / 8), high_min);
++#else
+ 		pcp->high = max3(pcp->count - (batch << CONFIG_PCP_BATCH_SCALE_MAX),
+ 				 pcp->high - (pcp->high >> 3), high_min);
++#endif
+ 		if (pcp->high > high_min)
+ 			todo = true;
+@@ -2694,5 +2909,9 @@
+ 		if (count) {
+ 			int to_drain = min(count,
++#ifdef __K3_NATIVE_T27__
++				k3_pcp_batch(pcp->batch, CONFIG_PCP_BATCH_SCALE_MAX));
++#else
+ 				pcp->batch << CONFIG_PCP_BATCH_SCALE_MAX);
++#endif
+ 
+ 			free_pcppages_bulk(zone, to_drain, pcp, 0);
+@@ -2822,5 +3041,9 @@
+ 	/* Free as much as possible if batch freeing high-order pages. */
+ 	if (unlikely(free_high))
++#ifdef __K3_NATIVE_T27__
++		return min(pcp->count, k3_pcp_batch(batch, CONFIG_PCP_BATCH_SCALE_MAX));
++#else
+ 		return min(pcp->count, batch << CONFIG_PCP_BATCH_SCALE_MAX);
++#endif
+ 
+ 	/* Check for PCP disabled or boot pageset */
+@@ -2854,5 +3077,9 @@
+ 
+ 	if (unlikely(free_high)) {
++#ifdef __K3_NATIVE_T27__
++		pcp->high = max(high - (k3_pcp_batch(batch, CONFIG_PCP_BATCH_SCALE_MAX)),
++#else
+ 		pcp->high = max(high - (batch << CONFIG_PCP_BATCH_SCALE_MAX),
++#endif
+ 				high_min);
+ 		return 0;
+@@ -2867,5 +3094,9 @@
+ 
+ 		pcp->high = max(high - free_count, high_min);
++#ifdef __K3_NATIVE_T27__
++		return min(batch * 4, pcp->high);
++#else
+ 		return min(batch << 2, pcp->high);
++#endif
+ 	}
+ 
+@@ -2902,5 +3133,9 @@
+ 	 * allocations.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	pcp->alloc_factor /= 2;
++#else
+ 	pcp->alloc_factor >>= 1;
++#endif
+ 	__count_vm_events(PGFREE, 1 << order);
+ 	pindex = order_to_pindex(migratetype, order);
+@@ -2922,7 +3157,15 @@
+ 		pcp->flags |= PCPF_PREV_FREE_HIGH_ORDER;
+ 	} else if (pcp->flags & PCPF_PREV_FREE_HIGH_ORDER) {
++#ifdef __K3_NATIVE_T27__
++		pcp->flags = k3_flags_word_clear(pcp->flags, PCPF_PREV_FREE_HIGH_ORDER);
++#else
+ 		pcp->flags &= ~PCPF_PREV_FREE_HIGH_ORDER;
+-	}
++#endif
++	}
++#ifdef __K3_NATIVE_T27__
++	if (pcp->free_count < (k3_pcp_batch(batch, CONFIG_PCP_BATCH_SCALE_MAX)))
++#else
+ 	if (pcp->free_count < (batch << CONFIG_PCP_BATCH_SCALE_MAX))
++#endif
+ 		pcp->free_count += (1 << order);
+ 
+@@ -2966,5 +3209,9 @@
+ 				fpi_t fpi_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long UP_flags __maybe_unused;
++#else
+ 	unsigned long __maybe_unused UP_flags;
++#endif
+ 	struct per_cpu_pages *pcp;
+ 	struct zone *zone;
+@@ -3025,5 +3272,9 @@
+ void free_unref_folios(struct folio_batch *folios)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long UP_flags __maybe_unused;
++#else
+ 	unsigned long __maybe_unused UP_flags;
++#endif
+ 	struct per_cpu_pages *pcp = NULL;
+ 	struct zone *locked_zone = NULL;
+@@ -3165,5 +3416,9 @@
+ 	 * pageblock
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (order >= pageblock_order) {
++#else
+ 	if (order >= pageblock_order - 1) {
++#endif
+ 		struct page *endpage = page + (1 << order) - 1;
+ 		for (; page < endpage; page += pageblock_nr_pages) {
+@@ -3302,5 +3557,9 @@
+ 		batch = base_batch;
+ 	else
++#ifdef __K3_NATIVE_T27__
++		batch = (k3_pcp_batch(base_batch, pcp->alloc_factor));
++#else
+ 		batch = (base_batch << pcp->alloc_factor);
++#endif
+ 
+ 	/*
+@@ -3389,5 +3648,9 @@
+ 	struct list_head *list;
+ 	struct page *page;
++#ifdef __K3_NATIVE_T27__
++	unsigned long UP_flags __maybe_unused;
++#else
+ 	unsigned long __maybe_unused UP_flags;
++#endif
+ 
+ 	/* spin_trylock may fail due to a parallel drain or IRQ reentrancy. */
+@@ -3404,5 +3667,9 @@
+ 	 * frees.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	pcp->free_count /= 2;
++#else
+ 	pcp->free_count >>= 1;
++#endif
+ 	list = &pcp->lists[order_to_pindex(migratetype, order)];
+ 	page = __rmqueue_pcplist(zone, order, migratetype, alloc_flags, pcp, list);
+@@ -3903,5 +4170,9 @@
+ 			local_nid = zone_to_nid(preferred_zone);
+ 			if (zone_to_nid(zone) != local_nid) {
++#ifdef __K3_NATIVE_T27__
++				alloc_flags = k3_flags_word_clear(alloc_flags, ALLOC_NOFRAGMENT);
++#else
+ 				alloc_flags &= ~ALLOC_NOFRAGMENT;
++#endif
+ 				goto retry;
+ 			}
+@@ -3942,5 +4213,9 @@
+ 
+ check_alloc_wmark:
++#ifdef __K3_NATIVE_T27__
++		mark = wmark_pages(zone, k3_alloc_wmark(alloc_flags));
++#else
+ 		mark = wmark_pages(zone, alloc_flags & ALLOC_WMARK_MASK);
++#endif
+ 		if (!zone_watermark_fast(zone, order, mark,
+ 				       ac->highest_zoneidx, alloc_flags,
+@@ -4019,5 +4294,9 @@
+ 	 */
+ 	if (no_fallback && !defrag_mode) {
++#ifdef __K3_NATIVE_T27__
++		alloc_flags = k3_flags_word_clear(alloc_flags, ALLOC_NOFRAGMENT);
++#else
+ 		alloc_flags &= ~ALLOC_NOFRAGMENT;
++#endif
+ 		goto retry;
+ 	}
+@@ -4037,8 +4316,17 @@
+ 	if (!(gfp_mask & __GFP_NOMEMALLOC))
+ 		if (tsk_is_oom_victim(current) ||
++#ifdef __K3_NATIVE_T27__
++		    (k3_task_flags_test2(&current->flags, &PF_MEMALLOC, &PF_EXITING)))
++			filter = k3_flags_word_clear(filter, SHOW_MEM_FILTER_NODES);
++#else
+ 		    (current->flags & (PF_MEMALLOC | PF_EXITING)))
+ 			filter &= ~SHOW_MEM_FILTER_NODES;
++#endif
+ 	if (!in_task() || !(gfp_mask & __GFP_DIRECT_RECLAIM))
++#ifdef __K3_NATIVE_T27__
++		filter = k3_flags_word_clear(filter, SHOW_MEM_FILTER_NODES);
++#else
+ 		filter &= ~SHOW_MEM_FILTER_NODES;
++#endif
+ 
+ 	__show_mem(filter, nodemask, gfp_zone(gfp_mask));
+@@ -4121,6 +4409,11 @@
+ 	 * allocation which will never fail due to oom_lock already held.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	page = get_page_from_freelist(k3_flags_word_clear(gfp_mask | __GFP_HARDWALL,
++				      __GFP_DIRECT_RECLAIM), order,
++#else
+ 	page = get_page_from_freelist((gfp_mask | __GFP_HARDWALL) &
+ 				      ~__GFP_DIRECT_RECLAIM, order,
++#endif
+ 				      ALLOC_WMARK_HIGH|ALLOC_CPUSET, ac);
+ 	if (page)
+@@ -4128,5 +4421,9 @@
+ 
+ 	/* Coredumps can quickly deplete all memory reserves */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->flags, &PF_DUMPCORE))
++#else
+ 	if (current->flags & PF_DUMPCORE)
++#endif
+ 		goto out;
+ 	/* The OOM killer will not help higher order allocs */
+@@ -4399,5 +4696,9 @@
+ 
+ 	/* this guy won't enter reclaim */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->flags, &PF_MEMALLOC))
++#else
+ 	if (current->flags & PF_MEMALLOC)
++#endif
+ 		return false;
+ 
+@@ -4609,5 +4910,9 @@
+ 		 */
+ 		if (alloc_flags & ALLOC_MIN_RESERVE)
++#ifdef __K3_NATIVE_T27__
++			alloc_flags = k3_flags_word_clear(alloc_flags, ALLOC_CPUSET);
++#else
+ 			alloc_flags &= ~ALLOC_CPUSET;
++#endif
+ 	} else if (unlikely(rt_or_dl_task(current)) && in_task())
+ 		alloc_flags |= ALLOC_MIN_RESERVE;
+@@ -4646,8 +4951,16 @@
+ 	if (gfp_mask & __GFP_MEMALLOC)
+ 		return ALLOC_NO_WATERMARKS;
++#ifdef __K3_NATIVE_T27__
++	if (in_serving_softirq() && (k3_task_flags_test(&current->flags, &PF_MEMALLOC)))
++#else
+ 	if (in_serving_softirq() && (current->flags & PF_MEMALLOC))
++#endif
+ 		return ALLOC_NO_WATERMARKS;
+ 	if (!in_interrupt()) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_task_flags_test(&current->flags, &PF_MEMALLOC))
++#else
+ 		if (current->flags & PF_MEMALLOC)
++#endif
+ 			return ALLOC_NO_WATERMARKS;
+ 		else if (oom_reserves_allowed(current))
+@@ -4741,5 +5054,9 @@
+ 	 * here rather than calling cond_resched().
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->flags, &PF_WQ_WORKER))
++#else
+ 	if (current->flags & PF_WQ_WORKER)
++#endif
+ 		schedule_timeout_uninterruptible(1);
+ 	else
+@@ -4811,5 +5128,9 @@
+ 	if (costly_order && (gfp_mask & __GFP_NORETRY) &&
+ 	    !(gfp_mask & __GFP_THISNODE))
++#ifdef __K3_NATIVE_T27__
++		gfp_mask = k3_flags_word_clear(gfp_mask, __GFP_DIRECT_RECLAIM);
++#else
+ 		gfp_mask &= ~__GFP_DIRECT_RECLAIM;
++#endif
+ 
+ 	can_direct_reclaim = gfp_mask & __GFP_DIRECT_RECLAIM;
+@@ -4833,5 +5154,9 @@
+ 		 * for somebody to do a work for us.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		WARN_ON_ONCE(k3_task_flags_test(&current->flags, &PF_MEMALLOC));
++#else
+ 		WARN_ON_ONCE(current->flags & PF_MEMALLOC);
++#endif
+ 	}
+ 
+@@ -4999,5 +5324,9 @@
+ 
+ 	/* Avoid recursion of direct reclaim */
++#ifdef __K3_NATIVE_T27__
++	if (k3_task_flags_test(&current->flags, &PF_MEMALLOC))
++#else
+ 	if (current->flags & PF_MEMALLOC)
++#endif
+ 		goto nopage;
+ 
+@@ -5060,5 +5389,9 @@
+ 	/* Reclaim/compaction failed to prevent the fallback */
+ 	if (defrag_mode && (alloc_flags & ALLOC_NOFRAGMENT)) {
++#ifdef __K3_NATIVE_T27__
++		alloc_flags = k3_flags_word_clear(alloc_flags, ALLOC_NOFRAGMENT);
++#else
+ 		alloc_flags &= ~ALLOC_NOFRAGMENT;
++#endif
+ 		/* Retries went into making blocks, start the fallback afresh */
+ 		if (order_defrag_promoted(order, ac)) {
+@@ -5212,5 +5545,9 @@
+ {
+ 	struct page *page;
++#ifdef __K3_NATIVE_T27__
++	unsigned long UP_flags __maybe_unused;
++#else
+ 	unsigned long __maybe_unused UP_flags;
++#endif
+ 	struct zone *zone;
+ 	struct zone *preferred_zone;
+@@ -5289,5 +5626,9 @@
+ 		cond_accept_memory(zone, 0, alloc_flags);
+ retry_this_zone:
++#ifdef __K3_NATIVE_T27__
++		mark = wmark_pages(zone, k3_alloc_wmark(alloc_flags)) + nr_pages;
++#else
+ 		mark = wmark_pages(zone, alloc_flags & ALLOC_WMARK_MASK) + nr_pages;
++#endif
+ 		if (zone_watermark_fast(zone, 0,  mark,
+ 				zone_idx(preferred_zone),
+@@ -5475,5 +5816,9 @@
+ 	struct page *page;
+ 
++#ifdef __K3_NATIVE_T27__
++	page = alloc_pages_noprof(k3_flags_word_clear(gfp_mask, __GFP_HIGHMEM), order);
++#else
+ 	page = alloc_pages_noprof(gfp_mask & ~__GFP_HIGHMEM, order);
++#endif
+ 	if (!page)
+ 		return 0;
+@@ -5506,7 +5851,16 @@
+ 			 * mark them as empty.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			for (int i = 1; i <= 2; i++) {
++				struct page *tail = page + i * (1UL << order);
++
++				clear_page_tag_ref(tail);
++				__free_frozen_pages(tail, order, fpi_flags);
++			}
++#else
+ 			clear_page_tag_ref(page + (1 << order));
+ 			__free_frozen_pages(page + (1 << order), order,
+ 					    fpi_flags);
++#endif
+ 		}
+ 	}
+@@ -5560,5 +5914,9 @@
+ {
+ 	if (addr != 0) {
++#ifdef __K3_NATIVE_T27__
++		VM_BUG_ON(!pfn_valid((unsigned long)addr / PAGE_SIZE));
++#else
+ 		VM_BUG_ON(!virt_addr_valid((void *)addr));
++#endif
+ 		__free_pages(virt_to_page((void *)addr), order);
+ 	}
+@@ -5609,5 +5967,9 @@
+ 
+ 	if (WARN_ON_ONCE(gfp_mask & (__GFP_COMP | __GFP_HIGHMEM)))
++#ifdef __K3_NATIVE_T27__
++		gfp_mask = k3_flags_word_clear(gfp_mask, (__GFP_COMP | __GFP_HIGHMEM));
++#else
+ 		gfp_mask &= ~(__GFP_COMP | __GFP_HIGHMEM);
++#endif
+ 
+ 	addr = get_free_pages_noprof(gfp_mask, order);
+@@ -5634,5 +5996,9 @@
+ 
+ 	if (WARN_ON_ONCE(gfp_mask & (__GFP_COMP | __GFP_HIGHMEM)))
++#ifdef __K3_NATIVE_T27__
++		gfp_mask = k3_flags_word_clear(gfp_mask, (__GFP_COMP | __GFP_HIGHMEM));
++#else
+ 		gfp_mask &= ~(__GFP_COMP | __GFP_HIGHMEM);
++#endif
+ 
+ 	p = alloc_pages_node_noprof(nid, gfp_mask, order);
+@@ -5968,5 +6334,9 @@
+ {
+ 	int nid;
++#ifdef __K3_NATIVE_T27__
++	int cpu __maybe_unused;
++#else
+ 	int __maybe_unused cpu;
++#endif
+ 	pg_data_t *self = data;
+ 	unsigned long flags;
+@@ -6101,5 +6471,9 @@
+ 	 * and zone lock contention.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	batch = min(zone_managed_pages(zone) / 1024, SZ_1M / PAGE_SIZE);
++#else
+ 	batch = min(zone_managed_pages(zone) >> 10, SZ_1M / PAGE_SIZE);
++#endif
+ 	batch /= 4;		/* We effectively *= 4 below */
+ 	if (batch < 1)
+@@ -6180,5 +6554,9 @@
+ 	 * historical relationship between high and batch.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	high = max(high, batch * 4);
++#else
+ 	high = max(high, batch << 2);
++#endif
+ 
+ 	return high;
+@@ -6335,8 +6713,16 @@
+ 	 */
+ 	pcp_spin_lock_maybe_irqsave(pcp, UP_flags);
++#ifdef __K3_NATIVE_T27__
++	if ((cci->per_cpu_data_slice_size / PAGE_SIZE) > 3 * pcp->batch)
++#else
+ 	if ((cci->per_cpu_data_slice_size >> PAGE_SHIFT) > 3 * pcp->batch)
++#endif
+ 		pcp->flags |= PCPF_FREE_HIGH_BATCH;
+ 	else
++#ifdef __K3_NATIVE_T27__
++		pcp->flags = k3_flags_word_clear(pcp->flags, PCPF_FREE_HIGH_BATCH);
++#else
+ 		pcp->flags &= ~PCPF_FREE_HIGH_BATCH;
++#endif
+ 	pcp_spin_unlock_maybe_irqrestore(pcp, UP_flags);
+ }
+@@ -6358,5 +6744,9 @@
+ 	struct pglist_data *pgdat;
+ 	struct zone *zone;
++#ifdef __K3_NATIVE_T27__
++	int cpu __maybe_unused;
++#else
+ 	int __maybe_unused cpu;
++#endif
+ 
+ 	for_each_populated_zone(zone)
+@@ -6419,7 +6809,16 @@
+ 	unsigned long pages = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((unsigned long)start > ULONG_MAX - (PAGE_SIZE - 1))
++		return 0;
++#endif
+ 	start = (void *)PAGE_ALIGN((unsigned long)start);
++#ifdef __K3_NATIVE_T27__
++	end = (void *)K3_PAGE_DOWN(end);
++	for (pos = start; (unsigned long)pos < (unsigned long)end; pos += PAGE_SIZE, pages++) {
++#else
+ 	end = (void *)((unsigned long)end & PAGE_MASK);
+ 	for (pos = start; pos < end; pos += PAGE_SIZE, pages++) {
++#endif
+ 		struct page *page = virt_to_page(pos);
+ 		void *direct_map_addr;
+@@ -6587,5 +6986,12 @@
+ static void __setup_per_zone_wmarks(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long pages_min;
++
++	if (!k3_kib_to_pages(min_free_kbytes, &pages_min))
++		__builtin_trap();
++#else
+ 	unsigned long pages_min = min_free_kbytes >> (PAGE_SHIFT - 10);
++#endif
+ 	unsigned long lowmem_pages = 0;
+ 	struct zone *zone;
+@@ -6599,9 +7005,21 @@
+ 
+ 	for_each_zone(zone) {
++#ifdef __K3_NATIVE_T27__
++		unsigned long tmp;
++		__k3_u54 minimum = { pages_min, 0 }, managed = { zone_managed_pages(zone), 0 };
++		__k3_u54 lowmem = { lowmem_pages, 0 }, scaled;
++#else
+ 		u64 tmp;
++#endif
+ 
+ 		spin_lock_irqsave(&zone->lock, flags);
++#ifdef __K3_NATIVE_T27__
++		if (!k3_u54_muldiv(&minimum, &managed, &lowmem, &scaled) || scaled.high)
++			__builtin_trap();
++		tmp = scaled.low;
++#else
+ 		tmp = (u64)pages_min * zone_managed_pages(zone);
+ 		tmp = div64_ul(tmp, lowmem_pages);
++#endif
+ 		if (is_highmem(zone) || zone_idx(zone) == ZONE_MOVABLE) {
+ 			/*
+@@ -6632,5 +7050,9 @@
+ 		 * ensure a minimum size on small systems.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		tmp = max_t(unsigned long, tmp / 4,
++#else
+ 		tmp = max_t(u64, tmp >> 2,
++#endif
+ 			    mult_frac(zone_managed_pages(zone),
+ 				      watermark_scale_factor, 10000));
+@@ -6702,5 +7124,9 @@
+ 	int new_min_free_kbytes;
+ 
++#ifdef __K3_NATIVE_T27__
++	lowmem_kbytes = k3_pages_to_kib(nr_free_buffer_pages());
++#else
+ 	lowmem_kbytes = nr_free_buffer_pages() * (PAGE_SIZE >> 10);
++#endif
+ 	new_min_free_kbytes = int_sqrt(lowmem_kbytes * 16);
+ 
+@@ -7573,5 +7999,9 @@
+ 
+ 	for (order = 0; order < NR_PAGE_ORDERS; order++) {
++#ifdef __K3_NATIVE_T27__
++		const struct page *head = page - (pfn % (1UL << order));
++#else
+ 		const struct page *head = page - (pfn & ((1 << order) - 1));
++#endif
+ 
+ 		if (PageBuddy(head) &&
+@@ -7636,5 +8066,9 @@
+ 	spin_lock_irqsave(&zone->lock, flags);
+ 	for (order = 0; order < NR_PAGE_ORDERS; order++) {
++#ifdef __K3_NATIVE_T27__
++		struct page *page_head = page - (pfn % (1UL << order));
++#else
+ 		struct page *page_head = page - (pfn & ((1 << order) - 1));
++#endif
+ 		int page_order = buddy_order(page_head);
+ 
+@@ -7880,5 +8314,9 @@
+ 	struct page *page;
+ 
++#ifdef __K3_NATIVE_T27__
++	VM_WARN_ON_ONCE(k3_flags_word_clear(gfp_flags, __GFP_ACCOUNT));
++#else
+ 	VM_WARN_ON_ONCE(gfp_flags & ~__GFP_ACCOUNT);
++#endif
+ 	/*
+ 	 * In PREEMPT_RT spin_trylock() will call raw_spin_lock() which is
