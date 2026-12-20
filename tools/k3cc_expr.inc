@@ -950,7 +950,7 @@ static void emit_named_call(FILE *out,const char *name,const char *label)
         /* A return PC inside a non-wrapping image is strictly positive
          * as an address, hence nonzero even above the balanced midpoint.
          * REL17 spans the image. Keep nullable weak imports absolute. */
-        if(g_sections && direct>=0 && !g_functions[direct].contract.weak) {
+        if(g_sections && g_link_symbols && direct>=0 && !g_functions[direct].contract.weak) {
             int resume=++g_label_counter;
             fprintf(out,"    li r6, .L%d\n    brnz r6, fn_%s\n.L%d:\n",resume,name,resume);
         } else fprintf(out,"    call fn_%s\n",name);
