@@ -1,0 +1,53 @@
+--- a/lib/usercopy.c
++++ b/lib/usercopy.c
+@@ -1,3 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/compiler.h>
+ #include <linux/errno.h>
+@@ -9,5 +12,9 @@
+ #include <linux/string.h>
+ #include <linux/uaccess.h>
++#ifndef __K3_NATIVE_T27__
+ #include <linux/wordpart.h>
++#else
++_Static_assert(sizeof(unsigned long) == 1, "T27 user reads must cover one cell");
++#endif
+ 
+ /* out-of-line parts */
+@@ -46,11 +53,15 @@
+ {
+ 	unsigned long val;
++#ifndef __K3_NATIVE_T27__
+ 	uintptr_t align = (uintptr_t) from % sizeof(unsigned long);
++#endif
+ 
+ 	if (unlikely(size == 0))
+ 		return 1;
+ 
++#ifndef __K3_NATIVE_T27__
+ 	from -= align;
+ 	size += align;
++#endif
+ 
+ 	if (!user_read_access_begin(from, size))
+@@ -58,6 +69,8 @@
+ 
+ 	unsafe_get_user(val, (unsigned long __user *) from, err_fault);
++#ifndef __K3_NATIVE_T27__
+ 	if (align)
+ 		val &= ~aligned_byte_mask(align);
++#endif
+ 
+ 	while (size > sizeof(unsigned long)) {
+@@ -71,6 +84,8 @@
+ 	}
+ 
++#ifndef __K3_NATIVE_T27__
+ 	if (size < sizeof(unsigned long))
+ 		val &= aligned_byte_mask(size);
++#endif
+ 
+ done:
