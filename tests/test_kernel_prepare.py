@@ -1223,6 +1223,12 @@ halt
     # Run the same open flag object used by fs/open.o, with its real wire codecs.
     policy=build_unit('fs','open_flags')
     requires(policy,{'fn_k3_wire_get','fn_k3_wire_put'})
+    if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        (source/'arch/k3/lib/k3-blake2s-ops.c').write_bytes((ROOT/'tests/linux/k3-blake2s-ops.c').read_bytes())
+        build_unit('arch/k3/lib','k3-blake2s-ops')
+        build_unit('lib/crypto','blake2s')
+        extra.append(('k3-blake2s',[start,out/'arch/k3/lib/k3-blake2s-ops.o',
+                                     out/'lib/crypto/blake2s.o',*native],2000000))
     (source/'arch/k3/lib/k3-pelt-ops.c').write_bytes((ROOT/'tests/linux/k3-pelt-ops.c').read_bytes())
     build_unit('arch/k3/lib','k3-pelt-ops')
     if 'CONFIG_MODULES=y' in (out/'.config').read_text().splitlines():

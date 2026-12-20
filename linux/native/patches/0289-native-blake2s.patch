@@ -1,0 +1,229 @@
+--- a/include/crypto/blake2s.h
++++ b/include/crypto/blake2s.h
+@@ -11,4 +11,11 @@
+ #include <linux/types.h>
+ #include <linux/string.h>
++
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_CRYPTO_LIB_BLAKE2S_ARCH
++#error K3 uses the generic BLAKE2s implementation
++#endif
++#include <asm/k3_blake2s.h>
++#endif
+ 
+ enum blake2s_lengths {
+@@ -25,7 +32,13 @@
+ struct blake2s_state {
+ 	/* 'h', 't', and 'f' are used in assembly code, so keep them as-is. */
++#ifdef __K3_NATIVE_T27__
++	long h[8];
++	long t[2];
++	long f[2];
++#else
+ 	u32 h[8];
+ 	u32 t[2];
+ 	u32 f[2];
++#endif
+ 	u8 buf[BLAKE2S_BLOCK_SIZE];
+ 	unsigned int buflen;
+@@ -47,5 +60,12 @@
+ 				  const void *key, size_t keylen)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!outlen || outlen > BLAKE2S_HASH_SIZE || keylen > BLAKE2S_KEY_SIZE ||
++	    (keylen && !key))
++		__builtin_trap();
++	state->h[0] = k3_b2_xor(BLAKE2S_IV0, 16842752L + keylen * 256 + outlen);
++#else
+ 	state->h[0] = BLAKE2S_IV0 ^ (0x01010000 | keylen << 8 | outlen);
++#endif
+ 	state->h[1] = BLAKE2S_IV1;
+ 	state->h[2] = BLAKE2S_IV2;
+@@ -78,6 +98,8 @@
+ 				    const size_t keylen)
+ {
+-	WARN_ON(IS_ENABLED(DEBUG) && (!outlen || outlen > BLAKE2S_HASH_SIZE ||
++#if IS_ENABLED(DEBUG)
++	WARN_ON((!outlen || outlen > BLAKE2S_HASH_SIZE ||
+ 		!key || !keylen || keylen > BLAKE2S_KEY_SIZE));
++#endif
+ 
+ 	__blake2s_init(state, outlen, key, keylen);
+@@ -93,7 +115,9 @@
+ 	struct blake2s_state state;
+ 
+-	WARN_ON(IS_ENABLED(DEBUG) && ((!in && inlen > 0) || !out || !outlen ||
++#if IS_ENABLED(DEBUG)
++	WARN_ON(((!in && inlen > 0) || !out || !outlen ||
+ 		outlen > BLAKE2S_HASH_SIZE || keylen > BLAKE2S_KEY_SIZE ||
+ 		(!key && keylen)));
++#endif
+ 
+ 	__blake2s_init(&state, outlen, key, keylen);
+--- a/lib/crypto/blake2s.c
++++ b/lib/crypto/blake2s.c
+@@ -9,4 +9,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <crypto/blake2s.h>
+ #include <linux/bug.h>
+@@ -17,5 +20,9 @@
+ #include <linux/types.h>
+ 
++#ifdef __K3_NATIVE_T27__
++static const unsigned char blake2s_sigma[10][16] = {
++#else
+ static const u8 blake2s_sigma[10][16] = {
++#endif
+ 	{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 },
+ 	{ 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3 },
+@@ -30,4 +37,18 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++static inline void blake2s_increment_counter(struct blake2s_state *state,
++					     int inc)
++{
++	state->t[0] = (state->t[0] + inc) % K3_B2_MOD;
++	state->t[1] = (state->t[1] + (state->t[0] < inc)) % K3_B2_MOD;
++}
++
++static void blake2s_compress_generic(struct blake2s_state *state, const u8 *block,
++				     size_t nblocks, int inc)
++{
++	long m[16], v[16];
++	int i;
++#else
+ static inline void blake2s_increment_counter(struct blake2s_state *state,
+ 					     const u32 inc)
+@@ -44,17 +65,44 @@
+ 	u32 v[16];
+ 	int i;
+-
++#endif
++
++#if IS_ENABLED(DEBUG)
+ 	WARN_ON(IS_ENABLED(DEBUG) &&
+ 		(nblocks > 1 && inc != BLAKE2S_BLOCK_SIZE));
++#endif
+ 
+ 	while (nblocks > 0) {
+ 		blake2s_increment_counter(state, inc);
++#ifdef __K3_NATIVE_T27__
++		for (i = 0; i < 16; i++)
++			m[i] = k3_b2_load(block + 4 * i);
++		for (i = 0; i < 8; i++)
++			v[i] = state->h[i];
++#else
+ 		memcpy(m, block, BLAKE2S_BLOCK_SIZE);
+ 		le32_to_cpu_array(m, ARRAY_SIZE(m));
+ 		memcpy(v, state->h, 32);
++#endif
+ 		v[ 8] = BLAKE2S_IV0;
+ 		v[ 9] = BLAKE2S_IV1;
+ 		v[10] = BLAKE2S_IV2;
+ 		v[11] = BLAKE2S_IV3;
++#ifdef __K3_NATIVE_T27__
++		v[12] = k3_b2_xor(BLAKE2S_IV4, state->t[0]);
++		v[13] = k3_b2_xor(BLAKE2S_IV5, state->t[1]);
++		v[14] = k3_b2_xor(BLAKE2S_IV6, state->f[0]);
++		v[15] = k3_b2_xor(BLAKE2S_IV7, state->f[1]);
++
++#define G(r, i, a, b, c, d) do { \
++	a = (a + b + m[blake2s_sigma[r][2 * i]]) % K3_B2_MOD; \
++	d = k3_b2_rotate(k3_b2_xor(d, a), 65536); \
++	c = (c + d) % K3_B2_MOD; \
++	b = k3_b2_rotate(k3_b2_xor(b, c), 4096); \
++	a = (a + b + m[blake2s_sigma[r][2 * i + 1]]) % K3_B2_MOD; \
++	d = k3_b2_rotate(k3_b2_xor(d, a), 256); \
++	c = (c + d) % K3_B2_MOD; \
++	b = k3_b2_rotate(k3_b2_xor(b, c), 128); \
++} while (0)
++#else
+ 		v[12] = BLAKE2S_IV4 ^ state->t[0];
+ 		v[13] = BLAKE2S_IV5 ^ state->t[1];
+@@ -72,4 +120,5 @@
+ 	b = ror32(b ^ c, 7); \
+ } while (0)
++#endif
+ 
+ #define ROUND(r) do { \
+@@ -83,4 +132,8 @@
+ 	G(r, 7, v[3], v[ 4], v[ 9], v[14]); \
+ } while (0)
++#ifdef __K3_NATIVE_T27__
++		for (int round = 0; round < 10; round++)
++			ROUND(round);
++#else
+ 		ROUND(0);
+ 		ROUND(1);
+@@ -93,4 +146,5 @@
+ 		ROUND(8);
+ 		ROUND(9);
++#endif
+ 
+ #undef G
+@@ -98,5 +152,9 @@
+ 
+ 		for (i = 0; i < 8; ++i)
++#ifdef __K3_NATIVE_T27__
++			state->h[i] = k3_b2_xor(state->h[i], k3_b2_xor(v[i], v[i + 8]));
++#else
+ 			state->h[i] ^= v[i] ^ v[i + 8];
++#endif
+ 
+ 		block += BLAKE2S_BLOCK_SIZE;
+@@ -113,5 +171,9 @@
+ static inline void blake2s_set_lastblock(struct blake2s_state *state)
+ {
++#ifdef __K3_NATIVE_T27__
++	state->f[0] = K3_B2_MOD - 1;
++#else
+ 	state->f[0] = -1;
++#endif
+ }
+ 
+@@ -142,11 +204,20 @@
+ void blake2s_final(struct blake2s_state *state, u8 *out)
+ {
+-	WARN_ON(IS_ENABLED(DEBUG) && !out);
++#if IS_ENABLED(DEBUG)
++	WARN_ON(!out);
++#endif
+ 	blake2s_set_lastblock(state);
+ 	memset(state->buf + state->buflen, 0,
+ 	       BLAKE2S_BLOCK_SIZE - state->buflen); /* Padding */
+ 	blake2s_compress(state, state->buf, 1, state->buflen);
++#ifdef __K3_NATIVE_T27__
++	for (int i = 0; i < state->outlen; i++) {
++		out[i].octets[0] = state->h[i / 4] % 256;
++		state->h[i / 4] /= 256;
++	}
++#else
+ 	cpu_to_le32_array(state->h, ARRAY_SIZE(state->h));
+ 	memcpy(out, state->h, state->outlen);
++#endif
+ 	memzero_explicit(state, sizeof(*state));
+ }
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -642,8 +642,16 @@
+ 	unsigned int init_bits;
+ } input_pool = {
++#ifdef __K3_NATIVE_T27__
++	.hash = {
++		.h = { K3_B2_POOL_IV0, BLAKE2S_IV1, BLAKE2S_IV2, BLAKE2S_IV3,
++		       BLAKE2S_IV4, BLAKE2S_IV5, BLAKE2S_IV6, BLAKE2S_IV7 },
++		.outlen = BLAKE2S_HASH_SIZE,
++	},
++#else
+ 	.hash.h = { BLAKE2S_IV0 ^ (0x01010000 | BLAKE2S_HASH_SIZE),
+ 		    BLAKE2S_IV1, BLAKE2S_IV2, BLAKE2S_IV3, BLAKE2S_IV4,
+ 		    BLAKE2S_IV5, BLAKE2S_IV6, BLAKE2S_IV7 },
+ 	.hash.outlen = BLAKE2S_HASH_SIZE,
++#endif
+ 	.lock = __SPIN_LOCK_UNLOCKED(input_pool.lock),
+ };
