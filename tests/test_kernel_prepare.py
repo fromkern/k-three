@@ -1007,6 +1007,15 @@ halt
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        caches=build_unit('mm','kmalloc_boot')
+        requires(caches,{'fn_do_kmem_cache_create','fn_kmem_cache_alloc_noprof','fn_k3_get_order','fn_panic'})
+        info=next(x['offset'] for x in caches['symbols'] if x['name']=='g_kmalloc_info')
+        names=1 if 'CONFIG_SLUB_TINY=y' in (out/'.config').read_text().splitlines() else 2
+        refs={r['offset'] for r in caches['relocations']}
+        for index in range(2,8):
+            row=info+index*(names+1)
+            if caches['words'][row+names]!=3**index or not set(range(row,row+names))<=refs:
+                raise ValueError('invalid native kmalloc cache row '+str(index))
         # One contiguous callback table per built-in scheduling class.
         stride=None
         for name,unit in [('idle','idle'),('rt','rt_policy'),('stop','stop_task')]:

@@ -1,0 +1,300 @@
+--- a/mm/Makefile
++++ b/mm/Makefile
+@@ -149,2 +149,3 @@
+ 
+ obj-$(CONFIG_K3) += slab_large.o
++obj-$(CONFIG_K3) += kmalloc_boot.o
+--- a/mm/slab.h
++++ b/mm/slab.h
+@@ -2,6 +2,11 @@
+ #ifndef MM_SLAB_H
+ #define MM_SLAB_H
+-
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_slab_geometry.h>
++#endif
++
++#ifndef __K3_NATIVE_T27__
+ #include <linux/reciprocal_div.h>
++#endif
+ #include <linux/list_lru.h>
+ #include <linux/local_lock.h>
+@@ -75,4 +80,5 @@
+ 					union {
+ 						unsigned long counters;
++#ifndef __K3_NATIVE_T27__
+ 						struct {
+ 							unsigned inuse:16;
+@@ -85,4 +91,5 @@
+ 							unsigned frozen:1;
+ 						};
++#endif
+ 					};
+ 				};
+@@ -248,5 +255,7 @@
+ 	unsigned int size;		/* Object size including metadata */
+ 	unsigned int object_size;	/* Object size without metadata */
++#ifndef __K3_NATIVE_T27__
+ 	struct reciprocal_value reciprocal_size;
++#endif
+ 	unsigned int offset;		/* Free pointer offset */
+ #ifdef CONFIG_SLUB_CPU_PARTIAL
+@@ -318,5 +327,9 @@
+ 	void *object = x - (x - slab_address(slab)) % cache->size;
+ 	void *last_object = slab_address(slab) +
++#ifdef __K3_NATIVE_T27__
++		(k3_slab_capacity(READ_ONCE(slab->counters)) - 1) * cache->size;
++#else
+ 		(slab->objects - 1) * cache->size;
++#endif
+ 	void *result = (unlikely(object > last_object)) ? last_object : object;
+ 
+@@ -329,6 +342,10 @@
+ 					  void *addr, void *obj)
+ {
++#ifdef __K3_NATIVE_T27__
++	return ((unsigned long)kasan_reset_tag(obj) - (unsigned long)addr) / cache->size;
++#else
+ 	return reciprocal_divide(kasan_reset_tag(obj) - addr,
+ 				 cache->reciprocal_size);
++#endif
+ }
+ 
+@@ -344,5 +361,9 @@
+ 				const struct slab *slab)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_slab_capacity(READ_ONCE(slab->counters));
++#else
+ 	return slab->objects;
++#endif
+ }
+ 
+@@ -408,8 +429,12 @@
+ 	if (!b)
+ 		b = &kmalloc_caches[type];
++#ifdef __K3_NATIVE_T27__
++	index = __kmalloc_index(size, false);
++#else
+ 	if (size <= 192)
+ 		index = kmalloc_size_index[size_index_elem(size)];
+ 	else
+ 		index = fls(size - 1);
++#endif
+ 
+ 	return (*b)[index];
+--- a/mm/slab_common.c
++++ b/mm/slab_common.c
+@@ -38,8 +38,12 @@
+ #include <trace/events/kmem.h>
+ 
++#ifndef __K3_NATIVE_T27__
+ enum slab_state slab_state;
+ LIST_HEAD(slab_caches);
++#endif
+ DEFINE_MUTEX(slab_mutex);
++#ifndef __K3_NATIVE_T27__
+ struct kmem_cache *kmem_cache;
++#endif
+ 
+ /*
+@@ -613,8 +617,10 @@
+ EXPORT_SYMBOL(kmem_cache_shrink);
+ 
++#ifndef __K3_NATIVE_T27__
+ bool slab_is_available(void)
+ {
+ 	return slab_state >= UP;
+ }
++#endif
+ 
+ #ifdef CONFIG_PRINTK
+@@ -697,4 +703,5 @@
+ #endif
+ 
++#ifndef __K3_NATIVE_T27__
+ /* Create a cache during boot when no slab services are available yet */
+ void __init create_boot_cache(struct kmem_cache *s, const char *name,
+@@ -1041,4 +1048,5 @@
+ 						       0, SLAB_NO_MERGE, NULL);
+ }
++#endif
+ 
+ /**
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -8073,5 +8073,7 @@
+ 	size = ALIGN(size, s->align);
+ 	s->size = size;
++#ifndef __K3_NATIVE_T27__
+ 	s->reciprocal_size = reciprocal_value(size);
++#endif
+ 	order = calculate_order(size);
+ 
+@@ -8611,5 +8613,7 @@
+ 
+ 	/* Now we can use the kmem_cache to allocate kmalloc slabs */
++#ifndef __K3_NATIVE_T27__
+ 	setup_kmalloc_cache_index_table();
++#endif
+ 	create_kmalloc_caches();
+ 
+diff --git a/mm/kmalloc_boot.c b/mm/kmalloc_boot.c
+new file mode 100644
+--- /dev/null
++++ b/mm/kmalloc_boot.c
+@@ -0,0 +1,154 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Slab allocator functions that are independent of the allocator strategy
++ *
++ * (C) 2012 Christoph Lameter <cl@gentwo.org>
++ */
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#include <linux/mm.h>
++#include <linux/slab.h>
++#include <linux/bit_spinlock.h>
++#include "slab.h"
++
++#if defined(CONFIG_MEMCG) || defined(CONFIG_ZONE_DMA) || defined(CONFIG_SLAB_OBJ_EXT)
++#error K3 needs additional kmalloc cache types for this configuration
++#endif
++static_assert(KMALLOC_SHIFT_LOW == 2 && KMALLOC_SHIFT_HIGH == 7);
++static_assert(ARCH_DMA_MINALIGN == 1 && ARCH_SLAB_MINALIGN == 1);
++enum slab_state slab_state;
++LIST_HEAD(slab_caches);
++struct kmem_cache *kmem_cache;
++bool slab_is_available(void)
++{
++	return slab_state >= UP;
++}
++static unsigned int calculate_alignment(slab_flags_t flags,
++		unsigned int align, unsigned int size)
++{
++	/*
++	 * If the user wants hardware cache aligned objects then follow that
++	 * suggestion if the object is sufficiently large.
++	 *
++	 * The hardware cache alignment cannot override the specified
++	 * alignment though. If that is greater then use it.
++	 */
++	if (flags & SLAB_HWCACHE_ALIGN) {
++		unsigned int ralign;
++
++		ralign = cache_line_size();
++		while (size <= ralign / 3)
++			ralign /= 3;
++		align = max(align, ralign);
++	}
++
++	align = max(align, arch_slab_minalign());
++
++	return ALIGN(align, sizeof(void *));
++}
++/* Create a cache during boot when no slab services are available yet */
++void __init create_boot_cache(struct kmem_cache *s, const char *name,
++		unsigned int size, slab_flags_t flags,
++		unsigned int useroffset, unsigned int usersize)
++{
++	int err;
++	unsigned int align = ARCH_KMALLOC_MINALIGN;
++	struct kmem_cache_args kmem_args = {};
++
++	/* The T27 caches are exact powers of three. For a kmalloc object,
++	 * the size itself is its required natural alignment. */
++	if (flags & SLAB_KMALLOC)
++		align = max(align, size);
++	kmem_args.align = calculate_alignment(flags, align, size);
++
++#ifdef CONFIG_HARDENED_USERCOPY
++	kmem_args.useroffset = useroffset;
++	kmem_args.usersize = usersize;
++#endif
++
++	err = do_kmem_cache_create(s, name, size, &kmem_args, flags);
++
++	if (err)
++		panic("Creation of kmalloc slab %s size=%u failed. Reason %d\n",
++					name, size, err);
++
++	s->refcount = -1;	/* Exempt from merging for now */
++}
++
++static struct kmem_cache *__init create_kmalloc_cache(const char *name,
++						      unsigned int size,
++						      slab_flags_t flags)
++{
++	struct kmem_cache *s = kmem_cache_zalloc(kmem_cache, GFP_NOWAIT);
++
++	if (!s)
++		panic("Out of memory when creating slab %s\n", name);
++
++	create_boot_cache(s, name, size, flags | SLAB_KMALLOC, 0, size);
++	list_add(&s->list, &slab_caches);
++	s->refcount = 1;
++	return s;
++}
++
++kmem_buckets kmalloc_caches[NR_KMALLOC_TYPES] __ro_after_init =
++{ /* initialization for https://llvm.org/pr42570 */ };
++EXPORT_SYMBOL(kmalloc_caches);
++size_t kmalloc_size_roundup(size_t size)
++{
++	if (size && size <= KMALLOC_MAX_CACHE_SIZE) {
++		/*
++		 * The flags don't matter since size_index is common to all.
++		 * Neither does the caller for just getting ->object_size.
++		 */
++		return kmalloc_slab(size, NULL, GFP_KERNEL, 0)->object_size;
++	}
++
++	/* Above the smaller buckets, size is a multiple of page size. */
++	if (size && size <= KMALLOC_MAX_SIZE)
++		return PAGE_SIZE << get_order(size);
++
++	/*
++	 * Return 'size' for 0 - kmalloc() returns ZERO_SIZE_PTR
++	 * and very large size - kmalloc() may fail.
++	 */
++	return size;
++
++}
++EXPORT_SYMBOL(kmalloc_size_roundup);
++/* The normal and reclaimable caches share indices, not names. */
++#ifdef CONFIG_SLUB_TINY
++#define INIT_KMALLOC_INFO(n) { .name[KMALLOC_NORMAL] = "kmalloc-" #n, .size = n }
++#else
++#define INIT_KMALLOC_INFO(n) { .name[KMALLOC_NORMAL] = "kmalloc-" #n, \
++	.name[KMALLOC_RECLAIM] = "kmalloc-rcl-" #n, .size = n }
++#endif
++
++const struct kmalloc_info_struct kmalloc_info[] __initconst = {
++	[2] = INIT_KMALLOC_INFO(9),
++	[3] = INIT_KMALLOC_INFO(27),
++	[4] = INIT_KMALLOC_INFO(81),
++	[5] = INIT_KMALLOC_INFO(243),
++	[6] = INIT_KMALLOC_INFO(729),
++	[7] = INIT_KMALLOC_INFO(2187),
++};
++
++static void __init new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
++{
++	slab_flags_t flags = 0;
++	if (KMALLOC_RECLAIM != KMALLOC_NORMAL && type == KMALLOC_RECLAIM)
++		flags |= SLAB_RECLAIM_ACCOUNT;
++	kmalloc_caches[type][idx] = create_kmalloc_cache(kmalloc_info[idx].name[type],
++							kmalloc_info[idx].size, flags);
++}
++
++void __init create_kmalloc_caches(void)
++{
++	enum kmalloc_cache_type type;
++	int i;
++
++	for (type = KMALLOC_NORMAL; type < NR_KMALLOC_TYPES; type++)
++		for (i = KMALLOC_SHIFT_LOW; i <= KMALLOC_SHIFT_HIGH; i++)
++			new_kmalloc_cache(i, type);
++	slab_state = UP;
++}

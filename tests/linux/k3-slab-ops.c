@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include <linux/slab.h>
 #include <asm/k3_large_gfp.h>
+#include <asm/k3_slab_geometry.h>
 
 int k3_slab_ops(void);
 int k3_slab_ops(void)
@@ -33,5 +34,11 @@ int k3_slab_ops(void)
     if (k3_large_gfp(__GFP_BITS_MASK) !=
         __GFP_BITS_MASK - __GFP_DMA32 - __GFP_HIGHMEM) return 12;
     if (get_order(2188) != 2 || get_order(6561) != 2 || get_order(6562) != 3) return 13;
+    unsigned long snapshot = k3_slab_pack(0, 32767, true);
+    if (k3_slab_used(snapshot) || k3_slab_capacity(snapshot) != 32767 ||
+        !k3_slab_frozen(snapshot)) return 14;
+    snapshot = k3_slab_pack(32767, 32767, false);
+    if (k3_slab_used(snapshot) != 32767 || k3_slab_capacity(snapshot) != 32767 ||
+        k3_slab_frozen(snapshot)) return 15;
     return 0;
 }
