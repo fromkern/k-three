@@ -1,0 +1,416 @@
+--- a/include/linux/kernel_stat.h
++++ b/include/linux/kernel_stat.h
+@@ -35,5 +35,9 @@
+ 
+ struct kernel_cpustat {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 cpustat[NR_STATS];
++#else
+ 	u64 cpustat[NR_STATS];
++#endif
+ };
+ 
+@@ -111,4 +115,24 @@
+ extern void kcpustat_cpu_fetch(struct kernel_cpustat *dst, int cpu);
+ #else
++#ifdef __K3_NATIVE_T27__
++#include <asm/irqflags.h>
++static inline __k3_u54 kcpustat_field(struct kernel_cpustat *kcpustat,
++				     enum cpu_usage_stat usage, int cpu)
++{
++	unsigned long flags = arch_local_irq_save();
++	__k3_u54 value = kcpustat->cpustat[usage];
++
++	arch_local_irq_restore(flags);
++	return value;
++}
++
++static inline void kcpustat_cpu_fetch(struct kernel_cpustat *dst, int cpu)
++{
++	unsigned long flags = arch_local_irq_save();
++
++	*dst = kcpustat_cpu(cpu);
++	arch_local_irq_restore(flags);
++}
++#else
+ static inline u64 kcpustat_field(struct kernel_cpustat *kcpustat,
+ 				 enum cpu_usage_stat usage, int cpu)
+@@ -121,7 +145,17 @@
+ 	*dst = kcpustat_cpu(cpu);
+ }
++#endif
+ 
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++extern void account_user_time(struct task_struct *, __k3_u54);
++extern void account_guest_time(struct task_struct *, __k3_u54);
++extern void account_system_time(struct task_struct *, int, __k3_u54);
++extern void account_system_index_time(struct task_struct *, __k3_u54,
++				      enum cpu_usage_stat);
++extern void account_steal_time(__k3_u54);
++extern void account_idle_time(__k3_u54);
++#else
+ extern void account_user_time(struct task_struct *, u64);
+ extern void account_guest_time(struct task_struct *, u64);
+@@ -131,4 +165,5 @@
+ extern void account_steal_time(u64);
+ extern void account_idle_time(u64);
++#endif
+ extern u64 get_idle_time(struct kernel_cpustat *kcs, int cpu);
+ 
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -47,3 +47,3 @@
+ obj-$(CONFIG_K3) += rt_policy.o stop_task.o
+ obj-$(CONFIG_K3) += runtime.o
+-obj-$(CONFIG_K3) += cpudeadline.o
++obj-$(CONFIG_K3) += cpudeadline.o cputime.o
+--- a/kernel/sched/build_policy.c
++++ b/kernel/sched/build_policy.c
+@@ -76,5 +76,7 @@
+ #endif
+ 
++#ifndef __K3_NATIVE_T27__
+ #include "cputime.c"
++#endif
+ #include "deadline.c"
+ 
+--- a/kernel/sched/cputime.c
++++ b/kernel/sched/cputime.c
+@@ -3,4 +3,12 @@
+  * Simple CPU accounting cgroup controller
+  */
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_IRQ_TIME_ACCOUNTING) || defined(CONFIG_VIRT_CPU_ACCOUNTING) || defined(CONFIG_PARAVIRT) || defined(CONFIG_CGROUPS) || defined(CONFIG_SMP)
++#error "K3 tick accounting requires UP without virtual, steal, cgroup or separate IRQ clocks"
++#endif
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/sched/cputime.h>
+ #include <linux/tsacct_kern.h>
+@@ -95,13 +103,29 @@
+ #else /* !CONFIG_IRQ_TIME_ACCOUNTING: */
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_pelt.h>
++
++static inline void k3_account_add(__k3_u54 *counter, __k3_u54 amount)
++{
++	unsigned long flags = arch_local_irq_save();
++
++	*counter = k3_pelt_add(*counter, amount);
++	arch_local_irq_restore(flags);
++}
++#else
+ static u64 irqtime_tick_accounted(u64 dummy)
+ {
+ 	return 0;
+ }
++#endif
+ 
+ #endif /* !CONFIG_IRQ_TIME_ACCOUNTING */
+ 
+ static inline void task_group_account_field(struct task_struct *p, int index,
++#ifdef __K3_NATIVE_T27__
++					    __k3_u54 tmp)
++#else
+ 					    u64 tmp)
++#endif
+ {
+ 	/*
+@@ -111,7 +135,11 @@
+ 	 *
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	k3_account_add(&kcpustat_this_cpu->cpustat[index], tmp);
++#else
+ 	__this_cpu_add(kernel_cpustat.cpustat[index], tmp);
+ 
+ 	cgroup_account_cputime_field(p, index, tmp);
++#endif
+ }
+ 
+@@ -121,10 +149,18 @@
+  * @cputime: the CPU time spent in user space since the last update
+  */
++#ifdef __K3_NATIVE_T27__
++void account_user_time(struct task_struct *p, __k3_u54 cputime)
++#else
+ void account_user_time(struct task_struct *p, u64 cputime)
++#endif
+ {
+ 	int index;
+ 
+ 	/* Add user time to process. */
++#ifdef __K3_NATIVE_T27__
++	k3_account_add(&p->utime, cputime);
++#else
+ 	p->utime += cputime;
++#endif
+ 	account_group_user_time(p, cputime);
+ 
+@@ -143,20 +179,44 @@
+  * @cputime: the CPU time spent in virtual machine since the last update
+  */
++#ifdef __K3_NATIVE_T27__
++void account_guest_time(struct task_struct *p, __k3_u54 cputime)
++#else
+ void account_guest_time(struct task_struct *p, u64 cputime)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 *cpustat = kcpustat_this_cpu->cpustat;
++#else
+ 	u64 *cpustat = kcpustat_this_cpu->cpustat;
++#endif
+ 
+ 	/* Add guest time to process. */
++#ifdef __K3_NATIVE_T27__
++	k3_account_add(&p->utime, cputime);
++#else
+ 	p->utime += cputime;
++#endif
+ 	account_group_user_time(p, cputime);
++#ifdef __K3_NATIVE_T27__
++	k3_account_add(&p->gtime, cputime);
++#else
+ 	p->gtime += cputime;
++#endif
+ 
+ 	/* Add guest time to cpustat. */
+ 	if (task_nice(p) > 0) {
+ 		task_group_account_field(p, CPUTIME_NICE, cputime);
++#ifdef __K3_NATIVE_T27__
++		k3_account_add(&cpustat[CPUTIME_GUEST_NICE], cputime);
++#else
+ 		cpustat[CPUTIME_GUEST_NICE] += cputime;
++#endif
+ 	} else {
+ 		task_group_account_field(p, CPUTIME_USER, cputime);
++#ifdef __K3_NATIVE_T27__
++		k3_account_add(&cpustat[CPUTIME_GUEST], cputime);
++#else
+ 		cpustat[CPUTIME_GUEST] += cputime;
++#endif
+ 	}
+ }
+@@ -169,8 +229,16 @@
+  */
+ void account_system_index_time(struct task_struct *p,
++#ifdef __K3_NATIVE_T27__
++			       __k3_u54 cputime, enum cpu_usage_stat index)
++#else
+ 			       u64 cputime, enum cpu_usage_stat index)
++#endif
+ {
+ 	/* Add system time to process. */
++#ifdef __K3_NATIVE_T27__
++	k3_account_add(&p->stime, cputime);
++#else
+ 	p->stime += cputime;
++#endif
+ 	account_group_system_time(p, cputime);
+ 
+@@ -188,5 +256,9 @@
+  * @cputime: the CPU time spent in kernel space since the last update
+  */
++#ifdef __K3_NATIVE_T27__
++void account_system_time(struct task_struct *p, int hardirq_offset, __k3_u54 cputime)
++#else
+ void account_system_time(struct task_struct *p, int hardirq_offset, u64 cputime)
++#endif
+ {
+ 	int index;
+@@ -211,9 +283,21 @@
+  * @cputime: the CPU time spent in involuntary wait
+  */
++#ifdef __K3_NATIVE_T27__
++void account_steal_time(__k3_u54 cputime)
++#else
+ void account_steal_time(u64 cputime)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 *cpustat = kcpustat_this_cpu->cpustat;
++#else
+ 	u64 *cpustat = kcpustat_this_cpu->cpustat;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	k3_account_add(&cpustat[CPUTIME_STEAL], cputime);
++#else
+ 	cpustat[CPUTIME_STEAL] += cputime;
++#endif
+ }
+ 
+@@ -222,13 +306,29 @@
+  * @cputime: the CPU time spent in idle wait
+  */
++#ifdef __K3_NATIVE_T27__
++void account_idle_time(__k3_u54 cputime)
++#else
+ void account_idle_time(u64 cputime)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 *cpustat = kcpustat_this_cpu->cpustat;
++#else
+ 	u64 *cpustat = kcpustat_this_cpu->cpustat;
++#endif
+ 	struct rq *rq = this_rq();
+ 
+ 	if (atomic_read(&rq->nr_iowait) > 0)
++#ifdef __K3_NATIVE_T27__
++		k3_account_add(&cpustat[CPUTIME_IOWAIT], cputime);
++#else
+ 		cpustat[CPUTIME_IOWAIT] += cputime;
++#endif
+ 	else
++#ifdef __K3_NATIVE_T27__
++		k3_account_add(&cpustat[CPUTIME_IDLE], cputime);
++#else
+ 		cpustat[CPUTIME_IDLE] += cputime;
++#endif
+ }
+ 
+@@ -253,4 +353,5 @@
+  * occasion account more time than the calling functions think elapsed.
+  */
++#ifndef __K3_NATIVE_T27__
+ static __always_inline u64 steal_account_process_time(u64 maxtime)
+ {
+@@ -287,4 +388,5 @@
+ 	return accounted;
+ }
++#endif
+ 
+ #ifdef __K3_NATIVE_T27__
+@@ -482,31 +584,4 @@
+ }
+ 
+-#ifdef __K3_NATIVE_T27__
+-void cputime_adjust(struct task_cputime *curr, struct prev_cputime *prev,
+-		    __k3_u54 *ut, __k3_u54 *st)
+-{
+-	unsigned long flags;
+-
+-	raw_spin_lock_irqsave(&prev->lock, flags);
+-	if (!k3_cputime_adjust(&curr->utime, &curr->stime, &curr->sum_exec_runtime,
+-			       &prev->utime, &prev->stime))
+-		__builtin_trap();
+-	ut->low = prev->utime.low;
+-	ut->high = prev->utime.high;
+-	st->low = prev->stime.low;
+-	st->high = prev->stime.high;
+-	raw_spin_unlock_irqrestore(&prev->lock, flags);
+-}
+-
+-void task_cputime_adjusted(struct task_struct *p, __k3_u54 *ut, __k3_u54 *st)
+-{
+-	struct task_cputime cputime;
+-
+-	k3_read_sum_exec_runtime(p, &cputime.sum_exec_runtime);
+-	if (task_cputime(p, &cputime.utime, &cputime.stime))
+-		k3_task_sched_runtime(p, &cputime.sum_exec_runtime);
+-	cputime_adjust(&cputime, &p->prev_cputime, ut, st);
+-}
+-#else
+ void cputime_adjust(struct task_cputime *curr, struct prev_cputime *prev,
+ 		    u64 *ut, u64 *st)
+@@ -521,5 +596,4 @@
+ 	*st = p->stime;
+ }
+-#endif
+ EXPORT_SYMBOL_GPL(task_cputime_adjusted);
+ 
+@@ -543,5 +617,9 @@
+ void account_process_tick(struct task_struct *p, int user_tick)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 cputime = { TICK_NSEC, 0 };
++#else
+ 	u64 cputime, steal;
++#endif
+ 
+ 	if (vtime_accounting_enabled_this_cpu())
+@@ -553,4 +631,5 @@
+ 	}
+ 
++#ifndef __K3_NATIVE_T27__
+ 	cputime = TICK_NSEC;
+ 	steal = steal_account_process_time(ULONG_MAX);
+@@ -560,4 +639,5 @@
+ 
+ 	cputime -= steal;
++#endif
+ 
+ 	if (user_tick)
+@@ -575,5 +655,9 @@
+ void account_idle_ticks(unsigned long ticks)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 cputime;
++#else
+ 	u64 cputime, steal;
++#endif
+ 
+ 	if (irqtime_enabled()) {
+@@ -582,4 +666,7 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	cputime = k3_pelt_ratio((__k3_u54){ ticks, 0 }, TICK_NSEC, 1);
++#else
+ 	cputime = ticks * TICK_NSEC;
+ 	steal = steal_account_process_time(ULONG_MAX);
+@@ -589,4 +676,5 @@
+ 
+ 	cputime -= steal;
++#endif
+ 	account_idle_time(cputime);
+ }
+@@ -612,4 +700,31 @@
+  * Assuming that rtime_i+1 >= rtime_i.
+  */
++#ifdef __K3_NATIVE_T27__
++void cputime_adjust(struct task_cputime *curr, struct prev_cputime *prev,
++		    __k3_u54 *ut, __k3_u54 *st)
++{
++	unsigned long flags;
++
++	raw_spin_lock_irqsave(&prev->lock, flags);
++	if (!k3_cputime_adjust(&curr->utime, &curr->stime, &curr->sum_exec_runtime,
++			       &prev->utime, &prev->stime))
++		__builtin_trap();
++	ut->low = prev->utime.low;
++	ut->high = prev->utime.high;
++	st->low = prev->stime.low;
++	st->high = prev->stime.high;
++	raw_spin_unlock_irqrestore(&prev->lock, flags);
++}
++
++void task_cputime_adjusted(struct task_struct *p, __k3_u54 *ut, __k3_u54 *st)
++{
++	struct task_cputime cputime;
++
++	k3_read_sum_exec_runtime(p, &cputime.sum_exec_runtime);
++	if (task_cputime(p, &cputime.utime, &cputime.stime))
++		k3_task_sched_runtime(p, &cputime.sum_exec_runtime);
++	cputime_adjust(&cputime, &p->prev_cputime, ut, st);
++}
++#else
+ void cputime_adjust(struct task_cputime *curr, struct prev_cputime *prev,
+ 		    u64 *ut, u64 *st)
+@@ -700,4 +815,5 @@
+ 	cputime_adjust(&cputime, &p->prev_cputime, ut, st);
+ }
++#endif
+ EXPORT_SYMBOL_GPL(task_cputime_adjusted);
+ 
