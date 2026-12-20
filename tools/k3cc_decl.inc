@@ -45,7 +45,11 @@ static void constant_object_address(int n,int64_t *value,char *reference)
     if(e->kind==EX_VARIABLE && !e->local) {
         snprintf(reference,MAX_IDENT+16,"g_%s",g_globals[e->reference]);return;
     }
-    if(e->kind==EX_FUNCTION) { snprintf(reference,MAX_IDENT+16,"fn_%s",e->name);return; }
+    if(e->kind==EX_FUNCTION) {
+        g_functions[find_function(e->name)].reachable=true;
+        snprintf(reference,MAX_IDENT+16,"fn_%s",e->name);
+        return;
+    }
     if(e->kind==EX_STRING) { g_addressed_literal[e->value]=true;snprintf(reference,MAX_IDENT+16,"__str_%lld",(long long)e->value);return; }
     if(e->kind==EX_DEREFERENCE) { constant_pointer_node(e->left,value,reference);return; }
     if(e->kind==EX_MEMBER) {
@@ -879,6 +883,13 @@ static void emit_reachable_inlines(FILE *out)
     bool changed;
     do {
         changed=false;
+        for(size_t i=0;i<g_address_count;i++) {
+            address_use use=g_address_uses[i];
+            if(g_functions[use.owner].reachable && !g_functions[use.target].reachable) {
+                g_functions[use.target].reachable=true;
+                changed=true;
+            }
+        }
         for(size_t i=0;i<g_call_count;i++) {
             function_call *call=&g_calls[i];
             if(call->unevaluated || call->callee<0 || g_functions[call->callee].reachable) continue;

@@ -253,7 +253,7 @@ static int parse_postfix_node(int n)
                     int index=find_function(name);
                     if(g_functions[index].contract.force_inline)
                         type_error("cannot take address of forced inline template");
-                    g_functions[index].reachable=true;
+                    record_address_use(index);
                 }
                 goto postfix_tail;
             }
@@ -430,7 +430,7 @@ direct_call:
                 if(f<0) { fprintf(stderr,"k3cc:%d: error: undeclared variable '%s'\n",tok->line,name);exit(1); }
                 if(g_functions[f].contract.force_inline)
                     type_error("cannot take address of forced inline template");
-                g_functions[f].reachable=true; /* address taken */
+                record_address_use(f);
                 n=new_expression(EX_FUNCTION,declared_function_type(f),-1,-1);
                 snprintf(g_nodes[n].name,MAX_IDENT,"%s",name);
             } else {

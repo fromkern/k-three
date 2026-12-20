@@ -84,6 +84,27 @@ int main(void) {
         source.write_text('''const int readonly=1;int value=41;int *pointer=&value;int zero[9];
 int main(void){if(zero[0] || zero[8])return -1;zero[2]=*pointer+readonly;return zero[2];}''')
         self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',source,'-o',obj]);return obj
+    def test_callback_edges_follow_deferred_callers(self):
+        unit=self.path/'callbacks.c'
+        unit.write_text("""
+extern int absent(void);
+extern void install(int (*fn)(void));
+static int dead(void){return absent();}
+static inline void never(void){install(dead);}
+static int live(void){return 42;}
+static void register_it(void){install(live);}
+static int stored(void){return 7;}
+int (*handler)(void)=stored;
+void root(void){register_it();}
+""")
+        obj=unit.with_suffix('.o')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+        native=read_object(obj)
+        names={s['name'] for s in native['symbols']}
+        self.assertTrue({'fn_stored','fn_live','fn_register_it'}<=names)
+        self.assertFalse({'fn_dead','fn_never'} & names)
+        self.assertNotIn('fn_absent',{r['symbol'] for r in native['relocations']})
+
     def test_private_call_closure_in_sectioned_objects(self):
         src=self.path/'closure.c'
         obj=src.with_suffix('.o')

@@ -195,6 +195,23 @@ static size_t g_function_count;
 static int g_inline_caller=-1;
 static FILE *g_inline_code;
 static bool g_asm_function_refs;
+/* Address uses in deferred bodies follow the same reachability graph as
+ * calls. Static data relocations remain unconditional roots. */
+typedef struct { int owner, target; } address_use;
+static address_use g_address_uses[MAX_TOKENS];
+static size_t g_address_count;
+static void record_address_use(int target)
+{
+    if(g_inline_caller<0 || !g_sections || !g_link_symbols)
+        g_functions[target].reachable=true;
+    else {
+        if(g_address_count==MAX_TOKENS) {
+            fprintf(stderr,"k3cc: function address use capacity exceeded\n");
+            exit(1);
+        }
+        g_address_uses[g_address_count++]=(address_use){g_inline_caller,target};
+    }
+}
 static function_call g_calls[MAX_TOKENS];
 static size_t g_call_count;
 
