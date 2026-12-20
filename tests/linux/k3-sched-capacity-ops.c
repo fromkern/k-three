@@ -9,6 +9,13 @@ static struct k3_sched_features features = {{
 #undef SCHED_FEAT
 static struct static_key_true on = STATIC_KEY_TRUE_INIT;
 static struct static_key_false off = STATIC_KEY_FALSE_INIT;
+#include <asm/k3_sched_debug.h>
+#include <linux/sched/loadavg.h>
+static bool different(const char *a, const char *b)
+{
+    while (*a && *a == *b) { ++a; ++b; }
+    return *a != *b;
+}
 int k3_sched_capacity_ops(void);
 int k3_sched_capacity_ops(void)
 {
@@ -90,5 +97,18 @@ int k3_sched_capacity_ops(void)
     if (static_key_enabled(&on.key) || !static_key_enabled(&off.key)) return 33;
     atomic_set(&off.key.enabled, 0);
     atomic_set(&on.key.enabled, 1);
+    if (calc_load(ULONG_MAX, EXP_1, ULONG_MAX) != ULONG_MAX) return 34;
+    if (calc_load(0, EXP_1, FIXED_1) != 164 ||
+        calc_load(0, EXP_5, 1) != 1 || calc_load(1, EXP_15, 0) != 0) return 35;
+    if (LOAD_INT(3072UL) != 1 || LOAD_FRAC(3072UL) != 50) return 36;
+    char text[28];
+    k3_sched_number(text, k3_rq_sub(zero, one), true);
+    if (different(text, "0.000001")) return 37;
+    k3_sched_number(text, k3_rq_sub(zero, (__k3_u54){1000003, 0}), true);
+    if (different(text, "-1.000003")) return 38;
+    k3_sched_number(text, runtime, true);
+    if (different(text, "7625597.484987")) return 39;
+    k3_sched_number(text, k3_rq_sub(zero, one), false);
+    if (different(text, "-1")) return 40;
     return 0;
 }

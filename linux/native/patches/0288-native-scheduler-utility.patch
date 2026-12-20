@@ -1,0 +1,735 @@
+--- a/include/linux/sched/loadavg.h
++++ b/include/linux/sched/loadavg.h
+@@ -17,5 +17,10 @@
+ 
+ #define FSHIFT		11		/* nr of bits of precision */
++#ifdef __K3_NATIVE_T27__
++/* The published decay coefficients are fractions of 2048. */
++#define FIXED_1 2048UL
++#else
+ #define FIXED_1		(1<<FSHIFT)	/* 1.0 as fixed-point */
++#endif
+ #define LOAD_FREQ	(5*HZ+1)	/* 5 sec intervals */
+ #define EXP_1		1884		/* 1/exp(5sec/1min) as fixed-point */
+@@ -29,4 +34,14 @@
+ calc_load(unsigned long load, unsigned long exp, unsigned long active)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Divide out the integral part before multiplying. This convex
++	 * combination fits a T27 word even for a full-range input. */
++	unsigned long inv = FIXED_1 - exp;
++	unsigned long whole = (load / FIXED_1) * exp + (active / FIXED_1) * inv;
++	unsigned long fraction = (load % FIXED_1) * exp + (active % FIXED_1) * inv;
++	if (active >= load)
++		fraction += FIXED_1 - 1;
++	return whole + fraction / FIXED_1;
++#else
+ 	unsigned long newload;
+ 
+@@ -36,4 +51,5 @@
+ 
+ 	return newload / FIXED_1;
++#endif
+ }
+ 
+@@ -41,6 +57,11 @@
+ 				 unsigned long active, unsigned int n);
+ 
++#ifdef __K3_NATIVE_T27__
++#define LOAD_INT(x) ((x) / FIXED_1)
++#define LOAD_FRAC(x) LOAD_INT(((x) % FIXED_1) * 100)
++#else
+ #define LOAD_INT(x) ((x) >> FSHIFT)
+ #define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
++#endif
+ 
+ extern void calc_global_load(void);
+--- a/include/linux/sched/deadline.h
++++ b/include/linux/sched/deadline.h
+@@ -43,6 +43,14 @@
+ extern void dl_clear_root_domain_cpu(int cpu);
+ 
++#ifdef __K3_NATIVE_T27__
++extern __k3_u54 dl_cookie;
++#else
+ extern u64 dl_cookie;
++#endif
++#ifdef __K3_NATIVE_T27__
++extern bool dl_bw_visited(int cpu, __k3_u54 cookie);
++#else
+ extern bool dl_bw_visited(int cpu, u64 cookie);
++#endif
+ 
+ #endif /* _LINUX_SCHED_DEADLINE_H */
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -390,6 +390,11 @@
+ struct dl_bw {
+ 	raw_spinlock_t		lock;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t		bw;
++	rq_u64_t		total_bw;
++#else
+ 	u64			bw;
+ 	u64			total_bw;
++#endif
+ };
+ 
+@@ -1083,5 +1088,9 @@
+ 	 * that u64 is 'big enough'. So that shouldn't be a concern.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t visit_cookie;
++#else
+ 	u64 visit_cookie;
++#endif
+ 
+ #ifdef HAVE_RT_PUSH_IPI
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -170,9 +170,17 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++bool dl_bw_visited(int cpu, rq_u64_t cookie)
++#else
+ bool dl_bw_visited(int cpu, u64 cookie)
++#endif
+ {
+ 	struct root_domain *rd = cpu_rq(cpu)->rd;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (rd->visit_cookie.low == cookie.low && rd->visit_cookie.high == cookie.high)
++#else
+ 	if (rd->visit_cookie == cookie)
++#endif
+ 		return true;
+ 
+@@ -3396,5 +3404,15 @@
+  * sched_domains_mutex.
+  */
++#ifdef __K3_NATIVE_T27__
++rq_u64_t dl_cookie;
++static rq_u64_t k3_next_dl_cookie(void)
++{
++	if (!++dl_cookie.low)
++		++dl_cookie.high;
++	return dl_cookie;
++}
++#else
+ u64 dl_cookie;
++#endif
+ 
+ int sched_dl_global_validate(void)
+@@ -3403,5 +3421,9 @@
+ 	u64 period = global_rt_period();
+ 	u64 new_bw = to_ratio(period, runtime);
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t cookie = k3_next_dl_cookie();
++#else
+ 	u64 cookie = ++dl_cookie;
++#endif
+ 	struct dl_bw *dl_b;
+ 	int cpu, cpus, ret = 0;
+@@ -3453,5 +3475,9 @@
+ {
+ 	u64 new_bw = -1;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t cookie = k3_next_dl_cookie();
++#else
+ 	u64 cookie = ++dl_cookie;
++#endif
+ 	struct dl_bw *dl_b;
+ 	int cpu;
+--- a/kernel/sched/debug.c
++++ b/kernel/sched/debug.c
+@@ -26,4 +26,12 @@
+  * Ease the printing of nsec fields:
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sched_debug.h>
++#if defined(CONFIG_SCHEDSTATS) || defined(CONFIG_SCHED_DEBUG)
++#error T54 schedstats and debugfs consumers need wide formatting
++#endif
++#define SPLIT_NS(x) k3_sched_number(number, (x), true)
++#define K3_SCHED_INT(x) k3_sched_number(number, (x), false)
++#else
+ static long long nsec_high(unsigned long long nsec)
+ {
+@@ -47,4 +55,5 @@
+ 
+ #define SPLIT_NS(x) nsec_high(x), nsec_low(x)
++#endif
+ 
+ #define SCHED_FEAT(name, enabled)	\
+@@ -164,5 +173,10 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	*ppos = k3_hrtimer_from_ns(k3_pelt_add(k3_ktime_unsigned_ns(*ppos),
++						(rq_u64_t){cnt, 0}));
++#else
+ 	*ppos += cnt;
++#endif
+ 
+ 	return cnt;
+@@ -205,5 +219,10 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	*ppos = k3_hrtimer_from_ns(k3_pelt_add(k3_ktime_unsigned_ns(*ppos),
++						(rq_u64_t){cnt, 0}));
++#else
+ 	*ppos += cnt;
++#endif
+ 	return cnt;
+ }
+@@ -211,5 +230,9 @@
+ static int sched_scaling_show(struct seq_file *m, void *v)
+ {
++#ifdef __K3_NATIVE_T27__
++	seq_printf(m, "%u\n", sysctl_sched_tunable_scaling);
++#else
+ 	seq_printf(m, "%d\n", sysctl_sched_tunable_scaling);
++#endif
+ 	return 0;
+ }
+@@ -249,5 +272,10 @@
+ 	sched_dynamic_update(mode);
+ 
++#ifdef __K3_NATIVE_T27__
++	*ppos = k3_hrtimer_from_ns(k3_pelt_add(k3_ktime_unsigned_ns(*ppos),
++						(rq_u64_t){cnt, 0}));
++#else
+ 	*ppos += cnt;
++#endif
+ 
+ 	return cnt;
+@@ -330,4 +358,5 @@
+ };
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_DEBUG_FS)
+ static const struct seq_operations sched_debug_sops;
+ 
+@@ -343,5 +372,7 @@
+ 	.release	= seq_release,
+ };
+-
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_DEBUG_FS)
+ enum dl_param {
+ 	DL_RUNTIME = 0,
+@@ -408,5 +439,10 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	*ppos = k3_hrtimer_from_ns(k3_pelt_add(k3_ktime_unsigned_ns(*ppos),
++						(rq_u64_t){cnt, 0}));
++#else
+ 	*ppos += cnt;
++#endif
+ 	return cnt;
+ }
+@@ -481,7 +517,9 @@
+ 	.release	= single_release,
+ };
++#endif
+ 
+ static struct dentry *debugfs_sched;
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_DEBUG_FS)
+ static void debugfs_fair_server_init(void)
+ {
+@@ -504,8 +542,13 @@
+ 	}
+ }
++#endif
+ 
+ static __init int sched_init_debug(void)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct dentry *numa __maybe_unused;
++#else
+ 	struct dentry __maybe_unused *numa;
++#endif
+ 
+ 	debugfs_sched = debugfs_create_dir("sched", NULL);
+@@ -517,4 +560,6 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_DEBUG_FS)
+ 	debugfs_create_u32("base_slice_ns", 0644, debugfs_sched, &sysctl_sched_base_slice);
+ 
+@@ -525,4 +570,15 @@
+ 	debugfs_create_u32("migration_cost_ns", 0644, debugfs_sched, &sysctl_sched_migration_cost);
+ 	debugfs_create_u32("nr_migrate", 0644, debugfs_sched, &sysctl_sched_nr_migrate);
++#endif
++#else
++	debugfs_create_u32("base_slice_ns", 0644, debugfs_sched, &sysctl_sched_base_slice);
++
++	debugfs_create_u32("latency_warn_ms", 0644, debugfs_sched, &sysctl_resched_latency_warn_ms);
++	debugfs_create_u32("latency_warn_once", 0644, debugfs_sched, &sysctl_resched_latency_warn_once);
++
++	debugfs_create_file("tunable_scaling", 0644, debugfs_sched, NULL, &sched_scaling_fops);
++	debugfs_create_u32("migration_cost_ns", 0644, debugfs_sched, &sysctl_sched_migration_cost);
++	debugfs_create_u32("nr_migrate", 0644, debugfs_sched, &sysctl_sched_nr_migrate);
++#endif
+ 
+ 	sched_domains_mutex_lock();
+@@ -540,7 +596,11 @@
+ #endif /* CONFIG_NUMA_BALANCING */
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_DEBUG_FS)
+ 	debugfs_create_file("debug", 0444, debugfs_sched, NULL, &sched_debug_fops);
+-
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_DEBUG_FS)
+ 	debugfs_fair_server_init();
++#endif
+ 
+ 	return 0;
+@@ -581,4 +641,6 @@
+ 	debugfs_create_##type(#member, mode, parent, &sd->member)
+ 
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_DEBUG_FS)
+ 	SDM(ulong, 0644, min_interval);
+ 	SDM(ulong, 0644, max_interval);
+@@ -588,4 +650,14 @@
+ 	SDM(u32,   0644, cache_nice_tries);
+ 	SDM(str,   0444, name);
++#endif
++#else
++	SDM(ulong, 0644, min_interval);
++	SDM(ulong, 0644, max_interval);
++	SDM(u64,   0644, max_newidle_lb_cost);
++	SDM(u32,   0644, busy_factor);
++	SDM(u32,   0644, imbalance_pct);
++	SDM(u32,   0644, cache_nice_tries);
++	SDM(str,   0444, name);
++#endif
+ 
+ #undef SDM
+@@ -593,4 +665,6 @@
+ 	debugfs_create_file("flags", 0444, parent, &sd->flags, &sd_flags_fops);
+ 	debugfs_create_file("groups_flags", 0444, parent, &sd->groups->flags, &sd_flags_fops);
++#ifdef __K3_NATIVE_T27__
++#if defined(CONFIG_DEBUG_FS)
+ 	debugfs_create_u32("level", 0444, parent, (u32 *)&sd->level);
+ 
+@@ -598,4 +672,12 @@
+ 		debugfs_create_u32("group_asym_prefer_cpu", 0444, parent,
+ 				   (u32 *)&sd->groups->asym_prefer_cpu);
++#endif
++#else
++	debugfs_create_u32("level", 0444, parent, (u32 *)&sd->level);
++
++	if (sd->flags & SD_ASYM_PACKING)
++		debugfs_create_u32("group_asym_prefer_cpu", 0444, parent,
++				   (u32 *)&sd->groups->asym_prefer_cpu);
++#endif
+ }
+ 
+@@ -748,4 +830,17 @@
+ 		SEQ_printf(m, " %c", task_state_to_char(p));
+ 
++#ifdef __K3_NATIVE_T27__
++	char number[28], clock0[28], clock1[28], clock2[28], clock3[28];
++	SEQ_printf(m, " %15s %5d %16s   %c   %16s %c %16s %16s %9s   %5d ",
++		p->comm, task_pid_nr(p),
++		k3_sched_number(clock0, p->se.vruntime, true),
++		entity_eligible(cfs_rq_of(&p->se), &p->se) ? 'E' : 'N',
++		k3_sched_number(clock1, p->se.deadline, true),
++		p->se.custom_slice ? 'S' : ' ',
++		k3_sched_number(clock2, p->se.slice, true),
++		k3_sched_number(clock3, p->se.sum_exec_runtime, true),
++		k3_sched_number(number, k3_pelt_add((rq_u64_t){p->nvcsw, 0}, (rq_u64_t){p->nivcsw, 0}), false),
++		p->prio);
++#else
+ 	SEQ_printf(m, " %15s %5d %9Ld.%06ld   %c   %9Ld.%06ld %c %9Ld.%06ld %9Ld.%06ld %9Ld   %5d ",
+ 		p->comm, task_pid_nr(p),
+@@ -758,9 +853,17 @@
+ 		(long long)(p->nvcsw + p->nivcsw),
+ 		p->prio);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	SEQ_printf(m, "%16s %16s %16s",
++		k3_sched_number(clock0, ((rq_u64_t){schedstat_val_or_zero(p->stats.wait_sum), 0}), true),
++		k3_sched_number(clock1, ((rq_u64_t){schedstat_val_or_zero(p->stats.sum_sleep_runtime), 0}), true),
++		k3_sched_number(clock2, ((rq_u64_t){schedstat_val_or_zero(p->stats.sum_block_runtime), 0}), true));
++#else
+ 	SEQ_printf(m, "%9lld.%06ld %9lld.%06ld %9lld.%06ld",
+ 		SPLIT_NS(schedstat_val_or_zero(p->stats.wait_sum)),
+ 		SPLIT_NS(schedstat_val_or_zero(p->stats.sum_sleep_runtime)),
+ 		SPLIT_NS(schedstat_val_or_zero(p->stats.sum_block_runtime)));
++#endif
+ 
+ #ifdef CONFIG_NUMA_BALANCING
+@@ -813,6 +916,15 @@
+ void print_cfs_rq(struct seq_file *m, int cpu, struct cfs_rq *cfs_rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	char number[28];
++#endif
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t left_vruntime = {ULONG_MAX, ULONG_MAX}, zero_vruntime;
++	rq_u64_t right_vruntime = left_vruntime, left_deadline = left_vruntime;
++	rq_u64_t spread, avruntime;
++#else
+ 	s64 left_vruntime = -1, zero_vruntime, right_vruntime = -1, left_deadline = -1, spread;
+ 	u64 avruntime;
++#endif
+ 	struct sched_entity *last, *first, *root;
+ 	struct rq *rq = cpu_rq(cpu);
+@@ -841,4 +953,18 @@
+ 	raw_spin_rq_unlock_irqrestore(rq, flags);
+ 
++#ifdef __K3_NATIVE_T27__
++	SEQ_printf(m, "  .%-30s: %s\n", "left_deadline",
++			SPLIT_NS(left_deadline));
++	SEQ_printf(m, "  .%-30s: %s\n", "left_vruntime",
++			SPLIT_NS(left_vruntime));
++	SEQ_printf(m, "  .%-30s: %s\n", "zero_vruntime",
++			SPLIT_NS(zero_vruntime));
++	SEQ_printf(m, "  .%-30s: %s\n", "avg_vruntime",
++			SPLIT_NS(avruntime));
++	SEQ_printf(m, "  .%-30s: %s\n", "right_vruntime",
++			SPLIT_NS(right_vruntime));
++	spread = k3_rq_sub(right_vruntime, left_vruntime);
++	SEQ_printf(m, "  .%-30s: %s\n", "spread", SPLIT_NS(spread));
++#else
+ 	SEQ_printf(m, "  .%-30s: %Ld.%06ld\n", "left_deadline",
+ 			SPLIT_NS(left_deadline));
+@@ -853,4 +979,12 @@
+ 	spread = right_vruntime - left_vruntime;
+ 	SEQ_printf(m, "  .%-30s: %Ld.%06ld\n", "spread", SPLIT_NS(spread));
++#endif
++#ifdef __K3_NATIVE_T27__
++	SEQ_printf(m, "  .%-30s: %u\n", "nr_queued", cfs_rq->nr_queued);
++	SEQ_printf(m, "  .%-30s: %u\n", "h_nr_runnable", cfs_rq->h_nr_runnable);
++	SEQ_printf(m, "  .%-30s: %u\n", "h_nr_queued", cfs_rq->h_nr_queued);
++	SEQ_printf(m, "  .%-30s: %u\n", "h_nr_idle", cfs_rq->h_nr_idle);
++	SEQ_printf(m, "  .%-30s: %lu\n", "load", cfs_rq->load.weight);
++#else
+ 	SEQ_printf(m, "  .%-30s: %d\n", "nr_queued", cfs_rq->nr_queued);
+ 	SEQ_printf(m, "  .%-30s: %d\n", "h_nr_runnable", cfs_rq->h_nr_runnable);
+@@ -858,4 +992,5 @@
+ 	SEQ_printf(m, "  .%-30s: %d\n", "h_nr_idle", cfs_rq->h_nr_idle);
+ 	SEQ_printf(m, "  .%-30s: %ld\n", "load", cfs_rq->load.weight);
++#endif
+ 	SEQ_printf(m, "  .%-30s: %lu\n", "load_avg",
+ 			cfs_rq->avg.load_avg);
+@@ -866,4 +1001,12 @@
+ 	SEQ_printf(m, "  .%-30s: %u\n", "util_est",
+ 			cfs_rq->avg.util_est);
++#ifdef __K3_NATIVE_T27__
++	SEQ_printf(m, "  .%-30s: %lu\n", "removed.load_avg",
++			cfs_rq->removed.load_avg);
++	SEQ_printf(m, "  .%-30s: %lu\n", "removed.util_avg",
++			cfs_rq->removed.util_avg);
++	SEQ_printf(m, "  .%-30s: %lu\n", "removed.runnable_avg",
++			cfs_rq->removed.runnable_avg);
++#else
+ 	SEQ_printf(m, "  .%-30s: %ld\n", "removed.load_avg",
+ 			cfs_rq->removed.load_avg);
+@@ -872,4 +1015,5 @@
+ 	SEQ_printf(m, "  .%-30s: %ld\n", "removed.runnable_avg",
+ 			cfs_rq->removed.runnable_avg);
++#endif
+ #ifdef CONFIG_FAIR_GROUP_SCHED
+ 	SEQ_printf(m, "  .%-30s: %lu\n", "tg_load_avg_contrib",
+@@ -900,4 +1044,12 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#define P(x) \
++	SEQ_printf(m, "  .%-30s: %ld\n", #x, (long)(rt_rq->x))
++#define PU(x) \
++	SEQ_printf(m, "  .%-30s: %lu\n", #x, (unsigned long)(rt_rq->x))
++#define PN(x) \
++	SEQ_printf(m, "  .%-30s: %s\n", #x, SPLIT_NS(rt_rq->x))
++#else
+ #define P(x) \
+ 	SEQ_printf(m, "  .%-30s: %Ld\n", #x, (long long)(rt_rq->x))
+@@ -906,4 +1058,5 @@
+ #define PN(x) \
+ 	SEQ_printf(m, "  .%-30s: %Ld.%06ld\n", #x, SPLIT_NS(rt_rq->x))
++#endif
+ 
+ 	PU(rt_nr_running);
+@@ -922,4 +1075,7 @@
+ void print_dl_rq(struct seq_file *m, int cpu, struct dl_rq *dl_rq)
+ {
++#ifdef __K3_NATIVE_T27__
++	char number[28];
++#endif
+ 	struct dl_bw *dl_bw;
+ 
+@@ -932,6 +1088,11 @@
+ 	PU(dl_nr_running);
+ 	dl_bw = &cpu_rq(cpu)->rd->dl_bw;
++#ifdef __K3_NATIVE_T27__
++	SEQ_printf(m, "  .%-30s: %s\n", "dl_bw->bw", K3_SCHED_INT(dl_bw->bw));
++	SEQ_printf(m, "  .%-30s: %s\n", "dl_bw->total_bw", K3_SCHED_INT(dl_bw->total_bw));
++#else
+ 	SEQ_printf(m, "  .%-30s: %lld\n", "dl_bw->bw", dl_bw->bw);
+ 	SEQ_printf(m, "  .%-30s: %lld\n", "dl_bw->total_bw", dl_bw->total_bw);
++#endif
+ 
+ #undef PU
+@@ -940,4 +1101,7 @@
+ static void print_cpu(struct seq_file *m, int cpu)
+ {
++#ifdef __K3_NATIVE_T27__
++	char number[28];
++#endif
+ 	struct rq *rq = cpu_rq(cpu);
+ 
+@@ -953,4 +1117,12 @@
+ #endif /* !CONFIG_X86 */
+ 
++#ifdef __K3_NATIVE_T27__
++#define P(x) SEQ_printf(m, "  .%-30s: %lu\n", #x, (unsigned long)rq->x)
++#define PN(x) SEQ_printf(m, "  .%-30s: %s\n", #x, SPLIT_NS(rq->x))
++	P(nr_running);
++	SEQ_printf(m, "  .%-30s: %s\n", "nr_switches", K3_SCHED_INT(rq->nr_switches));
++	P(nr_uninterruptible);
++	SEQ_printf(m, "  .%-30s: %s\n", "next_balance", SPLIT_NS(((rq_u64_t){rq->next_balance, 0})));
++#else
+ #define P(x)								\
+ do {									\
+@@ -968,4 +1140,5 @@
+ 	P(nr_uninterruptible);
+ 	PN(next_balance);
++#endif
+ 	SEQ_printf(m, "  .%-30s: %ld\n", "curr->pid", (long)(task_pid_nr(rq->curr)));
+ 	PN(clock);
+@@ -974,5 +1147,9 @@
+ #undef PN
+ 
++#ifdef __K3_NATIVE_T27__
++#define P64(n) SEQ_printf(m, "  .%-30s: %s\n", #n, K3_SCHED_INT(rq->n));
++#else
+ #define P64(n) SEQ_printf(m, "  .%-30s: %Ld\n", #n, rq->n);
++#endif
+ 	P64(avg_idle);
+ 	P64(max_idle_balance_cost);
+@@ -1005,9 +1182,20 @@
+ static void sched_debug_header(struct seq_file *m)
+ {
++#ifdef __K3_NATIVE_T27__
++	char number[28];
++#endif
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t ktime, sched_clk, cpu_clk;
++#else
+ 	u64 ktime, sched_clk, cpu_clk;
++#endif
+ 	unsigned long flags;
+ 
+ 	local_irq_save(flags);
++#ifdef __K3_NATIVE_T27__
++	ktime = k3_ktime_unsigned_ns(ktime_to_ns(ktime_get()));
++#else
+ 	ktime = ktime_to_ns(ktime_get());
++#endif
+ 	sched_clk = sched_clock();
+ 	cpu_clk = local_clock();
+@@ -1019,8 +1207,15 @@
+ 		init_utsname()->version);
+ 
++#ifdef __K3_NATIVE_T27__
++#define P(x) \
++	SEQ_printf(m, "%-40s: %lu\n", #x, (unsigned long)(x))
++#define PN(x) \
++	SEQ_printf(m, "%-40s: %s\n", #x, SPLIT_NS(x))
++#else
+ #define P(x) \
+ 	SEQ_printf(m, "%-40s: %Ld\n", #x, (long long)(x))
+ #define PN(x) \
+ 	SEQ_printf(m, "%-40s: %Ld.%06ld\n", #x, SPLIT_NS(x))
++#endif
+ 	PN(ktime);
+ 	PN(sched_clk);
+@@ -1036,4 +1231,11 @@
+ 	SEQ_printf(m, "sysctl_sched\n");
+ 
++#ifdef __K3_NATIVE_T27__
++#define P(x) \
++	SEQ_printf(m, "  .%-40s: %lu\n", #x, (unsigned long)(x))
++#define PN(x) \
++	SEQ_printf(m, "  .%-40s: %s\n", #x, SPLIT_NS(((rq_u64_t){(x), 0})))
++	PN(sysctl_sched_base_slice);
++#else
+ #define P(x) \
+ 	SEQ_printf(m, "  .%-40s: %Ld\n", #x, (long long)(x))
+@@ -1041,4 +1243,5 @@
+ 	SEQ_printf(m, "  .%-40s: %Ld.%06ld\n", #x, SPLIT_NS(x))
+ 	PN(sysctl_sched_base_slice);
++#endif
+ #ifdef __K3_NATIVE_T27__
+ 	SEQ_printf(m, "  .%-40s: %lu\n", "sysctl_sched_features",
+@@ -1050,11 +1253,19 @@
+ #undef P
+ 
++#ifdef __K3_NATIVE_T27__
++	SEQ_printf(m, "  .%-40s: %u (%s)\n",
++		"sysctl_sched_tunable_scaling",
++		sysctl_sched_tunable_scaling,
++		sched_tunable_scaling_names[sysctl_sched_tunable_scaling]);
++#else
+ 	SEQ_printf(m, "  .%-40s: %d (%s)\n",
+ 		"sysctl_sched_tunable_scaling",
+ 		sysctl_sched_tunable_scaling,
+ 		sched_tunable_scaling_names[sysctl_sched_tunable_scaling]);
++#endif
+ 	SEQ_printf(m, "\n");
+ }
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_DEBUG_FS)
+ static int sched_debug_show(struct seq_file *m, void *v)
+ {
+@@ -1068,4 +1279,5 @@
+ 	return 0;
+ }
++#endif
+ 
+ void sysrq_sched_debug_show(void)
+@@ -1093,4 +1305,5 @@
+  * to use cpumask_* to iterate over the CPUs.
+  */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_DEBUG_FS)
+ static void *sched_debug_start(struct seq_file *file, loff_t *offset)
+ {
+@@ -1131,4 +1344,5 @@
+ 	.show		= sched_debug_show,
+ };
++#endif
+ 
+ #define __PS(S, F) SEQ_printf(m, "%-45s:%21Ld\n", S, (long long)(F))
+--- a/kernel/sched/loadavg.c
++++ b/kernel/sched/loadavg.c
+@@ -73,7 +73,17 @@
+ void get_avenrun(unsigned long *loads, unsigned long offset, int shift)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long scale = 1;
++	while (shift > 0) {
++		scale *= 2;
++		--shift;
++	}
++	for (int i = 0; i < 3; i++)
++		loads[i] = (avenrun[i] + offset) * scale;
++#else
+ 	loads[0] = (avenrun[0] + offset) << shift;
+ 	loads[1] = (avenrun[1] + offset) << shift;
+ 	loads[2] = (avenrun[2] + offset) << shift;
++#endif
+ }
+ 
+@@ -111,4 +121,20 @@
+ fixed_power_int(unsigned long x, unsigned int frac_bits, unsigned int n)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long unit = 1;
++	while (frac_bits) {
++		unit *= 2;
++		--frac_bits;
++	}
++	unsigned long result = unit;
++	while (n) {
++		if (n % 2)
++			result = (result * x + unit / 2) / unit;
++		n /= 2;
++		if (n)
++			x = (x * x + unit / 2) / unit;
++	}
++	return result;
++#else
+ 	unsigned long result = 1UL << frac_bits;
+ 
+@@ -130,4 +156,5 @@
+ 
+ 	return result;
++#endif
+ }
+ 
+--- a/kernel/sched/topology.c
++++ b/kernel/sched/topology.c
+@@ -553,5 +553,9 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++	rd->visit_cookie = (rq_u64_t){};
++#else
+ 	rd->visit_cookie = 0;
++#endif
+ 	init_dl_bw(&rd->dl_bw);
+ 	if (cpudl_init(&rd->cpudl) != 0)
+@@ -1803,15 +1807,31 @@
+ static struct sched_domain_topology_level default_topology[] = {
+ #ifdef CONFIG_SCHED_SMT
++#ifdef __K3_NATIVE_T27__
++	{ .mask = tl_smt_mask, .sd_flags = cpu_smt_flags, .name = "SMT" },
++#else
+ 	SDTL_INIT(tl_smt_mask, cpu_smt_flags, SMT),
+ #endif
++#endif
+ 
+ #ifdef CONFIG_SCHED_CLUSTER
++#ifdef __K3_NATIVE_T27__
++	{ .mask = tl_cls_mask, .sd_flags = cpu_cluster_flags, .name = "CLS" },
++#else
+ 	SDTL_INIT(tl_cls_mask, cpu_cluster_flags, CLS),
+ #endif
++#endif
+ 
+ #ifdef CONFIG_SCHED_MC
++#ifdef __K3_NATIVE_T27__
++	{ .mask = tl_mc_mask, .sd_flags = cpu_core_flags, .name = "MC" },
++#else
+ 	SDTL_INIT(tl_mc_mask, cpu_core_flags, MC),
+ #endif
++#endif
++#ifdef __K3_NATIVE_T27__
++	{ .mask = tl_pkg_mask, .sd_flags = NULL, .name = "PKG" },
++#else
+ 	SDTL_INIT(tl_pkg_mask, NULL, PKG),
++#endif
+ 	{ NULL, },
+ };
+@@ -2601,5 +2621,9 @@
+ 				nr_llcs = sd->span_weight / child->span_weight;
+ 				if (nr_llcs == 1)
++#ifdef __K3_NATIVE_T27__
++					imb = sd->span_weight / 8;
++#else
+ 					imb = sd->span_weight >> 3;
++#endif
+ 				else
+ 					imb = nr_llcs;
+@@ -2815,5 +2839,9 @@
+ 				    struct sched_domain_attr *dattr_new)
+ {
++#ifdef __K3_NATIVE_T27__
++	bool has_eas = false;
++#else
+ 	bool __maybe_unused has_eas = false;
++#endif
+ 	int i, j, n;
+ 	int new_topology;
+--- a/kernel/sched/build_utility.c
++++ b/kernel/sched/build_utility.c
+@@ -10,4 +10,7 @@
+  *   cost. )
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
+ #define __DISABLE_EXPORTS

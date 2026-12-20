@@ -10,6 +10,9 @@
  * Both a validated 32-bit wire value and the 27 Boolean trits are
  * nonnegative within the signed 27-trit range. */
 #define K3_POLL_ALL ((__poll_t)LONG_MAX)
+/* Internal wake and busy-poll keys are outside the exported event set. */
+#define POLLFREE ((__poll_t)(1U << 14))
+#define POLL_BUSY_LOOP ((__poll_t)(1U << 15))
 
 static inline bool k3_epoll_decode(const __u32 *field, __poll_t *out)
 {
