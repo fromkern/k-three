@@ -947,7 +947,13 @@ static void emit_named_call(FILE *out,const char *name,const char *label)
     } else if(label) fprintf(out,"    call %s\n",label);
     else {
         if(g_link_symbols) fprintf(out,"    .extern fn_%s\n",name);
-        fprintf(out,"    call fn_%s\n",name);
+        /* A return PC inside a non-wrapping image is strictly positive
+         * as an address, hence nonzero even above the balanced midpoint.
+         * REL17 spans the image. Keep nullable weak imports absolute. */
+        if(g_sections && direct>=0 && !g_functions[direct].contract.weak) {
+            int resume=++g_label_counter;
+            fprintf(out,"    li r6, .L%d\n    brnz r6, fn_%s\n.L%d:\n",resume,name,resume);
+        } else fprintf(out,"    call fn_%s\n",name);
         int target=find_function(name);
         if(target>=0 && g_functions[target].contract.no_return) {
             int bad=++g_label_counter;
@@ -987,20 +993,24 @@ static void emit_record_argument(FILE *out,int arg,int type)
 /* A suffix of simple arguments can be evaluated directly into ABI
  * registers. Do not commute loads (including volatile ones), and never
  * keep a register live across a nested call or a conversion helper. */
-static bool direct_argument(expression *call,int i,int f)
+static bool direct_operand(int n)
 {
-    expression *arg=&g_nodes[call->arguments[i]];
-    if(f>=0 && i<g_functions[f].arity) {
-        enum type_kind dest=g_types[g_functions[f].parameter_types[i]].kind;
-        if(dest!=TY_WORD && dest!=TY_UNSIGNED_WORD && dest!=TY_POINTER && dest!=TY_ENUM)
-            return false;
-    }
+    expression *arg=&g_nodes[n];
     if(arg->kind==EX_NUMBER || arg->kind==EX_STRING || arg->kind==EX_FUNCTION) return true;
     if(arg->kind==EX_ADDRESS) return g_nodes[arg->left].kind==EX_VARIABLE;
     if(arg->kind!=EX_VARIABLE) return false;
     enum type_kind kind=g_types[arg->type].kind;
     return kind==TY_WORD || kind==TY_UNSIGNED_WORD || kind==TY_POINTER ||
            kind==TY_ENUM || kind==TY_ARRAY;
+}
+static bool direct_argument(expression *call,int i,int f)
+{
+    if(f>=0 && i<g_functions[f].arity) {
+        enum type_kind dest=g_types[g_functions[f].parameter_types[i]].kind;
+        if(dest!=TY_WORD && dest!=TY_UNSIGNED_WORD && dest!=TY_POINTER && dest!=TY_ENUM)
+            return false;
+    }
+    return direct_operand(call->arguments[i]);
 }
 static void emit_direct_argument(FILE *out,int n,int reg)
 {
@@ -1089,16 +1099,7 @@ static void emit_call_value(FILE *out,expression *e)
 }
 static void emit_binary_rhs(FILE *out,expression *e)
 {
-    expression *rhs=&g_nodes[e->right];
-    enum type_kind kind=g_types[rhs->type].kind;
-    if(rhs->kind==EX_VARIABLE && (kind==TY_WORD || kind==TY_UNSIGNED_WORD ||
-                                   kind==TY_POINTER || kind==TY_ENUM)) {
-        /* A simple variable address uses r1 alone. Preserve the
-         * left result and perform exactly one (possibly volatile) load. */
-        emit_address(out,e->right);
-        fprintf(out,"    load r1, [r1]\n");
-    } else if(rhs->kind==EX_NUMBER)
-        emit_integer_load(out,1,g_nodes[e->right].value);
+    if(direct_operand(e->right)) emit_direct_argument(out,e->right,1);
     else {
         fprintf(out,"    push r0\n");emit_value(out,e->right);fprintf(out,"    mov r1, r0\n    pop r0\n");
     }
@@ -1226,17 +1227,26 @@ static void emit_value(FILE *out,int n)
         }
         break;
     case EX_INCREMENT:
-        emit_address(out,e->left);fprintf(out,"    push r1\n    load r0, [r1]\n");
-        if(e->postfix) fprintf(out,"    push r0\n");
+        /* The index leaf saves r2/r4 and scalar conversion only uses r5.
+         * Keep the lvalue and old value live without touching the stack. */
+        emit_address(out,e->left);fprintf(out,"    mov r2, r1\n    load r0, [r1]\n");
+        if(e->postfix) fprintf(out,"    mov r4, r0\n");
         if(type_is_pointer(e->type) || type_is_unsigned_word(e->type) || g_wrap_signed) {
             int step=(type_is_pointer(e->type) ? pointer_stride(e->type) : 1)*(e->op==TOK_INC ? 1 : -1);
-            fprintf(out,"    mov r1, r0\n    li r0, #%d\n",step);gen_index_scratch(out);fprintf(out,"    mov r0, r1\n");
+            fprintf(out,"    mov r1, r0\n");emit_integer_load(out,0,step);gen_index_scratch(out);fprintf(out,"    mov r0, r1\n");
         } else fprintf(out,"    addi r0, #%d\n",e->op==TOK_INC ? 1 : -1);
         emit_conversion(out,e->type);
-        if(e->postfix) fprintf(out,"    mov r2, r0\n    pop r0\n    pop r1\n    store r2, [r1]\n");
-        else fprintf(out,"    pop r1\n    store r0, [r1]\n");
+        fprintf(out,"    store r0, [r2]\n");
+        if(e->postfix) fprintf(out,"    mov r0, r4\n");
         break;
     case EX_ASSIGN:
+        if(e->op==TOK_ASSIGN && g_types[e->type].kind!=TY_STRUCT && direct_operand(e->right)) {
+            emit_address(out,e->left);
+            emit_direct_argument(out,e->right,0);
+            emit_conversion(out,e->type);
+            fprintf(out,"    store r0, [r1]\n");
+            break;
+        }
         if(e->op==TOK_ASSIGN && g_types[e->type].kind!=TY_STRUCT &&
            (g_nodes[e->left].kind==EX_VARIABLE || fixed_lvalue(e->left))) {
             emit_value(out,e->right);
@@ -1254,10 +1264,10 @@ static void emit_value(FILE *out,int n)
             fprintf(out,"    pop r0\n");
             break;
         }
-        if(e->op!=TOK_ASSIGN) fprintf(out,"    load r0, [r1]\n    push r0\n");
-        emit_value(out,e->right);
-        if(e->op!=TOK_ASSIGN) {
-            fprintf(out,"    mov r1, r0\n    pop r0\n");
+        if(e->op==TOK_ASSIGN) emit_value(out,e->right);
+        else {
+            fprintf(out,"    load r0, [r1]\n");
+            emit_binary_rhs(out,e);
             token_type op=e->op==TOK_PLUSEQ ? TOK_PLUS : e->op==TOK_MINUSEQ ? TOK_MINUS : e->op==TOK_STAREQ ? TOK_STAR : e->op==TOK_SLASHEQ ? TOK_SLASH : e->op==TOK_ANDEQ ? TOK_AMP : e->op==TOK_OREQ ? TOK_BITOR : TOK_PERCENT;
             emit_binary_value(out,op,value_type(e->left),value_type(e->right));
         }

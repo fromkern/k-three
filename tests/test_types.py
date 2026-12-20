@@ -14,6 +14,25 @@ ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'))
 VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
 
 class NativeTypes(unittest.TestCase):
+    def test_scalar_scratch_survives_wrap_and_postfix(self):
+        self.execute("""
+struct Pair { int first; int second; };
+int calls;
+int *locate(int *p){calls++;return p;}
+int main(void){
+ volatile unsigned x=7625597484986UL;
+ unsigned old=x++;
+ if(old!=7625597484986UL || x!=0)return 1;
+ struct Pair *p=(struct Pair *)3812798742493UL;
+ struct Pair *before=p++;
+ if((unsigned long)before!=3812798742493UL || (unsigned long)p!=3812798742495UL)return 2;
+ int a[2];int i=0;int v=39;
+ *locate(&a[i++])=v;
+ *locate(&a[0])+=3;
+ if(i!=1 || calls!=2)return 3;
+ return a[0];
+}
+""")
     def setUp(self):
         self.directory=tempfile.TemporaryDirectory(prefix='k3-types-')
         self.path=Path(self.directory.name)
