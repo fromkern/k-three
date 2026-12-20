@@ -1,0 +1,794 @@
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -2511,4 +2511,12 @@
+  * NOMMU_MAP_EXEC:	Can be mapped for execution
+  */
++#ifdef __K3_NATIVE_T27__
++/* Capabilities are native scalar flags, separate from vm_flags_t. */
++#define NOMMU_MAP_COPY		(1U << 0)
++#define NOMMU_MAP_DIRECT	(1U << 1)
++#define NOMMU_MAP_READ		(1U << 4)
++#define NOMMU_MAP_WRITE		(1U << 5)
++#define NOMMU_MAP_EXEC		(1U << 6)
++#else
+ #define NOMMU_MAP_COPY		0x00000001
+ #define NOMMU_MAP_DIRECT	0x00000008
+@@ -2517,4 +2525,5 @@
+ #define NOMMU_MAP_EXEC		VM_MAYEXEC
+ 
++#endif
+ #define NOMMU_VMFLAGS \
+ 	(NOMMU_MAP_READ | NOMMU_MAP_WRITE | NOMMU_MAP_EXEC)
+--- a/mm/nommu.c
++++ b/mm/nommu.c
+@@ -17,4 +17,9 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/export.h>
+ #include <linux/mm.h>
+@@ -42,4 +47,8 @@
+ #include <asm/mmu_context.h>
+ #include "internal.h"
++#ifdef __K3_NATIVE_T27__
++#include "vma.h"
++#include <asm-generic/cacheflush.h>
++#endif
+ 
+ unsigned long highest_memmap_pfn;
+@@ -71,5 +80,9 @@
+ 	 * return size of 0
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!objp || !pfn_valid((unsigned long)objp / PAGE_SIZE))
++#else
+ 	if (!objp || !virt_addr_valid(objp))
++#endif
+ 		return 0;
+ 
+@@ -116,5 +129,9 @@
+ 	 * returns only a logical address.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	return kmalloc_noprof(size, k3_flags_word_clear(gfp_mask | __GFP_COMP, __GFP_HIGHMEM));
++#else
+ 	return kmalloc_noprof(size, (gfp_mask | __GFP_COMP) & ~__GFP_HIGHMEM);
++#endif
+ }
+ EXPORT_SYMBOL(__vmalloc_noprof);
+@@ -123,5 +140,9 @@
+ 				 gfp_t flags, int node)
+ {
++#ifdef __K3_NATIVE_T27__
++	return krealloc_noprof(p, size, k3_flags_word_clear(flags | __GFP_COMP, __GFP_HIGHMEM));
++#else
+ 	return krealloc_noprof(p, size, (flags | __GFP_COMP) & ~__GFP_HIGHMEM);
++#endif
+ }
+ 
+@@ -151,5 +172,9 @@
+ 		vma = find_vma(current->mm, (unsigned long)ret);
+ 		if (vma)
++#ifdef __K3_NATIVE_T27__
++			vm_flags_set(vma, k3_vm_bit(3)); /* VM_USERMAP is position 3 */
++#else
+ 			vm_flags_set(vma, VM_USERMAP);
++#endif
+ 		mmap_write_unlock(current->mm);
+ 	}
+@@ -399,5 +424,9 @@
+ 	 * Ok, looks good - let it rip.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	flush_icache_range(mm->brk, brk);
++#else
+ 	flush_icache_user_range(mm->brk, brk);
++#endif
+ 	return mm->brk = brk;
+ }
+@@ -424,5 +453,9 @@
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	ret = percpu_counter_init(&vm_committed_as, ((__k3_s54){0, 0}), GFP_KERNEL);
++#else
+ 	ret = percpu_counter_init(&vm_committed_as, 0, GFP_KERNEL);
++#endif
+ 	VM_BUG_ON(ret);
+ 	vm_region_jar = KMEM_CACHE(vm_region, SLAB_PANIC|SLAB_ACCOUNT);
+@@ -543,5 +576,9 @@
+ 		/* IO memory and memory shared directly out of the pagecache
+ 		 * from ramfs/tmpfs mustn't be released here */
++#ifdef __K3_NATIVE_T27__
++		if (k3_vm_any(&region->vm_flags, VM_MAPPED_COPY))
++#else
+ 		if (region->vm_flags & VM_MAPPED_COPY)
++#endif
+ 			free_page_series(region->vm_start, region->vm_top);
+ 		kmem_cache_free(vm_region_jar, region);
+@@ -700,9 +737,18 @@
+ 
+ 	/* do the simple checks first */
++#ifdef __K3_NATIVE_T27__
++	if (flags / MAP_FIXED % 2)
++#else
+ 	if (flags & MAP_FIXED)
++#endif
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((flags % 16) != MAP_PRIVATE &&
++	    (flags % 16) != MAP_SHARED)
++#else
+ 	if ((flags & MAP_TYPE) != MAP_PRIVATE &&
+ 	    (flags & MAP_TYPE) != MAP_SHARED)
++#endif
+ 		return -EINVAL;
+ 
+@@ -711,10 +757,22 @@
+ 
+ 	/* Careful about overflows.. */
++#ifdef __K3_NATIVE_T27__
++	if (len > ULONG_MAX - (PAGE_SIZE - 1))
++		return -ENOMEM;
++#endif
+ 	rlen = PAGE_ALIGN(len);
++#ifdef __K3_NATIVE_T27__
++	if (!rlen)
++#else
+ 	if (!rlen || rlen > TASK_SIZE)
++#endif
+ 		return -ENOMEM;
+ 
+ 	/* offset overflow? */
++#ifdef __K3_NATIVE_T27__
++	if ((pgoff + (rlen / PAGE_SIZE)) < pgoff)
++#else
+ 	if ((pgoff + (rlen >> PAGE_SHIFT)) < pgoff)
++#endif
+ 		return -EOVERFLOW;
+ 
+@@ -733,5 +791,9 @@
+ 			/* no explicit capabilities set, so assume some
+ 			 * defaults */
++#ifdef __K3_NATIVE_T27__
++			switch (K3_MODE_TYPE(file_inode(file)->i_mode)) {
++#else
+ 			switch (file_inode(file)->i_mode & S_IFMT) {
++#endif
+ 			case S_IFREG:
+ 			case S_IFBLK:
+@@ -754,20 +816,43 @@
+ 		 * device */
+ 		if (!file->f_op->get_unmapped_area)
++#ifdef __K3_NATIVE_T27__
++			capabilities = k3_flags_word_clear(capabilities, NOMMU_MAP_DIRECT);
++		if (!(k3_fmode_has(&file->f_mode, FMODE_CAN_READ)))
++			capabilities = k3_flags_word_clear(capabilities, NOMMU_MAP_COPY);
++#else
+ 			capabilities &= ~NOMMU_MAP_DIRECT;
+ 		if (!(file->f_mode & FMODE_CAN_READ))
+ 			capabilities &= ~NOMMU_MAP_COPY;
++#endif
+ 
+ 		/* The file shall have been opened with read permission. */
++#ifdef __K3_NATIVE_T27__
++		if (!(k3_fmode_has(&file->f_mode, FMODE_READ)))
++#else
+ 		if (!(file->f_mode & FMODE_READ))
++#endif
+ 			return -EACCES;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (flags / MAP_SHARED % 2) {
++#else
+ 		if (flags & MAP_SHARED) {
++#endif
+ 			/* do checks for writing, appending and locking */
++#ifdef __K3_NATIVE_T27__
++			if ((prot / PROT_WRITE % 2) &&
++			    !(k3_fmode_has(&file->f_mode, FMODE_WRITE)))
++#else
+ 			if ((prot & PROT_WRITE) &&
+ 			    !(file->f_mode & FMODE_WRITE))
++#endif
+ 				return -EACCES;
+ 
+ 			if (IS_APPEND(file_inode(file)) &&
++#ifdef __K3_NATIVE_T27__
++			    (k3_fmode_has(&file->f_mode, FMODE_WRITE)))
++#else
+ 			    (file->f_mode & FMODE_WRITE))
++#endif
+ 				return -EACCES;
+ 
+@@ -776,5 +861,9 @@
+ 
+ 			/* we mustn't privatise shared mappings */
++#ifdef __K3_NATIVE_T27__
++			capabilities = k3_flags_word_clear(capabilities, NOMMU_MAP_COPY);
++#else
+ 			capabilities &= ~NOMMU_MAP_COPY;
++#endif
+ 		} else {
+ 			/* we're going to read the file into private memory we
+@@ -785,15 +874,31 @@
+ 			/* we don't permit a private writable mapping to be
+ 			 * shared with the backing device */
++#ifdef __K3_NATIVE_T27__
++			if (prot / PROT_WRITE % 2)
++				capabilities = k3_flags_word_clear(capabilities, NOMMU_MAP_DIRECT);
++#else
+ 			if (prot & PROT_WRITE)
+ 				capabilities &= ~NOMMU_MAP_DIRECT;
++#endif
+ 		}
+ 
+ 		if (capabilities & NOMMU_MAP_DIRECT) {
++#ifdef __K3_NATIVE_T27__
++			if (((prot / PROT_READ % 2)  && !(capabilities & NOMMU_MAP_READ))  ||
++			    ((prot / PROT_WRITE % 2) && !(capabilities & NOMMU_MAP_WRITE)) ||
++			    ((prot / PROT_EXEC % 2)  && !(capabilities & NOMMU_MAP_EXEC))
++#else
+ 			if (((prot & PROT_READ)  && !(capabilities & NOMMU_MAP_READ))  ||
+ 			    ((prot & PROT_WRITE) && !(capabilities & NOMMU_MAP_WRITE)) ||
+ 			    ((prot & PROT_EXEC)  && !(capabilities & NOMMU_MAP_EXEC))
++#endif
+ 			    ) {
++#ifdef __K3_NATIVE_T27__
++				capabilities = k3_flags_word_clear(capabilities, NOMMU_MAP_DIRECT);
++				if (flags / MAP_SHARED % 2) {
++#else
+ 				capabilities &= ~NOMMU_MAP_DIRECT;
+ 				if (flags & MAP_SHARED) {
++#endif
+ 					pr_warn("MAP_SHARED not completely supported on !MMU\n");
+ 					return -EINVAL;
+@@ -805,18 +910,43 @@
+ 		 * mappings */
+ 		if (path_noexec(&file->f_path)) {
++#ifdef __K3_NATIVE_T27__
++			if (prot / PROT_EXEC % 2)
++#else
+ 			if (prot & PROT_EXEC)
++#endif
+ 				return -EPERM;
++#ifdef __K3_NATIVE_T27__
++		} else if ((prot / PROT_READ % 2) && !(prot / PROT_EXEC % 2)) {
++#else
+ 		} else if ((prot & PROT_READ) && !(prot & PROT_EXEC)) {
++#endif
+ 			/* handle implication of PROT_EXEC by PROT_READ */
++#ifdef __K3_NATIVE_T27__
++			if (current->personality / READ_IMPLIES_EXEC % 2) {
++#else
+ 			if (current->personality & READ_IMPLIES_EXEC) {
++#endif
+ 				if (capabilities & NOMMU_MAP_EXEC)
++#ifdef __K3_NATIVE_T27__
++					prot += PROT_EXEC * (1 - prot / PROT_EXEC % 2);
++#else
+ 					prot |= PROT_EXEC;
++#endif
+ 			}
++#ifdef __K3_NATIVE_T27__
++		} else if ((prot / PROT_READ % 2) &&
++			 (prot / PROT_EXEC % 2) &&
++#else
+ 		} else if ((prot & PROT_READ) &&
+ 			 (prot & PROT_EXEC) &&
++#endif
+ 			 !(capabilities & NOMMU_MAP_EXEC)
+ 			 ) {
+ 			/* backing file is not executable, try to copy */
++#ifdef __K3_NATIVE_T27__
++			capabilities = k3_flags_word_clear(capabilities, NOMMU_MAP_DIRECT);
++#else
+ 			capabilities &= ~NOMMU_MAP_DIRECT;
++#endif
+ 		}
+ 	} else {
+@@ -827,7 +957,13 @@
+ 
+ 		/* handle PROT_EXEC implication by PROT_READ */
++#ifdef __K3_NATIVE_T27__
++		if ((prot / PROT_READ % 2) &&
++		    (current->personality / READ_IMPLIES_EXEC % 2))
++			prot += PROT_EXEC * (1 - prot / PROT_EXEC % 2);
++#else
+ 		if ((prot & PROT_READ) &&
+ 		    (current->personality & READ_IMPLIES_EXEC))
+ 			prot |= PROT_EXEC;
++#endif
+ 	}
+ 
+@@ -853,5 +989,17 @@
+ 	vm_flags_t vm_flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	vm_flags_t allowed = VM_NONE;
++
++	if (capabilities & NOMMU_MAP_READ)
++		allowed = k3_vm_join(allowed, VM_MAYREAD);
++	if (capabilities & NOMMU_MAP_WRITE)
++		allowed = k3_vm_join(allowed, VM_MAYWRITE);
++	if (capabilities & NOMMU_MAP_EXEC)
++		allowed = k3_vm_join(allowed, VM_MAYEXEC);
++	vm_flags = k3_vm_join(calc_vm_prot_bits(prot, 0), calc_vm_flag_bits(file, flags));
++#else
+ 	vm_flags = calc_vm_prot_bits(prot, 0) | calc_vm_flag_bits(file, flags);
++#endif
+ 
+ 	if (!file) {
+@@ -860,13 +1008,30 @@
+ 		 * there is no fork().
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		vm_flags = k3_vm_join(vm_flags, k3_vm_join(VM_MAYREAD, k3_vm_join(VM_MAYWRITE, VM_MAYEXEC)));
++	} else if (flags / MAP_PRIVATE % 2) {
++#else
+ 		vm_flags |= VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
+ 	} else if (flags & MAP_PRIVATE) {
++#endif
+ 		/* MAP_PRIVATE file mapping */
+ 		if (capabilities & NOMMU_MAP_DIRECT)
++#ifdef __K3_NATIVE_T27__
++			vm_flags = k3_vm_join(vm_flags, allowed);
++#else
+ 			vm_flags |= (capabilities & NOMMU_VMFLAGS);
++#endif
+ 		else
++#ifdef __K3_NATIVE_T27__
++			vm_flags = k3_vm_join(vm_flags, k3_vm_join(VM_MAYREAD, k3_vm_join(VM_MAYWRITE, VM_MAYEXEC)));
++#else
+ 			vm_flags |= VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++		if (!(prot / PROT_WRITE % 2) && !current->ptrace)
++#else
+ 		if (!(prot & PROT_WRITE) && !current->ptrace)
++#endif
+ 			/*
+ 			 * R/O private file mapping which cannot be used to
+@@ -877,9 +1042,17 @@
+ 			 * ramfs/tmpfs/shmfs and romfs/cramf.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			vm_flags = k3_vm_join(vm_flags, VM_MAYOVERLAY);
++#else
+ 			vm_flags |= VM_MAYOVERLAY;
++#endif
+ 	} else {
+ 		/* MAP_SHARED file mapping: NOMMU_MAP_DIRECT is set. */
++#ifdef __K3_NATIVE_T27__
++		vm_flags = k3_vm_join(vm_flags, k3_vm_join(k3_vm_join(VM_SHARED, VM_MAYSHARE), allowed));
++#else
+ 		vm_flags |= VM_SHARED | VM_MAYSHARE |
+ 			    (capabilities & NOMMU_VMFLAGS);
++#endif
+ 	}
+ 
+@@ -950,6 +1123,11 @@
+ 	 */
+ 	order = get_order(len);
++#ifdef __K3_NATIVE_T27__
++	total = 1UL << order;
++	point = len / PAGE_SIZE;
++#else
+ 	total = 1 << order;
+ 	point = len >> PAGE_SHIFT;
++#endif
+ 
+ 	/* we don't want to allocate a power-of-2 sized page set */
+@@ -957,5 +1135,11 @@
+ 		total = point;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (total >= K3_TOTAL_PAGES)
++		goto enomem;
++	base = alloc_pages_exact(total * PAGE_SIZE, GFP_KERNEL);
++#else
+ 	base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL);
++#endif
+ 	if (!base)
+ 		goto enomem;
+@@ -967,5 +1151,9 @@
+ 	region->vm_start = (unsigned long) base;
+ 	region->vm_end   = region->vm_start + len;
++#ifdef __K3_NATIVE_T27__
++	region->vm_top   = region->vm_start + (total * PAGE_SIZE);
++#else
+ 	region->vm_top   = region->vm_start + (total << PAGE_SHIFT);
++#endif
+ 
+ 	vma->vm_start = region->vm_start;
+@@ -976,6 +1164,10 @@
+ 		loff_t fpos;
+ 
++#ifdef __K3_NATIVE_T27__
++		fpos = k3_index_position(vma->vm_pgoff);
++#else
+ 		fpos = vma->vm_pgoff;
+ 		fpos <<= PAGE_SHIFT;
++#endif
+ 
+ 		ret = kernel_read(vma->vm_file, base, len, &fpos);
+@@ -1042,5 +1234,9 @@
+ 	/* we've determined that we can make the mapping, now translate what we
+ 	 * now know into VMA flags */
++#ifdef __K3_NATIVE_T27__
++	vm_flags = k3_vm_join(vm_flags, determine_vm_flags(file, prot, flags, capabilities));
++#else
+ 	vm_flags |= determine_vm_flags(file, prot, flags, capabilities);
++#endif
+ 
+ 
+@@ -1080,5 +1276,9 @@
+ 		unsigned long pglen, rpglen, pgend, rpgend, start;
+ 
++#ifdef __K3_NATIVE_T27__
++		pglen = len / PAGE_SIZE; /* already page aligned */
++#else
+ 		pglen = (len + PAGE_SIZE - 1) >> PAGE_SHIFT;
++#endif
+ 		pgend = pgoff + pglen;
+ 
+@@ -1098,5 +1298,9 @@
+ 
+ 			rpglen = pregion->vm_end - pregion->vm_start;
++#ifdef __K3_NATIVE_T27__
++			rpglen = rpglen / PAGE_SIZE + !!(rpglen % PAGE_SIZE);
++#else
+ 			rpglen = (rpglen + PAGE_SIZE - 1) >> PAGE_SHIFT;
++#endif
+ 			rpgend = pregion->vm_pgoff + rpglen;
+ 			if (pgoff >= rpgend)
+@@ -1117,9 +1321,17 @@
+ 			vma->vm_region = pregion;
+ 			start = pregion->vm_start;
++#ifdef __K3_NATIVE_T27__
++			start += (pgoff - pregion->vm_pgoff) * PAGE_SIZE;
++#else
+ 			start += (pgoff - pregion->vm_pgoff) << PAGE_SHIFT;
++#endif
+ 			vma->vm_start = start;
+ 			vma->vm_end = start + len;
+ 
++#ifdef __K3_NATIVE_T27__
++			if (k3_vm_any(&pregion->vm_flags, VM_MAPPED_COPY))
++#else
+ 			if (pregion->vm_flags & VM_MAPPED_COPY)
++#endif
+ 				vm_flags_set(vma, VM_MAPPED_COPY);
+ 			else {
+@@ -1160,6 +1372,16 @@
+ 					goto error_just_free;
+ 
++#ifdef __K3_NATIVE_T27__
++				capabilities = k3_flags_word_clear(capabilities, NOMMU_MAP_DIRECT);
++#else
+ 				capabilities &= ~NOMMU_MAP_DIRECT;
++#endif
+ 			} else {
++#ifdef __K3_NATIVE_T27__
++				if (addr > ULONG_MAX - len) {
++					ret = -ENOMEM;
++					goto error_just_free;
++				}
++#endif
+ 				vma->vm_start = region->vm_start = addr;
+ 				vma->vm_end = region->vm_end = addr + len;
+@@ -1173,5 +1395,9 @@
+ 	 * - the region is filled in if NOMMU_MAP_DIRECT is still set
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (file && k3_vm_any(&vma->vm_flags, VM_SHARED))
++#else
+ 	if (file && vma->vm_flags & VM_SHARED)
++#endif
+ 		ret = do_mmap_shared_file(vma);
+ 	else
+@@ -1184,5 +1410,9 @@
+ 	if (!vma->vm_file &&
+ 	    (!IS_ENABLED(CONFIG_MMAP_ALLOW_UNINITIALIZED) ||
++#ifdef __K3_NATIVE_T27__
++	     !(flags / MAP_UNINITIALIZED % 2)))
++#else
+ 	     !(flags & MAP_UNINITIALIZED)))
++#endif
+ 		memset((void *)region->vm_start, 0,
+ 		       region->vm_end - region->vm_start);
+@@ -1191,5 +1421,9 @@
+ 	result = vma->vm_start;
+ 
++#ifdef __K3_NATIVE_T27__
++	current->mm->total_vm += len / PAGE_SIZE;
++#else
+ 	current->mm->total_vm += len >> PAGE_SHIFT;
++#endif
+ 
+ share:
+@@ -1206,6 +1440,11 @@
+ 	/* we flush the region from the icache only when the first executable
+ 	 * mapping of it is made  */
++#ifdef __K3_NATIVE_T27__
++	if (k3_vm_any(&vma->vm_flags, VM_EXEC) && !region->vm_icache_flushed) {
++		flush_icache_range(region->vm_start, region->vm_end);
++#else
+ 	if (vma->vm_flags & VM_EXEC && !region->vm_icache_flushed) {
+ 		flush_icache_user_range(region->vm_start, region->vm_end);
++#endif
+ 		region->vm_icache_flushed = true;
+ 	}
+@@ -1255,5 +1494,9 @@
+ 
+ 	audit_mmap_fd(fd, flags);
++#ifdef __K3_NATIVE_T27__
++	if (!(flags / MAP_ANONYMOUS % 2)) {
++#else
+ 	if (!(flags & MAP_ANONYMOUS)) {
++#endif
+ 		file = fget(fd);
+ 		if (!file)
+@@ -1296,5 +1539,9 @@
+ 
+ 	return ksys_mmap_pgoff(a.addr, a.len, a.prot, a.flags, a.fd,
++#ifdef __K3_NATIVE_T27__
++			       a.offset / PAGE_SIZE);
++#else
+ 			       a.offset >> PAGE_SHIFT);
++#endif
+ }
+ #endif /* __ARCH_WANT_SYS_OLD_MMAP */
+@@ -1333,5 +1580,9 @@
+ 	new->vm_region = region;
+ 
++#ifdef __K3_NATIVE_T27__
++	npages = (addr - vma->vm_start) / PAGE_SIZE;
++#else
+ 	npages = (addr - vma->vm_start) >> PAGE_SHIFT;
++#endif
+ 
+ 	if (new_below) {
+@@ -1431,6 +1682,14 @@
+ 	int ret = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (len > ULONG_MAX - (PAGE_SIZE - 1))
++		return -EINVAL;
++#endif
+ 	len = PAGE_ALIGN(len);
++#ifdef __K3_NATIVE_T27__
++	if (len == 0 || start > ULONG_MAX - len)
++#else
+ 	if (len == 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -1547,4 +1806,8 @@
+ 
+ 	/* insanity checks first */
++#ifdef __K3_NATIVE_T27__
++	if (old_len > ULONG_MAX - (PAGE_SIZE - 1) || new_len > ULONG_MAX - (PAGE_SIZE - 1))
++		return -EINVAL;
++#endif
+ 	old_len = PAGE_ALIGN(old_len);
+ 	new_len = PAGE_ALIGN(new_len);
+@@ -1555,5 +1818,9 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags / MREMAP_FIXED % 2 && new_addr != addr)
++#else
+ 	if (flags & MREMAP_FIXED && new_addr != addr)
++#endif
+ 		return (unsigned long) -EINVAL;
+ 
+@@ -1591,8 +1858,16 @@
+ 		unsigned long pfn, unsigned long size, pgprot_t prot)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (pfn >= K3_TOTAL_PAGES || addr != pfn * PAGE_SIZE || size > ULONG_MAX - addr)
++#else
+ 	if (addr != (pfn << PAGE_SHIFT))
++#endif
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	vm_flags_set(vma, k3_vm_join(k3_vm_join(VM_IO, VM_PFNMAP), k3_vm_join(VM_DONTEXPAND, VM_DONTDUMP)));
++#else
+ 	vm_flags_set(vma, VM_IO | VM_PFNMAP | VM_DONTEXPAND | VM_DONTDUMP);
++#endif
+ 	return 0;
+ }
+@@ -1601,7 +1876,15 @@
+ int vm_iomap_memory(struct vm_area_struct *vma, phys_addr_t start, unsigned long len)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long pfn = start / PAGE_SIZE;
++#else
+ 	unsigned long pfn = start >> PAGE_SHIFT;
++#endif
+ 	unsigned long vm_len = vma->vm_end - vma->vm_start;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (vma->vm_pgoff >= K3_TOTAL_PAGES - pfn)
++		return -EINVAL;
++#endif
+ 	pfn += vma->vm_pgoff;
+ 	return io_remap_pfn_range(vma, vma->vm_start, pfn, vm_len, vma->vm_page_prot);
+@@ -1614,8 +1897,19 @@
+ 	unsigned int size = vma->vm_end - vma->vm_start;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_vm_any(&vma->vm_flags, k3_vm_bit(3))))
++#else
+ 	if (!(vma->vm_flags & VM_USERMAP))
++#endif
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (pgoff > (ULONG_MAX - (unsigned long)addr) / PAGE_SIZE ||
++	    size > ULONG_MAX - (unsigned long)addr - pgoff * PAGE_SIZE)
++		return -EINVAL;
++	vma->vm_start = (unsigned long)addr + pgoff * PAGE_SIZE;
++#else
+ 	vma->vm_start = (unsigned long)(addr + (pgoff << PAGE_SHIFT));
++#endif
+ 	vma->vm_end = vma->vm_start + size;
+ 
+@@ -1659,8 +1953,16 @@
+ 
+ 		/* only read or write mappings where it is permitted */
++#ifdef __K3_NATIVE_T27__
++		if (write && k3_vm_any(&vma->vm_flags, VM_MAYWRITE))
++#else
+ 		if (write && vma->vm_flags & VM_MAYWRITE)
++#endif
+ 			copy_to_user_page(vma, NULL, addr,
+ 					 (void *) addr, buf, len);
++#ifdef __K3_NATIVE_T27__
++		else if (!write && k3_vm_any(&vma->vm_flags, VM_MAYREAD))
++#else
+ 		else if (!write && vma->vm_flags & VM_MAYREAD)
++#endif
+ 			copy_from_user_page(vma, NULL, addr,
+ 					    buf, (void *) addr, len);
+@@ -1742,5 +2044,9 @@
+ 
+ 	/* only read mappings where it is permitted */
++#ifdef __K3_NATIVE_T27__
++	if (k3_vm_any(&vma->vm_flags, VM_MAYREAD)) {
++#else
+ 	if (vma->vm_flags & VM_MAYREAD) {
++#endif
+ 		ret = strscpy(buf, (char *)addr, len);
+ 		if (ret < 0)
+@@ -1808,8 +2114,17 @@
+ 	struct vm_region *region;
+ 	pgoff_t low, high;
++#ifdef __K3_NATIVE_T27__
++	size_t r_size, remaining;
++#else
+ 	size_t r_size, r_top;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	low = newsize / PAGE_SIZE;
++	high = size / PAGE_SIZE + !!(size % PAGE_SIZE);
++#else
+ 	low = newsize >> PAGE_SHIFT;
+ 	high = (size + PAGE_SIZE - 1) >> PAGE_SHIFT;
++#endif
+ 
+ 	down_write(&nommu_region_sem);
+@@ -1820,5 +2135,9 @@
+ 		/* found one - only interested if it's shared out of the page
+ 		 * cache */
++#ifdef __K3_NATIVE_T27__
++		if (k3_vm_any(&vma->vm_flags, VM_SHARED)) {
++#else
+ 		if (vma->vm_flags & VM_SHARED) {
++#endif
+ 			i_mmap_unlock_read(inode->i_mapping);
+ 			up_write(&nommu_region_sem);
+@@ -1834,13 +2153,30 @@
+ 	 */
+ 	vma_interval_tree_foreach(vma, &inode->i_mapping->i_mmap, 0, ULONG_MAX) {
++#ifdef __K3_NATIVE_T27__
++		if (!(k3_vm_any(&vma->vm_flags, VM_SHARED)))
++#else
+ 		if (!(vma->vm_flags & VM_SHARED))
++#endif
+ 			continue;
+ 
+ 		region = vma->vm_region;
+ 		r_size = region->vm_top - region->vm_start;
++#ifdef __K3_NATIVE_T27__
++		/* Compute the remaining extent without overflowing a cell. */
++		if (region->vm_pgoff > newsize / PAGE_SIZE)
++			remaining = 0;
++		else
++			remaining = newsize - region->vm_pgoff * PAGE_SIZE;
++#else
+ 		r_top = (region->vm_pgoff << PAGE_SHIFT) + r_size;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++		if (r_size > remaining) {
++			region->vm_top = region->vm_start + remaining;
++#else
+ 		if (r_top > newsize) {
+ 			region->vm_top -= r_top - newsize;
++#endif
+ 			if (region->vm_end > region->vm_top)
+ 				region->vm_end = region->vm_top;
+@@ -1869,5 +2205,9 @@
+ 	free_kbytes = K(global_zone_page_state(NR_FREE_PAGES));
+ 
++#ifdef __K3_NATIVE_T27__
++	sysctl_user_reserve_kbytes = min(free_kbytes / 32, 131072UL);
++#else
+ 	sysctl_user_reserve_kbytes = min(free_kbytes / 32, 1UL << 17);
++#endif
+ 	return 0;
+ }
+@@ -1890,5 +2230,9 @@
+ 	free_kbytes = K(global_zone_page_state(NR_FREE_PAGES));
+ 
++#ifdef __K3_NATIVE_T27__
++	sysctl_admin_reserve_kbytes = min(free_kbytes / 32, 8192UL);
++#else
+ 	sysctl_admin_reserve_kbytes = min(free_kbytes / 32, 1UL << 13);
++#endif
+ 	return 0;
+ }
+--- a/mm/vma.h
++++ b/mm/vma.h
+@@ -485,4 +485,6 @@
+ 
+ 
++#endif
++
+ static inline void vma_iter_config(struct vma_iterator *vmi,
+ 		unsigned long index, unsigned long last)
+@@ -491,4 +493,5 @@
+ }
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ static inline void vma_iter_reset(struct vma_iterator *vmi)
+ {
+@@ -519,4 +522,6 @@
+ 	return mas_empty_area_rev(&vmi->mas, min, max - 1, size);
+ }
++
++#endif
+ 
+ /*
+@@ -575,4 +580,5 @@
+ }
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_MMU)
+ static inline unsigned long vma_iter_addr(struct vma_iterator *vmi)
+ {
+@@ -648,5 +654,4 @@
+ 
+ /* vma_init.h, shared between CONFIG_MMU and nommu. */
+-void __init vma_state_init(void);
+ struct vm_area_struct *vm_area_alloc(struct mm_struct *mm);
+ struct vm_area_struct *vm_area_dup(struct vm_area_struct *orig);
+@@ -662,3 +667,6 @@
+ #endif
+ 
++/* vma_init.c also initializes the NOMMU VMA cache. */
++void __init vma_state_init(void);
++
+ #endif	/* __MM_VMA_H */

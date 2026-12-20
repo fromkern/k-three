@@ -1035,6 +1035,15 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    # Exercise Linux's policy function with the real native mask operators.
+    nommu=(source/'mm/nommu.c').read_text()
+    begin=nommu.index('static vm_flags_t determine_vm_flags(')
+    end=nommu.index('\n}',begin)+2
+    (source/'arch/k3/lib/k3-nommu-permissions.c').write_text(
+        '#include <linux/mm.h>\n#include <linux/sched.h>\n#include <linux/mman.h>\n'
+        +nommu[begin:end]+'\n'+(ROOT/'tests/linux/k3-nommu-permissions.c').read_text())
+    build_unit('arch/k3/lib','k3-nommu-permissions')
+    extra.append(('k3-nommu-permissions',[start,out/'arch/k3/lib/k3-nommu-permissions.o',*native],2000000))
     page_types='k3-page-types'
     (source/'arch/k3/lib/k3-page-types.c').write_text((ROOT/'tests/linux/k3-page-types.c').read_text())
     build_unit('arch/k3/lib',page_types)
@@ -1086,6 +1095,10 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('mm','nommu',{'fn_vma_state_init','fn_vm_area_alloc','fn_vm_area_free','fn_alloc_pages_exact_noprof'},
+             {'fn_mmap_init','fn_do_mmap','fn_exit_mmap','fn_dup_mmap','fn_ksys_mmap_pgoff'}),
+            ('mm','vma_init',{'fn___kmem_cache_create_args','fn_kmem_cache_free','fn_k3_task_flags_copy'},
+             {'fn_vma_state_init','fn_vm_area_alloc','fn_vm_area_dup','fn_vm_area_free'}),
             ('kernel/irq','spurious',{'fn_handle_irq_event','fn_k3_atomic_inc_return','fn_irq_disable'},
              {'fn_note_interrupt','g_noirqdebug'}),
             ('kernel/irq','resend',{'fn_k3_flags_word_clear'},
