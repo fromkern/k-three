@@ -207,7 +207,7 @@ not a trap, syscall number assignment or userspace ABI.
 - The syscall table resolves `fn_sys_sched_yield` to upstream yield code.
   It locks the current runqueue, invokes the donor class's yield operation,
   releases the lock with preemption controlled and calls `schedule()`.
-  Only the runqueue locking component has run in the guest. Userspace
+  The guest tests exercise the runqueue lock separately. Userspace
   cannot yet depend on yielding or context switching.
 - Scheduler clock samples and task time use two native cells, low limb
   first. Elapsed time is a modular T54 difference. Samples past the
@@ -217,5 +217,32 @@ not a trap, syscall number assignment or userspace ABI.
 - `fn_cpu_startup_entry` is present in the idle object. Its default idle
   call lies in the half-open range bounded by `g___cpuidle_text_start`
   and `g___cpuidle_text_end` at link time. The boot configuration has no
-  CPU idle governor. The idle loop still requires `schedule_idle()`.
+  CPU idle governor. `core.o` now supplies `schedule_idle()`.
   No final kernel addresses or userspace ABI changes follow from this.
+
+## Wait channels, scheduler classes and memory (0280–0286)
+
+- A T27 frame at r3 holds the previous r3 followed by the saved r6.
+  The wait-channel walker pins a blocked task's stack and checks each
+  complete record using increasing stack-relative offsets. It skips
+  scheduler and lock code. The saved frame belongs to the task, outside
+  the five-cell thread structure. Fork clears it. This is a kernel
+  convention and gives userspace no stack inspection interface.
+- Kbuild emits 28-cell stop, RT, fair and idle class records in the
+  boot configuration. The linker orders classes by scheduler priority.
+  The deadline class and the actual context switch remain dependencies.
+  There is no verified scheduler startup or task handoff.
+- A virtual clock is a pair of natural T27 limbs. Its differences use
+  signed T54 values. The weighted average rounds toward minus infinity.
+  Lag scaling truncates toward zero. The fair parameter reader validates
+  little-endian nice and runtime octets at the UAPI boundary. Runtime
+  zero selects the default slice. Nonzero requests are clamped to
+  100,000 through 100,000,000 ns. No sched_setattr syscall is verified.
+- Normal and reclaimable kmalloc tables use indices 2 through 7 for
+  9 through 2187 cells. SLUB packs used count, capacity and frozen state
+  into one cell (13, 13 and 1 trits). The component tests cover layout
+  and arithmetic. They do not establish a working heap or page allocator.
+- Static keys retain the upstream count test. Invalid pointer types
+  fail at compilation. Guest tests check both initial states and count
+  changes. The counting semaphore object imports the real timeout and
+  wake queue paths. Blocking and wakeup have not run end to end.
