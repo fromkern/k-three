@@ -198,7 +198,7 @@ not a trap, syscall number assignment or userspace ABI.
   Guest component tests cover cookie arithmetic and reference-state
   boundaries. Callback dispatch and concurrent reclamation remain untested.
 - The linker places the serialized ELF notes between __start_notes and
-  __stop_notes. The new 3^13-cell tool limit does not move any MMIO device
+  __stop_notes. The 2,125,764-cell tool limit does not move any MMIO device
   or establish a kernel load address. Use a final link map before assigning
   addresses to consumers.
 
@@ -280,3 +280,36 @@ not a trap, syscall number assignment or userspace ABI.
   storage cells. RNDGETENTCNT uses one cell and RNDADDENTROPY encodes
   a two-cell header. This validates command encoding only. The kernel
   still needs iterator copies and file operations before device use.
+
+## Memory and startup contracts (overlays 0297–0313)
+
+- Each nonzero buddy order splits into three blocks of the next order
+  down to 729-cell pages. Coalescing requires both siblings at
+  the same order. Each pageblock uses nine trits, three groups per word.
+  The fragment cache stores its address separately from allocation order
+  and pfmemalloc state. Its reference bias counts the actual allocation
+  plus one. A request for 32,805 cells consumes 59,049 cells at order 4.
+- Memblock walks use two indexes and explicit cursor state. NOMMU offsets
+  use T54 file positions. A negative signed pointer representation can
+  identify a valid upper address. Do not sign-extend it as a file offset.
+- On UP, rwsem owner metadata lives outside the pointer. Local interrupt
+  exclusion protects the paired update. Owner spinning, debug tagging
+  and SMP are unsupported. Tiny RCU sequence numbers advance by three,
+  leaving the completed cookie 1 outside the sequence, including at wrap.
+- Linker symbols delimit init storage, read-only data, exception entries
+  and console initcalls. Relative calls may cross sections. The capacity
+  check uses pooled input and layout padding before final relocation.
+  Neither the diagnostic base nor the size limit assigns a runtime PC.
+- Kbuild now supplies upstream kthread creation, zone iteration, VMA
+  interval trees and formatted allocation. The last requires vsnprintf.
+  These are kernel internals. No new syscall, userspace structure or
+  runnable process entry has been verified.
+
+## Delay calibration (overlay 0314)
+
+K3 enables the generic calibrator in the upstream init archive. Both
+the initial loops-per-jiffy value and the convergence seed are 4096.
+A T27 left shift by 12 would give 531441. Trial counts double, refinement
+halves the increment down to 1/256 precision and retry multiplies the
+range by four. The object references volatile jiffies and printk.
+No timer rate, measured delay or live clock interrupt is established.
