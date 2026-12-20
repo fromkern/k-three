@@ -428,6 +428,18 @@ int main(void){
         '_Static_assert((CSD_FLAG_LOCK&CSD_FLAG_TYPE_MASK)==0,"distinct flag fields");\n'
         '_Static_assert(sizeof(struct __call_single_node)==2,"native shared layout");\n')
     run([*base,'arch/k3/lib/k3-call-irq-constants.o'],'call-irq-constants-kbuild')
+    bad_key=source/'arch/k3/lib/k3-bad-key.c'
+    bad_key.write_text("""#include <linux/sched.h>
+#include <linux/jump_label.h>
+int bad_key(int *key) { return static_key_enabled(key); }
+""")
+    try:
+        run([*base,'arch/k3/lib/k3-bad-key.o'],'reject-static-key')
+    except ValueError as exc:
+        if 'static assertion failed: invalid static key type' not in str(exc):
+            raise
+    else:
+        raise ValueError('non-key pointer accepted by static_key_enabled')
     # Aggregate operations need a separate multi-cell protocol.
     bad=source/'arch/k3/lib/k3-bad-pcpu.c'
     bad.write_text("""#include <linux/percpu.h>
@@ -1027,6 +1039,8 @@ halt
                     sym['offset']==record['offset'] for sym in table['symbols']):
                 raise ValueError('inconsistent scheduler class '+name)
             if unit in ('stop_task','rt_policy'):requires(table,{'fn_update_curr_common'})
+            if any(r['symbol']=='fn_____wrong_branch_error' for r in table['relocations']):
+                raise ValueError('unresolved static key type check in '+name)
             if unit=='fair':requires(table,{'fn_k3_update_se','fn_dl_server_update','fn_k3_wire_get',
                                             'fn_k3_u54_muldiv','fn___update_load_avg_cfs_rq'})
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
@@ -1041,6 +1055,8 @@ halt
                                      'fn_preempt_disable','fn_preempt_enable','fn_arch_local_irq_disable',
                                      'fn_arch_local_irq_enable','g_runqueues'},
              {'fn_sys_sched_yield','fn_yield'}),
+            ('kernel/locking','semaphore',{'fn_schedule_timeout','fn_wake_q_add','fn_wake_up_q'},
+             {'fn_down','fn_down_interruptible','fn_down_killable','fn_down_trylock','fn_down_timeout','fn_up'}),
             ('kernel/sched','runtime',{'fn_warn_slowpath_fmt','fn_k3_s54_combine'},
              {'fn_k3_update_se','fn_update_curr_common'}),
             ('kernel/sched','core',{'fn___switch_to','fn_update_rq_clock','g___sched_class_highest',

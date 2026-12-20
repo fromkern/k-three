@@ -1,0 +1,35 @@
+--- a/include/linux/jump_label.h
++++ b/include/linux/jump_label.h
+@@ -419,4 +419,16 @@
+ extern bool ____wrong_branch_error(void);
+ 
++#ifdef __K3_NATIVE_T27__
++/* Type errors must fail at the call site. K3CC need not discard an
++ * unreachable reference to the upstream link-time error function. */
++#define static_key_enabled(x) \
++({ \
++	_Static_assert(__builtin_types_compatible_p(typeof(*(x)), struct static_key) || \
++		       __builtin_types_compatible_p(typeof(*(x)), struct static_key_true) || \
++		       __builtin_types_compatible_p(typeof(*(x)), struct static_key_false), \
++		       "invalid static key type"); \
++	static_key_count((struct static_key *)(x)) > 0; \
++})
++#else
+ #define static_key_enabled(x)							\
+ ({										\
+@@ -427,4 +439,5 @@
+ 	static_key_count((struct static_key *)x) > 0;				\
+ })
++#endif
+ 
+ #ifdef CONFIG_JUMP_LABEL
+--- a/kernel/locking/semaphore.c
++++ b/kernel/locking/semaphore.c
+@@ -25,4 +25,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/compiler.h>
+ #include <linux/kernel.h>

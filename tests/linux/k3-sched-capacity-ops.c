@@ -7,6 +7,8 @@ static struct k3_sched_features features = {{
 #include "../../../kernel/sched/features.h"
 }};
 #undef SCHED_FEAT
+static struct static_key_true on = STATIC_KEY_TRUE_INIT;
+static struct static_key_false off = STATIC_KEY_FALSE_INIT;
 int k3_sched_capacity_ops(void);
 int k3_sched_capacity_ops(void)
 {
@@ -81,5 +83,12 @@ int k3_sched_capacity_ops(void)
     if (!k3_wire_put(attr.sched_nice.octets, 4, 0, 32, 20) ||
         k3_fair_params(&attr, &decoded_nice, &value) || decoded_nice != -20)
         return 30;
+    if (!static_key_enabled(&on) || static_key_enabled(&off)) return 31;
+    if (!static_branch_likely(&on) || static_branch_unlikely(&off)) return 32;
+    atomic_set(&off.key.enabled, 2);
+    atomic_set(&on.key.enabled, 0);
+    if (static_key_enabled(&on.key) || !static_key_enabled(&off.key)) return 33;
+    atomic_set(&off.key.enabled, 0);
+    atomic_set(&on.key.enabled, 1);
     return 0;
 }
