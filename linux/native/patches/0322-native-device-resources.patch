@@ -1,0 +1,55 @@
+--- a/drivers/base/devres.c
++++ b/drivers/base/devres.c
+@@ -7,4 +7,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/device.h>
+ #include <linux/module.h>
+@@ -98,5 +101,5 @@
+ {
+ 	/* We must catch any near-SIZE_MAX cases that could overflow. */
+-	if (unlikely(check_add_overflow(sizeof(struct devres),
++	if (unlikely(check_add_overflow((size_t)sizeof(struct devres),
+ 					size, tot_size)))
+ 		return false;
+--- a/lib/kobject.c
++++ b/lib/kobject.c
+@@ -13,4 +13,7 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kobject.h>
+ #include <linux/string.h>
+--- a/lib/kobject_uevent.c
++++ b/lib/kobject_uevent.c
+@@ -14,4 +14,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/spinlock.h>
+ #include <linux/string.h>
+@@ -20,13 +23,17 @@
+ #include <linux/kmod.h>
+ #include <linux/slab.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <linux/socket.h>
+ #include <linux/skbuff.h>
+ #include <linux/netlink.h>
++#endif
+ #include <linux/uidgid.h>
+ #include <linux/uuid.h>
+ #include <linux/ctype.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <net/sock.h>
+ #include <net/netlink.h>
+ #include <net/net_namespace.h>
++#endif
+ 
+ 
