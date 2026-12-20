@@ -1039,6 +1039,8 @@ halt
                                      'fn_preempt_disable','fn_preempt_enable','fn_arch_local_irq_disable',
                                      'fn_arch_local_irq_enable','g_runqueues'},
              {'fn_sys_sched_yield','fn_yield'}),
+            ('kernel/sched','runtime',{'fn_warn_slowpath_fmt','fn_k3_s54_combine'},
+             {'fn_k3_update_se','fn_update_curr_common'}),
             ('kernel/sched','core',{'fn___switch_to','fn_update_rq_clock','g___sched_class_highest',
                                      'g___sched_class_lowest','g_dl_sched_class','g_fair_sched_class',
                                      'g_stop_sched_class','g_idle_sched_class','g_rt_sched_class'},

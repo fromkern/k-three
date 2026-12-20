@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include "../../../kernel/sched/sched.h"
+#include <asm/k3_eevdf.h>
 #define SCHED_FEAT(name, enabled) enabled,
 static struct k3_sched_features features = {{
 #include "../../../kernel/sched/features.h"
@@ -38,5 +39,24 @@ int k3_sched_capacity_ops(void)
         value.low != 2033492549854UL) return 12;
     value = k3_fair_delta(delta, 15, &lw);
     if (value.high || value.low != 7625597483334UL) return 13;
+    __k3_u54 one = {1, 0}, two = {2, 0}, six = {6, 0};
+    __k3_s54 key = k3_weighted_key(one, six, (__k3_u54){3, 0});
+    if (key.low != -15 || key.high) return 14;
+    value = k3_vruntime_floor(key, two);
+    if (value.high != ULONG_MAX || value.low != ULONG_MAX - 7) return 15;
+    __k3_s54 lag = k3_reweight_lag(key, 1, 2);
+    if (lag.low != -7 || lag.high) return 16;
+    lag = k3_clamp_lag(one, six, two);
+    if (lag.low != -2 || lag.high) return 17;
+    lag = k3_weighted_sum(key, key, true);
+    if (lag.low || lag.high) return 18;
+    value = k3_pelt_remove(one, two, 2, 3);
+    if (value.high || value.low != 6) return 19;
+    value = k3_pelt_remove(runtime, one, 2, 3);
+    if (value.high || value.low != ULONG_MAX) return 20;
+    if (ENQUEUE_RESTORE != DEQUEUE_SAVE || ENQUEUE_MOVE != DEQUEUE_MOVE ||
+        ((ENQUEUE_DELAYED | ENQUEUE_HEAD) & ENQUEUE_MOVE)) return 21;
+    if (k3_flags_word_clear(ENQUEUE_DELAYED | ENQUEUE_HEAD, ENQUEUE_DELAYED)
+        != ENQUEUE_HEAD) return 22;
     return 0;
 }

@@ -1,0 +1,1153 @@
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -46,2 +46,3 @@
+ obj-$(CONFIG_K3) += wchan.o
+ obj-$(CONFIG_K3) += rt_policy.o stop_task.o
++obj-$(CONFIG_K3) += runtime.o
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -456,5 +456,9 @@
+ extern void dl_server_update_idle(struct sched_dl_entity *dl_se, s64 delta_exec);
+ #endif
++#ifdef __K3_NATIVE_T27__
++extern void dl_server_update(struct sched_dl_entity *dl_se, __k3_u54 delta_exec);
++#else
+ extern void dl_server_update(struct sched_dl_entity *dl_se, s64 delta_exec);
++#endif
+ extern void dl_server_start(struct sched_dl_entity *dl_se);
+ extern void dl_server_stop(struct sched_dl_entity *dl_se);
+@@ -682,4 +686,9 @@
+  * applicable for 32-bits architectures.
+  */
++#ifdef __K3_NATIVE_T27__
++#define rq_clock_different(a,b) ((a).low != (b).low || (a).high != (b).high)
++#else
++#define rq_clock_different(a,b) ((a) != (b))
++#endif
+ #ifdef CONFIG_64BIT
+ # define u64_u32_load_copy(var, copy)		var
+@@ -688,5 +697,5 @@
+ # define u64_u32_load_copy(var, copy)					\
+ ({									\
+-	u64 __val, __val_copy;						\
++	rq_u64_t __val, __val_copy;						\
+ 	do {								\
+ 		__val_copy = copy;					\
+@@ -697,5 +706,5 @@
+ 		smp_rmb();						\
+ 		__val = var;						\
+-	} while (__val != __val_copy);					\
++	} while (rq_clock_different(__val, __val_copy));					\
+ 	__val;								\
+ })
+@@ -2565,4 +2574,32 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++#define DEQUEUE_SLEEP		(1U << 0) /* Matches ENQUEUE_WAKEUP */
++#define DEQUEUE_SAVE		(1U << 1) /* Matches ENQUEUE_RESTORE */
++#define DEQUEUE_MOVE		(1U << 2) /* Matches ENQUEUE_MOVE */
++#define DEQUEUE_NOCLOCK		(1U << 3) /* Matches ENQUEUE_NOCLOCK */
++
++#define DEQUEUE_MIGRATING	(1U << 4) /* Matches ENQUEUE_MIGRATING */
++#define DEQUEUE_DELAYED		(1U << 5) /* Matches ENQUEUE_DELAYED */
++#define DEQUEUE_CLASS		(1U << 6) /* Matches ENQUEUE_CLASS */
++
++#define DEQUEUE_SPECIAL		(1U << 16)
++#define DEQUEUE_THROTTLE	(1U << 17)
++
++#define ENQUEUE_WAKEUP		(1U << 0)
++#define ENQUEUE_RESTORE		(1U << 1)
++#define ENQUEUE_MOVE		(1U << 2)
++#define ENQUEUE_NOCLOCK		(1U << 3)
++
++#define ENQUEUE_MIGRATING	(1U << 4)
++#define ENQUEUE_DELAYED		(1U << 5)
++#define ENQUEUE_CLASS		(1U << 6)
++
++#define ENQUEUE_HEAD		(1U << 16)
++#define ENQUEUE_REPLENISH	(1U << 17)
++#define ENQUEUE_MIGRATED	(1U << 18)
++#define ENQUEUE_INITIAL		(1U << 19)
++#define ENQUEUE_RQ_SELECTED	(1U << 20)
++#else
+ #define DEQUEUE_SLEEP		0x0001 /* Matches ENQUEUE_WAKEUP */
+ #define DEQUEUE_SAVE		0x0002 /* Matches ENQUEUE_RESTORE */
+@@ -2591,4 +2628,5 @@
+ #define ENQUEUE_INITIAL		0x00080000
+ #define ENQUEUE_RQ_SELECTED	0x00100000
++#endif
+ 
+ #define RETRY_TASK		((void *)-1UL)
+@@ -2601,4 +2639,5 @@
+ 
+ #ifdef __K3_NATIVE_T27__
++extern __k3_u54 k3_update_se(struct rq *rq, struct sched_entity *se);
+ extern __k3_u54 update_curr_common(struct rq *rq);
+ #else
+@@ -2790,8 +2829,15 @@
+ extern struct task_struct *pick_task_idle(struct rq *rq);
+ 
++#ifdef __K3_NATIVE_T27__
++#define SCA_CHECK		(1U << 0)
++#define SCA_MIGRATE_DISABLE	(1U << 1)
++#define SCA_MIGRATE_ENABLE	(1U << 2)
++#define SCA_USER		(1U << 3)
++#else
+ #define SCA_CHECK		0x01
+ #define SCA_MIGRATE_DISABLE	0x02
+ #define SCA_MIGRATE_ENABLE	0x04
+ #define SCA_USER		0x08
++#endif
+ 
+ extern void update_group_capacity(struct sched_domain *sd, int cpu);
+diff --git a/kernel/sched/runtime.c b/kernel/sched/runtime.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/sched/runtime.c
+@@ -0,0 +1,92 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Completely Fair Scheduling (CFS) Class (SCHED_NORMAL/SCHED_BATCH)
++ *
++ *  Copyright (C) 2007 Red Hat, Inc., Ingo Molnar <mingo@redhat.com>
++ *
++ *  Interactivity improvements by Mike Galbraith
++ *  (C) 2007 Mike Galbraith <efault@gmx.de>
++ *
++ *  Various enhancements by Dmitry Adamushko.
++ *  (C) 2007 Dmitry Adamushko <dmitry.adamushko@gmail.com>
++ *
++ *  Group scheduling enhancements by Srivatsa Vaddagiri
++ *  Copyright IBM Corporation, 2007
++ *  Author: Srivatsa Vaddagiri <vatsa@linux.vnet.ibm.com>
++ *
++ *  Scaled math optimizations by Thomas Gleixner
++ *  Copyright (C) 2007, Thomas Gleixner <tglx@linutronix.de>
++ *
++ *  Adaptive scheduling granularity, math enhancements by Peter Zijlstra
++ *  Copyright (C) 2007 Red Hat, Inc., Peter Zijlstra
++ */
++#include <linux/energy_model.h>
++#include <linux/mmap_lock.h>
++#include <linux/hugetlb_inline.h>
++#include <linux/jiffies.h>
++#include <linux/mm_api.h>
++#include <linux/highmem.h>
++#include <linux/spinlock_api.h>
++#include <linux/cpumask_api.h>
++#include <linux/lockdep_api.h>
++#include <linux/softirq.h>
++#include <linux/refcount_api.h>
++#include <linux/topology.h>
++#include <linux/sched/clock.h>
++#include <linux/sched/cond_resched.h>
++#include <linux/sched/cputime.h>
++#include <linux/sched/isolation.h>
++#include <linux/sched/nohz.h>
++#include <linux/sched/prio.h>
++
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_CPU_IDLE)
++#include <linux/cpuidle.h>
++#endif
++#include <linux/interrupt.h>
++#include <linux/memory-tiers.h>
++#include <linux/mempolicy.h>
++#include <linux/mutex_api.h>
++#include <linux/profile.h>
++#include <linux/psi.h>
++#include <linux/ratelimit.h>
++#include <linux/task_work.h>
++#include <linux/rbtree_augmented.h>
++
++#include <asm/switch_to.h>
++
++#include <uapi/linux/sched/types.h>
++
++#include "sched.h"
++#include "stats.h"
++#include "autogroup.h"
++#include "pelt.h"
++
++#if defined(CONFIG_CGROUPS) || defined(CONFIG_TRACEPOINTS) || defined(CONFIG_SCHEDSTATS)
++#error K3 needs T54 runtime consumers for cgroups, tracing and schedstats
++#endif
++rq_u64_t k3_update_se(struct rq *rq, struct sched_entity *se)
++{
++	rq_u64_t now = rq_clock_task(rq);
++	rq_u64_t delta_exec = k3_rq_sub(now, se->exec_start);
++
++	if ((!delta_exec.low && !delta_exec.high) || delta_exec.high > LONG_MAX ||
++	    (delta_exec.high == LONG_MAX && delta_exec.low > LONG_MAX))
++		return (rq_u64_t){};
++
++	se->exec_start = now;
++	if (entity_is_task(se)) {
++		/* With proxy execution the donor and the running task may differ. */
++		struct task_struct *running = rq->curr;
++		running->se.exec_start = now;
++		running->se.sum_exec_runtime = k3_pelt_add(running->se.sum_exec_runtime, delta_exec);
++		account_group_exec_runtime(running, delta_exec);
++	} else {
++		se->sum_exec_runtime = k3_pelt_add(se->sum_exec_runtime, delta_exec);
++	}
++	return delta_exec;
++}
++
++rq_u64_t update_curr_common(struct rq *rq)
++{
++	return k3_update_se(rq, &rq->donor->se);
++}
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -48,4 +48,5 @@
+ #include <linux/mutex_api.h>
+ #include <linux/profile.h>
++#include <linux/cpufreq.h>
+ #include <linux/psi.h>
+ #include <linux/ratelimit.h>
+@@ -533,6 +534,10 @@
+ #endif /* !CONFIG_FAIR_GROUP_SCHED */
+ 
++#ifdef __K3_NATIVE_T27__
++static void account_cfs_rq_runtime(struct cfs_rq *cfs_rq, __k3_u54 delta_exec);
++#else
+ static __always_inline
+ void account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec);
++#endif
+ 
+ /**************************************************************
+@@ -579,7 +584,16 @@
+ 
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_eevdf.h>
++static inline __maybe_unused rq_u64_t max_vruntime(rq_u64_t max_vruntime, rq_u64_t vruntime)
++#else
+ static inline __maybe_unused u64 max_vruntime(u64 max_vruntime, u64 vruntime)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	if (dl_time_before(max_vruntime, vruntime))
++#else
+ 	if (vruntime_cmp(vruntime, ">", max_vruntime))
++#endif
+ 		max_vruntime = vruntime;
+ 
+@@ -587,7 +601,15 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline __maybe_unused rq_u64_t min_vruntime(rq_u64_t min_vruntime, rq_u64_t vruntime)
++#else
+ static inline __maybe_unused u64 min_vruntime(u64 min_vruntime, u64 vruntime)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	if (dl_time_before(vruntime, min_vruntime))
++#else
+ 	if (vruntime_cmp(vruntime, "<", min_vruntime))
++#endif
+ 		min_vruntime = vruntime;
+ 
+@@ -602,5 +624,9 @@
+ 	 * hardly happen.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	return dl_time_before(a->deadline, b->deadline);
++#else
+ 	return vruntime_cmp(a->deadline, "<", b->deadline);
++#endif
+ }
+ 
+@@ -620,8 +646,15 @@
+  * being the zero-lag point).
+  */
++#ifdef __K3_NATIVE_T27__
++static inline rq_s64_t weighted_key(struct cfs_rq *cfs_rq, struct sched_entity *se, rq_u64_t weight)
++{
++	return k3_weighted_key(se->vruntime, cfs_rq->zero_vruntime, weight);
++}
++#else
+ static inline s64 entity_key(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
+ 	return vruntime_op(se->vruntime, "-", cfs_rq->zero_vruntime);
+ }
++#endif
+ 
+ #define __node_2_se(node) \
+@@ -689,4 +722,10 @@
+ sum_w_vruntime_add(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t weight = { scale_load_down(se->load.weight), 0 };
++	cfs_rq->sum_w_vruntime = k3_weighted_sum(cfs_rq->sum_w_vruntime,
++						weighted_key(cfs_rq, se, weight), false);
++	cfs_rq->sum_weight = k3_pelt_add(cfs_rq->sum_weight, weight);
++#else
+ 	unsigned long weight = scale_load_down(se->load.weight);
+ 	s64 key = entity_key(cfs_rq, se);
+@@ -694,4 +733,5 @@
+ 	cfs_rq->sum_w_vruntime += key * weight;
+ 	cfs_rq->sum_weight += weight;
++#endif
+ }
+ 
+@@ -699,4 +739,10 @@
+ sum_w_vruntime_sub(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t weight = { scale_load_down(se->load.weight), 0 };
++	cfs_rq->sum_w_vruntime = k3_weighted_sum(cfs_rq->sum_w_vruntime,
++						weighted_key(cfs_rq, se, weight), true);
++	cfs_rq->sum_weight = k3_rq_sub(cfs_rq->sum_weight, weight);
++#else
+ 	unsigned long weight = scale_load_down(se->load.weight);
+ 	s64 key = entity_key(cfs_rq, se);
+@@ -704,7 +750,18 @@
+ 	cfs_rq->sum_w_vruntime -= key * weight;
+ 	cfs_rq->sum_weight -= weight;
++#endif
+ }
+ 
+ static inline
++#ifdef __K3_NATIVE_T27__
++void update_zero_vruntime(struct cfs_rq *cfs_rq, rq_u64_t delta)
++{
++	rq_u64_t product;
++	k3_u54_mul_wrap(&cfs_rq->sum_weight, &delta, &product);
++	cfs_rq->sum_w_vruntime = k3_weighted_sum(cfs_rq->sum_w_vruntime,
++						k3_hrtimer_from_ns(product), true);
++	cfs_rq->zero_vruntime = k3_pelt_add(cfs_rq->zero_vruntime, delta);
++}
++#else
+ void update_zero_vruntime(struct cfs_rq *cfs_rq, s64 delta)
+ {
+@@ -715,4 +772,5 @@
+ 	cfs_rq->zero_vruntime += delta;
+ }
++#endif
+ 
+ /*
+@@ -728,4 +786,29 @@
+  * the bound on entity_key() is at most two lag bounds.
+  */
++#ifdef __K3_NATIVE_T27__
++static void weighted_runnable(struct cfs_rq *cfs_rq, rq_s64_t *sum, rq_u64_t *load)
++{
++	struct sched_entity *curr = cfs_rq->curr;
++	*sum = cfs_rq->sum_w_vruntime;
++	*load = cfs_rq->sum_weight;
++	if (curr && curr->on_rq) {
++		rq_u64_t weight = { scale_load_down(curr->load.weight), 0 };
++		*sum = k3_weighted_sum(*sum, weighted_key(cfs_rq, curr, weight), false);
++		*load = k3_pelt_add(*load, weight);
++	}
++}
++
++rq_u64_t avg_vruntime(struct cfs_rq *cfs_rq)
++{
++	struct sched_entity *curr = cfs_rq->curr;
++	rq_u64_t weight = cfs_rq->sum_weight, delta = {};
++	rq_s64_t runtime;
++
++	if (weight.low || weight.high) {
++		weighted_runnable(cfs_rq, &runtime, &weight);
++		delta = k3_vruntime_floor(runtime, weight);
++	} else if (curr && curr->on_rq)
++		delta = k3_rq_sub(curr->vruntime, cfs_rq->zero_vruntime);
++#else
+ u64 avg_vruntime(struct cfs_rq *cfs_rq)
+ {
+@@ -758,4 +841,5 @@
+ 		delta = curr->vruntime - cfs_rq->zero_vruntime;
+ 	}
++#endif
+ 
+ 	update_zero_vruntime(cfs_rq, delta);
+@@ -764,5 +848,15 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline bool k3_slice_less(rq_u64_t a, rq_u64_t b)
++{
++	return a.high < b.high || (a.high == b.high && a.low < b.low);
++}
++#endif
++#ifdef __K3_NATIVE_T27__
++static inline rq_u64_t cfs_rq_max_slice(struct cfs_rq *cfs_rq);
++#else
+ static inline u64 cfs_rq_max_slice(struct cfs_rq *cfs_rq);
++#endif
+ 
+ /*
+@@ -780,4 +874,11 @@
+  *   -r_max < lag < max(r_max, q)
+  */
++#ifdef __K3_NATIVE_T27__
++static rq_s64_t entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se, rq_u64_t avruntime)
++{
++	rq_u64_t tick = { TICK_NSEC, 0 };
++	rq_u64_t max_slice = k3_pelt_add(cfs_rq_max_slice(cfs_rq), tick);
++	return k3_clamp_lag(avruntime, se->vruntime, calc_delta_fair(max_slice, se));
++#else
+ static s64 entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se, u64 avruntime)
+ {
+@@ -789,4 +890,5 @@
+ 
+ 	return clamp(vlag, -limit, limit);
++#endif
+ }
+ 
+@@ -815,4 +917,13 @@
+  *       to the loss in precision caused by the division.
+  */
++#ifdef __K3_NATIVE_T27__
++static int vruntime_eligible(struct cfs_rq *cfs_rq, rq_u64_t vruntime)
++{
++	rq_s64_t sum, key;
++	rq_u64_t load;
++	weighted_runnable(cfs_rq, &sum, &load);
++	key = k3_weighted_key(vruntime, cfs_rq->zero_vruntime, load);
++	return k3_s54_compare(&sum, &key) >= 0;
++#else
+ static int vruntime_eligible(struct cfs_rq *cfs_rq, u64 vruntime)
+ {
+@@ -829,4 +940,5 @@
+ 
+ 	return avg >= vruntime_op(vruntime, "-", cfs_rq->zero_vruntime) * load;
++#endif
+ }
+ 
+@@ -836,9 +948,17 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline rq_u64_t cfs_rq_min_slice(struct cfs_rq *cfs_rq)
++#else
+ static inline u64 cfs_rq_min_slice(struct cfs_rq *cfs_rq)
++#endif
+ {
+ 	struct sched_entity *root = __pick_root_entity(cfs_rq);
+ 	struct sched_entity *curr = cfs_rq->curr;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t min_slice = { ULONG_MAX, ULONG_MAX };
++#else
+ 	u64 min_slice = ~0ULL;
++#endif
+ 
+ 	if (curr && curr->on_rq)
+@@ -846,14 +966,26 @@
+ 
+ 	if (root)
++#ifdef __K3_NATIVE_T27__
++		if (k3_slice_less(root->min_slice, min_slice)) min_slice = root->min_slice;
++#else
+ 		min_slice = min(min_slice, root->min_slice);
++#endif
+ 
+ 	return min_slice;
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline rq_u64_t cfs_rq_max_slice(struct cfs_rq *cfs_rq)
++#else
+ static inline u64 cfs_rq_max_slice(struct cfs_rq *cfs_rq)
++#endif
+ {
+ 	struct sched_entity *root = __pick_root_entity(cfs_rq);
+ 	struct sched_entity *curr = cfs_rq->curr;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t max_slice = {};
++#else
+ 	u64 max_slice = 0ULL;
++#endif
+ 
+ 	if (curr && curr->on_rq)
+@@ -861,5 +993,9 @@
+ 
+ 	if (root)
++#ifdef __K3_NATIVE_T27__
++		if (k3_slice_less(max_slice, root->max_slice)) max_slice = root->max_slice;
++#else
+ 		max_slice = max(max_slice, root->max_slice);
++#endif
+ 
+ 	return max_slice;
+@@ -876,5 +1012,9 @@
+ 		struct sched_entity *rse = __node_2_se(node);
+ 
++#ifdef __K3_NATIVE_T27__
++		if (dl_time_before(rse->min_vruntime, se->min_vruntime))
++#else
+ 		if (vruntime_cmp(se->min_vruntime, ">", rse->min_vruntime))
++#endif
+ 			se->min_vruntime = rse->min_vruntime;
+ 	}
+@@ -885,5 +1025,9 @@
+ 	if (node) {
+ 		struct sched_entity *rse = __node_2_se(node);
++#ifdef __K3_NATIVE_T27__
++		if (k3_slice_less(rse->min_slice, se->min_slice))
++#else
+ 		if (rse->min_slice < se->min_slice)
++#endif
+ 			se->min_slice = rse->min_slice;
+ 	}
+@@ -894,5 +1038,9 @@
+ 	if (node) {
+ 		struct sched_entity *rse = __node_2_se(node);
++#ifdef __K3_NATIVE_T27__
++		if (k3_slice_less(se->max_slice, rse->max_slice))
++#else
+ 		if (rse->max_slice > se->max_slice)
++#endif
+ 			se->max_slice = rse->max_slice;
+ 	}
+@@ -911,7 +1059,19 @@
+ static inline bool min_vruntime_update(struct sched_entity *se, bool exit)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t old_min_vruntime = se->min_vruntime;
++#else
+ 	u64 old_min_vruntime = se->min_vruntime;
++#endif
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t old_min_slice = se->min_slice;
++#else
+ 	u64 old_min_slice = se->min_slice;
++#endif
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t old_max_slice = se->max_slice;
++#else
+ 	u64 old_max_slice = se->max_slice;
++#endif
+ 	struct rb_node *node = &se->run_node;
+ 
+@@ -928,7 +1088,19 @@
+ 	__max_slice_update(se, node->rb_left);
+ 
++#ifdef __K3_NATIVE_T27__
++	return se->min_vruntime.low == old_min_vruntime.low && se->min_vruntime.high == old_min_vruntime.high &&
++#else
+ 	return se->min_vruntime == old_min_vruntime &&
++#endif
++#ifdef __K3_NATIVE_T27__
++	       !k3_slice_less(se->min_slice, old_min_slice) && !k3_slice_less(old_min_slice, se->min_slice) &&
++#else
+ 	       se->min_slice == old_min_slice &&
++#endif
++#ifdef __K3_NATIVE_T27__
++	       !k3_slice_less(se->max_slice, old_max_slice) && !k3_slice_less(old_max_slice, se->max_slice);
++#else
+ 	       se->max_slice == old_max_slice;
++#endif
+ }
+ 
+@@ -988,4 +1160,13 @@
+ static inline void set_protect_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t slice = { normalized_sysctl_sched_base_slice, 0 };
++	rq_u64_t vprot = se->deadline;
++
++	if (sched_feat(RUN_TO_PARITY))
++		slice = cfs_rq_min_slice(cfs_rq);
++	if (k3_slice_less(slice, se->slice))
++		vprot = min_vruntime(vprot, k3_pelt_add(se->vruntime, calc_delta_fair(slice, se)));
++#else
+ 	u64 slice = normalized_sysctl_sched_base_slice;
+ 	u64 vprot = se->deadline;
+@@ -997,4 +1178,5 @@
+ 	if (slice != se->slice)
+ 		vprot = min_vruntime(vprot, se->vruntime + calc_delta_fair(slice, se));
++#endif
+ 
+ 	se->vprot = vprot;
+@@ -1003,12 +1185,24 @@
+ static inline void update_protect_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t slice = cfs_rq_min_slice(cfs_rq);
++#else
+ 	u64 slice = cfs_rq_min_slice(cfs_rq);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	se->vprot = min_vruntime(se->vprot, k3_pelt_add(se->vruntime, calc_delta_fair(slice, se)));
++#else
+ 	se->vprot = min_vruntime(se->vprot, se->vruntime + calc_delta_fair(slice, se));
++#endif
+ }
+ 
+ static inline bool protect_slice(struct sched_entity *se)
+ {
++#ifdef __K3_NATIVE_T27__
++	return dl_time_before(se->vruntime, se->vprot);
++#else
+ 	return vruntime_cmp(se->vruntime, "<", se->vprot);
++#endif
+ }
+ 
+@@ -1142,5 +1336,9 @@
+ static bool update_deadline(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (dl_time_before(se->vruntime, se->deadline))
++#else
+ 	if (vruntime_cmp(se->vruntime, "<", se->deadline))
++#endif
+ 		return false;
+ 
+@@ -1151,10 +1349,18 @@
+ 	 */
+ 	if (!se->custom_slice)
++#ifdef __K3_NATIVE_T27__
++		se->slice = (rq_u64_t){ sysctl_sched_base_slice, 0 };
++#else
+ 		se->slice = sysctl_sched_base_slice;
++#endif
+ 
+ 	/*
+ 	 * EEVDF: vd_i = ve_i + r_i / w_i
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	se->deadline = k3_pelt_add(se->vruntime, calc_delta_fair(se->slice, se));
++#else
+ 	se->deadline = se->vruntime + calc_delta_fair(se->slice, se);
++#endif
+ 	avg_vruntime(cfs_rq);
+ 
+@@ -1255,4 +1461,7 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#define update_se k3_update_se
++#else
+ static s64 update_se(struct rq *rq, struct sched_entity *se)
+ {
+@@ -1293,4 +1502,5 @@
+ 	return delta_exec;
+ }
++#endif
+ 
+ static void set_next_buddy(struct sched_entity *se);
+@@ -1299,8 +1509,10 @@
+  * Used by other classes to account runtime.
+  */
++#ifndef __K3_NATIVE_T27__
+ s64 update_curr_common(struct rq *rq)
+ {
+ 	return update_se(rq, &rq->donor->se);
+ }
++#endif
+ 
+ /*
+@@ -1317,5 +1529,9 @@
+ 	struct sched_entity *curr = cfs_rq->curr;
+ 	struct rq *rq = rq_of(cfs_rq);
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t delta_exec;
++#else
+ 	s64 delta_exec;
++#endif
+ 	bool resched;
+ 
+@@ -1324,8 +1540,16 @@
+ 
+ 	delta_exec = update_se(rq, curr);
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!delta_exec.low && !delta_exec.high))
++#else
+ 	if (unlikely(delta_exec <= 0))
++#endif
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	curr->vruntime = k3_pelt_add(curr->vruntime, calc_delta_fair(delta_exec, curr));
++#else
+ 	curr->vruntime += calc_delta_fair(delta_exec, curr);
++#endif
+ 	resched = update_deadline(cfs_rq, curr);
+ 
+@@ -3856,5 +4080,10 @@
+ {
+ 	cfs_rq->avg.load_avg += se->avg.load_avg;
++#ifdef __K3_NATIVE_T27__
++	cfs_rq->avg.load_sum = k3_pelt_add(cfs_rq->avg.load_sum,
++			k3_pelt_ratio(se->avg.load_sum, se_weight(se), 1));
++#else
+ 	cfs_rq->avg.load_sum += se_weight(se) * se->avg.load_sum;
++#endif
+ }
+ 
+@@ -3863,8 +4092,14 @@
+ {
+ 	sub_positive(&cfs_rq->avg.load_avg, se->avg.load_avg);
++#ifdef __K3_NATIVE_T27__
++	cfs_rq->avg.load_sum = k3_pelt_remove(cfs_rq->avg.load_sum,
++			k3_pelt_ratio(se->avg.load_sum, se_weight(se), 1),
++			cfs_rq->avg.load_avg, PELT_MIN_DIVIDER);
++#else
+ 	sub_positive(&cfs_rq->avg.load_sum, se_weight(se) * se->avg.load_sum);
+ 	/* See update_cfs_rq_load_avg() */
+ 	cfs_rq->avg.load_sum = max_t(u32, cfs_rq->avg.load_sum,
+ 					  cfs_rq->avg.load_avg * PELT_MIN_DIVIDER);
++#endif
+ }
+ 
+@@ -3951,5 +4186,9 @@
+ 	 *	   = V  - vl'
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	se->vlag = k3_reweight_lag(se->vlag, old_weight, weight);
++#else
+ 	se->vlag = div64_long(se->vlag * old_weight, weight);
++#endif
+ 
+ 	/*
+@@ -3966,8 +4205,16 @@
+ 	 */
+ 	if (se->rel_deadline)
++#ifdef __K3_NATIVE_T27__
++		se->deadline = k3_reweight_offset(se->deadline, old_weight, weight);
++#else
+ 		se->deadline = div64_long(se->deadline * old_weight, weight);
++#endif
+ 
+ 	if (rel_vprot)
++#ifdef __K3_NATIVE_T27__
++		se->vprot = k3_reweight_offset(se->vprot, old_weight, weight);
++#else
+ 		se->vprot = div64_long(se->vprot * old_weight, weight);
++#endif
+ }
+ 
+@@ -3977,5 +4224,9 @@
+ 	bool curr = cfs_rq->curr == se;
+ 	bool rel_vprot = false;
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t avruntime = {};
++#else
+ 	u64 avruntime = 0;
++#endif
+ 
+ 	if (se->on_rq) {
+@@ -3984,8 +4235,16 @@
+ 		avruntime = avg_vruntime(cfs_rq);
+ 		se->vlag = entity_lag(cfs_rq, se, avruntime);
++#ifdef __K3_NATIVE_T27__
++		se->deadline = k3_rq_sub(se->deadline, avruntime);
++#else
+ 		se->deadline -= avruntime;
++#endif
+ 		se->rel_deadline = 1;
+ 		if (curr && protect_slice(se)) {
++#ifdef __K3_NATIVE_T27__
++			se->vprot = k3_rq_sub(se->vprot, avruntime);
++#else
+ 			se->vprot -= avruntime;
++#endif
+ 			rel_vprot = true;
+ 		}
+@@ -4003,6 +4262,11 @@
+ 
+ 	do {
++#ifdef __K3_NATIVE_T27__
++		unsigned long divider = get_pelt_divider(&se->avg);
++		se->avg.load_avg = k3_pelt_word(k3_pelt_ratio(se->avg.load_sum, se_weight(se), divider));
++#else
+ 		u32 divider = get_pelt_divider(&se->avg);
+ 		se->avg.load_avg = div_u64(se_weight(se) * se->avg.load_sum, divider);
++#endif
+ 	} while (0);
+ 
+@@ -4010,8 +4274,20 @@
+ 	if (se->on_rq) {
+ 		if (rel_vprot)
++#ifdef __K3_NATIVE_T27__
++			se->vprot = k3_pelt_add(se->vprot, avruntime);
++#else
+ 			se->vprot += avruntime;
++#endif
++#ifdef __K3_NATIVE_T27__
++		se->deadline = k3_pelt_add(se->deadline, avruntime);
++#else
+ 		se->deadline += avruntime;
++#endif
+ 		se->rel_deadline = 0;
++#ifdef __K3_NATIVE_T27__
++		se->vruntime = k3_rq_sub(avruntime, k3_ktime_unsigned_ns(se->vlag));
++#else
+ 		se->vruntime = avruntime - se->vlag;
++#endif
+ 
+ 		update_load_add(&cfs_rq->load, se->load.weight);
+@@ -4195,5 +4471,9 @@
+ static inline bool load_avg_is_decayed(struct sched_avg *sa)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (sa->load_sum.low || sa->load_sum.high)
++#else
+ 	if (sa->load_sum)
++#endif
+ 		return false;
+ 
+@@ -4201,5 +4481,9 @@
+ 		return false;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (sa->runnable_sum.low || sa->runnable_sum.high)
++#else
+ 	if (sa->runnable_sum)
++#endif
+ 		return false;
+ 
+@@ -4216,5 +4500,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline rq_u64_t cfs_rq_last_update_time(struct cfs_rq *cfs_rq)
++#else
+ static inline u64 cfs_rq_last_update_time(struct cfs_rq *cfs_rq)
++#endif
+ {
+ 	return u64_u32_load_copy(cfs_rq->avg.last_update_time,
+@@ -4762,5 +5050,9 @@
+  */
+ static inline int
++#ifdef __K3_NATIVE_T27__
++update_cfs_rq_load_avg(rq_u64_t now, struct cfs_rq *cfs_rq)
++#else
+ update_cfs_rq_load_avg(u64 now, struct cfs_rq *cfs_rq)
++#endif
+ {
+ 	unsigned long removed_load = 0, removed_util = 0, removed_runnable = 0;
+@@ -4770,5 +5062,9 @@
+ 	if (cfs_rq->removed.nr) {
+ 		unsigned long r;
++#ifdef __K3_NATIVE_T27__
++		unsigned long divider = get_pelt_divider(&cfs_rq->avg);
++#else
+ 		u32 divider = get_pelt_divider(&cfs_rq->avg);
++#endif
+ 
+ 		raw_spin_lock(&cfs_rq->removed.lock);
+@@ -4781,7 +5077,13 @@
+ 		r = removed_load;
+ 		sub_positive(&sa->load_avg, r);
++#ifdef __K3_NATIVE_T27__
++		sa->load_sum = k3_pelt_remove(sa->load_sum,
++				k3_pelt_ratio((rq_u64_t){r, 0}, divider, 1),
++				sa->load_avg, PELT_MIN_DIVIDER);
++#else
+ 		sub_positive(&sa->load_sum, r * divider);
+ 		/* See sa->util_sum below */
+ 		sa->load_sum = max_t(u32, sa->load_sum, sa->load_avg * PELT_MIN_DIVIDER);
++#endif
+ 
+ 		r = removed_util;
+@@ -4799,12 +5101,22 @@
+ 		 *    util_avg * minimum possible divider
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		sa->util_sum = max_t(unsigned long, sa->util_sum, sa->util_avg * PELT_MIN_DIVIDER);
++#else
+ 		sa->util_sum = max_t(u32, sa->util_sum, sa->util_avg * PELT_MIN_DIVIDER);
++#endif
+ 
+ 		r = removed_runnable;
+ 		sub_positive(&sa->runnable_avg, r);
++#ifdef __K3_NATIVE_T27__
++		sa->runnable_sum = k3_pelt_remove(sa->runnable_sum,
++				k3_pelt_ratio((rq_u64_t){r, 0}, divider, 1),
++				sa->runnable_avg, PELT_MIN_DIVIDER);
++#else
+ 		sub_positive(&sa->runnable_sum, r * divider);
+ 		/* See sa->util_sum above */
+ 		sa->runnable_sum = max_t(u32, sa->runnable_sum,
+ 					      sa->runnable_avg * PELT_MIN_DIVIDER);
++#endif
+ 
+ 		/*
+@@ -4839,5 +5151,9 @@
+ 	 * See ___update_load_avg() for details.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	unsigned long divider = get_pelt_divider(&cfs_rq->avg);
++#else
+ 	u32 divider = get_pelt_divider(&cfs_rq->avg);
++#endif
+ 
+ 	/*
+@@ -4859,4 +5175,12 @@
+ 	se->avg.util_sum = se->avg.util_avg * divider;
+ 
++#ifdef __K3_NATIVE_T27__
++	se->avg.runnable_sum = k3_pelt_ratio((rq_u64_t){se->avg.runnable_avg, 0}, divider, 1);
++	se->avg.load_sum = k3_pelt_ratio((rq_u64_t){se->avg.load_avg, 0}, divider, 1);
++	if (se->avg.load_sum.high || se_weight(se) < se->avg.load_sum.low)
++		se->avg.load_sum = k3_pelt_ratio(se->avg.load_sum, 1, se_weight(se));
++	else
++		se->avg.load_sum = (rq_u64_t){1, 0};
++#else
+ 	se->avg.runnable_sum = se->avg.runnable_avg * divider;
+ 
+@@ -4866,4 +5190,5 @@
+ 	else
+ 		se->avg.load_sum = 1;
++#endif
+ 
+ 	enqueue_load_avg(cfs_rq, se);
+@@ -4871,7 +5196,17 @@
+ 	cfs_rq->avg.util_sum += se->avg.util_sum;
+ 	cfs_rq->avg.runnable_avg += se->avg.runnable_avg;
++#ifdef __K3_NATIVE_T27__
++	cfs_rq->avg.runnable_sum = k3_pelt_add(cfs_rq->avg.runnable_sum, se->avg.runnable_sum);
++#else
+ 	cfs_rq->avg.runnable_sum += se->avg.runnable_sum;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_FAIR_GROUP_SCHED
++#error K3 needs wide task group load propagation
++#endif
++#else
+ 	add_tg_cfs_propagate(cfs_rq, se->avg.load_sum);
++#endif
+ 
+ 	cfs_rq_util_change(cfs_rq, 0);
+@@ -4894,14 +5229,30 @@
+ 	sub_positive(&cfs_rq->avg.util_sum, se->avg.util_sum);
+ 	/* See update_cfs_rq_load_avg() */
++#ifdef __K3_NATIVE_T27__
++	cfs_rq->avg.util_sum = max_t(unsigned long, cfs_rq->avg.util_sum,
++					  cfs_rq->avg.util_avg * PELT_MIN_DIVIDER);
++#else
+ 	cfs_rq->avg.util_sum = max_t(u32, cfs_rq->avg.util_sum,
+ 					  cfs_rq->avg.util_avg * PELT_MIN_DIVIDER);
++#endif
+ 
+ 	sub_positive(&cfs_rq->avg.runnable_avg, se->avg.runnable_avg);
++#ifdef __K3_NATIVE_T27__
++	cfs_rq->avg.runnable_sum = k3_pelt_remove(cfs_rq->avg.runnable_sum,
++			se->avg.runnable_sum, cfs_rq->avg.runnable_avg, PELT_MIN_DIVIDER);
++#else
+ 	sub_positive(&cfs_rq->avg.runnable_sum, se->avg.runnable_sum);
+ 	/* See update_cfs_rq_load_avg() */
+ 	cfs_rq->avg.runnable_sum = max_t(u32, cfs_rq->avg.runnable_sum,
+ 					      cfs_rq->avg.runnable_avg * PELT_MIN_DIVIDER);
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_FAIR_GROUP_SCHED
++#error K3 needs wide task group load propagation
++#endif
++#else
+ 	add_tg_cfs_propagate(cfs_rq, -se->avg.load_sum);
++#endif
+ 
+ 	cfs_rq_util_change(cfs_rq, 0);
+@@ -4913,13 +5264,24 @@
+  * Optional action to be done while updating the load average
+  */
++#ifdef __K3_NATIVE_T27__
++#define UPDATE_TG	(1U << 0)
++#define SKIP_AGE_LOAD	(1U << 1)
++#define DO_ATTACH	(1U << 2)
++#define DO_DETACH	(1U << 3)
++#else
+ #define UPDATE_TG	0x1
+ #define SKIP_AGE_LOAD	0x2
+ #define DO_ATTACH	0x4
+ #define DO_DETACH	0x8
++#endif
+ 
+ /* Update task and its cfs_rq load average */
+ static inline void update_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t now = cfs_rq_clock_pelt(cfs_rq);
++#else
+ 	u64 now = cfs_rq_clock_pelt(cfs_rq);
++#endif
+ 	int decayed;
+ 
+@@ -4928,5 +5290,9 @@
+ 	 * track group sched_entity load average for task_h_load calculation in migration
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((se->avg.last_update_time.low || se->avg.last_update_time.high) && !(flags & SKIP_AGE_LOAD))
++#else
+ 	if (se->avg.last_update_time && !(flags & SKIP_AGE_LOAD))
++#endif
+ 		__update_load_avg_se(now, cfs_rq, se);
+ 
+@@ -4934,5 +5300,9 @@
+ 	decayed |= propagate_entity_load_avg(se);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(se->avg.last_update_time.low || se->avg.last_update_time.high) && (flags & DO_ATTACH)) {
++#else
+ 	if (!se->avg.last_update_time && (flags & DO_ATTACH)) {
++#endif
+ 
+ 		/*
+@@ -4968,5 +5338,9 @@
+ {
+ 	struct cfs_rq *cfs_rq = cfs_rq_of(se);
++#ifdef __K3_NATIVE_T27__
++	rq_u64_t last_update_time;
++#else
+ 	u64 last_update_time;
++#endif
+ 
+ 	last_update_time = cfs_rq_last_update_time(cfs_rq);
+@@ -5143,7 +5517,12 @@
+ 	 * 0.25, thus making w=1/4 ( >>= UTIL_EST_WEIGHT_SHIFT)
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* The EWMA sample weight is 1/4, independent of the machine radix. */
++	ewma = (ewma * 4 - last_ewma_diff) / 4;
++#else
+ 	ewma <<= UTIL_EST_WEIGHT_SHIFT;
+ 	ewma  -= last_ewma_diff;
+ 	ewma >>= UTIL_EST_WEIGHT_SHIFT;
++#endif
+ done:
+ #ifdef __K3_NATIVE_T27__
+@@ -5335,5 +5714,9 @@
+ 	} else {
+ 		se->custom_slice = 0;
++#ifdef __K3_NATIVE_T27__
++		se->slice = (rq_u64_t){ sysctl_sched_base_slice, 0 };
++#else
+ 		se->slice = sysctl_sched_base_slice;
++#endif
+ 	}
+ }
+@@ -5346,5 +5729,9 @@
+ 
+ 	if (!se->custom_slice)
++#ifdef __K3_NATIVE_T27__
++		se->slice = (rq_u64_t){ sysctl_sched_base_slice, 0 };
++#else
+ 		se->slice = sysctl_sched_base_slice;
++#endif
+ 	vslice = calc_delta_fair(se->slice, se);
+ 
+@@ -6919,5 +7306,9 @@
+ #else /* !CONFIG_CFS_BANDWIDTH: */
+ 
++#ifdef __K3_NATIVE_T27__
++static void account_cfs_rq_runtime(struct cfs_rq *cfs_rq, __k3_u54 delta_exec) {}
++#else
+ static void account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec) {}
++#endif
+ static bool check_cfs_rq_runtime(struct cfs_rq *cfs_rq) { return false; }
+ static void check_enqueue_throttle(struct cfs_rq *cfs_rq) {}
+@@ -7297,5 +7688,9 @@
+ 		}
+ 		flags |= DEQUEUE_SLEEP;
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, (DEQUEUE_DELAYED | DEQUEUE_SPECIAL));
++#else
+ 		flags &= ~(DEQUEUE_DELAYED | DEQUEUE_SPECIAL);
++#endif
+ 	}
+ 
+@@ -9518,4 +9913,11 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#define LBF_ALL_PINNED	(1U << 0)
++#define LBF_NEED_BREAK	(1U << 1)
++#define LBF_DST_PINNED  (1U << 2)
++#define LBF_SOME_PINNED	(1U << 3)
++#define LBF_ACTIVE_LB	(1U << 4)
++#else
+ #define LBF_ALL_PINNED	0x01
+ #define LBF_NEED_BREAK	0x02
+@@ -9523,4 +9925,5 @@
+ #define LBF_SOME_PINNED	0x08
+ #define LBF_ACTIVE_LB	0x10
++#endif
+ 
+ struct lb_env {
+@@ -9757,5 +10160,9 @@
+ 
+ 	/* Record that we found at least one task that could run on dst_cpu */
++#ifdef __K3_NATIVE_T27__
++	env->flags = k3_flags_word_clear(env->flags, LBF_ALL_PINNED);
++#else
+ 	env->flags &= ~LBF_ALL_PINNED;
++#endif
+ 
+ 	if (task_on_cpu(env->src_rq, p) ||
+@@ -9862,5 +10269,9 @@
+ 	 */
+ 	if (env->src_rq->nr_running <= 1) {
++#ifdef __K3_NATIVE_T27__
++		env->flags = k3_flags_word_clear(env->flags, LBF_ALL_PINNED);
++#else
+ 		env->flags &= ~LBF_ALL_PINNED;
++#endif
+ 		return 0;
+ 	}
+@@ -12172,5 +12583,9 @@
+ 
+ 		if (env.flags & LBF_NEED_BREAK) {
++#ifdef __K3_NATIVE_T27__
++			env.flags = k3_flags_word_clear(env.flags, LBF_NEED_BREAK);
++#else
+ 			env.flags &= ~LBF_NEED_BREAK;
++#endif
+ 			goto more_balance;
+ 		}
+@@ -12202,5 +12617,9 @@
+ 			env.dst_rq	 = cpu_rq(env.new_dst_cpu);
+ 			env.dst_cpu	 = env.new_dst_cpu;
++#ifdef __K3_NATIVE_T27__
++			env.flags = k3_flags_word_clear(env.flags, LBF_DST_PINNED);
++#else
+ 			env.flags	&= ~LBF_DST_PINNED;
++#endif
+ 			env.loop	 = 0;
+ 			env.loop_break	 = SCHED_NR_MIGRATE_BREAK;
+@@ -12274,5 +12693,9 @@
+ 
+ 			/* Record that we found at least one task that could run on this_cpu */
++#ifdef __K3_NATIVE_T27__
++			env.flags = k3_flags_word_clear(env.flags, LBF_ALL_PINNED);
++#else
+ 			env.flags &= ~LBF_ALL_PINNED;
++#endif
+ 
+ 			/*
+@@ -13836,5 +14259,9 @@
+ {
+ 	cfs_rq->tasks_timeline = RB_ROOT_CACHED;
++#ifdef __K3_NATIVE_T27__
++	cfs_rq->zero_vruntime = k3_rq_sub((__k3_u54){0, 0}, (__k3_u54){1048576, 0});
++#else
+ 	cfs_rq->zero_vruntime = (u64)(-(1LL << 20));
++#endif
+ 	raw_spin_lock_init(&cfs_rq->removed.lock);
+ }
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -1598,5 +1598,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++void dl_server_update(struct sched_dl_entity *dl_se, __k3_u54 delta_exec)
++#else
+ void dl_server_update(struct sched_dl_entity *dl_se, s64 delta_exec)
++#endif
+ {
+ 	/* 0 runtime = fair server disabled */
