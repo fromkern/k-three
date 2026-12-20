@@ -1,0 +1,279 @@
+--- a/include/uapi/linux/ioctl.h
++++ b/include/uapi/linux/ioctl.h
+@@ -3,5 +3,9 @@
+ #define _LINUX_IOCTL_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_ioctl.h>
++#else
+ #include <asm/ioctl.h>
++#endif
+ 
+ #endif /* _LINUX_IOCTL_H */
+--- a/include/crypto/chacha.h
++++ b/include/crypto/chacha.h
+@@ -16,7 +16,35 @@
+ #define _CRYPTO_CHACHA_H
+ 
++#ifndef __K3_NATIVE_T27__
+ #include <linux/unaligned.h>
++#endif
+ #include <linux/string.h>
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_blake2s.h>
++
++/* Keep x[4..11] contiguous with the key's 32 serialized octets.
++ * The CRNG aliases this region during key erasure. */
++_Static_assert(sizeof(u32) == 4 && sizeof(u8) == 1, "ChaCha wire layout");
++static inline u32 k3_chacha_word(long lane)
++{
++	u32 word;
++	for (int i = 0; i < 4; i++) {
++		word.octets[i] = lane % 256;
++		lane /= 256;
++	}
++	return word;
++}
++
++static inline long k3_chacha_lane(const u32 *word)
++{
++	return k3_b2_load((const u8 *)word);
++}
++
++static inline void k3_chacha_increment(u32 *word)
++{
++	*word = k3_chacha_word((k3_chacha_lane(word) + 1) % K3_B2_MOD);
++}
++#endif
+ 
+ /* 32-bit stream position, then 96-bit nonce (RFC7539 convention) */
+@@ -61,8 +89,15 @@
+ static inline void chacha_init_consts(struct chacha_state *state)
+ {
++#ifdef __K3_NATIVE_T27__
++	state->x[0]  = k3_chacha_word(CHACHA_CONSTANT_EXPA);
++	state->x[1]  = k3_chacha_word(CHACHA_CONSTANT_ND_3);
++	state->x[2]  = k3_chacha_word(CHACHA_CONSTANT_2_BY);
++	state->x[3]  = k3_chacha_word(CHACHA_CONSTANT_TE_K);
++#else
+ 	state->x[0]  = CHACHA_CONSTANT_EXPA;
+ 	state->x[1]  = CHACHA_CONSTANT_ND_3;
+ 	state->x[2]  = CHACHA_CONSTANT_2_BY;
+ 	state->x[3]  = CHACHA_CONSTANT_TE_K;
++#endif
+ }
+ 
+@@ -80,8 +115,13 @@
+ 	state->x[10] = key[6];
+ 	state->x[11] = key[7];
++#ifdef __K3_NATIVE_T27__
++	for (int i = 0; i < 4; i++)
++		state->x[12 + i] = k3_chacha_word(k3_b2_load(iv + 4 * i));
++#else
+ 	state->x[12] = get_unaligned_le32(iv +  0);
+ 	state->x[13] = get_unaligned_le32(iv +  4);
+ 	state->x[14] = get_unaligned_le32(iv +  8);
+ 	state->x[15] = get_unaligned_le32(iv + 12);
++#endif
+ }
+ 
+--- a/lib/crypto/chacha-block-generic.c
++++ b/lib/crypto/chacha-block-generic.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <crypto/chacha.h>
+ #include <linux/bitops.h>
+@@ -12,8 +15,43 @@
+ #include <linux/kernel.h>
+ #include <linux/string.h>
++#ifndef __K3_NATIVE_T27__
+ #include <linux/unaligned.h>
++#else
++/* Each rotation uses a right divisor of 2^(32 - left rotation). */
++static inline void k3_quarter(long *a, long *b, long *c, long *d)
++{
++	*a = (*a + *b) % K3_B2_MOD;
++	*d = k3_b2_rotate(k3_b2_xor(*d, *a), 65536L);
++	*c = (*c + *d) % K3_B2_MOD;
++	*b = k3_b2_rotate(k3_b2_xor(*b, *c), 1048576L);
++	*a = (*a + *b) % K3_B2_MOD;
++	*d = k3_b2_rotate(k3_b2_xor(*d, *a), 16777216L);
++	*c = (*c + *d) % K3_B2_MOD;
++	*b = k3_b2_rotate(k3_b2_xor(*b, *c), 33554432L);
++}
++#endif
+ 
+ static void chacha_permute(struct chacha_state *state, int nrounds)
+ {
++#ifdef __K3_NATIVE_T27__
++	long x[CHACHA_STATE_WORDS];
++	if (nrounds != 20 && nrounds != 12)
++		__builtin_trap();
++	for (int i = 0; i < CHACHA_STATE_WORDS; i++)
++		x[i] = k3_chacha_lane(&state->x[i]);
++	for (int i = 0; i < nrounds; i += 2) {
++		k3_quarter(&x[0], &x[4], &x[8], &x[12]);
++		k3_quarter(&x[1], &x[5], &x[9], &x[13]);
++		k3_quarter(&x[2], &x[6], &x[10], &x[14]);
++		k3_quarter(&x[3], &x[7], &x[11], &x[15]);
++		k3_quarter(&x[0], &x[5], &x[10], &x[15]);
++		k3_quarter(&x[1], &x[6], &x[11], &x[12]);
++		k3_quarter(&x[2], &x[7], &x[8], &x[13]);
++		k3_quarter(&x[3], &x[4], &x[9], &x[14]);
++	}
++	for (int i = 0; i < CHACHA_STATE_WORDS; i++)
++		state->x[i] = k3_chacha_word(x[i]);
++	memzero_explicit(x, sizeof(x));
++#else
+ 	u32 *x = state->x;
+ 	int i;
+@@ -63,4 +101,5 @@
+ 		x[9]  += x[14];   x[4]  = rol32(x[4]  ^ x[9],   7);
+ 	}
++#endif
+ }
+ 
+@@ -83,4 +122,12 @@
+ 	chacha_permute(&permuted_state, nrounds);
+ 
++#ifdef __K3_NATIVE_T27__
++	for (i = 0; i < CHACHA_STATE_WORDS; i++) {
++		long lane = k3_chacha_lane(&permuted_state.x[i]) + k3_chacha_lane(&state->x[i]);
++		u32 result = k3_chacha_word(lane % K3_B2_MOD);
++		memcpy(out + i * sizeof(u32), &result, sizeof(result));
++	}
++	k3_chacha_increment(&state->x[12]);
++#else
+ 	for (i = 0; i < ARRAY_SIZE(state->x); i++)
+ 		put_unaligned_le32(permuted_state.x[i] + state->x[i],
+@@ -88,4 +135,5 @@
+ 
+ 	state->x[12]++;
++#endif
+ 
+ 	chacha_zeroize_state(&permuted_state);
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -26,4 +26,7 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/utsname.h>
+ #include <linux/module.h>
+@@ -37,4 +40,9 @@
+ #include <linux/init.h>
+ #include <linux/fs.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/uio.h>
++#include <uapi/linux/random.h>
++#include <k3/control.h>
++#endif
+ #ifdef CONFIG_BLOCK
+ #include <linux/blkdev.h>
+@@ -239,9 +247,17 @@
+ 	if (unlikely(READ_ONCE(early_boot))) {
+ 		time64_t uptime = ktime_get_seconds();
++#ifdef __K3_NATIVE_T27__
++		if (uptime.high > 0 || (!uptime.high && uptime.low >= CRNG_RESEED_INTERVAL / HZ * 2))
++#else
+ 		if (uptime >= CRNG_RESEED_INTERVAL / HZ * 2)
++#endif
+ 			WRITE_ONCE(early_boot, false);
+ 		else
+ 			return max_t(unsigned int, CRNG_RESEED_START_INTERVAL,
++#ifdef __K3_NATIVE_T27__
++				     (unsigned int)uptime.low / 2 * HZ);
++#else
+ 				     (unsigned int)uptime / 2 * HZ);
++#endif
+ 	}
+ 	return CRNG_RESEED_INTERVAL;
+@@ -417,6 +433,11 @@
+ 
+ 		chacha20_block(&chacha_state, buf);
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(!k3_chacha_lane(&chacha_state.x[12])))
++			k3_chacha_increment(&chacha_state.x[13]);
++#else
+ 		if (unlikely(chacha_state.x[12] == 0))
+ 			++chacha_state.x[13];
++#endif
+ 		len -= CHACHA_BLOCK_SIZE;
+ 		buf += CHACHA_BLOCK_SIZE;
+@@ -476,6 +497,11 @@
+ 	for (;;) {
+ 		chacha20_block(&chacha_state, block);
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(!k3_chacha_lane(&chacha_state.x[12])))
++			k3_chacha_increment(&chacha_state.x[13]);
++#else
+ 		if (unlikely(chacha_state.x[12] == 0))
+ 			++chacha_state.x[13];
++#endif
+ 
+ 		copied = copy_to_iter(block, sizeof(block), iter);
+@@ -505,4 +531,7 @@
+  */
+ 
++/* K3 typed outputs and bounded draws consume k3_get_random_octets via
++ * arch/k3/lib/random_linux.c instead of binary scalar per-CPU batches. */
++#ifndef __K3_NATIVE_T27__
+ #define DEFINE_BATCHED_ENTROPY(type)						\
+ struct batch_ ##type {								\
+@@ -595,4 +624,5 @@
+ }
+ EXPORT_SYMBOL(__get_random_u32_below);
++#endif
+ 
+ #ifdef CONFIG_SMP
+@@ -720,5 +750,9 @@
+ 	/* next_key = HASHPRF(seed, RDSEED || 0) */
+ 	block.counter = 0;
++#ifdef __K3_NATIVE_T27__
++	k3_extract_cells(next_key, sizeof(next_key), seed, &block, sizeof(block));
++#else
+ 	blake2s(next_key, (u8 *)&block, seed, sizeof(next_key), sizeof(block), sizeof(seed));
++#endif
+ 	blake2s_init_key(&input_pool.hash, BLAKE2S_HASH_SIZE, next_key, sizeof(next_key));
+ 
+@@ -730,5 +764,9 @@
+ 		/* output = HASHPRF(seed, RDSEED || ++counter) */
+ 		++block.counter;
++#ifdef __K3_NATIVE_T27__
++		k3_extract_cells(buf, i, seed, &block, sizeof(block));
++#else
+ 		blake2s(buf, (u8 *)&block, seed, i, sizeof(block), sizeof(seed));
++#endif
+ 		len -= i;
+ 		buf += i;
+@@ -860,5 +898,12 @@
+ 	 * in a way that is distinct from prior system suspends.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	ktime_t stamps[3];
++	stamps[0] = ktime_get();
++	stamps[1] = ktime_get_boottime();
++	stamps[2] = ktime_get_real();
++#else
+ 	ktime_t stamps[] = { ktime_get(), ktime_get_boottime(), ktime_get_real() };
++#endif
+ 
+ 	spin_lock_irqsave(&input_pool.lock, flags);
+@@ -1171,5 +1216,9 @@
+ 
+ #ifdef __K3_NATIVE_T27__
+-	k3_irq_mix(fast_pool->pool, entropy, regs ? instruction_pointer(regs) : _RET_IP_, irq);
++	/* The UP IRQ slot is bound only for the active hardware trap.
++	 * EPC lives in supervisor register 11, outside struct pt_regs. */
++	if (regs && !k3t_read(31))
++		__builtin_trap();
++	k3_irq_mix(fast_pool->pool, entropy, regs ? (unsigned long)k3t_read(11) : _RET_IP_, irq);
+ 	new_count = ++fast_pool->count;
+ 	if (fast_pool->inflight)

@@ -131,4 +131,13 @@ static inline bool k3_getrandom_options(unsigned int flags, bool *nonblock, bool
     *insecure = flags >= 4;
     return true;
 }
+
+static inline void k3_extract_cells(u8 *out, unsigned long size, const u8 *seed,
+                                   const void *cells, unsigned long count)
+{
+    struct blake2s_state state;
+    blake2s_init_key(&state, size, seed, BLAKE2S_HASH_SIZE);
+    k3_blake2s_cells(&state, cells, count);
+    blake2s_final(&state, out);
+}
 #endif

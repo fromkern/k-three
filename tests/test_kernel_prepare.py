@@ -1242,12 +1242,24 @@ halt
     policy=build_unit('fs','open_flags')
     requires(policy,{'fn_k3_wire_get','fn_k3_wire_put'})
     if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        if report['rng_upstream_provider']['exit'] or not adapter.get('provider_object_included'):
+            raise ValueError('upstream random.o missing from the native RNG link probe')
+        provider=read_object(out/'drivers/char/random.o')
+        requires(provider,{'fn_chacha_block_generic','fn_blake2s_update','fn_blake2s_final',
+                           'fn_random_get_entropy_fallback','fn_ktime_get_seconds'})
+        api={'fn_k3_get_random_octets','fn_wait_for_random_bytes','fn_add_interrupt_randomness',
+             'fn_sys_getrandom','fn_random_init_early','fn_random_init','g_random_fops','g_urandom_fops'}
+        exported={sym['name'] for sym in provider['symbols'] if sym['global']}
+        if api-exported or 'fn_get_random_bytes' in exported:
+            raise ValueError('incorrect native RNG provider boundary')
         build_unit('lib/crypto','blake2s')
-        for stem in ('k3-blake2s','k3-irq-pool'):
+        build_unit('lib/crypto','chacha-block-generic')
+        for stem in ('k3-blake2s','k3-irq-pool','k3-chacha'):
             unit=stem+'-ops'
             (source/'arch/k3/lib'/(unit+'.c')).write_bytes((ROOT/'tests/linux'/(unit+'.c')).read_bytes())
             build_unit('arch/k3/lib',unit)
-            extra.append((stem,[start,out/'arch/k3/lib'/(unit+'.o'),out/'lib/crypto/blake2s.o',*native],2000000))
+            crypto='chacha-block-generic.o' if stem=='k3-chacha' else 'blake2s.o'
+            extra.append((stem,[start,out/'arch/k3/lib'/(unit+'.o'),out/'lib/crypto'/crypto,*native],2000000))
     (source/'arch/k3/lib/k3-pelt-ops.c').write_bytes((ROOT/'tests/linux/k3-pelt-ops.c').read_bytes())
     build_unit('arch/k3/lib','k3-pelt-ops')
     if 'CONFIG_MODULES=y' in (out/'.config').read_text().splitlines():

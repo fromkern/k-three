@@ -42,6 +42,16 @@ static int check_cells(void)
     blake2s_final(&hash, out);
     for (int i = 0; i < 32; i++)
         if (out[i].octets[0] != digest[i]) return 11;
+    static const unsigned char keyed[] = {
+        57, 40, 65, 48, 137, 10, 72, 152,
+        104, 63, 158, 26, 87, 173, 158, 234,
+        231,
+    };
+    static u8 seed[32];
+    for (int i = 0; i < 32; i++) seed[i].octets[0] = i;
+    k3_extract_cells(out, 17, seed, src, 8);
+    for (int i = 0; i < 17; i++)
+        if (out[i].octets[0] != keyed[i]) return 18;
     return 0;
 }
 
