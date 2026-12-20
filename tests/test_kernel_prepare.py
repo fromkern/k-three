@@ -1156,6 +1156,15 @@ halt
                     raise ValueError('missing DL providers '+str(sorted(expected-exported)))
             if unit=='rt_policy':requires(table,{'fn_find_first_bit'})
         for directory, unit, deps, providers in (
+            ('kernel','kthread',{'fn_kvasprintf','fn_kernel_thread','fn_current_thread_info'},
+             {'fn_kthreadd','g_kthreadd_task','fn_kthread_create_on_node','fn_kthread_stop'}),
+            ('mm','mmzone',{'g_contig_page_data'},
+             {'fn_first_online_pgdat','fn_next_zone','fn___next_zones_zonelist','fn_lruvec_init'}),
+            ('mm','interval_tree',{'fn___rb_erase_color','fn___rb_insert_augmented','fn_rb_next'},
+             {'fn_vma_interval_tree_insert','fn_vma_interval_tree_remove','fn_vma_interval_tree_iter_first',
+              'fn_vma_interval_tree_iter_next'}),
+            ('lib','kasprintf',{'fn___kmalloc_node_track_caller_noprof','fn_vsnprintf'},
+             {'fn_kasprintf','fn_kvasprintf','fn_kvasprintf_const'}),
             ('kernel/rcu','tiny',{'fn_open_softirq','fn_rcu_early_boot_tests','fn_raise_softirq_irqoff'},
              {'fn_rcu_init','fn_call_rcu','fn_rcu_qs','fn_synchronize_rcu','fn_poll_state_synchronize_rcu'}),
             ('kernel/rcu','sync',{'fn_synchronize_rcu','fn_rcu_barrier','fn_call_rcu'},

@@ -1,0 +1,10 @@
+--- a/lib/kasprintf.c
++++ b/lib/kasprintf.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/stdarg.h>
+ #include <linux/export.h>
