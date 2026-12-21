@@ -1106,6 +1106,33 @@ halt
     (source/'arch/k3/lib/k3-clocksource.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-clocksource')
     extra.append(('k3-clocksource',[start,out/'arch/k3/lib/k3-clocksource.o',*native],2000000))
+    tk=(source/'kernel/time/timekeeping.c').read_text()
+    begin=tk.index('static inline clock_cycle_t timekeeping_cycles_to_ns(')
+    convert=tk[begin:tk.index('\n}',begin)+2]
+    fixture=(ROOT/'tests/linux/k3-time-read.c').read_text().replace('/* upstream timekeeping_cycles_to_ns */',convert)
+    checks=[]
+    radix=3**27
+    def limbs(value):
+        return f'(clock_cycle_t){{{value%radix}UL,{value//radix}UL}}'
+    for idx,(width,last,now,limit,mult,shift,frac) in enumerate((
+            (9,19681,1,5,17,2,8),(9,2,1,5,7,2,17),
+            (9,0,9841,20,9,1,8),(9,0,9842,20,9,1,8),
+            (27,1,0,radix-1,4,1,6),(38,radix-1,radix+7,2,radix-1,8,radix+1),
+            (54,0,radix**2//2,radix,radix-1,26,radix**2-1),
+            (54,0,radix**2//2,radix,radix-1,0,radix**2-1),
+            (54,radix**2-1,0,1,1,27,radix-1))):
+        span=3**width
+        delta=(now-last)%span
+        if delta>limit and delta>span//2:
+            delta=0
+        ns=((delta*mult+frac)//3**shift)%(radix**2)
+        checks.append(f'base.mask={limbs(span-1)};base.cycle_last={limbs(last)};')
+        checks.append(f'counter.max_cycles={limbs(limit)};base.mult={mult}UL;base.shift={shift};')
+        checks.append(f'base.xtime_nsec={limbs(frac)};result=timekeeping_cycles_to_ns(&base,{limbs(now)});')
+        checks.append(f'if(result.low!={ns%radix}UL || result.high!={ns//radix}UL) return {idx+1};')
+    (source/'arch/k3/lib/k3-time-read.c').write_text(fixture.replace('/* timekeeping oracle */','\n'.join(checks)))
+    build_unit('arch/k3/lib','k3-time-read')
+    extra.append(('k3-time-read',[start,out/'arch/k3/lib/k3-time-read.o',*native],2000000))
     ticks=(source/'kernel/time/jiffies.c').read_text()
     i=ticks.index('__cacheline_aligned_in_smp DEFINE_RAW_SPINLOCK(jiffies_lock)')
     counter=ticks[i:ticks.index('EXPORT_SYMBOL(get_jiffies_64)',i)]+'#endif\n'
@@ -1417,6 +1444,10 @@ halt
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
+            ('arch/k3/lib','time_read',{'g_timekeeper_data','g_timekeeping_suspended','fn_warn_slowpath_fmt',
+                                        'fn_k3_timespec64_add_ns','fn_k3_u54_muladd_shr_wrap','fn_k3_s54_combine'},
+             {'fn_ktime_get_real_ts64','fn_ktime_get','fn_ktime_get_raw','fn_ktime_get_with_offset',
+              'fn_ktime_get_coarse_with_offset','fn_ktime_mono_to_any','fn_ktime_get_resolution_ns'}),
             ('kernel/time','clocksource',{'fn_timekeeping_notify','fn_clocksource_default_clock',
                                           'fn_clocks_calc_mult_shift','fn_k3_u54_divmod',
                                           'fn_k3_u54_muladd_shr','fn_k3_num_to_str54'},

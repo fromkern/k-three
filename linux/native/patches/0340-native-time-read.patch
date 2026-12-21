@@ -1,0 +1,393 @@
+--- a/include/linux/timekeeper_internal.h
++++ b/include/linux/timekeeper_internal.h
+@@ -11,4 +11,18 @@
+ #include <linux/jiffies.h>
+ #include <linux/time.h>
++
++#ifdef __K3_NATIVE_T27__
++typedef time64_t tk_seconds_t;
++typedef ktime_t tk_real_base_t;
++typedef __k3_s54 tk_error_t;
++typedef unsigned char tk_state_t;
++typedef int tk_tai_t;
++#else
++typedef u64 tk_seconds_t;
++typedef u64 tk_real_base_t;
++typedef s64 tk_error_t;
++typedef u8 tk_state_t;
++typedef s32 tk_tai_t;
++#endif
+ 
+ /**
+@@ -50,11 +64,11 @@
+ struct tk_read_base {
+ 	struct clocksource	*clock;
+-	u64			mask;
+-	u64			cycle_last;
+-	u32			mult;
+-	u32			shift;
+-	u64			xtime_nsec;
++	clock_cycle_t		mask;
++	clock_cycle_t		cycle_last;
++	clock_factor_t		mult;
++	clock_factor_t		shift;
++	clock_cycle_t		xtime_nsec;
+ 	ktime_t			base;
+-	u64			base_real;
++	tk_real_base_t		base_real;
+ };
+ 
+@@ -143,5 +157,5 @@
+ 
+ 	/* Cacheline 1: */
+-	u64			xtime_sec;
++	tk_seconds_t		xtime_sec;
+ 	unsigned long		ktime_sec;
+ 	struct timespec64	wall_to_monotonic;
+@@ -152,15 +166,15 @@
+ 		ktime_t		offs_aux;
+ 	};
+-	u32			coarse_nsec;
++	clock_factor_t		coarse_nsec;
+ 	enum timekeeper_ids	id;
+ 
+ 	/* Cacheline 2: */
+ 	struct tk_read_base	tkr_raw;
+-	u64			raw_sec;
++	tk_seconds_t		raw_sec;
+ 
+ 	/* Cachline 3 and 4 (timekeeping internal variables): */
+ 	unsigned int		clock_was_set_seq;
+-	u8			cs_was_changed_seq;
+-	u8			clock_valid;
++	tk_state_t		cs_was_changed_seq;
++	tk_state_t		clock_valid;
+ 
+ 	union {
+@@ -169,16 +183,16 @@
+ 	};
+ 
+-	u64			cycle_interval;
+-	u64			xtime_interval;
+-	s64			xtime_remainder;
+-	u64			raw_interval;
++	clock_cycle_t		cycle_interval;
++	clock_cycle_t		xtime_interval;
++	tk_error_t		xtime_remainder;
++	clock_cycle_t		raw_interval;
+ 
+ 	ktime_t			next_leap_ktime;
+-	u64			ntp_tick;
+-	s64			ntp_error;
+-	u32			ntp_error_shift;
+-	u32			ntp_err_mult;
+-	u32			skip_second_overflow;
+-	s32			tai_offset;
++	clock_cycle_t		ntp_tick;
++	tk_error_t		ntp_error;
++	clock_factor_t		ntp_error_shift;
++	clock_factor_t		ntp_err_mult;
++	clock_factor_t		skip_second_overflow;
++	tk_tai_t		tai_offset;
+ };
+ 
+--- a/include/linux/timekeeping.h
++++ b/include/linux/timekeeping.h
+@@ -77,5 +77,9 @@
+ extern ktime_t ktime_mono_to_any(ktime_t tmono, enum tk_offsets offs);
+ extern ktime_t ktime_get_raw(void);
++#ifdef __K3_NATIVE_T27__
++extern unsigned int ktime_get_resolution_ns(void);
++#else
+ extern u32 ktime_get_resolution_ns(void);
++#endif
+ 
+ /**
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -4,5 +4,12 @@
+  *  timer.c, moved in commit 8524070b7982.
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/timekeeper_internal.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_hrtimer.h>
++#include <asm/k3_clock_delta.h>
++#endif
+ #include <linux/module.h>
+ #include <linux/interrupt.h>
+@@ -28,9 +35,13 @@
+ #include <linux/random.h>
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_POSIX_AUX_CLOCKS)
+ #include <vdso/auxclock.h>
++#endif
++#ifndef K3_TIME_READ_UNIT
+ 
+ #include "tick-internal.h"
+ #include "ntp_internal.h"
+ #include "timekeeping_internal.h"
++#endif
+ 
+ #define TK_CLEAR_NTP		(1 << 0)
+@@ -58,9 +69,18 @@
+ } ____cacheline_aligned;
+ 
++#ifdef __K3_NATIVE_T27__
++#ifdef K3_TIME_READ_UNIT
++extern struct tk_data timekeeper_data[TIMEKEEPERS_MAX];
++#else
++struct tk_data timekeeper_data[TIMEKEEPERS_MAX];
++#endif
++#else
+ static struct tk_data timekeeper_data[TIMEKEEPERS_MAX];
++#endif
+ 
+ /* The core timekeeper */
+ #define tk_core		(timekeeper_data[TIMEKEEPER_CORE])
+ 
++#ifndef K3_TIME_READ_UNIT
+ #ifdef CONFIG_POSIX_AUX_CLOCKS
+ static inline bool tk_get_aux_ts64(unsigned int tkid, struct timespec64 *ts)
+@@ -109,7 +129,7 @@
+ 
+ /* Suspend-time cycles value for halted fast timekeeper. */
+-static u64 cycles_at_suspend;
+-
+-static u64 dummy_clock_read(struct clocksource *cs)
++static clock_cycle_t cycles_at_suspend;
++
++static clock_cycle_t dummy_clock_read(struct clocksource *cs)
+ {
+ 	if (timekeeping_suspended)
+@@ -129,8 +149,13 @@
+  * the fast time keepers are updated with the correct values.
+  */
++#ifdef __K3_NATIVE_T27__
++#define TK_FAST_MASK { ULONG_MAX, ULONG_MAX }
++#else
++#define TK_FAST_MASK CLOCKSOURCE_MASK(64)
++#endif
+ #define FAST_TK_INIT						\
+ 	{							\
+ 		.clock		= &dummy_clock,			\
+-		.mask		= CLOCKSOURCE_MASK(64),		\
++		.mask		= TK_FAST_MASK,		\
+ 		.mult		= 1,				\
+ 		.shift		= 0,				\
+@@ -277,4 +302,6 @@
+ }
+ 
++#endif
++
+ /*
+  * tk_clock_read - atomic clocksource read() helper
+@@ -290,5 +317,5 @@
+  * and update logic).
+  */
+-static inline u64 tk_clock_read(const struct tk_read_base *tkr)
++static inline clock_cycle_t tk_clock_read(const struct tk_read_base *tkr)
+ {
+ 	struct clocksource *clock = READ_ONCE(tkr->clock);
+@@ -297,4 +324,5 @@
+ }
+ 
++#ifndef K3_TIME_READ_UNIT
+ /**
+  * tk_setup_internals - Set up internals to use clocksource clock.
+@@ -372,4 +400,27 @@
+ 
+ /* Timekeeper helper functions. */
++#endif
++
++#ifdef __K3_NATIVE_T27__
++static inline clock_cycle_t timekeeping_cycles_to_ns(const struct tk_read_base *tkr,
++						    clock_cycle_t cycles)
++{
++	clock_cycle_t delta = k3_cycle_distance(cycles, tkr->cycle_last, tkr->mask);
++	clock_cycle_t factor = { tkr->mult, 0 }, result;
++
++	if (unlikely(k3_cycle_after(delta, tkr->clock->max_cycles))) {
++		clock_cycle_t half = tkr->mask;
++
++		k3_u54_div_word(&half, 2);
++		if (k3_cycle_after(delta, half))
++			delta = (clock_cycle_t){ 0, 0 };
++	}
++	/* Keep the fractional carry even for rollback. A reader racing a
++	 * clock change must be able to retry without trapping on overflow.
++	 */
++	k3_u54_muladd_shr_wrap(&delta, &factor, &tkr->xtime_nsec, tkr->shift, &result);
++	return result;
++}
++#else
+ static noinline u64 delta_to_ns_safe(const struct tk_read_base *tkr, u64 delta)
+ {
+@@ -400,9 +451,16 @@
+ 	return ((delta * tkr->mult) + tkr->xtime_nsec) >> tkr->shift;
+ }
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++static inline clock_cycle_t timekeeping_get_ns(const struct tk_read_base *tkr)
++#else
+ static __always_inline u64 timekeeping_get_ns(const struct tk_read_base *tkr)
++#endif
+ {
+ 	return timekeeping_cycles_to_ns(tkr, tk_clock_read(tkr));
+ }
++
++#ifndef K3_TIME_READ_UNIT
+ 
+ /**
+@@ -786,4 +844,15 @@
+ }
+ 
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(K3_TIME_READ_UNIT)
++#ifdef __K3_NATIVE_T27__
++#define tk_read_add(a, b) k3_hrtimer_sum(a, b, false)
++#define tk_read_add_ns(a, b) tk_read_add(a, k3_hrtimer_from_ns(b))
++#else
++#define tk_read_add ktime_add
++#define tk_read_add_ns ktime_add_ns
++#endif
++
+ /**
+  * ktime_get_real_ts64 - Returns the time of day in a timespec64.
+@@ -796,5 +865,5 @@
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+ 	unsigned int seq;
+-	u64 nsecs;
++	clock_cycle_t nsecs;
+ 
+ 	WARN_ON(timekeeping_suspended);
+@@ -809,5 +878,10 @@
+ 
+ 	ts->tv_nsec = 0;
++#ifdef __K3_NATIVE_T27__
++	if (!k3_timespec64_add_ns(ts, &nsecs))
++		__builtin_trap();
++#else
+ 	timespec64_add_ns(ts, nsecs);
++#endif
+ }
+ EXPORT_SYMBOL(ktime_get_real_ts64);
+@@ -818,5 +892,5 @@
+ 	unsigned int seq;
+ 	ktime_t base;
+-	u64 nsecs;
++	clock_cycle_t nsecs;
+ 
+ 	WARN_ON(timekeeping_suspended);
+@@ -829,13 +903,13 @@
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
+-	return ktime_add_ns(base, nsecs);
++	return tk_read_add_ns(base, nsecs);
+ }
+ EXPORT_SYMBOL_GPL(ktime_get);
+ 
+-u32 ktime_get_resolution_ns(void)
++clock_factor_t ktime_get_resolution_ns(void)
+ {
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+ 	unsigned int seq;
+-	u32 nsecs;
++	clock_factor_t nsecs;
+ 
+ 	WARN_ON(timekeeping_suspended);
+@@ -861,5 +935,5 @@
+ 	unsigned int seq;
+ 	ktime_t base, *offset = offsets[offs];
+-	u64 nsecs;
++	clock_cycle_t nsecs;
+ 
+ 	WARN_ON(timekeeping_suspended);
+@@ -867,10 +941,10 @@
+ 	do {
+ 		seq = read_seqcount_begin(&tk_core.seq);
+-		base = ktime_add(tk->tkr_mono.base, *offset);
++		base = tk_read_add(tk->tkr_mono.base, *offset);
+ 		nsecs = timekeeping_get_ns(&tk->tkr_mono);
+ 
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
+-	return ktime_add_ns(base, nsecs);
++	return tk_read_add_ns(base, nsecs);
+ 
+ }
+@@ -882,5 +956,5 @@
+ 	ktime_t base, *offset = offsets[offs];
+ 	unsigned int seq;
+-	u64 nsecs;
++	clock_cycle_t nsecs;
+ 
+ 	WARN_ON(timekeeping_suspended);
+@@ -888,10 +962,14 @@
+ 	do {
+ 		seq = read_seqcount_begin(&tk_core.seq);
+-		base = ktime_add(tk->tkr_mono.base, *offset);
++		base = tk_read_add(tk->tkr_mono.base, *offset);
++#ifdef __K3_NATIVE_T27__
++		nsecs = (clock_cycle_t){ tk->coarse_nsec, 0 };
++#else
+ 		nsecs = tk->coarse_nsec;
++#endif
+ 
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
+-	return ktime_add_ns(base, nsecs);
++	return tk_read_add_ns(base, nsecs);
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_coarse_with_offset);
+@@ -908,4 +986,5 @@
+ 	ktime_t tconv;
+ 
++#ifndef __K3_NATIVE_T27__
+ 	if (IS_ENABLED(CONFIG_64BIT)) {
+ 		/*
+@@ -913,10 +992,11 @@
+ 		 * tk_update_sleep_time().
+ 		 */
+-		return ktime_add(tmono, READ_ONCE(*offset));
+-	}
++		return tk_read_add(tmono, READ_ONCE(*offset));
++	}
++#endif
+ 
+ 	do {
+ 		seq = read_seqcount_begin(&tk_core.seq);
+-		tconv = ktime_add(tmono, *offset);
++		tconv = tk_read_add(tmono, *offset);
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
+@@ -933,5 +1013,5 @@
+ 	unsigned int seq;
+ 	ktime_t base;
+-	u64 nsecs;
++	clock_cycle_t nsecs;
+ 
+ 	do {
+@@ -942,7 +1022,12 @@
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
+-	return ktime_add_ns(base, nsecs);
++	return tk_read_add_ns(base, nsecs);
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_raw);
++#undef tk_read_add
++#undef tk_read_add_ns
++#endif
++
++#ifndef K3_TIME_READ_UNIT
+ 
+ /**
+@@ -3147,2 +3232,3 @@
+ }
+ #endif /* CONFIG_POSIX_AUX_CLOCKS */
++#endif /* !K3_TIME_READ_UNIT */
