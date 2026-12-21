@@ -1,0 +1,309 @@
+--- a/kernel/time/timekeeping_internal.h
++++ b/kernel/time/timekeeping_internal.h
+@@ -31,4 +31,15 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clock_delta.h>
++static inline clock_cycle_t clocksource_delta(clock_cycle_t now, clock_cycle_t last,
++					      clock_cycle_t mask, clock_cycle_t max_delta)
++{
++	clock_cycle_t delta = k3_cycle_distance(now, last, mask);
++	if (k3_cycle_after(delta, max_delta))
++		return (clock_cycle_t){ 0, 0 };
++	return delta;
++}
++#else
+ static inline u64 clocksource_delta(u64 now, u64 last, u64 mask, u64 max_delta)
+ {
+@@ -41,4 +52,5 @@
+ 	return ret > max_delta ? 0 : ret;
+ }
++#endif
+ 
+ /* Semi public for serialization of non timekeeper VDSO updates. */
+--- a/kernel/time/clocksource.c
++++ b/kernel/time/clocksource.c
+@@ -8,4 +8,8 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#include <asm/k3_scale.h>
++#endif
+ #include <linux/device.h>
+ #include <linux/clocksource.h>
+@@ -23,4 +27,12 @@
+ static void clocksource_enqueue(struct clocksource *cs);
+ 
++#ifdef __K3_NATIVE_T27__
++static noinline clock_cycle_t cycles_to_nsec_safe(struct clocksource *cs,
++						  clock_cycle_t start, clock_cycle_t end)
++{
++	clock_cycle_t delta = clocksource_delta(end, start, cs->mask, cs->max_raw_delta);
++	return k3_scaled_cycles(delta, cs->mult, cs->shift);
++}
++#else
+ static noinline u64 cycles_to_nsec_safe(struct clocksource *cs, u64 start, u64 end)
+ {
+@@ -32,4 +44,5 @@
+ 	return mul_u64_u32_shr(delta, cs->mult, cs->shift);
+ }
++#endif
+ 
+ #ifndef __K3_NATIVE_T27__
+@@ -108,10 +121,14 @@
+ static char override_name[CS_NAME_LEN];
+ static int finished_booting;
+-static u64 suspend_start;
++static clock_cycle_t suspend_start;
+ 
+ /*
+  * Interval: 0.5sec.
+  */
++#ifdef __K3_NATIVE_T27__
++#define WATCHDOG_INTERVAL (HZ / 2)
++#else
+ #define WATCHDOG_INTERVAL (HZ >> 1)
++#endif
+ #define WATCHDOG_INTERVAL_MAX_NS ((2 * WATCHDOG_INTERVAL) * (NSEC_PER_SEC / HZ))
+ 
+@@ -119,5 +136,9 @@
+  * Threshold: 0.0312s, when doubled: 0.0625s.
+  */
++#ifdef __K3_NATIVE_T27__
++#define WATCHDOG_THRESHOLD (NSEC_PER_SEC / 32)
++#else
+ #define WATCHDOG_THRESHOLD (NSEC_PER_SEC >> 5)
++#endif
+ 
+ /*
+@@ -814,5 +835,5 @@
+  * clocksource mutex.
+  */
+-void clocksource_start_suspend_timing(struct clocksource *cs, u64 start_cycles)
++void clocksource_start_suspend_timing(struct clocksource *cs, clock_cycle_t start_cycles)
+ {
+ 	if (!suspend_clocksource)
+@@ -852,6 +873,12 @@
+  * taking the clocksource mutex.
+  */
+-u64 clocksource_stop_suspend_timing(struct clocksource *cs, u64 cycle_now)
+-{
++clock_cycle_t clocksource_stop_suspend_timing(struct clocksource *cs, clock_cycle_t cycle_now)
++{
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t now, nsec = { 0, 0 };
++
++	if (!suspend_clocksource)
++		return nsec;
++#else
+ 	u64 now, nsec = 0;
+ 
+@@ -864,4 +891,5 @@
+ 	 * avoid same reading from suspend timer.
+ 	 */
++#endif
+ 	if (clocksource_is_suspend(cs))
+ 		now = cycle_now;
+@@ -869,5 +897,9 @@
+ 		now = suspend_clocksource->read(suspend_clocksource);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_cycle_after(now, suspend_start))
++#else
+ 	if (now > suspend_start)
++#endif
+ 		nsec = cycles_to_nsec_safe(suspend_clocksource, suspend_start, now);
+ 
+@@ -925,4 +957,10 @@
+  *
+  */
++#ifdef __K3_NATIVE_T27__
++static clock_factor_t clocksource_max_adjustment(struct clocksource *cs)
++{
++	return cs->mult / 100U * 11U + cs->mult % 100U * 11U / 100U;
++}
++#else
+ static u32 clocksource_max_adjustment(struct clocksource *cs)
+ {
+@@ -935,4 +973,5 @@
+ 	return (u32)ret;
+ }
++#endif
+ 
+ /**
+@@ -951,4 +990,24 @@
+  * are larger than what the math used can handle without overflows.
+  */
++#ifdef __K3_NATIVE_T27__
++clock_cycle_t clocks_calc_max_nsecs(clock_factor_t mult, clock_factor_t shift,
++				    clock_factor_t maxadj, clock_cycle_t mask,
++				    clock_cycle_t *max_cyc)
++{
++	clock_cycle_t cycles = { ULONG_MAX, ULONG_MAX }, ns;
++	clock_cycle_t divisor = { mult + maxadj, mult + maxadj < mult };
++	clock_cycle_t remainder;
++	if (!mult || maxadj >= mult || shift >= 54)
++		__builtin_trap();
++	k3_u54_divmod(&cycles, &divisor, &cycles, &remainder);
++	if (k3_cycle_after(cycles, mask))
++		cycles = mask;
++	ns = k3_scaled_cycles(cycles, mult - maxadj, shift);
++	if (max_cyc)
++		*max_cyc = cycles;
++	k3_u54_div_word(&ns, 2);
++	return ns;
++}
++#else
+ u64 clocks_calc_max_nsecs(u32 mult, u32 shift, u32 maxadj, u64 mask, u64 *max_cyc)
+ {
+@@ -980,4 +1039,5 @@
+ 	return max_nsecs;
+ }
++#endif
+ 
+ /**
+@@ -999,5 +1059,9 @@
+ 	 * negative motion detection.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	cs->max_raw_delta = k3_raw_limit(cs->mask);
++#else
+ 	cs->max_raw_delta = (cs->mask >> 1) + (cs->mask >> 2) + (cs->mask >> 3);
++#endif
+ }
+ 
+@@ -1144,7 +1208,11 @@
+  * functions.
+  */
+-void __clocksource_update_freq_scale(struct clocksource *cs, u32 scale, u32 freq)
+-{
++void __clocksource_update_freq_scale(struct clocksource *cs, clock_factor_t scale, clock_factor_t freq)
++{
++#ifdef __K3_NATIVE_T27__
++	clock_factor_t sec;
++#else
+ 	u64 sec;
++#endif
+ 
+ 	/*
+@@ -1162,4 +1230,14 @@
+ 		 * ~ 0.06ppm granularity for NTP.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		clock_cycle_t span = cs->mask;
++		if (!scale || scale > NSEC_PER_SEC)
++			__builtin_trap();
++		k3_u54_div_word(&span, freq);
++		k3_u54_div_word(&span, scale);
++		sec = (span.high || (cs->mask.high && span.low > 600)) ? 600 : span.low;
++		if (!sec)
++			sec = 1;
++#else
+ 		sec = cs->mask;
+ 		do_div(sec, freq);
+@@ -1169,4 +1247,5 @@
+ 		else if (sec > 600 && cs->mask > UINT_MAX)
+ 			sec = 600;
++#endif
+ 
+ 		clocks_calc_mult_shift(&cs->mult, &cs->shift, freq,
+@@ -1190,5 +1269,9 @@
+ 	 */
+ 	if (scale && freq && !cs->uncertainty_margin) {
++#ifdef __K3_NATIVE_T27__
++		cs->uncertainty_margin = NSEC_PER_SEC / scale / freq;
++#else
+ 		cs->uncertainty_margin = NSEC_PER_SEC / (scale * freq);
++#endif
+ 		if (cs->uncertainty_margin < 2 * WATCHDOG_MAX_SKEW)
+ 			cs->uncertainty_margin = 2 * WATCHDOG_MAX_SKEW;
+@@ -1205,5 +1288,11 @@
+ 	while (freq && ((cs->mult + cs->maxadj < cs->mult)
+ 		|| (cs->mult - cs->maxadj > cs->mult))) {
++#ifdef __K3_NATIVE_T27__
++		if (!cs->shift)
++			__builtin_trap();
++		cs->mult /= 3;
++#else
+ 		cs->mult >>= 1;
++#endif
+ 		cs->shift--;
+ 		cs->maxadj = clocksource_max_adjustment(cs);
+@@ -1220,6 +1309,15 @@
+ 	clocksource_update_max_deferment(cs);
+ 
++#ifdef __K3_NATIVE_T27__
++	char mask[27], cycles[27], idle[27];
++	mask[k3_num_to_str54(mask, 26, &cs->mask, 0)] = 0;
++	cycles[k3_num_to_str54(cycles, 26, &cs->max_cycles, 0)] = 0;
++	idle[k3_num_to_str54(idle, 26, &cs->max_idle_ns, 0)] = 0;
++	pr_info("%s: mask: %s max_cycles: %s, max_idle_ns: %s ns\n",
++		cs->name, mask, cycles, idle);
++#else
+ 	pr_info("%s: mask: 0x%llx max_cycles: 0x%llx, max_idle_ns: %lld ns\n",
+ 		cs->name, cs->mask, cs->max_cycles, cs->max_idle_ns);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(__clocksource_update_freq_scale);
+@@ -1236,8 +1334,12 @@
+  * clocksource_register_hz() or clocksource_register_khz helper functions.
+  */
+-int __clocksource_register_scale(struct clocksource *cs, u32 scale, u32 freq)
++int __clocksource_register_scale(struct clocksource *cs, clock_factor_t scale, clock_factor_t freq)
+ {
+ 	unsigned long flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_clock_span(cs->mask) || (!freq && (!cs->mult || cs->shift >= 54)))
++		return -EINVAL;
++#endif
+ 	clocksource_arch_init(cs);
+ 
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -2555,4 +2555,5 @@
+  * Must hold jiffies_lock
+  */
++#ifndef __K3_NATIVE_T27__
+ void do_timer(unsigned long ticks)
+ {
+@@ -2560,4 +2561,5 @@
+ 	calc_global_load();
+ }
++#endif /* K3 updates both limbs alongside the reader in jiffies.c. */
+ 
+ /**
+--- a/kernel/time/jiffies.c
++++ b/kernel/time/jiffies.c
+@@ -10,4 +10,7 @@
+ #include <linux/clocksource.h>
+ #include <linux/jiffies.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/sched/loadavg.h>
++#endif
+ #include <linux/module.h>
+ #include <linux/init.h>
+@@ -77,4 +80,21 @@
+ EXPORT_SYMBOL(jiffies);
+ 
++#ifdef __K3_NATIVE_T27__
++static inline clock_cycle_t k3_tick_sum(clock_cycle_t previous, unsigned long ticks)
++{
++	clock_cycle_t next;
++	next.low = previous.low + ticks;
++	next.high = previous.high + (next.low < previous.low);
++	return next;
++}
++
++/* Called with jiffies_lock held inside the jiffies_seq write section. */
++void do_timer(unsigned long ticks)
++{
++	jiffies_64 = k3_tick_sum(jiffies_64, ticks);
++	calc_global_load();
++}
++#endif
++
+ static bool cs_jiffies_registered __initdata;
+ 

@@ -1079,6 +1079,33 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    cs=(source/'kernel/time/clocksource.c').read_text()
+    jiff=(source/'kernel/time/jiffies.c').read_text()
+    i=cs.index('clock_cycle_t clocks_calc_max_nsecs(')
+    j=jiff.index('static inline clock_cycle_t k3_tick_sum(')
+    bounds=cs[i:cs.index('\n}',i)+2]+'\n'+jiff[j:jiff.index('\n}',j)+2]
+    fixture=(ROOT/'tests/linux/k3-clocksource.c').read_text().replace('/* upstream clock bounds */',bounds)
+    checks=[]
+    radix=3**27
+    for width,mult,shift in ((9,17,2),(27,65610000000,8),(38,radix-1,26),(54,1234567,13)):
+        top=3**width-1
+        limit=top//2+top//4+top//8
+        adj=mult*11//100
+        bound=min(top,(radix**2-1)//(mult+adj))
+        ns=bound*(mult-adj)//3**shift//2
+        checks.append(f'mask=(clock_cycle_t){{{top%radix}UL,{top//radix}UL}};')
+        checks.append('if(!k3_clock_span(mask)) return 4; limit=k3_raw_limit(mask);')
+        checks.append(f'if(limit.low!={limit%radix}UL || limit.high!={limit//radix}UL) return 5;')
+        checks.append('before=mask;now=(clock_cycle_t){1,0};result=clocksource_delta(now,before,mask,limit);')
+        checks.append('if(result.low!=2 || result.high) return 6;')
+        checks.append('result=clocksource_delta(before,now,mask,limit); if(result.low || result.high) return 7;')
+        checks.append(f'result=clocks_calc_max_nsecs({mult}UL,{shift},{adj}UL,mask,&bound);')
+        checks.append(f'if(bound.low!={bound%radix}UL || bound.high!={bound//radix}UL) return 8;')
+        checks.append(f'if(result.low!={ns%radix}UL || result.high!={ns//radix}UL) return 9;')
+    fixture=fixture.replace('/* clocksource oracle */','\n'.join(checks))
+    (source/'arch/k3/lib/k3-clocksource.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-clocksource')
+    extra.append(('k3-clocksource',[start,out/'arch/k3/lib/k3-clocksource.o',*native],2000000))
     ticks=(source/'kernel/time/jiffies.c').read_text()
     i=ticks.index('__cacheline_aligned_in_smp DEFINE_RAW_SPINLOCK(jiffies_lock)')
     counter=ticks[i:ticks.index('EXPORT_SYMBOL(get_jiffies_64)',i)]+'#endif\n'
@@ -1390,9 +1417,13 @@ halt
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
-            ('kernel/time','jiffies',{'g_jiffies','g_jiffies_64','fn_k3_u54_div_word',
+            ('kernel/time','clocksource',{'fn_timekeeping_notify','fn_clocksource_default_clock',
+                                          'fn_clocks_calc_mult_shift','fn_k3_u54_divmod',
+                                          'fn_k3_u54_muladd_shr','fn_k3_num_to_str54'},
+             {'fn___clocksource_register_scale','fn_clocks_calc_max_nsecs','fn_clocksource_unregister'}),
+            ('kernel/time','jiffies',{'g_jiffies','g_jiffies_64','fn_k3_u54_div_word','fn_calc_global_load',
                                       'fn___clocksource_register_scale'},
-             {'fn_clocksource_default_clock','fn_get_jiffies_64','fn_register_refined_jiffies',
+             {'fn_do_timer','fn_clocksource_default_clock','fn_get_jiffies_64','fn_register_refined_jiffies',
               'g_jiffies_lock','g_jiffies_seq'}),
             ('kernel/time','tick-common',{'fn_clockevents_program_event','fn_k3_s54_combine',
                                           'fn_update_process_times','fn_do_timer','g_jiffies_seq'},
