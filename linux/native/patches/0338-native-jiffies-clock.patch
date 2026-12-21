@@ -1,0 +1,114 @@
+--- a/kernel/time/jiffies.c
++++ b/kernel/time/jiffies.c
+@@ -5,4 +5,7 @@
+  * Copyright (C) 2004, 2005 IBM, John Stultz (johnstul@us.ibm.com)
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/clocksource.h>
+ #include <linux/jiffies.h>
+@@ -14,7 +17,11 @@
+ 
+ 
+-static u64 jiffies_read(struct clocksource *cs)
++static clock_cycle_t jiffies_read(struct clocksource *cs)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (clock_cycle_t){ jiffies, 0 };
++#else
+ 	return (u64) jiffies;
++#endif
+ }
+ 
+@@ -35,8 +42,16 @@
+ 	.uncertainty_margin	= 32 * NSEC_PER_MSEC,
+ 	.read			= jiffies_read,
++#ifdef __K3_NATIVE_T27__
++	.mask			= { ULONG_MAX, 0 },
++#else
+ 	.mask			= CLOCKSOURCE_MASK(32),
++#endif
+ 	.mult			= TICK_NSEC << JIFFIES_SHIFT, /* details above */
+ 	.shift			= JIFFIES_SHIFT,
++#ifdef __K3_NATIVE_T27__
++	.max_cycles		= { 10, 0 },
++#else
+ 	.max_cycles		= 10,
++#endif
+ };
+ 
+@@ -45,9 +60,9 @@
+ 	SEQCNT_RAW_SPINLOCK_ZERO(jiffies_seq, &jiffies_lock);
+ 
+-#if (BITS_PER_LONG < 64)
+-u64 get_jiffies_64(void)
++#if defined(__K3_NATIVE_T27__) || (BITS_PER_LONG < 64)
++clock_cycle_t get_jiffies_64(void)
+ {
+ 	unsigned int seq;
+-	u64 ret;
++	clock_cycle_t ret;
+ 
+ 	do {
+@@ -73,10 +88,32 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Keep both rounding steps. A large cycle rate need not fit one
++ * cell after scaling by 3^8, even when the result is small. */
++static unsigned long k3_refined_tick(long rate)
++{
++	unsigned long per_tick, hz_scaled, ns;
++
++	if (rate <= 0)
++		__builtin_trap();
++	per_tick = ((unsigned long)rate + HZ / 2) / HZ;
++	if (!per_tick || !k3_clock_ratio(rate, per_tick, 8, true, &hz_scaled) ||
++	    !k3_clock_ratio(NSEC_PER_SEC, hz_scaled, 8, true, &ns) ||
++	    ns > (ULONG_MAX >> JIFFIES_SHIFT))
++		__builtin_trap();
++	return ns << JIFFIES_SHIFT;
++}
++#endif
++
+ static struct clocksource refined_jiffies;
+ 
+ void __init register_refined_jiffies(long cycles_per_second)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long mult = k3_refined_tick(cycles_per_second);
++#else
+ 	u64 nsec_per_tick, shift_hz;
+ 	long cycles_per_tick;
++#endif
+ 
+ 	refined_jiffies = clocksource_jiffies;
+@@ -84,4 +121,7 @@
+ 	refined_jiffies.rating++;
+ 
++#ifdef __K3_NATIVE_T27__
++	refined_jiffies.mult = mult;
++#else
+ 	/* Calc cycles per tick */
+ 	cycles_per_tick = (cycles_per_second + HZ/2)/HZ;
+@@ -96,4 +136,5 @@
+ 
+ 	refined_jiffies.mult = ((u32)nsec_per_tick) << JIFFIES_SHIFT;
++#endif
+ 
+ 	__clocksource_register(&refined_jiffies);
+--- a/kernel/time/clocksource.c
++++ b/kernel/time/clocksource.c
+@@ -33,4 +33,5 @@
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ /**
+  * clocks_calc_mult_shift - calculate mult/shift factors for scaled math of clocks
+@@ -87,4 +88,5 @@
+ }
+ EXPORT_SYMBOL_GPL(clocks_calc_mult_shift);
++#endif /* K3 provides the native scale in arch/k3/lib/clock_ratio.c */
+ 
+ /*[Clocksource internal variables]---------

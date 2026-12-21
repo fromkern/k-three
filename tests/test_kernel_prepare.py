@@ -1079,6 +1079,36 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    ticks=(source/'kernel/time/jiffies.c').read_text()
+    i=ticks.index('__cacheline_aligned_in_smp DEFINE_RAW_SPINLOCK(jiffies_lock)')
+    counter=ticks[i:ticks.index('EXPORT_SYMBOL(get_jiffies_64)',i)]+'#endif\n'
+    i=ticks.index('static unsigned long k3_refined_tick(')
+    counter+=ticks[i:ticks.index('\n}',i)+2]
+    fixture=(ROOT/'tests/linux/k3-clock-ratio.c').read_text().replace('/* upstream tick counters */',counter)
+    checks=[]
+    radix=3**27
+    for rate in (100,1193182,1000000000,radix//2):
+        cycles=(rate+50)//100
+        hz=(rate*3**8+cycles//2)//cycles
+        ns=(1000000000*3**8+hz//2)//hz
+        checks.append(f'if(k3_refined_tick({rate}L)!={ns*3**8}UL) return 3;')
+    for src,dst,maxsec in ((1000000000,100,1),(1193182,1000000000,600),
+                           (1000000000,1000000000,600),(1,radix-1,1),
+                           (radix-1,1,radix-1),(1000000000,32768,radix-1)):
+        for shift in range(27,-1,-1):
+            mult=(dst*3**shift+src//2)//src
+            if 0<mult<radix and src*maxsec*mult<radix**2:
+                break
+        else:
+            raise AssertionError('unrepresentable clock test vector')
+        checks.append(f'clocks_calc_mult_shift(&mult,&shift,{src}UL,{dst}UL,{maxsec}UL);')
+        checks.append(f'if(mult!={mult}UL || shift!={shift}) return 4;')
+    fixture=fixture.replace('/* scale oracle */','\n'.join(checks))
+    (source/'arch/k3/lib/k3-clock-ratio.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-clock-ratio')
+    build_unit('arch/k3/lib','clock_ratio')
+    extra.append(('k3-clock-ratio',[start,out/'arch/k3/lib/k3-clock-ratio.o',
+                  out/'arch/k3/lib/clock_ratio.o',out/'arch/k3/kernel/jiffies.o',*native],2000000))
     tick=(source/'kernel/time/tick-common.c').read_text()
     i=tick.index('static inline ktime_t k3_tick_advance(')
     fixture=(ROOT/'tests/linux/k3-clockevent.c').read_text().replace('/* upstream tick advance */',tick[i:tick.index('\n}',i)+2])
@@ -1360,6 +1390,10 @@ halt
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
+            ('kernel/time','jiffies',{'g_jiffies','g_jiffies_64','fn_k3_u54_div_word',
+                                      'fn___clocksource_register_scale'},
+             {'fn_clocksource_default_clock','fn_get_jiffies_64','fn_register_refined_jiffies',
+              'g_jiffies_lock','g_jiffies_seq'}),
             ('kernel/time','tick-common',{'fn_clockevents_program_event','fn_k3_s54_combine',
                                           'fn_update_process_times','fn_do_timer','g_jiffies_seq'},
              {'fn_tick_init','fn_tick_setup_periodic','fn_tick_handle_periodic'}),
