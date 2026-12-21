@@ -1357,6 +1357,15 @@ halt
     (source/'arch/k3/lib/k3-vfs-ids.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-vfs-ids')
     extra.append(('k3-vfs-ids',[start,out/'arch/k3/lib/k3-vfs-ids.o',*native],2000000))
+    listing=(source/'kernel/time/timer_list.c').read_text()
+    render=body(listing,'static char *timer_unsigned_ns(')+body(listing,'static char *timer_relative_ns(')
+    fixture=(ROOT/'tests/linux/k3-timer-list.c').read_text().replace('/* upstream timer rendering */',render)
+    limits=f'''if (!same(timer_unsigned_ns(absolute, (clock_cycle_t){{ ULONG_MAX, ULONG_MAX }}), "{3**54-1}")) return 3;
+    if (!same(timer_relative_ns(relative, (ktime_t){{ -LONG_MAX, -LONG_MAX }}, (clock_cycle_t){{ 0, 0 }}),
+              "-{3**54//2}")) return 4;'''
+    (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
+    build_unit('arch/k3/lib','k3-timer-list')
+    extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)
@@ -1565,6 +1574,8 @@ halt
             ('kernel/time','clockevents',{'fn_k3_u54_muladd_shr','fn_k3_u54_add','fn_k3_s54_magnitude',
                                            'fn_clocks_calc_mult_shift','fn_tick_check_new_device'},
              {'fn_clockevents_program_event','fn_clockevent_delta2ns','fn_clockevents_register_device'}),
+            ('kernel/time','timer_list',{'fn_k3_num_to_str54','fn_ktime_get','fn_vprintk','fn_seq_vprintf'},
+             {'fn_sysrq_timer_list_show'}),
             ('kernel/time','timer',{'fn_find_next_bit','fn_hrtimer_run_queues',
                                     'fn_k3_flags_word_clear','g_jiffies'},
              {'fn_timer_init_key','fn_mod_timer','fn_timer_shutdown_sync','fn_timers_init'}),

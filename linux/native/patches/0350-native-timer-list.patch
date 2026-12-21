@@ -1,0 +1,158 @@
+--- a/kernel/time/timer_list.c
++++ b/kernel/time/timer_list.c
+@@ -17,9 +17,29 @@
+ 
+ #include "tick-internal.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sched_debug.h>
++
++static char *timer_unsigned_ns(char *buf, clock_cycle_t ns)
++{
++	int len = k3_num_to_str54(buf, 26, &ns, 0);
++
++	if (!len)
++		__builtin_trap();
++	buf[len] = 0;
++	return buf;
++}
++
++static char *timer_relative_ns(char *buf, ktime_t expires, clock_cycle_t now)
++{
++	ktime_t delta = k3_hrtimer_sum(expires, k3_hrtimer_from_ns(now), true);
++
++	return k3_sched_number(buf, k3_ktime_unsigned_ns(delta), false);
++}
++#endif
+ 
+ struct timer_list_iter {
+ 	int cpu;
+ 	bool second_pass;
+-	u64 now;
++	k3_clock_count_t now;
+ };
+ 
+@@ -45,9 +65,19 @@
+ static void
+ print_timer(struct seq_file *m, struct hrtimer *taddr, struct hrtimer *timer,
+-	    int idx, u64 now)
++	    int idx, k3_clock_count_t now)
+ {
+ 	SEQ_printf(m, " #%d: <%p>, %ps", idx, taddr, ACCESS_PRIVATE(timer, function));
+ 	SEQ_printf(m, ", S:%02x", timer->state);
+ 	SEQ_printf(m, "\n");
++#ifdef __K3_NATIVE_T27__
++	ktime_t soft = hrtimer_get_softexpires(timer);
++	ktime_t hard = hrtimer_get_expires(timer);
++	char from[27], to[27], earliest[28], latest[28];
++
++	SEQ_printf(m, " # expires at %s-%s nsecs [in %s to %s nsecs]\n",
++		   timer_unsigned_ns(from, k3_ktime_unsigned_ns(soft)),
++		   timer_unsigned_ns(to, k3_ktime_unsigned_ns(hard)),
++		   timer_relative_ns(earliest, soft, now), timer_relative_ns(latest, hard, now));
++#else
+ 	SEQ_printf(m, " # expires at %Lu-%Lu nsecs [in %Ld to %Ld nsecs]\n",
+ 		(unsigned long long)ktime_to_ns(hrtimer_get_softexpires(timer)),
+@@ -55,9 +85,10 @@
+ 		(long long)(ktime_to_ns(hrtimer_get_softexpires(timer)) - now),
+ 		(long long)(ktime_to_ns(hrtimer_get_expires(timer)) - now));
++#endif
+ }
+ 
+ static void
+ print_active_timers(struct seq_file *m, struct hrtimer_clock_base *base,
+-		    u64 now)
++		    k3_clock_count_t now)
+ {
+ 	struct hrtimer *timer, tmp;
+@@ -97,8 +128,8 @@
+ 
+ static void
+-print_base(struct seq_file *m, struct hrtimer_clock_base *base, u64 now)
++print_base(struct seq_file *m, struct hrtimer_clock_base *base, k3_clock_count_t now)
+ {
+ 	SEQ_printf(m, "  .base:       %p\n", base);
+-	SEQ_printf(m, "  .index:      %d\n", base->index);
++	SEQ_printf(m, "  .index:      %u\n", base->index);
+ 
+ 	SEQ_printf(m, "  .resolution: %u nsecs\n", hrtimer_resolution);
+@@ -108,8 +139,13 @@
+ #endif
+ 	SEQ_printf(m,   "active timers:\n");
++#ifdef __K3_NATIVE_T27__
++	print_active_timers(m, base, k3_ktime_unsigned_ns(
++		k3_hrtimer_sum(k3_hrtimer_from_ns(now), base->offset, false)));
++#else
+ 	print_active_timers(m, base, now + ktime_to_ns(base->offset));
+-}
+-
+-static void print_cpu(struct seq_file *m, int cpu, u64 now)
++#endif
++}
++
++static void print_cpu(struct seq_file *m, int cpu, k3_clock_count_t now)
+ {
+ 	struct hrtimer_cpu_base *cpu_base = &per_cpu(hrtimer_bases, cpu);
+@@ -196,13 +232,25 @@
+ 	}
+ 	SEQ_printf(m, "%s\n", dev->name);
++#ifdef __K3_NATIVE_T27__
++	char text[28];
++
++	SEQ_printf(m, " max_delta_ns:   %s\n", timer_unsigned_ns(text, dev->max_delta_ns));
++	SEQ_printf(m, " min_delta_ns:   %s\n", timer_unsigned_ns(text, dev->min_delta_ns));
++#else
+ 	SEQ_printf(m, " max_delta_ns:   %llu\n",
+ 		   (unsigned long long) dev->max_delta_ns);
+ 	SEQ_printf(m, " min_delta_ns:   %llu\n",
+ 		   (unsigned long long) dev->min_delta_ns);
++#endif
+ 	SEQ_printf(m, " mult:           %u\n", dev->mult);
+ 	SEQ_printf(m, " shift:          %u\n", dev->shift);
+ 	SEQ_printf(m, " mode:           %d\n", clockevent_get_state(dev));
++#ifdef __K3_NATIVE_T27__
++	SEQ_printf(m, " next_event:     %s nsecs\n",
++		   k3_sched_number(text, k3_ktime_unsigned_ns(dev->next_event), false));
++#else
+ 	SEQ_printf(m, " next_event:     %Ld nsecs\n",
+ 		   (unsigned long long) ktime_to_ns(dev->next_event));
++#endif
+ 
+ 	SEQ_printf(m, " set_next_event: %ps\n", dev->set_next_event);
+@@ -257,9 +305,15 @@
+ #endif
+ 
+-static inline void timer_list_header(struct seq_file *m, u64 now)
++static inline void timer_list_header(struct seq_file *m, k3_clock_count_t now)
+ {
+ 	SEQ_printf(m, "Timer List Version: v0.10\n");
+ 	SEQ_printf(m, "HRTIMER_MAX_CLOCK_BASES: %d\n", HRTIMER_MAX_CLOCK_BASES);
++#ifdef __K3_NATIVE_T27__
++	char text[28];
++
++	SEQ_printf(m, "now at %s nsecs\n", k3_sched_number(text, now, false));
++#else
+ 	SEQ_printf(m, "now at %Ld nsecs\n", (unsigned long long)now);
++#endif
+ 	SEQ_printf(m, "\n");
+ }
+@@ -267,5 +321,9 @@
+ void sysrq_timer_list_show(void)
+ {
+-	u64 now = ktime_to_ns(ktime_get());
++#ifdef __K3_NATIVE_T27__
++	k3_clock_count_t now = ktime_get_ns();
++#else
++	k3_clock_count_t now = ktime_to_ns(ktime_get());
++#endif
+ 	int cpu;
+ 
+@@ -325,5 +383,9 @@
+ 
+ 	if (!*offset)
++#ifdef __K3_NATIVE_T27__
++		iter->now = ktime_get_ns();
++#else
+ 		iter->now = ktime_to_ns(ktime_get());
++#endif
+ 	iter->cpu = -1;
+ 	iter->second_pass = false;
