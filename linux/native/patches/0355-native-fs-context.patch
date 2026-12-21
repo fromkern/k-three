@@ -1,0 +1,468 @@
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -3001,4 +3001,17 @@
+ 	const char *name;
+ 	int fs_flags;
++#ifdef __K3_NATIVE_T27__
++#define FS_REQUIRES_DEV		(1U << 0)
++#define FS_BINARY_MOUNTDATA	(1U << 1)
++#define FS_HAS_SUBTYPE		(1U << 2)
++#define FS_USERNS_MOUNT		(1U << 3)	/* Can be mounted by userns root */
++#define FS_DISALLOW_NOTIFY_PERM	(1U << 4)	/* Disable fanotify permission events */
++#define FS_ALLOW_IDMAP         (1U << 5)      /* FS has been updated to handle vfs idmappings. */
++#define FS_MGTIME		(1U << 6)	/* FS uses multigrain timestamps */
++#define FS_LBS			(1U << 7)	/* FS supports LBS */
++#define FS_POWER_FREEZE		(1U << 8)	/* Always freeze on suspend/hibernate */
++#define FS_USERNS_DELEGATABLE	(1U << 9)	/* Can be mounted inside userns from outside */
++#define FS_RENAME_DOES_D_MOVE	(1U << 10)	/* FS will handle d_move() during rename() internally. */
++#else
+ #define FS_REQUIRES_DEV		1 
+ #define FS_BINARY_MOUNTDATA	2
+@@ -3012,4 +3025,5 @@
+ #define FS_USERNS_DELEGATABLE	1024	/* Can be mounted inside userns from outside */
+ #define FS_RENAME_DOES_D_MOVE	32768	/* FS will handle d_move() during rename() internally. */
++#endif
+ 	int (*init_fs_context)(struct fs_context *);
+ 	const struct fs_parameter_spec *parameters;
+--- a/fs/filesystems.c
++++ b/fs/filesystems.c
+@@ -8,4 +8,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/syscalls.h>
+ #include <linux/fs.h>
+--- a/fs/mnt_idmapping.c
++++ b/fs/mnt_idmapping.c
+@@ -2,4 +2,7 @@
+ /* Copyright (c) 2022 Christian Brauner <brauner@kernel.org> */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/cred.h>
+ #include <linux/fs.h>
+@@ -221,5 +224,9 @@
+ {
+ 	struct uid_gid_extent *forward, *reverse;
++#ifdef __K3_NATIVE_T27__
++	unsigned int nr_extents = READ_ONCE(map_from->nr_extents);
++#else
+ 	u32 nr_extents = READ_ONCE(map_from->nr_extents);
++#endif
+ 	/* Pairs with smp_wmb() when writing the idmapping. */
+ 	smp_rmb();
+@@ -340,5 +347,9 @@
+ {
+ 	struct uid_gid_map *map, *map_up;
++#ifdef __K3_NATIVE_T27__
++	unsigned int idx, nr_mappings;
++#else
+ 	u32 idx, nr_mappings;
++#endif
+ 
+ 	if (!is_valid_mnt_idmap(idmap))
+--- a/lib/lockref.c
++++ b/lib/lockref.c
+@@ -1,3 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/lockref.h>
+--- a/fs/fs_parser.c
++++ b/fs/fs_parser.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/fs_context.h>
+@@ -109,5 +112,9 @@
+ 	const struct fs_parameter_spec *p;
+ 
++#ifdef __K3_NATIVE_T27__
++	result->uint_64 = (__k3_u54){ 0, 0 };
++#else
+ 	result->uint_64 = 0;
++#endif
+ 
+ 	p = fs_lookup_key(desc, param, &result->negated);
+@@ -221,5 +228,10 @@
+ 	if (!*param->string && (p->flags & fs_param_can_be_empty))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	if (kstrtouint(param->string, base, &result->uint_32) < 0 ||
++	    result->uint_32 > 4294967295UL)
++#else
+ 	if (kstrtouint(param->string, base, &result->uint_32) < 0)
++#endif
+ 		return fs_param_bad_value(log, param);
+ 	return 0;
+@@ -234,5 +246,10 @@
+ 	if (!*param->string && (p->flags & fs_param_can_be_empty))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	if (kstrtoint(param->string, 0, &result->int_32) < 0 ||
++	    result->int_32 < -2147483648L || result->int_32 > 2147483647L)
++#else
+ 	if (kstrtoint(param->string, 0, &result->int_32) < 0)
++#endif
+ 		return fs_param_bad_value(log, param);
+ 	return 0;
+@@ -247,5 +264,12 @@
+ 	if (!*param->string && (p->flags & fs_param_can_be_empty))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	/* The mount parameter grammar caps u64 at 2^64 - 1, split at 3^27. */
++	if (kstrtoull(param->string, 0, &result->uint_64) < 0 ||
++	    result->uint_64.high > 2419055UL ||
++	    (result->uint_64.high == 2419055UL && result->uint_64.low > 4349664324330UL))
++#else
+ 	if (kstrtoull(param->string, 0, &result->uint_64) < 0)
++#endif
+ 		return fs_param_bad_value(log, param);
+ 	return 0;
+--- a/fs/fs_context.c
++++ b/fs/fs_context.c
+@@ -8,4 +8,7 @@
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/module.h>
+ #include <linux/fs_context.h>
+@@ -20,5 +23,7 @@
+ #include <linux/pid_namespace.h>
+ #include <linux/user_namespace.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <net/net_namespace.h>
++#endif
+ #include <asm/sections.h>
+ #include "mount.h"
+@@ -72,5 +77,9 @@
+ 	token = lookup_constant(common_clear_sb_flag, key, 0);
+ 	if (token) {
++#ifdef __K3_NATIVE_T27__
++		fc->sb_flags = k3_flags_word_clear(fc->sb_flags, token);
++#else
+ 		fc->sb_flags &= ~token;
++#endif
+ 		fc->sb_flags_mask |= token;
+ 		return 0;
+@@ -179,5 +188,9 @@
+ 
+ 	if (value) {
++#ifdef __K3_NATIVE_T27__
++		param.string = kmemdup_nul((const char *)value->name, value->len, GFP_KERNEL);
++#else
+ 		param.string = kmemdup_nul(value->name, value->len, GFP_KERNEL);
++#endif
+ 		if (!param.string)
+ 			return -ENOMEM;
+@@ -289,5 +302,9 @@
+ 	fc->fs_type	= get_filesystem(fs_type);
+ 	fc->cred	= get_current_cred();
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ 	fc->net_ns	= get_net(current->nsproxy->net_ns);
++#else
++	fc->net_ns = current->nsproxy->net_ns;
++#endif
+ 	fc->log.prefix	= fs_type->name;
+ 
+@@ -402,5 +419,7 @@
+ 	fc->security	= NULL;
+ 	get_filesystem(fc->fs_type);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ 	get_net(fc->net_ns);
++#endif
+ 	get_user_ns(fc->user_ns);
+ 	get_cred(fc->cred);
+@@ -458,17 +477,41 @@
+ 	} else {
+ 		unsigned int logsize = ARRAY_SIZE(log->buffer);
++#ifdef __K3_NATIVE_T27__
++		unsigned int index;
++#else
+ 		u8 index;
++#endif
+ 		char *q = kasprintf(GFP_KERNEL, "%c %s%s%pV\n", level,
+ 						prefix ? prefix : "",
+ 						prefix ? ": " : "", &vaf);
+ 
++#ifdef __K3_NATIVE_T27__
++		index = log->head % logsize;
++#else
+ 		index = log->head & (logsize - 1);
++#endif
++#ifdef __K3_NATIVE_T27__
++		BUILD_BUG_ON(sizeof(log->head) != sizeof(unsigned int) ||
++#else
+ 		BUILD_BUG_ON(sizeof(log->head) != sizeof(u8) ||
++#endif
++#ifdef __K3_NATIVE_T27__
++			     sizeof(log->tail) != sizeof(unsigned int));
++#else
+ 			     sizeof(log->tail) != sizeof(u8));
++#endif
++#ifdef __K3_NATIVE_T27__
++		if ((log->head + logsize) % (2 * logsize) == log->tail) {
++#else
+ 		if ((u8)(log->head - log->tail) == logsize) {
++#endif
+ 			/* The buffer is full, discard the oldest message */
+ 			if (log->need_free & (1 << index))
+ 				kfree(log->buffer[index]);
++#ifdef __K3_NATIVE_T27__
++			log->tail = (log->tail + 1) % (2 * logsize);
++#else
+ 			log->tail++;
++#endif
+ 		}
+ 
+@@ -477,6 +520,14 @@
+ 			log->need_free |= 1 << index;
+ 		else
++#ifdef __K3_NATIVE_T27__
++			log->need_free = k3_flags_word_clear(log->need_free, 1U << index);
++#else
+ 			log->need_free &= ~(1 << index);
++#endif
++#ifdef __K3_NATIVE_T27__
++		log->head = (log->head + 1) % (2 * logsize);
++#else
+ 		log->head++;
++#endif
+ 	}
+ 	va_end(va);
+@@ -522,5 +573,7 @@
+ 
+ 	security_free_mnt_opts(&fc->security);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ 	put_net(fc->net_ns);
++#endif
+ 	put_user_ns(fc->user_ns);
+ 	put_cred(fc->cred);
+--- a/include/linux/fs_parser.h
++++ b/include/linux/fs_parser.h
+@@ -41,9 +41,19 @@
+ 	const char		*name;
+ 	fs_param_type		*type;	/* The desired parameter type */
++#ifdef __K3_NATIVE_T27__
++	unsigned int			opt;	/* Option number (returned by fs_parse()) */
++#else
+ 	u8			opt;	/* Option number (returned by fs_parse()) */
++#endif
+ 	unsigned short		flags;
++#ifdef __K3_NATIVE_T27__
++#define fs_param_neg_with_no	(1U << 1)	/* "noxxx" is negative param */
++#define fs_param_can_be_empty	(1U << 2)	/* "xxx=" is allowed */
++#define fs_param_deprecated	(1U << 3)	/* The param is deprecated */
++#else
+ #define fs_param_neg_with_no	0x0002	/* "noxxx" is negative param */
+ #define fs_param_can_be_empty	0x0004	/* "xxx=" is allowed */
+ #define fs_param_deprecated	0x0008	/* The param is deprecated */
++#endif
+ 	const void		*data;
+ };
+@@ -58,5 +68,9 @@
+ 		int		int_32;		/* For spec_s32/spec_enum */
+ 		unsigned int	uint_32;	/* For spec_u32{,_octal,_hex}/spec_enum */
++#ifdef __K3_NATIVE_T27__
++		__k3_u54	uint_64;	/* For spec_u64 */
++#else
+ 		u64		uint_64;	/* For spec_u64 */
++#endif
+ 		kuid_t		uid;
+ 		kgid_t		gid;
+--- a/include/linux/fs_context.h
++++ b/include/linux/fs_context.h
+@@ -195,7 +195,13 @@
+ struct fc_log {
+ 	refcount_t	usage;
++#ifdef __K3_NATIVE_T27__
++	unsigned int	head;		/* Insertion index in buffer[] */
++	unsigned int	tail;		/* Removal index in buffer[] */
++	unsigned int	need_free;	/* Mask of kfree'able items in buffer[] */
++#else
+ 	u8		head;		/* Insertion index in buffer[] */
+ 	u8		tail;		/* Removal index in buffer[] */
+ 	u8		need_free;	/* Mask of kfree'able items in buffer[] */
++#endif
+ 	struct module	*owner;		/* Owner module for strings that don't then need freeing */
+ 	char		*buffer[8];
+--- a/fs/fsopen.c
++++ b/fs/fsopen.c
+@@ -16,4 +16,8 @@
+ #include <linux/file.h>
+ #include <uapi/linux/mount.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#include <asm/k3_task_flags.h>
++#endif
+ #include "internal.h"
+ #include "mount.h"
+@@ -28,5 +32,9 @@
+ 		return ERR_PTR(-ENODATA);
+ 
++#ifdef __K3_NATIVE_T27__
++	index = log->tail % ARRAY_SIZE(log->buffer);
++#else
+ 	index = log->tail & (ARRAY_SIZE(log->buffer) - 1);
++#endif
+ 	p = log->buffer[index];
+ 	if (unlikely(strlen(p) > len))
+@@ -35,6 +43,14 @@
+ 	log->buffer[index] = NULL;
+ 	*need_free = log->need_free & (1 << index);
++#ifdef __K3_NATIVE_T27__
++	log->need_free = k3_flags_word_clear(log->need_free, 1U << index);
++#else
+ 	log->need_free &= ~(1 << index);
++#endif
++#ifdef __K3_NATIVE_T27__
++	log->tail = (log->tail + 1) % (2 * ARRAY_SIZE(log->buffer));
++#else
+ 	log->tail++;
++#endif
+ 
+ 	return p;
+@@ -128,5 +144,9 @@
+ 		return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags > FSOPEN_CLOEXEC)
++#else
+ 	if (flags & ~FSOPEN_CLOEXEC)
++#endif
+ 		return -EINVAL;
+ 
+@@ -151,5 +171,9 @@
+ 		goto err_fc;
+ 
++#ifdef __K3_NATIVE_T27__
++	return fscontext_create_fd(fc, k3_abi_has(flags, FSOPEN_CLOEXEC) ? O_CLOEXEC : 0);
++#else
+ 	return fscontext_create_fd(fc, flags & FSOPEN_CLOEXEC ? O_CLOEXEC : 0);
++#endif
+ 
+ err_fc:
+@@ -171,16 +195,41 @@
+ 		return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags > FSPICK_CLOEXEC + FSPICK_SYMLINK_NOFOLLOW +
++		    FSPICK_NO_AUTOMOUNT + FSPICK_EMPTY_PATH)
++#else
+ 	if ((flags & ~(FSPICK_CLOEXEC |
+ 		       FSPICK_SYMLINK_NOFOLLOW |
+ 		       FSPICK_NO_AUTOMOUNT |
+ 		       FSPICK_EMPTY_PATH)) != 0)
++#endif
+ 		return -EINVAL;
+ 
+ 	lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, FSPICK_SYMLINK_NOFOLLOW))
++#else
+ 	if (flags & FSPICK_SYMLINK_NOFOLLOW)
++#endif
++#ifdef __K3_NATIVE_T27__
++		lookup_flags = k3_flags_word_clear(lookup_flags, LOOKUP_FOLLOW);
++#else
+ 		lookup_flags &= ~LOOKUP_FOLLOW;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, FSPICK_NO_AUTOMOUNT))
++#else
+ 	if (flags & FSPICK_NO_AUTOMOUNT)
++#endif
++#ifdef __K3_NATIVE_T27__
++		lookup_flags = k3_flags_word_clear(lookup_flags, LOOKUP_AUTOMOUNT);
++#else
+ 		lookup_flags &= ~LOOKUP_AUTOMOUNT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, FSPICK_EMPTY_PATH))
++#else
+ 	if (flags & FSPICK_EMPTY_PATH)
++#endif
+ 		lookup_flags |= LOOKUP_EMPTY;
+ 	ret = user_path_at(dfd, path, lookup_flags, &target);
+@@ -208,5 +257,9 @@
+ 
+ 	path_put(&target);
++#ifdef __K3_NATIVE_T27__
++	return fscontext_create_fd(fc, k3_abi_has(flags, FSPICK_CLOEXEC) ? O_CLOEXEC : 0);
++#else
+ 	return fscontext_create_fd(fc, flags & FSPICK_CLOEXEC ? O_CLOEXEC : 0);
++#endif
+ 
+ err_fc:
+@@ -434,5 +487,10 @@
+ 		if (IS_ERR(param.string)) {
+ 			ret = PTR_ERR(param.string);
++#ifdef __K3_NATIVE_T27__
++			kfree(param.key);
++			return ret;
++#else
+ 			goto out_key;
++#endif
+ 		}
+ 		param.size = strlen(param.string);
+@@ -444,5 +502,10 @@
+ 		if (IS_ERR(param.blob)) {
+ 			ret = PTR_ERR(param.blob);
++#ifdef __K3_NATIVE_T27__
++			kfree(param.key);
++			return ret;
++#else
+ 			goto out_key;
++#endif
+ 		}
+ 		break;
+@@ -455,5 +518,10 @@
+ 		if (IS_ERR(param.name)) {
+ 			ret = PTR_ERR(param.name);
++#ifdef __K3_NATIVE_T27__
++			kfree(param.key);
++			return ret;
++#else
+ 			goto out_key;
++#endif
+ 		}
+ 		param.dirfd = aux;
+@@ -465,5 +533,10 @@
+ 		param.file = fget_raw(aux);
+ 		if (!param.file)
++#ifdef __K3_NATIVE_T27__
++			kfree(param.key);
++			return ret;
++#else
+ 			goto out_key;
++#endif
+ 		param.dirfd = aux;
+ 		break;
+@@ -499,5 +572,7 @@
+ 		break;
+ 	}
++#ifndef __K3_NATIVE_T27__
+ out_key:
++#endif
+ 	kfree(param.key);
+ 	return ret;
+--- a/fs/ramfs/inode.c
++++ b/fs/ramfs/inode.c
+@@ -226,5 +226,5 @@
+ 
+ 	if (fsi->mount_opts.mode != RAMFS_DEFAULT_MODE)
+-		seq_printf(m, ",mode=%o", fsi->mount_opts.mode);
++		seq_printf(m, ",mode=%o", (unsigned int)fsi->mount_opts.mode);
+ 	return 0;
+ }

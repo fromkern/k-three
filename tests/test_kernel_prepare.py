@@ -1366,6 +1366,14 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    parser_text=(source/'fs/fs_parser.c').read_text()
+    methods=body(parser_text,'static inline bool is_flag(')+body(parser_text,'static const struct fs_parameter_spec *fs_lookup_key(')
+    methods+=body((source/'lib/string.c').read_text(),'int strcmp(')
+    methods+=body((source/'fs/fsopen.c').read_text(),'static inline const char *fetch_message_locked(')
+    fixture=(ROOT/'tests/linux/k3-fs-context.c').read_text().replace('/* upstream log and parameter readers */',methods)
+    (source/'arch/k3/lib/k3-fs-context.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-fs-context')
+    extra.append(('k3-fs-context',[start,out/'arch/k3/lib/k3-fs-context.o',*native],2000000))
     # Python's independent calendar stays in years 2000..2399. Each
     # removed Gregorian cycle is an integral number of weeks.
     from datetime import datetime,timedelta
@@ -1581,6 +1589,18 @@ halt
              {'fn_ramfs_get_inode','fn_ramfs_init_fs_context','fn_ramfs_kill_sb'}),
             ('fs/ramfs','file-nommu',{'fn_k3_s54_magnitude','fn_nommu_shrink_inode_mappings','fn_k3_get_order'},
              {'fn_ramfs_nommu_expand_for_mapping','g_ramfs_file_operations','g_ramfs_file_inode_operations'}),
+            ('lib','lockref',{'fn_preempt_disable','fn_preempt_enable'},
+             {'fn_lockref_get','fn_lockref_put_or_lock','fn_lockref_get_not_dead'}),
+            ('fs','filesystems',{'fn_synchronize_rcu','fn_strchr'},
+             {'fn_register_filesystem','fn_get_fs_type','fn_list_bdev_fs_names'}),
+            ('fs','mnt_idmapping',{'fn_k3_atomic_fetch_sub','fn_kmemdup_array'},
+             {'fn_make_vfsuid','fn_make_vfsgid','g_nop_mnt_idmap'}),
+            ('fs','fs_context',{'fn_get_filesystem','fn_deactivate_super'},
+             {'fn_fs_context_for_mount','fn_put_fs_context','fn_logfc'}),
+            ('fs','fs_parser',{'fn_kstrtouint','fn_kstrtoull','fn_logfc'},
+             {'fn___fs_parse','fn_fs_param_is_u32','fn_fs_param_is_u64'}),
+            ('fs','fsopen',{'fn_fdget','fn_anon_inode_getfd'},
+             {'fn_sys_fsopen','fn_sys_fspick','fn_sys_fsconfig'}),
             ('fs','nsfs',{'fn_kern_mount','fn_ns_tree_lookup_rcu','fn_k3_flags_word_clear',
                           'fn_get_sequential_mnt_ns'}, {'fn_nsfs_init','fn_open_namespace','fn_ns_match'}),
             ('fs','pidfs',{'fn_kern_mount','fn_k3_flags_word_clear','fn_rb_insert_color','fn_open_namespace'},
