@@ -1,0 +1,501 @@
+--- a/include/linux/pid.h
++++ b/include/linux/pid.h
+@@ -60,5 +60,9 @@
+ 	spinlock_t lock;
+ 	struct {
++#ifdef __K3_NATIVE_T27__
++		__k3_u54 ino;
++#else
+ 		u64 ino;
++#endif
+ 		struct rb_node pidfs_node;
+ 		struct dentry *stashed;
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -915,5 +915,9 @@
+ 	u32			i_ctime_nsec;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	unsigned int		i_generation;
++#else
+ 	u32			i_generation;
++#endif
+ 	spinlock_t		i_lock;	/* i_blocks, i_bytes, maybe i_size */
+ 	unsigned short          i_bytes;
+--- a/include/uapi/linux/pidfd.h
++++ b/include/uapi/linux/pidfd.h
+@@ -28,6 +28,12 @@
+ #define PIDFD_INFO_COREDUMP		(1UL << 4) /* Only returned if requested. */
+ 
++#ifdef __K3_NATIVE_T27__
++/* Native ABI lengths count addressable cells. */
++#define PIDFD_INFO_SIZE_VER0		15
++#define PIDFD_INFO_SIZE_VER1		17
++#else
+ #define PIDFD_INFO_SIZE_VER0		64 /* sizeof first published struct */
+ #define PIDFD_INFO_SIZE_VER1		72 /* sizeof second published struct */
++#endif
+ 
+ /*
+@@ -53,4 +59,15 @@
+ #define PIDFD_SELF_PROCESS	PIDFD_SELF_THREAD_GROUP
+ 
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u27 pidfd_mask_t;
++typedef __k3_u54 pidfd_cgid_t;
++typedef __k3_u27 pidfd_uint_t;
++typedef __k3_s27 pidfd_int_t;
++#else
++typedef __u64 pidfd_mask_t;
++typedef __u64 pidfd_cgid_t;
++typedef __u32 pidfd_uint_t;
++typedef __s32 pidfd_int_t;
++#endif
+ struct pidfd_info {
+ 	/*
+@@ -72,5 +89,5 @@
+ 	 * using valid data.
+ 	 */
+-	__u64 mask;
++	pidfd_mask_t mask;
+ 	/*
+ 	 * The information contained in the following fields might be stale at the
+@@ -80,19 +97,19 @@
+ 	 * correct and referred to the intended process at the time the work was
+ 	 * performed. */
+-	__u64 cgroupid;
+-	__u32 pid;
+-	__u32 tgid;
+-	__u32 ppid;
+-	__u32 ruid;
+-	__u32 rgid;
+-	__u32 euid;
+-	__u32 egid;
+-	__u32 suid;
+-	__u32 sgid;
+-	__u32 fsuid;
+-	__u32 fsgid;
+-	__s32 exit_code;
+-	__u32 coredump_mask;
+-	__u32 __spare1;
++	pidfd_cgid_t cgroupid;
++	pidfd_uint_t pid;
++	pidfd_uint_t tgid;
++	pidfd_uint_t ppid;
++	pidfd_uint_t ruid;
++	pidfd_uint_t rgid;
++	pidfd_uint_t euid;
++	pidfd_uint_t egid;
++	pidfd_uint_t suid;
++	pidfd_uint_t sgid;
++	pidfd_uint_t fsuid;
++	pidfd_uint_t fsgid;
++	pidfd_int_t exit_code;
++	pidfd_uint_t coredump_mask;
++	pidfd_uint_t __spare1;
+ };
+ 
+--- a/fs/pidfs.c
++++ b/fs/pidfs.c
+@@ -1,3 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#endif
+ #include <linux/anon_inodes.h>
+ #include <linux/exportfs.h>
+@@ -20,5 +25,11 @@
+ #include <linux/time_namespace.h>
+ #include <linux/utsname.h>
++#ifdef CONFIG_NET_NS
+ #include <net/net_namespace.h>
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#include <asm/k3_open.h>
++#endif
+ #include <linux/coredump.h>
+ #include <linux/xattr.h>
+@@ -45,7 +56,7 @@
+  */
+ struct pidfs_exit_info {
+-	__u64 cgroupid;
+-	__s32 exit_code;
+-	__u32 coredump_mask;
++	pidfd_cgid_t cgroupid;
++	pidfd_int_t exit_code;
++	pidfd_uint_t coredump_mask;
+ };
+ 
+@@ -63,5 +74,33 @@
+ static struct rb_root pidfs_ino_tree = RB_ROOT;
+ 
+-#if BITS_PER_LONG == 32
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u54 pidfs_id_t;
++
++static inline unsigned long pidfs_ino(pidfs_id_t ino)
++{
++	return ino.low;
++}
++
++static inline unsigned int pidfs_gen(pidfs_id_t ino)
++{
++	return ino.high;
++}
++
++static int pidfs_id_cmp(pidfs_id_t left, pidfs_id_t right)
++{
++	if (left.high != right.high)
++		return left.high < right.high ? -1 : 1;
++	return (left.low > right.low) - (left.low < right.low);
++}
++
++static pidfs_id_t pidfs_next(pidfs_id_t current_id)
++{
++	if (!++current_id.low) {
++		current_id.high++;
++		current_id.low = 2;
++	}
++	return current_id;
++}
++#elif BITS_PER_LONG == 32
+ static inline unsigned long pidfs_ino(u64 ino)
+ {
+@@ -94,4 +133,7 @@
+ 	struct pid *pid_a = rb_entry(a, struct pid, pidfs_node);
+ 	struct pid *pid_b = rb_entry(b, struct pid, pidfs_node);
++#ifdef __K3_NATIVE_T27__
++	return pidfs_id_cmp(pid_a->ino, pid_b->ino);
++#else
+ 	u64 pid_ino_a = pid_a->ino;
+ 	u64 pid_ino_b = pid_b->ino;
+@@ -102,9 +144,14 @@
+ 		return 1;
+ 	return 0;
++#endif
+ }
+ 
+ void pidfs_add_pid(struct pid *pid)
+ {
++#ifdef __K3_NATIVE_T27__
++	static pidfs_id_t pidfs_ino_nr = { 2, 0 };
++#else
+ 	static u64 pidfs_ino_nr = 2;
++#endif
+ 
+ 	/*
+@@ -133,11 +180,17 @@
+ 	 * use file handles.
+ 	 */
++#ifndef __K3_NATIVE_T27__
+ 	if (pidfs_ino(pidfs_ino_nr) == 0)
+ 		pidfs_ino_nr += 2;
++#endif
+ 
+ 	pid->ino = pidfs_ino_nr;
+ 	pid->stashed = NULL;
+ 	pid->attr = NULL;
++#ifdef __K3_NATIVE_T27__
++	pidfs_ino_nr = pidfs_next(pidfs_ino_nr);
++#else
+ 	pidfs_ino_nr++;
++#endif
+ 
+ 	write_seqcount_begin(&pidmap_lock_seq);
+@@ -283,5 +336,5 @@
+ }
+ 
+-static __u32 pidfs_coredump_mask(unsigned long mm_flags)
++static pidfd_uint_t pidfs_coredump_mask(unsigned long mm_flags)
+ {
+ 	switch (__get_dumpable(mm_flags)) {
+@@ -311,5 +364,5 @@
+ 	const struct cred *c;
+ 	bool task_owns_pid;
+-	__u64 mask;
++	pidfd_mask_t mask;
+ 
+ 	BUILD_BUG_ON(sizeof(struct pidfd_info) != PIDFD_INFO_SIZE_VER1);
+@@ -332,5 +385,9 @@
+ 	attr = READ_ONCE(pid->attr);
+ 	exit_info = &attr->__pei;
++#ifdef __K3_NATIVE_T27__
++	for (;;) {
++#else
+ again:
++#endif
+ 	/*
+ 	 * Look for the task first. pidfs_exit() records the exit information
+@@ -367,5 +424,9 @@
+ 			return -ESRCH;
+ 
++#ifdef __K3_NATIVE_T27__
++		break;
++#else
+ 		goto copy_out;
++#endif
+ 	}
+ 
+@@ -437,11 +498,24 @@
+ 		task = NULL;
+ 		memset(&kinfo, 0, sizeof(kinfo));
++#ifdef __K3_NATIVE_T27__
++		continue;
++#else
+ 		goto again;
+-	}
+-
++#endif
++	}
++
++#ifdef __K3_NATIVE_T27__
++	break;
++	}
++#else
+ copy_out:
++#endif
+ 	/* Only report fields that fit into the caller's struct. */
+ 	if (usize < PIDFD_INFO_SIZE_VER1)
++#ifdef __K3_NATIVE_T27__
++		kinfo.mask = k3_flags_word_clear(kinfo.mask, PIDFD_INFO_COREDUMP);
++#else
+ 		kinfo.mask &= ~PIDFD_INFO_COREDUMP;
++#endif
+ 
+ 	/*
+@@ -499,5 +573,9 @@
+ 			return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++		unsigned int __user *argp = (unsigned int __user *)arg;
++#else
+ 		__u32 __user *argp = (__u32 __user *)arg;
++#endif
+ 		return put_user(file_inode(file)->i_generation, argp);
+ 	}
+@@ -535,7 +613,14 @@
+ 		return error;
+ 
++#ifdef __K3_NATIVE_T27__
++	do {
++#endif
+ 	if (!ptrace_may_access(task, PTRACE_MODE_READ_FSCREDS)) {
+ 		error = -EACCES;
++#ifdef __K3_NATIVE_T27__
++		break;
++#else
+ 		goto out_unlock;
++#endif
+ 	}
+ 
+@@ -547,5 +632,9 @@
+ 	if (!nsp) {
+ 		error = -ESRCH; /* just pretend it didn't exist */
++#ifdef __K3_NATIVE_T27__
++		break;
++#else
+ 		goto out_unlock;
++#endif
+ 	}
+ 
+@@ -638,5 +727,9 @@
+ 		error = -EOPNOTSUPP;
+ 
++#ifdef __K3_NATIVE_T27__
++	} while (0);
++#else
+ out_unlock:
++#endif
+ 	up_read(&task->signal->exec_update_lock);
+ 	if (error)
+@@ -738,5 +831,5 @@
+ 	struct pidfs_exit_info *exit_info;
+ 	struct pidfs_attr *attr;
+-	__u32 coredump_mask = 0;
++	pidfd_uint_t coredump_mask = 0;
+ 
+ 	attr = READ_ONCE(pid->attr);
+@@ -829,4 +922,15 @@
+ 	const struct pid *pid = inode->i_private;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* The export layer counts four-cell records. Zero the tail. */
++	BUILD_BUG_ON(sizeof(pidfs_id_t) > sizeof(*fh));
++	if (*max_len < 1) {
++		*max_len = 1;
++		return FILEID_INVALID;
++	}
++	*max_len = 1;
++	memset(fh, 0, sizeof(*fh));
++	memcpy(fh, &pid->ino, sizeof(pid->ino));
++#else
+ 	if (*max_len < 2) {
+ 		*max_len = 2;
+@@ -836,4 +940,5 @@
+ 	*max_len = 2;
+ 	*(u64 *)fh = pid->ino;
++#endif
+ 	return FILEID_KERNFS;
+ }
+@@ -841,4 +946,9 @@
+ static int pidfs_ino_find(const void *key, const struct rb_node *node)
+ {
++#ifdef __K3_NATIVE_T27__
++	const struct pid *pid = rb_entry(node, struct pid, pidfs_node);
++
++	return pidfs_id_cmp(*(const pidfs_id_t *)key, pid->ino);
++#else
+ 	const u64 pid_ino = *(u64 *)key;
+ 	const struct pid *pid = rb_entry(node, struct pid, pidfs_node);
+@@ -849,8 +959,13 @@
+ 		return 1;
+ 	return 0;
++#endif
+ }
+ 
+ /* Find a struct pid based on the inode number. */
++#ifdef __K3_NATIVE_T27__
++static struct pid *pidfs_ino_get_pid(pidfs_id_t ino)
++#else
+ static struct pid *pidfs_ino_get_pid(u64 ino)
++#endif
+ {
+ 	struct pid *pid;
+@@ -883,14 +998,28 @@
+ {
+ 	int ret;
++#ifdef __K3_NATIVE_T27__
++	pidfs_id_t pid_ino;
++#else
+ 	u64 pid_ino;
++#endif
+ 	struct path path;
+ 	struct pid *pid;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (fh_len < 1)
++#else
+ 	if (fh_len < 2)
++#endif
+ 		return NULL;
+ 
+ 	switch (fh_type) {
+ 	case FILEID_KERNFS:
++#ifdef __K3_NATIVE_T27__
++		memcpy(&pid_ino, fid, sizeof(pid_ino));
++		if (memchr_inv((char *)fid + sizeof(pid_ino), 0, sizeof(u32) - sizeof(pid_ino)))
++			return NULL;
++#else
+ 		pid_ino = *(u64 *)fid;
++#endif
+ 		break;
+ 	default:
+@@ -923,5 +1052,13 @@
+ 				   unsigned int oflags)
+ {
++#ifdef __K3_NATIVE_T27__
++	oflags = k3_abi_drop(oflags, O_NONBLOCK);
++	oflags = k3_abi_drop(oflags, O_CLOEXEC);
++	oflags = k3_abi_drop(oflags, O_EXCL);
++	oflags = k3_abi_drop(oflags, O_LARGEFILE);
++	if (oflags > O_ACCMODE)
++#else
+ 	if (oflags & ~(VALID_FILE_HANDLE_OPEN_FLAGS | O_LARGEFILE))
++#endif
+ 		return -EINVAL;
+ 
+@@ -940,6 +1077,11 @@
+ 	 * O_RDWR as pidfds always are.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	oflags = k3_abi_drop(oflags, O_LARGEFILE);
++	return dentry_open(path, k3_abi_enable(oflags, O_RDWR), current_cred());
++#else
+ 	oflags &= ~O_LARGEFILE;
+ 	return dentry_open(path, oflags | O_RDWR, current_cred());
++#endif
+ }
+ 
+@@ -958,5 +1100,9 @@
+ 	inode->i_flags |= S_PRIVATE | S_ANON_INODE;
+ 	/* We allow to set xattrs. */
++#ifdef __K3_NATIVE_T27__
++	inode->i_flags = k3_flags_word_clear(inode->i_flags, S_IMMUTABLE);
++#else
+ 	inode->i_flags &= ~S_IMMUTABLE;
++#endif
+ 	inode->i_mode |= S_IRWXU;
+ 	inode->i_op = &pidfs_inode_operations;
+@@ -1139,10 +1285,19 @@
+ 	VFS_WARN_ON_ONCE(!pid->attr);
+ 
++#ifdef __K3_NATIVE_T27__
++	flags = k3_abi_enable(k3_abi_drop(flags, PIDFD_STALE), O_RDWR);
++#else
+ 	flags &= ~PIDFD_STALE;
+ 	flags |= O_RDWR;
++#endif
+ 	pidfd_file = dentry_open(&path, flags, current_cred());
+ 	/* Raise PIDFD_THREAD explicitly as do_dentry_open() strips it. */
++#ifdef __K3_NATIVE_T27__
++	if (!IS_ERR(pidfd_file) && k3_abi_has(flags, PIDFD_THREAD))
++		pidfd_file->f_flags = k3_abi_enable(pidfd_file->f_flags, PIDFD_THREAD);
++#else
+ 	if (!IS_ERR(pidfd_file))
+ 		pidfd_file->f_flags |= (flags & PIDFD_THREAD);
++#endif
+ 
+ 	return pidfd_file;
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -129,4 +129,7 @@
+ #include <linux/rseq.h>
+ #include <uapi/linux/pidfd.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
+ #include <linux/pidfs.h>
+ #include <linux/tick.h>
+@@ -1973,5 +1976,9 @@
+ 	 * PIDFD_INFO_EXIT information is guaranteed to be available.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_abi_has(flags, PIDFD_STALE))) {
++#else
+ 	if (!(flags & PIDFD_STALE)) {
++#endif
+ 		/*
+ 		 * While holding the pidfd waitqueue lock removing the
+@@ -1992,5 +1999,9 @@
+ 		 * thread-group leader pidfd then report ENOENT.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!(k3_abi_has(flags, PIDFD_THREAD)) && !pid_has_task(pid, PIDTYPE_TGID))
++#else
+ 		if (!(flags & PIDFD_THREAD) && !pid_has_task(pid, PIDTYPE_TGID))
++#endif
+ 			return -ENOENT;
+ 	}
+@@ -2000,5 +2011,9 @@
+ 		return pidfd;
+ 
++#ifdef __K3_NATIVE_T27__
++	pidfs_file = pidfs_alloc_file(pid, k3_abi_enable(flags, O_RDWR));
++#else
+ 	pidfs_file = pidfs_alloc_file(pid, flags | O_RDWR);
++#endif
+ 	if (IS_ERR(pidfs_file))
+ 		return PTR_ERR(pidfs_file);
+@@ -2459,5 +2474,9 @@
+ 		 * that via CLONE_PIDFD.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		retval = pidfd_prepare(pid, k3_abi_enable(flags, PIDFD_STALE), &pidfile);
++#else
+ 		retval = pidfd_prepare(pid, flags | PIDFD_STALE, &pidfile);
++#endif
+ 		if (retval < 0)
+ 			goto bad_fork_free_pid;

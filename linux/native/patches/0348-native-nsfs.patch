@@ -1,0 +1,133 @@
+--- a/include/uapi/linux/nsfs.h
++++ b/include/uapi/linux/nsfs.h
+@@ -26,4 +26,13 @@
+ #define NS_GET_TGID_IN_PIDNS	_IOR(NSIO, 0x9, int)
+ 
++#ifdef __K3_NATIVE_T27__
++/* Native lengths count addressable T27 cells. */
++struct mnt_ns_info {
++	__k3_u27 size;
++	__k3_u27 nr_mounts;
++	__k3_u54 mnt_ns_id;
++};
++#define MNT_NS_INFO_SIZE_VER0 4
++#else
+ struct mnt_ns_info {
+ 	__u32 size;
+@@ -33,4 +42,5 @@
+ 
+ #define MNT_NS_INFO_SIZE_VER0 16 /* size of first published struct */
++#endif
+ 
+ /* Get information about namespace. */
+@@ -42,6 +52,11 @@
+ 
+ /* Retrieve namespace identifiers. */
++#ifdef __K3_NATIVE_T27__
++#define NS_GET_MNTNS_ID		_IOR(NSIO, 5,  __k3_u54)
++#define NS_GET_ID		_IOR(NSIO, 13, __k3_u54)
++#else
+ #define NS_GET_MNTNS_ID		_IOR(NSIO, 5,  __u64)
+ #define NS_GET_ID		_IOR(NSIO, 13, __u64)
++#endif
+ 
+ enum init_ns_ino {
+@@ -59,4 +74,12 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++struct nsfs_file_handle {
++	__k3_u54 ns_id;
++	__k3_u27 ns_type;
++	__k3_u27 ns_inum;
++};
++#define NSFS_FILE_HANDLE_SIZE_VER0 4
++#else
+ struct nsfs_file_handle {
+ 	__u64 ns_id;
+@@ -66,4 +89,5 @@
+ 
+ #define NSFS_FILE_HANDLE_SIZE_VER0 16 /* sizeof first published struct */
++#endif
+ #define NSFS_FILE_HANDLE_SIZE_LATEST sizeof(struct nsfs_file_handle) /* sizeof latest published struct */
+ 
+--- a/fs/nsfs.c
++++ b/fs/nsfs.c
+@@ -1,3 +1,9 @@
+ // SPDX-License-Identifier: GPL-2.0
++#ifdef __K3_NATIVE_T27__
++#ifndef CONFIG_MODULES
++#define __DISABLE_EXPORTS
++#endif
++#include <asm/k3_task_flags.h>
++#endif
+ #include <linux/mount.h>
+ #include <linux/pseudo_fs.h>
+@@ -19,5 +25,7 @@
+ #include <linux/exportfs.h>
+ #include <linux/nstree.h>
++#ifdef CONFIG_NET_NS
+ #include <net/net_namespace.h>
++#endif
+ 
+ #include "mount.h"
+@@ -291,4 +299,9 @@
+ 		fallthrough;
+ 	case NS_GET_ID: {
++#ifdef __K3_NATIVE_T27__
++		k3_ns_id_t id = ns->ns_id;
++
++		return copy_to_user((void __user *)arg, &id, sizeof(id)) ? -EFAULT : 0;
++#else
+ 		__u64 __user *idp;
+ 		__u64 id;
+@@ -297,4 +310,5 @@
+ 		id = ns->ns_id;
+ 		return put_user(id, idp);
++#endif
+ 	}
+ 	}
+@@ -502,5 +516,10 @@
+ 			return NULL;
+ 
++#ifdef __K3_NATIVE_T27__
++		VFS_WARN_ON_ONCE(ns->ns_id.low != fid->ns_id.low ||
++				 ns->ns_id.high != fid->ns_id.high);
++#else
+ 		VFS_WARN_ON_ONCE(ns->ns_id != fid->ns_id);
++#endif
+ 		VFS_WARN_ON_ONCE(ns->ns_type != fid->ns_type);
+ 
+@@ -622,5 +641,10 @@
+ 	if (IS_ERR(nsfs_mnt))
+ 		panic("can't set nsfs up\n");
++#ifdef __K3_NATIVE_T27__
++	nsfs_mnt->mnt_sb->s_flags =
++		k3_flags_word_clear(nsfs_mnt->mnt_sb->s_flags, SB_NOUSER);
++#else
+ 	nsfs_mnt->mnt_sb->s_flags &= ~SB_NOUSER;
++#endif
+ 	nsfs_root_path.mnt = nsfs_mnt;
+ 	nsfs_root_path.dentry = nsfs_mnt->mnt_root;
+--- a/fs/fhandle.c
++++ b/fs/fhandle.c
+@@ -53,5 +53,9 @@
+ 
+ 	/* convert handle size to multiple of sizeof(u32) */
++#ifdef __K3_NATIVE_T27__
++	handle_dwords = f_handle.handle_bytes / sizeof(u32);
++#else
+ 	handle_dwords = f_handle.handle_bytes >> 2;
++#endif
+ 
+ 	/* Encode a possibly decodeable/connectable file handle */
+@@ -273,5 +277,9 @@
+ 
+ 	/* change the handle size to multiple of sizeof(u32) */
++#ifdef __K3_NATIVE_T27__
++	handle_dwords = handle->handle_bytes / sizeof(u32);
++#else
+ 	handle_dwords = handle->handle_bytes >> 2;
++#endif
+ 	dentry = exportfs_decode_fh_raw(mnt, (struct fid *)handle->f_handle,
+ 					handle_dwords, handle->handle_type,

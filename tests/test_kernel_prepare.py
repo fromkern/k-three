@@ -1348,6 +1348,15 @@ halt
     (source/'arch/k3/lib/k3-ntp.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-ntp')
     extra.append(('k3-ntp',[start,out/'arch/k3/lib/k3-ntp.o',*native],2000000))
+    nsfs=(source/'fs/nsfs.c').read_text()
+    pidfs=(source/'fs/pidfs.c').read_text()
+    parts=[nsfs[nsfs.index('#define NSFS_FID_SIZE_U32_VER0'):nsfs.index('static struct dentry *nsfs_fh_to_dentry')],
+           pidfs[pidfs.index('typedef __k3_u54 pidfs_id_t;'):pidfs.index('#elif BITS_PER_LONG == 32')],
+           body(pidfs,'static int pidfs_encode_fh('),body(pidfs,'static int pidfs_export_permission(')]
+    fixture=(ROOT/'tests/linux/k3-vfs-ids.c').read_text().replace('/* upstream VFS ID operations */',''.join(parts))
+    (source/'arch/k3/lib/k3-vfs-ids.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-vfs-ids')
+    extra.append(('k3-vfs-ids',[start,out/'arch/k3/lib/k3-vfs-ids.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)
@@ -1519,6 +1528,10 @@ halt
             ('fs','dcache',{'fn_alloc_large_system_hash','fn_k3_flags_word_clear',
                              'fn_kmem_cache_alloc_lru_noprof','fn_preempt_disable','fn_preempt_enable'},
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
+            ('fs','nsfs',{'fn_kern_mount','fn_ns_tree_lookup_rcu','fn_k3_flags_word_clear',
+                          'fn_get_sequential_mnt_ns'}, {'fn_nsfs_init','fn_open_namespace','fn_ns_match'}),
+            ('fs','pidfs',{'fn_kern_mount','fn_k3_flags_word_clear','fn_rb_insert_color','fn_open_namespace'},
+             {'fn_pidfs_init','fn_pidfs_add_pid','fn_pidfs_remove_pid','fn_pidfs_alloc_file','fn_pidfd_pid'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
             ('kernel/time','ntp',{'fn_k3_flags_word_clear','fn_k3_s54_divmod','fn_k3_u54_muldiv',
