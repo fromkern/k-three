@@ -1,0 +1,71 @@
+--- a/kernel/time/timeconv.c
++++ b/kernel/time/timeconv.c
+@@ -30,4 +30,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/time.h>
+ #include <linux/module.h>
+@@ -47,4 +50,54 @@
+ void time64_to_tm(time64_t totalsecs, int offset, struct tm *result)
+ {
++#ifdef __K3_NATIVE_T27__
++	const time64_t day = { SECS_PER_DAY, 0 }, cycle = { 146097, 0 };
++	time64_t days, rem, shift, era, within;
++	long seconds, carry, d, y, march_day, m;
++	unsigned long cycles;
++
++	/* Split the offset first. Neither a full-width input time nor a
++	 * full-width signed offset has room for an unconditional addition.
++	 */
++	k3_s54_divmod(&totalsecs, &day, &days, &rem);
++	carry = offset / SECS_PER_DAY;
++	seconds = rem.low + offset % SECS_PER_DAY;
++	while (seconds < 0) {
++		seconds += SECS_PER_DAY;
++		carry--;
++	}
++	if (seconds >= SECS_PER_DAY) {
++		seconds -= SECS_PER_DAY;
++		carry++;
++	}
++	result->tm_hour = seconds / SECS_PER_HOUR;
++	result->tm_min = seconds / 60 % 60;
++	result->tm_sec = seconds % 60;
++
++	/* Count from March 1, year zero. Floor division gives a nonnegative
++	 * position in a Gregorian 400-year cycle even before that epoch.
++	 */
++	shift = (time64_t){ 719468 + carry, 0 };
++	if (!k3_s54_combine(&days, &shift, false, 0, &days))
++		__builtin_trap();
++	k3_s54_divmod(&days, &cycle, &era, &within);
++	cycles = (unsigned long)era.low;
++	d = within.low;
++	if (d < 0) {
++		d += 146097;
++		cycles--;
++	}
++	result->tm_wday = (d + 3) % 7;
++	y = (d - d / 1460 + d / 36524 - d / 146096) / 365;
++	march_day = d - (365 * y + y / 4 - y / 100);
++	m = (5 * march_day + 2) / 153;
++	result->tm_mday = march_day - (153 * m + 2) / 5 + 1;
++	result->tm_mon = m < 10 ? m + 2 : m - 10;
++	result->tm_yday = m >= 10 ? march_day - 306 :
++		march_day + 59 + (!(y % 4) && (y % 100 || !y));
++	/* Only tm_year narrows to one long. Higher cycle limbs contribute
++	 * whole multiples of 3^27 and cannot affect that residue.
++	 */
++	result->tm_year = (long)(cycles * 400UL + y + (m >= 10) - 1900UL);
++#else
+ 	u32 u32tmp, day_of_century, year_of_century, day_of_year, month, day;
+ 	u64 u64tmp, udays, century, year;
+@@ -140,4 +193,5 @@
+ 	result->tm_mday = (int) day;
+ 	result->tm_yday = (int) day_of_year;
++#endif
+ }
+ EXPORT_SYMBOL(time64_to_tm);

@@ -1366,6 +1366,32 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    # Python's independent calendar stays in years 2000..2399. Each
+    # removed Gregorian cycle is an integral number of weeks.
+    from datetime import datetime,timedelta
+    origin=datetime(2000,1,1)
+    radix=3**27
+    def balanced(n):
+        return (n+radix//2)%radix-radix//2
+    vectors=[(0,0),(-1,0),(-86399,-86399),(86399,86399),
+             (0,radix//2),(0,-(radix//2)),(radix,0),(-radix,0),
+             (radix**2//2,radix//2),(-(radix**2//2),-(radix//2))]
+    for year in (1600,1900,2000,2100,2400):
+        march=(datetime(year,3,1)-datetime(1970,1,1)).days*86400
+        vectors.extend([(march,-1),(march,0)])
+    cases=[]
+    for index,(seconds,offset) in enumerate(vectors,1):
+        cycles,rem=divmod(seconds+offset-946684800,146097*86400)
+        t=origin+timedelta(seconds=rem)
+        lo=balanced(seconds)
+        args=[offset,balanced(t.year+400*cycles-1900),t.month-1,t.day,t.hour,t.minute,t.second,
+              (t.weekday()+1)%7,t.timetuple().tm_yday-1]
+        cases.append(f'if (!check((time64_t){{ {lo}, {(seconds-lo)//radix} }}, '+', '.join(map(str,args))+f')) return {index};')
+    fixture=(ROOT/'tests/linux/k3-timeconv.c').read_text().replace('/* calendar cases */','\n\t'.join(cases))
+    (source/'arch/k3/lib/k3-timeconv.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-timeconv')
+    build_unit('kernel/time','timeconv')
+    extra.append(('k3-timeconv',[start,out/'arch/k3/lib/k3-timeconv.o',out/'kernel/time/timeconv.o',*native],2000000))
     ramfs=(source/'fs/ramfs/file-nommu.c').read_text()
     mapping_size=body(ramfs,'static bool ramfs_mapping_size(')
     fixture=(ROOT/'tests/linux/k3-ramfs.c').read_text().replace('/* upstream ramfs mapping size */',mapping_size)
