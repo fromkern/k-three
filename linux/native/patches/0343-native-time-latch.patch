@@ -1,0 +1,276 @@
+--- a/include/linux/timekeeper_internal.h
++++ b/include/linux/timekeeper_internal.h
+@@ -71,4 +71,9 @@
+ 	ktime_t			base;
+ 	tk_real_base_t		base_real;
++#ifdef __K3_NATIVE_T27__
++	/* Keep both limbs of each offset in the same latch generation. */
++	ktime_t			base_boot;
++	ktime_t			base_tai;
++#endif
+ };
+ 
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -632,4 +632,27 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static clock_cycle_t tk_fast_read(struct tk_fast *tkf, enum tk_offsets which)
++{
++	struct tk_read_base *tkr;
++	unsigned int seq;
++	ktime_t base;
++	clock_cycle_t delta;
++
++	do {
++		seq = read_seqcount_latch(&tkf->seq);
++		tkr = tkf->base + seqcount_index(seq);
++		if (which == TK_OFFS_BOOT)
++			base = tkr->base_boot;
++		else if (which == TK_OFFS_TAI)
++			base = tkr->base_tai;
++		else
++			base = tkr->base;
++		delta = timekeeping_get_ns(tkr);
++	} while (read_seqcount_latch_retry(&tkf->seq, seq));
++
++	return k3_ktime_unsigned_ns(k3_hrtimer_sum(base, k3_hrtimer_from_ns(delta), false));
++}
++#else
+ static __always_inline u64 __ktime_get_fast_ns(struct tk_fast *tkf)
+ {
+@@ -647,4 +670,5 @@
+ 	return now;
+ }
++#endif
+ 
+ /**
+@@ -680,7 +704,11 @@
+  * deal with it.
+  */
+-u64 notrace ktime_get_mono_fast_ns(void)
+-{
++k3_clock_count_t notrace ktime_get_mono_fast_ns(void)
++{
++#ifdef __K3_NATIVE_T27__
++	return tk_fast_read(&tk_fast_mono, TK_OFFS_MAX);
++#else
+ 	return __ktime_get_fast_ns(&tk_fast_mono);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_mono_fast_ns);
+@@ -692,7 +720,11 @@
+  * conversion factor is not affected by NTP/PTP correction.
+  */
+-u64 notrace ktime_get_raw_fast_ns(void)
+-{
++k3_clock_count_t notrace ktime_get_raw_fast_ns(void)
++{
++#ifdef __K3_NATIVE_T27__
++	return tk_fast_read(&tk_fast_raw, TK_OFFS_MAX);
++#else
+ 	return __ktime_get_fast_ns(&tk_fast_raw);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_raw_fast_ns);
+@@ -722,9 +754,13 @@
+  * apply as well.
+  */
+-u64 notrace ktime_get_boot_fast_ns(void)
+-{
++k3_clock_count_t notrace ktime_get_boot_fast_ns(void)
++{
++#ifdef __K3_NATIVE_T27__
++	return tk_fast_read(&tk_fast_mono, TK_OFFS_BOOT);
++#else
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+ 
+ 	return (ktime_get_mono_fast_ns() + ktime_to_ns(data_race(tk->offs_boot)));
++#endif
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_boot_fast_ns);
+@@ -739,9 +775,13 @@
+  * with the possibility of wrong timestamps in post processing.
+  */
+-u64 notrace ktime_get_tai_fast_ns(void)
+-{
++k3_clock_count_t notrace ktime_get_tai_fast_ns(void)
++{
++#ifdef __K3_NATIVE_T27__
++	return tk_fast_read(&tk_fast_mono, TK_OFFS_TAI);
++#else
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+ 
+ 	return (ktime_get_mono_fast_ns() + ktime_to_ns(data_race(tk->offs_tai)));
++#endif
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_tai_fast_ns);
+@@ -752,9 +792,14 @@
+  * See ktime_get_mono_fast_ns() for documentation of the time stamp ordering.
+  */
+-u64 ktime_get_real_fast_ns(void)
++k3_clock_count_t ktime_get_real_fast_ns(void)
+ {
+ 	struct tk_fast *tkf = &tk_fast_mono;
+ 	struct tk_read_base *tkr;
++#ifdef __K3_NATIVE_T27__
++	ktime_t baser;
++	clock_cycle_t delta;
++#else
+ 	u64 baser, delta;
++#endif
+ 	unsigned int seq;
+ 
+@@ -762,9 +807,17 @@
+ 		seq = raw_read_seqcount_latch(&tkf->seq);
+ 		tkr = tkf->base + seqcount_index(seq);
++#ifdef __K3_NATIVE_T27__
++		baser = tkr->base_real;
++#else
+ 		baser = ktime_to_ns(tkr->base_real);
++#endif
+ 		delta = timekeeping_get_ns(tkr);
+ 	} while (raw_read_seqcount_latch_retry(&tkf->seq, seq));
+ 
++#ifdef __K3_NATIVE_T27__
++	return k3_ktime_unsigned_ns(k3_hrtimer_sum(baser, k3_hrtimer_from_ns(delta), false));
++#else
+ 	return baser + delta;
++#endif
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_real_fast_ns);
+@@ -788,5 +841,11 @@
+ 	cycles_at_suspend = tk_clock_read(tkr);
+ 	tkr_dummy.clock = &dummy_clock;
++#ifdef __K3_NATIVE_T27__
++	tkr_dummy.base_real = k3_hrtimer_sum(tkr->base, tk->offs_real, false);
++	tkr_dummy.base_boot = k3_hrtimer_sum(tkr->base, tk->offs_boot, false);
++	tkr_dummy.base_tai = k3_hrtimer_sum(tkr->base, tk->offs_tai, false);
++#else
+ 	tkr_dummy.base_real = tkr->base + tk->offs_real;
++#endif
+ 	update_fast_timekeeper(&tkr_dummy, &tk_fast_mono);
+ 
+@@ -839,7 +898,14 @@
+ {
+ 	tk->next_leap_ktime = ntp_get_next_leap(tk->id);
++#ifdef __K3_NATIVE_T27__
++	ktime_t never = K3_TIME_MAX_INIT;
++
++	if (k3_s54_compare(&tk->next_leap_ktime, &never))
++		tk->next_leap_ktime = k3_hrtimer_sum(tk->next_leap_ktime, tk->offs_real, true);
++#else
+ 	if (tk->next_leap_ktime != KTIME_MAX)
+ 		/* Convert to monotonic time */
+ 		tk->next_leap_ktime = ktime_sub(tk->next_leap_ktime, tk->offs_real);
++#endif
+ }
+ 
+@@ -861,4 +927,18 @@
+ static inline void tk_update_ktime_data(struct timekeeper *tk)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct timespec64 mono = tk->wall_to_monotonic;
++	struct timespec64 raw = { 0 };
++	struct timespec64 current_time = tk_xtime(tk);
++
++	if (!k3_s54_combine(&mono.tv_sec, &tk->xtime_sec, false, 0, &mono.tv_sec))
++		__builtin_trap();
++	tk->tkr_mono.base = timespec64_to_ktime(mono);
++	if (!k3_timespec64_add(&current_time, &tk->wall_to_monotonic, &mono))
++		__builtin_trap();
++	tk->ktime_sec = mono.tv_sec;
++	raw.tv_sec = tk->raw_sec;
++	tk->tkr_raw.base = timespec64_to_ktime(raw);
++#else
+ 	u64 seconds;
+ 	u32 nsec;
+@@ -887,4 +967,5 @@
+ 	/* Update the monotonic raw base */
+ 	tk->tkr_raw.base = ns_to_ktime(tk->raw_sec * NSEC_PER_SEC);
++#endif
+ }
+ 
+@@ -914,5 +995,9 @@
+ 
+ 	if (action & TK_CLEAR_NTP) {
++#ifdef __K3_NATIVE_T27__
++		tk->ntp_error = (tk_error_t){ 0, 0 };
++#else
+ 		tk->ntp_error = 0;
++#endif
+ 		ntp_clear(tk->id);
+ 	}
+@@ -920,5 +1005,11 @@
+ 	tk_update_leap_state(tk);
+ 	tk_update_ktime_data(tk);
++#ifdef __K3_NATIVE_T27__
++	tk->tkr_mono.base_real = k3_hrtimer_sum(tk->tkr_mono.base, tk->offs_real, false);
++	tk->tkr_mono.base_boot = k3_hrtimer_sum(tk->tkr_mono.base, tk->offs_boot, false);
++	tk->tkr_mono.base_tai = k3_hrtimer_sum(tk->tkr_mono.base, tk->offs_tai, false);
++#else
+ 	tk->tkr_mono.base_real = tk->tkr_mono.base + tk->offs_real;
++#endif
+ 
+ 	if (tk->id == TIMEKEEPER_CORE) {
+@@ -947,4 +1038,26 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* max_cycles bounds the product alone. Divide the product before adding
++ * the fractional remainder so a nearly full T54 product cannot wrap.
++ */
++static void tk_forward_base(struct tk_read_base *base, time64_t *sec, clock_cycle_t increment)
++{
++	clock_cycle_t factor = { base->mult, 0 }, zero = { 0, 0 };
++	clock_cycle_t unit = tk_scale((clock_cycle_t){ NSEC_PER_SEC, 0 }, base->shift);
++	clock_cycle_t product, quotient, fraction;
++	time64_t seconds;
++
++	if (!k3_u54_muladd_shr(&increment, &factor, &zero, 0, &product))
++		__builtin_trap();
++	k3_u54_divmod(&product, &unit, &quotient, &fraction);
++	k3_s54_from_magnitude(&quotient, 0, &seconds);
++	if (!k3_s54_combine(sec, &seconds, false, 0, sec) ||
++	    !k3_u54_add(&base->xtime_nsec, &fraction, &base->xtime_nsec))
++		__builtin_trap();
++	tk_carry_seconds(base, sec);
++}
++#endif
++
+ /**
+  * timekeeping_forward_now - update clock to the current time
+@@ -957,5 +1070,5 @@
+ static void timekeeping_forward_now(struct timekeeper *tk)
+ {
+-	u64 cycle_now, delta;
++	clock_cycle_t cycle_now, delta;
+ 
+ 	cycle_now = tk_clock_read(&tk->tkr_mono);
+@@ -965,4 +1078,19 @@
+ 	tk->tkr_raw.cycle_last  = cycle_now;
+ 
++#ifdef __K3_NATIVE_T27__
++	while (delta.low || delta.high) {
++		clock_cycle_t max = tk->tkr_mono.clock->max_cycles;
++		clock_cycle_t incr = delta;
++
++		if (!max.low && !max.high)
++			__builtin_trap();
++		if (k3_cycle_after(delta, max))
++			incr = max;
++		tk_forward_base(&tk->tkr_mono, &tk->xtime_sec, incr);
++		tk_forward_base(&tk->tkr_raw, &tk->raw_sec, incr);
++		delta.high -= incr.high + (delta.low < incr.low);
++		delta.low -= incr.low;
++	}
++#else
+ 	while (delta > 0) {
+ 		u64 max = tk->tkr_mono.clock->max_cycles;
+@@ -974,4 +1102,5 @@
+ 		delta -= incr;
+ 	}
++#endif
+ 	tk_update_coarse_nsecs(tk);
+ }

@@ -1297,6 +1297,21 @@ halt
     (source/'arch/k3/lib/k3-time-writer.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-time-writer')
     extra.append(('k3-time-writer',[start,out/'arch/k3/lib/k3-time-writer.o',out/'arch/k3/kernel/jiffies.o',*native],2000000))
+    i=tk.index('struct tk_fast {')
+    parts=[tk[i:tk.index('};',i)+len('};')]+'\n',
+           body(ticks,'static clock_cycle_t jiffies_read(')]
+    for signature in ('static inline clock_cycle_t tk_clock_read(', 'static clock_cycle_t tk_scale(',
+                      'static void tk_carry_seconds(', 'static inline struct timespec64 tk_xtime(',
+                      'static inline void tk_update_coarse_nsecs(', 'static inline clock_cycle_t timekeeping_cycles_to_ns(',
+                      '#ifdef __K3_NATIVE_T27__\nstatic inline clock_cycle_t timekeeping_get_ns(',
+                      'static void tk_forward_base(', 'static void timekeeping_forward_now(',
+                      'static inline void tk_update_ktime_data(', 'static void update_fast_timekeeper(',
+                      'static clock_cycle_t tk_fast_read('):
+        parts.append(body(tk,signature))
+    fixture=(ROOT/'tests/linux/k3-time-latch.c').read_text().replace('/* upstream fast clocks */',''.join(parts))
+    (source/'arch/k3/lib/k3-time-latch.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-time-latch')
+    extra.append(('k3-time-latch',[start,out/'arch/k3/lib/k3-time-latch.o',out/'arch/k3/kernel/jiffies.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)
