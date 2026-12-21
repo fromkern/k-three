@@ -736,23 +736,33 @@ static void emit_truth_value(FILE *out)
     int done=++g_label_counter;
     fprintf(out,"    brz r0, .L%d\n    ldi r0, #1\n.L%d:\n",done,done);
 }
+/* Discard the high trits by subtracting their exact contribution.
+ * The left shift restores only trits previously shifted out of position,
+ * so even the extreme balanced words do not overflow. */
+static void emit_projection(FILE *out,int width,bool natural)
+{
+    fprintf(out,"    mov r5, r0\n    shri r5, #%d\n    shli r5, #%d\n    sub r0, r0, r5\n",width,width);
+    if(natural) {
+        int done=++g_label_counter;
+        fprintf(out,"    brp r0, .L%d\n    brz r0, .L%d\n",done,done);
+        fprintf(out,"    li r5, #%d\n    add r0, r0, r5\n.L%d:\n",width==9 ? 19683 : 387420489,done);
+    }
+}
 static void emit_conversion(FILE *out,int type)
 {
     enum type_kind kind=g_types[type].kind;
     if(kind==TY_BOOL) {
         emit_truth_value(out);
     } else if(kind==TY_CHAR || kind==TY_UCHAR || kind==TY_SHORT || kind==TY_USHORT) {
-        /* Discard the high trits by subtracting their exact contribution.
-         * The left shift restores only trits previously shifted out of
-         * position, so even the extreme balanced words do not overflow.
-         * r5 is expression scratch. Keep r1 live for lvalue stores. */
         int width=(kind==TY_SHORT || kind==TY_USHORT) ? 18 : 9;
-        fprintf(out,"    mov r5, r0\n    shri r5, #%d\n    shli r5, #%d\n    sub r0, r0, r5\n",width,width);
-        if(kind==TY_UCHAR || kind==TY_USHORT) {
+        bool natural=kind==TY_UCHAR || kind==TY_USHORT;
+        if(g_sections && natural) {
+            /* Zero is already canonical. The return PC is always relocated. */
             int done=++g_label_counter;
-            fprintf(out,"    brp r0, .L%d\n    brz r0, .L%d\n",done,done);
-            fprintf(out,"    li r5, #%d\n    add r0, r0, r5\n.L%d:\n",width==9 ? 19683 : 387420489,done);
-        }
+            if(width==9) g_project_u9=true;
+            else g_project_u18=true;
+            fprintf(out,"    li r5, .L%d\n    brnz r0, __k3_project_u%d\n.L%d:\n",done,width,done);
+        } else emit_projection(out,width,natural);
     }
 }
 static void emit_unsigned_operation(FILE *out,token_type op)

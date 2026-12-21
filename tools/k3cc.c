@@ -146,6 +146,7 @@ static int64_t g_stack_value = 6560;
 static bool g_uses_divmod = false;
 static bool g_uses_lattice = false;
 static bool g_uses_index_addr;
+static bool g_project_u9,g_project_u18;
 enum { UWORD_MUL=1, UWORD_DIV=2, UWORD_SHL=4, UWORD_SHR=8 };
 static unsigned g_unsigned_ops;
 static bool g_parsing_unsigned_runtime;
@@ -1653,8 +1654,17 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
     /* Signed division and the trit lattice have no unsigned-runtime
      * dependencies. Pool their private relocations independently. */
     FILE *text=out;
-    FILE *arith=g_sections && (g_uses_lattice || g_uses_divmod) ? compiler_stage() : NULL;
+    FILE *arith=g_sections && (g_uses_lattice || g_uses_divmod || g_project_u9 || g_project_u18) ? compiler_stage() : NULL;
     if(arith) out=arith;
+    /* Sectioned units share the natural narrow projections. The private
+     * leaf uses r5 for both return PC and scratch, preserving live lvalue
+     * addresses, argument registers and the caller's C link. */
+    for(int width=9;width<=18;width+=9) {
+        if(!(width==9 ? g_project_u9 : g_project_u18)) continue;
+        fprintf(out,"__k3_project_u%d:\n    push r5\n",width);
+        emit_projection(out,width,true);
+        fputs("    pop r5\n    jmp r5\n",out);
+    }
     if(g_uses_lattice) fputs(
         "__k3_lattice:\n    push r5\n    push r3\n"
         "    push r6\n"

@@ -332,6 +332,42 @@ int main(void){
         run=self.run_tool([VM,'-d',image])
         self.assertIn('r0 = 42\n',run.stdout)
 
+    def test_private_natural_projections_preserve_store_and_call_state(self):
+        objects=[]
+        for i in (1,2):
+            unit=self.path/f'projection{i}.c'
+            unit.write_text(f"""
+int project{i}(int x,int u,int v,int keep,int fifth){{
+ volatile unsigned char c;
+ volatile unsigned short s;
+ c=x; s=x;
+ return c==u && s==v && keep==17 && fifth==31;
+}}
+""")
+            obj=unit.with_suffix('.o')
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+            native=read_object(obj)
+            helpers=[s['name'] for s in native['symbols'] if not s['global'] and s['name'].startswith('__k3_project_')]
+            self.assertCountEqual(helpers,['__k3_project_u9','__k3_project_u18'])
+            objects.append(obj)
+        src=['int project1(int,int,int,int,int); int project2(int,int,int,int,int); int main(void){']
+        for x in [0,-1,1,-3**9,3**9,3**18-1,3**27//2,-(3**27//2)]:
+            for i in (1,2):
+                src.append(f'if(!project{i}({x},{x%3**9},{x%3**18},17,31)) return 1;')
+        unit=self.path/'main.c'
+        unit.write_text('\n'.join(src+['return 42;}']))
+        obj=unit.with_suffix('.o')
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj])
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        for base in (1000000,3**27//2+1000):
+            image=self.path/'project.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,start,*objects,obj,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+
     def test_cpuidle_ranges_and_cross_section_calls(self):
         cc=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections']
         objects=[]
