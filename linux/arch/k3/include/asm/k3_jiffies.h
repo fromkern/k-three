@@ -10,6 +10,7 @@
 /* Round timeout requests upward without overflowing the natural limb.
  * All finite one-word requests fit after division by 10 or 10000. */
 #define MAX_SEC_IN_JIFFIES (MAX_JIFFY_OFFSET / HZ)
+#define secs_to_jiffies(seconds) ((unsigned long)(seconds) * HZ)
 static inline unsigned long __msecs_to_jiffies(unsigned int m)
 {
     if ((int)m < 0) return MAX_JIFFY_OFFSET;

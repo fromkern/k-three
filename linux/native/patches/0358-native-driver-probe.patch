@@ -1,0 +1,78 @@
+--- a/include/linux/pm_domain.h
++++ b/include/linux/pm_domain.h
+@@ -402,5 +402,9 @@
+ static inline ktime_t dev_pm_genpd_get_next_hrtimer(struct device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (ktime_t)K3_TIME_MAX_INIT;
++#else
+ 	return KTIME_MAX;
++#endif
+ }
+ static inline void dev_pm_genpd_synced_poweroff(struct device *dev)
+--- a/drivers/base/dd.c
++++ b/drivers/base/dd.c
+@@ -17,4 +17,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/debugfs.h>
+ #include <linux/device.h>
+@@ -31,4 +34,7 @@
+ #include <linux/slab.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sched_debug.h>
++#endif
+ #include "base.h"
+ #include "power/power.h"
+@@ -366,5 +372,9 @@
+ 	if (driver_deferred_probe_timeout > 0) {
+ 		schedule_delayed_work(&deferred_probe_timeout_work,
++#ifdef __K3_NATIVE_T27__
++			secs_to_jiffies(driver_deferred_probe_timeout));
++#else
+ 			driver_deferred_probe_timeout * HZ);
++#endif
+ 	}
+ 
+@@ -376,4 +386,6 @@
+ late_initcall(deferred_probe_initcall);
+ 
++/* Built-in kernels discard .exit.text and .exitcall.exit together. */
++#if !defined(__K3_NATIVE_T27__) || defined(MODULE)
+ static void __exit deferred_probe_exit(void)
+ {
+@@ -381,4 +393,5 @@
+ }
+ __exitcall(deferred_probe_exit);
++#endif
+ 
+ int __device_set_driver_override(struct device *dev, const char *s, size_t len)
+@@ -602,5 +615,5 @@
+ 	device_unlock(dev);
+ 
+-	return sysfs_emit(buf, "%u\n", val);
++	return sysfs_emit(buf, "%u\n", (unsigned int)val);
+ }
+ static DEVICE_ATTR_RW(state_synced);
+@@ -804,6 +817,17 @@
+ 	 * kernel commandline to print this all the time at the debug level.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	ktime_t elapsed, usecs;
++	char text[28];
++
++	if (!k3_ktime_sub(&rettime, &calltime, &elapsed))
++		__builtin_trap();
++	k3_ktime_to_us(&elapsed, &usecs);
++	printk(KERN_DEBUG "probe of %s returned %d after %s usecs\n",
++	       dev_name(dev), ret, k3_sched_number(text, k3_ktime_unsigned_ns(usecs), false));
++#else
+ 	printk(KERN_DEBUG "probe of %s returned %d after %lld usecs\n",
+ 		 dev_name(dev), ret, ktime_us_delta(rettime, calltime));
++#endif
+ 	return ret;
+ }

@@ -1642,6 +1642,8 @@ halt
              {'fn___fs_parse','fn_fs_param_is_u32','fn_fs_param_is_u64'}),
             ('fs','fsopen',{'fn_fdget','fn_anon_inode_getfd'},
              {'fn_sys_fsopen','fn_sys_fspick','fn_sys_fsconfig'}),
+            ('drivers/base','dd',{'fn_async_synchronize_full','fn_k3_ktime_to_us','fn_k3_num_to_str54'},
+             {'fn_driver_probe_done','fn_wait_for_device_probe'}),
             ('fs','namei_access',{'fn_dput','fn_mntput','fn_make_vfsuid','fn_vfsgid_in_group_p'},
              {'fn_path_get','fn_path_put','fn_getname_kernel','fn_putname','fn_inode_permission'}),
             ('fs','nsfs',{'fn_kern_mount','fn_ns_tree_lookup_rcu','fn_k3_flags_word_clear',
