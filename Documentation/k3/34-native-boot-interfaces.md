@@ -360,3 +360,42 @@ They establish no new userspace entry convention for Trinitas.
   WC fallbacks. WT-only, WC-only and encryption requests are unsupported.
   The VM exercises the policy across all 243 five-trit combinations,
   empty spans and the last cell. It does not perform a device transaction.
+
+## VFS, clocks and integer formatting through overlay 0339
+
+These are built-in kernel contracts for the UP, NOMMU, 100 Hz profile.
+They establish no new syscall, libc or userspace startup ABI for Trinitas.
+
+- Numeric mount selectors cross an explicit conversion into T27 superblock
+  flags. Internal remount state stays private. A mount's write hold has
+  separate storage so its list backlink retains all 27 trits. Dcache uses
+  three Boolean trits for entry type and reduces hashes by bucket count.
+- Inode versions use two atomic natural limbs under local IRQ exclusion.
+  Raw counters wrap modulo 3^54. Managed values use 53 trits with the low
+  trit reserved for the query marker. Query and increment keep the upstream
+  retry loops and barriers. The NFS timestamp cookie is an external record.
+- Maple nodes require 81-cell alignment. A child link adds 18 times the
+  type and 9 if null slots exist. A root link adds 5 for the XArray node
+  class. Parent links encode slot plus 2, with 1 for the root and a bare
+  self pointer for a dead node. The tree pointer stays in ma_state.
+  Radix nodes require nine-cell alignment and have 27 slots per level.
+  Guest checks cover the highest natural index, all nine radix levels
+  and Maple link transitions. Concurrent tree mutation remains unverified.
+- Sequential file positions are signed T54. Native tests exercise actual
+  list iterators across low-limb carry and the signed domain endpoints.
+  They do not establish working read or seek syscalls.
+- Timer state and the bucket number share one cell. Four low trits hold
+  flags and the remaining digits hold the ordinal for eight levels of
+  81 buckets. Hrtimer deadlines are signed T54 and overruns are natural
+  T54. The volatile jiffies symbol aliases the low limb of jiffies_64.
+  do_timer requires jiffies_lock and a jiffies_seq writer section.
+- Clocksource counters wrap after 3^width ticks for widths 1 through 54.
+  Conversion factors use mult / 3^shift. Clockevents use a checked
+  one-cell hardware latch and two-cell nanosecond intervals. Guest tests
+  cover rounding, rollover, rollback rejection and maximum idle bounds.
+  Clocksource registration, timer delivery and scheduler startup have
+  not executed. Adaptive minimum adjustment is unsupported.
+- The upstream printf core exports sprintf and the bounded variants.
+  The single-cell integer formatter and native numeric parsers have
+  guest coverage. Wide printf arguments remain unsupported. The full
+  pointer formatter and Linux printk console path still need integration.
