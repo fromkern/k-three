@@ -1636,6 +1636,9 @@ halt
              {'fn_ramfs_get_inode','fn_ramfs_init_fs_context','fn_ramfs_kill_sb'}),
             ('fs/ramfs','file-nommu',{'fn_k3_s54_magnitude','fn_nommu_shrink_inode_mappings','fn_k3_get_order'},
              {'fn_ramfs_nommu_expand_for_mapping','g_ramfs_file_operations','g_ramfs_file_inode_operations'}),
+            ('lib','debug_locks',{'fn_console_verbose','fn_arch_local_irq_save'},
+             {'g_debug_locks','g_debug_locks_silent','fn_debug_locks_off'}),
+            ('lib','hex_tables',set(),{'g_hex_asc','g_hex_asc_upper'}),
             ('lib','lockref',{'fn_preempt_disable','fn_preempt_enable'},
              {'fn_lockref_get','fn_lockref_put_or_lock','fn_lockref_get_not_dead'}),
             ('fs','filesystems',{'fn_synchronize_rcu','fn_strchr'},
@@ -1901,6 +1904,9 @@ halt
              {'fn_vprintk','fn___printk_safe_enter','fn___printk_safe_exit'})):
             obj=build_unit(directory,unit)
             requires(obj,deps)
+            if unit=='slub' and 'CONFIG_DEBUG_PAGEALLOC=y' not in (out/'.config').read_text().splitlines():
+                if any(r['symbol']=='g__debug_pagealloc_enabled' for r in obj['relocations']):
+                    raise ValueError('SLUB references an unavailable debug_page_alloc.o key')
             if directory=='kernel/dma':
                 disabled=('fn_iommu_dma_', 'fn___swiotlb_', 'fn_arch_dma_alloc', 'fn_arch_dma_free')
                 if any(r['symbol'].startswith(disabled) for r in obj['relocations']):
