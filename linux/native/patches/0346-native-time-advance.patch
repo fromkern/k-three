@@ -1,0 +1,405 @@
+--- a/kernel/time/ntp_internal.h
++++ b/kernel/time/ntp_internal.h
+@@ -5,10 +5,14 @@
+ extern void ntp_init(void);
+ extern void ntp_clear(unsigned int tkid);
+-/* Returns how long ticks are at present, in ns / 2^NTP_SCALE_SHIFT. */
+-extern u64 ntp_tick_length(unsigned int tkid);
++/* Returns how long ticks are at present, in ns / radix^NTP_SCALE_SHIFT. */
++extern k3_clock_count_t ntp_tick_length(unsigned int tkid);
+ extern ktime_t ntp_get_next_leap(unsigned int tkid);
+ extern int second_overflow(unsigned int tkid, time64_t secs);
+ extern int ntp_adjtimex(unsigned int tkid, struct __kernel_timex *txc, const struct timespec64 *ts,
++#ifdef __K3_NATIVE_T27__
++			int *time_tai, struct audit_ntp_data *ad);
++#else
+ 			s32 *time_tai, struct audit_ntp_data *ad);
++#endif
+ extern void __hardpps(const struct timespec64 *phase_ts, const struct timespec64 *raw_ts);
+ 
+--- a/kernel/time/timekeeping_internal.h
++++ b/kernel/time/timekeeping_internal.h
+@@ -59,5 +59,9 @@
+ 
+ /* NTP specific interface to access the current seconds value */
++#ifdef __K3_NATIVE_T27__
++time64_t ktime_get_ntp_seconds(unsigned int id);
++#else
+ long ktime_get_ntp_seconds(unsigned int id);
++#endif
+ 
+ #endif /* _TIMEKEEPING_INTERNAL_H */
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -11,4 +11,5 @@
+ #include <asm/k3_hrtimer.h>
+ #include <asm/k3_atomic54.h>
++#include <asm/k3_ntp.h>
+ #include <asm/k3_clock_delta.h>
+ #endif
+@@ -2706,4 +2707,65 @@
+  * Apply a multiplier adjustment to the timekeeper
+  */
++#ifdef __K3_NATIVE_T27__
++static clock_cycle_t tk_product(clock_cycle_t value, unsigned long factor)
++{
++	clock_cycle_t mult = { factor, 0 }, zero = { 0, 0 }, product;
++
++	if (!k3_u54_muladd_shr(&value, &mult, &zero, 0, &product))
++		__builtin_trap();
++	return product;
++}
++
++static clock_cycle_t tk_difference(clock_cycle_t a, clock_cycle_t b)
++{
++	return k3_cycle_distance(a, b, (clock_cycle_t){ ULONG_MAX, ULONG_MAX });
++}
++
++static void tk_add_fraction(struct tk_read_base *base, clock_cycle_t n)
++{
++	if (!k3_u54_add(&base->xtime_nsec, &n, &base->xtime_nsec))
++		__builtin_trap();
++}
++
++static void tk_add_seconds(time64_t *sec, int delta)
++{
++	time64_t value = { delta, 0 };
++
++	if (!k3_s54_combine(sec, &value, false, 0, sec))
++		__builtin_trap();
++}
++
++/* Recompute the interval with the new factor. Compensate only the
++ * residual cycles after the last tick, with the opposite sign in xtime.
++ */
++static void timekeeping_apply_adjustment(struct timekeeper *tk,
++					 clock_cycle_t offset, clock_factor_t mult)
++{
++	clock_factor_t old = tk->tkr_mono.mult;
++	bool faster = mult > old;
++	clock_cycle_t adjust, scaled;
++	ktime_t error;
++
++	if (mult == old)
++		return;
++	adjust = tk_product(offset, faster ? mult - old : old - mult);
++	tk->tkr_mono.mult = mult;
++	tk->xtime_interval = tk_product(tk->cycle_interval, mult);
++	if (faster) {
++		if (k3_cycle_after(adjust, tk->tkr_mono.xtime_nsec)) {
++			tk_add_fraction(&tk->tkr_mono,
++					tk_scale((clock_cycle_t){ NSEC_PER_SEC, 0 }, tk->tkr_mono.shift));
++			tk_add_seconds(&tk->xtime_sec, -1);
++			tk->skip_second_overflow = 1;
++		}
++		tk->tkr_mono.xtime_nsec = tk_difference(tk->tkr_mono.xtime_nsec, adjust);
++	} else {
++		tk_add_fraction(&tk->tkr_mono, adjust);
++	}
++	scaled = tk_scale(adjust, tk->ntp_error_shift);
++	k3_s54_from_magnitude(&scaled, !faster, &error);
++	tk->ntp_error = k3_hrtimer_sum(tk->ntp_error, error, false);
++}
++#else
+ static __always_inline void timekeeping_apply_adjustment(struct timekeeper *tk,
+ 							 s64 offset,
+@@ -2785,4 +2847,5 @@
+ 	tk->ntp_error += offset << tk->ntp_error_shift;
+ }
++#endif
+ 
+ /*
+@@ -2790,4 +2853,47 @@
+  * and also to reduce the accumulated error value.
+  */
++#ifdef __K3_NATIVE_T27__
++static clock_factor_t tk_adjusted_mult(struct timekeeper *tk, clock_cycle_t tick)
++{
++	clock_factor_t mult;
++	ktime_t zero = { 0, 0 };
++
++	if (tk->ntp_tick.low == tick.low && tk->ntp_tick.high == tick.high) {
++		mult = tk->tkr_mono.mult - tk->ntp_err_mult;
++	} else {
++		clock_cycle_t target = k3_scaled_cycles(tick, 1, tk->ntp_error_shift);
++		clock_cycle_t num, quotient, remainder;
++		ktime_t nominal = k3_hrtimer_from_ns(target);
++
++		tk->ntp_tick = tick;
++		nominal = k3_hrtimer_sum(nominal, tk->xtime_remainder, true);
++		if (k3_s54_magnitude(&nominal, &num))
++			__builtin_trap();
++		k3_u54_divmod(&num, &tk->cycle_interval, &quotient, &remainder);
++		if (quotient.high)
++			__builtin_trap();
++		mult = quotient.low;
++	}
++	tk->ntp_err_mult = k3_s54_compare(&tk->ntp_error, &zero) > 0;
++	if (tk->ntp_err_mult && mult == ULONG_MAX)
++		__builtin_trap();
++	return mult + tk->ntp_err_mult;
++}
++
++static void timekeeping_adjust(struct timekeeper *tk, clock_cycle_t offset)
++{
++	clock_factor_t mult = tk_adjusted_mult(tk, ntp_tick_length(tk->id));
++	clock_factor_t nominal = tk->tkr_mono.clock->mult;
++	clock_factor_t distance = mult > nominal ? mult - nominal : nominal - mult;
++
++	timekeeping_apply_adjustment(tk, offset, mult);
++	if (unlikely(tk->tkr_mono.clock->maxadj && distance > tk->tkr_mono.clock->maxadj)) {
++		printk_once(KERN_WARNING
++			"Adjusting %s more than 11%% (%lu vs %lu)\n",
++			tk->tkr_mono.clock->name, (unsigned long)tk->tkr_mono.mult,
++			(unsigned long)tk->tkr_mono.clock->mult + tk->tkr_mono.clock->maxadj);
++	}
++}
++#else
+ static void timekeeping_adjust(struct timekeeper *tk, s64 offset)
+ {
+@@ -2844,4 +2950,5 @@
+ 	}
+ }
++#endif
+ 
+ /*
+@@ -2854,4 +2961,14 @@
+ static inline unsigned int accumulate_nsecs_to_secs(struct timekeeper *tk)
+ {
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t nsecps = tk_scale((clock_cycle_t){ NSEC_PER_SEC, 0 }, tk->tkr_mono.shift);
++	unsigned int clock_set = 0;
++
++	while (!k3_cycle_after(nsecps, tk->tkr_mono.xtime_nsec)) {
++		int leap;
++
++		tk->tkr_mono.xtime_nsec = tk_difference(tk->tkr_mono.xtime_nsec, nsecps);
++		tk_add_seconds(&tk->xtime_sec, 1);
++#else
+ 	u64 nsecps = (u64)NSEC_PER_SEC << tk->tkr_mono.shift;
+ 	unsigned int clock_set = 0;
+@@ -2867,4 +2984,5 @@
+ 		 * i.e. xtime_nsec underflowed in timekeeping_adjust()
+ 		 */
++#endif
+ 		if (unlikely(tk->skip_second_overflow)) {
+ 			tk->skip_second_overflow = 0;
+@@ -2877,7 +2995,12 @@
+ 			struct timespec64 ts;
+ 
++#ifdef __K3_NATIVE_T27__
++			tk_add_seconds(&tk->xtime_sec, leap);
++			ts.tv_sec = (time64_t){ leap, 0 };
++#else
+ 			tk->xtime_sec += leap;
+ 
+ 			ts.tv_sec = leap;
++#endif
+ 			ts.tv_nsec = 0;
+ 			tk_set_wall_to_mono(tk,
+@@ -2901,4 +3024,58 @@
+  * Returns the unconsumed cycles.
+  */
++#ifdef __K3_NATIVE_T27__
++/* Bound a batch by the measured cycle delta and the signed range of
++ * the NTP accumulator. Powers of three replace the binary doublings.
++ */
++static unsigned int tk_batch_shift(clock_cycle_t offset, clock_cycle_t interval,
++				   clock_cycle_t tick)
++{
++	unsigned int shift = 0;
++	clock_cycle_t limit = { LONG_MAX, LONG_MAX };
++
++	if ((!interval.low && !interval.high) || (!tick.low && !tick.high))
++		__builtin_trap();
++	for (;;) {
++		k3_u54_div_word(&offset, 3);
++		k3_u54_div_word(&limit, 3);
++		if (k3_cycle_after(interval, offset) || k3_cycle_after(tick, limit))
++			return shift;
++		shift++;
++	}
++}
++
++static void tk_accumulate_error(struct timekeeper *tk, unsigned int shift)
++{
++	ktime_t interval = k3_hrtimer_from_ns(tk->xtime_interval);
++	clock_cycle_t nominal, target, actual;
++	ktime_t difference;
++
++	interval = k3_hrtimer_sum(interval, tk->xtime_remainder, false);
++	nominal = k3_ktime_unsigned_ns(interval);
++	target = tk_scale(tk->ntp_tick, shift);
++	actual = tk_scale(nominal, tk->ntp_error_shift + shift);
++	difference = k3_hrtimer_sum(k3_hrtimer_from_ns(target), k3_hrtimer_from_ns(actual), true);
++	tk->ntp_error = k3_hrtimer_sum(tk->ntp_error, difference, false);
++}
++
++static clock_cycle_t logarithmic_accumulation(struct timekeeper *tk, clock_cycle_t offset,
++					      unsigned int shift, unsigned int *clock_set)
++{
++	clock_cycle_t interval = tk_scale(tk->cycle_interval, shift);
++	clock_cycle_t now = tk->tkr_mono.cycle_last;
++
++	if (!k3_u54_add(&now, &interval, &now))
++		now = tk_difference(now, tk_difference((clock_cycle_t){ 0, 0 }, interval));
++	now = k3_cycle_distance(now, (clock_cycle_t){ 0, 0 }, tk->tkr_mono.mask);
++	tk->tkr_mono.cycle_last = now;
++	tk->tkr_raw.cycle_last = now;
++	tk_add_fraction(&tk->tkr_mono, tk_scale(tk->xtime_interval, shift));
++	*clock_set |= accumulate_nsecs_to_secs(tk);
++	tk_add_fraction(&tk->tkr_raw, tk_scale(tk->raw_interval, shift));
++	tk_carry_seconds(&tk->tkr_raw, &tk->raw_sec);
++	tk_accumulate_error(tk, shift);
++	return tk_difference(offset, interval);
++}
++#else
+ static u64 logarithmic_accumulation(struct timekeeper *tk, u64 offset,
+ 				    u32 shift, unsigned int *clock_set)
+@@ -2934,4 +3111,5 @@
+ 	return offset;
+ }
++#endif
+ 
+ /*
+@@ -2944,6 +3122,11 @@
+ 	struct timekeeper *real_tk = &tkd->timekeeper;
+ 	unsigned int clock_set = 0;
++#ifdef __K3_NATIVE_T27__
++	unsigned int shift;
++	clock_cycle_t offset, orig_offset;
++#else
+ 	int shift = 0, maxshift;
+ 	u64 offset, orig_offset;
++#endif
+ 
+ 	/* Make sure we're fully resumed: */
+@@ -2956,4 +3139,15 @@
+ 	orig_offset = offset;
+ 	/* Check if there's really nothing to do */
++#ifdef __K3_NATIVE_T27__
++	if (k3_cycle_after(real_tk->cycle_interval, offset) && mode == TK_ADV_TICK)
++		return false;
++
++	shift = tk_batch_shift(offset, tk->cycle_interval, tk->ntp_tick);
++	while (!k3_cycle_after(tk->cycle_interval, offset)) {
++		while (shift && k3_cycle_after(tk_scale(tk->cycle_interval, shift), offset))
++			shift--;
++		offset = logarithmic_accumulation(tk, offset, shift, &clock_set);
++	}
++#else
+ 	if (offset < real_tk->cycle_interval && mode == TK_ADV_TICK)
+ 		return false;
+@@ -2977,4 +3171,5 @@
+ 			shift--;
+ 	}
++#endif
+ 
+ 	/* Adjust the multiplier to correct NTP error */
+@@ -2992,5 +3187,9 @@
+ 	 * value, only update the coarse clocks if we accumulated time
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_cycle_after(orig_offset, offset))
++#else
+ 	if (orig_offset != offset)
++#endif
+ 		tk_update_coarse_nsecs(tk);
+ 
+@@ -3282,7 +3481,13 @@
+ 		 * something is VERY wrong!
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (txc->modes & ADJ_TICK &&
++		    (txc->tick.high || txc->tick.low < 900000 / USER_HZ ||
++		     txc->tick.low > 1100000 / USER_HZ))
++#else
+ 		if (txc->modes & ADJ_TICK &&
+ 		    (txc->tick <  900000/USER_HZ ||
+ 		     txc->tick > 1100000/USER_HZ))
++#endif
+ 			return -EINVAL;
+ 	}
+@@ -3301,4 +3506,9 @@
+ 		 * we can't have more nanoseconds/microseconds than a second.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (txc->time.tv_usec.high || txc->time.tv_usec.low < 0 ||
++		    txc->time.tv_usec.low >= ((txc->modes & ADJ_NANO) ? NSEC_PER_SEC : USEC_PER_SEC))
++			return -EINVAL;
++#else
+ 		if (txc->time.tv_usec < 0)
+ 			return -EINVAL;
+@@ -3311,4 +3521,5 @@
+ 				return -EINVAL;
+ 		}
++#endif
+ 	}
+ 
+@@ -3317,4 +3528,12 @@
+ 	 * only happen on 64-bit systems:
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (txc->modes & ADJ_FREQUENCY) {
++		time64_t scaled;
++
++		if (!k3_ntp_import_frequency(&txc->freq, &scaled))
++			return -EINVAL;
++	}
++#else
+ 	if ((txc->modes & ADJ_FREQUENCY) && (BITS_PER_LONG == 64)) {
+ 		if (LLONG_MIN / PPM_SCALE > txc->freq)
+@@ -3323,4 +3542,5 @@
+ 			return -EINVAL;
+ 	}
++#endif
+ 
+ 	if (aux_clock) {
+@@ -3354,5 +3574,10 @@
+ 	if (unlikely(timekeeping_suspended || !clock))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	/* The entropy sampling API returns one natural word. */
++	return clock->read(clock).low;
++#else
+ 	return clock->read(clock);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(random_get_entropy_fallback);
+@@ -3370,5 +3595,5 @@
+ 	bool aux_clock = !timekeeper_is_core_tk(tks);
+ 	struct timespec64 ts;
+-	s32 orig_tai, tai;
++	tk_tai_t orig_tai, tai;
+ 	int ret;
+ 
+@@ -3395,5 +3620,9 @@
+ 	if (txc->modes & ADJ_SETOFFSET) {
+ 		result->delta.tv_sec  = txc->time.tv_sec;
++#ifdef __K3_NATIVE_T27__
++		result->delta.tv_nsec = txc->time.tv_usec.low;
++#else
+ 		result->delta.tv_nsec = txc->time.tv_usec;
++#endif
+ 		if (!(txc->modes & ADJ_NANO))
+ 			result->delta.tv_nsec *= 1000;
+@@ -3443,5 +3672,9 @@
+ 		clock_was_set(CLOCK_SET_WALL);
+ 
++#ifdef __K3_NATIVE_T27__
++	ntp_notify_cmos_timer(result.delta.tv_sec.low || result.delta.tv_sec.high);
++#else
+ 	ntp_notify_cmos_timer(result.delta.tv_sec != 0);
++#endif
+ 
+ 	return ret;
+@@ -3452,5 +3685,9 @@
+  * fine.
+  */
++#ifdef __K3_NATIVE_T27__
++time64_t ktime_get_ntp_seconds(unsigned int id)
++#else
+ long ktime_get_ntp_seconds(unsigned int id)
++#endif
+ {
+ 	return timekeeper_data[id].timekeeper.xtime_sec;

@@ -1322,6 +1322,19 @@ halt
     (source/'arch/k3/lib/k3-time-correlation.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-time-correlation')
     extra.append(('k3-time-correlation',[start,out/'arch/k3/lib/k3-time-correlation.o',*native],2000000))
+    parts=[]
+    for signature in ('static clock_cycle_t tk_scale(', 'static struct timespec64 tk_sub_time(',
+                      'static struct timespec64 tk_add_time(', 'static bool tk_nonzero(',
+                      'static struct timespec64 tk_elapsed(', 'static clock_cycle_t tk_product(',
+                      'static clock_cycle_t tk_difference(', 'static void tk_add_fraction(',
+                      'static void tk_add_seconds(', 'static void timekeeping_apply_adjustment(',
+                      'static clock_factor_t tk_adjusted_mult(', 'static unsigned int tk_batch_shift(',
+                      'static void tk_accumulate_error('):
+        parts.append(body(tk,signature))
+    fixture=(ROOT/'tests/linux/k3-time-adjust.c').read_text().replace('/* upstream time adjustment */',''.join(parts))
+    (source/'arch/k3/lib/k3-time-adjust.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-time-adjust')
+    extra.append(('k3-time-adjust',[start,out/'arch/k3/lib/k3-time-adjust.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)
@@ -1495,6 +1508,11 @@ halt
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
+            ('kernel/time','timekeeping',{'fn_ntp_init','fn_ntp_tick_length','fn_ntp_get_next_leap',
+                                          'fn_clocksource_default_clock','fn_second_overflow','fn_k3_u54_muldiv'},
+             {'fn_timekeeping_init','fn_timekeeping_notify','fn_update_wall_time','fn_do_settimeofday64',
+              'fn_ktime_get_mono_fast_ns','fn_ktime_get_real_fast_ns','fn_do_adjtimex',
+              'fn_random_get_entropy_fallback','g_timekeeper_data','g_timekeeping_suspended'}),
             ('arch/k3/lib','time_read',{'g_timekeeper_data','g_timekeeping_suspended','fn_warn_slowpath_fmt',
                                         'fn_k3_timespec64_add_ns','fn_k3_u54_muladd_shr_wrap','fn_k3_s54_combine'},
              {'fn_ktime_get_real_ts64','fn_ktime_get','fn_ktime_get_raw','fn_ktime_get_with_offset',

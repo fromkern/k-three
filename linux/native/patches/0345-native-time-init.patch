@@ -1,0 +1,300 @@
+--- a/kernel/time/timekeeping.h
++++ b/kernel/time/timekeeping.h
+@@ -11,5 +11,5 @@
+ 
+ extern int timekeeping_valid_for_hres(void);
+-extern u64 timekeeping_max_deferment(void);
++extern k3_clock_count_t timekeeping_max_deferment(void);
+ extern void timekeeping_warp_clock(void);
+ extern int timekeeping_suspend(void);
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -1917,4 +1917,41 @@
+ EXPORT_SYMBOL_GPL(timekeeping_clocksource_has_base);
+ 
++#ifdef __K3_NATIVE_T27__
++static struct timespec64 tk_sub_time(struct timespec64 a, struct timespec64 b)
++{
++	struct timespec64 result;
++
++	if (!k3_timespec64_sub(&a, &b, &result))
++		__builtin_trap();
++	return result;
++}
++
++static struct timespec64 tk_add_time(struct timespec64 a, struct timespec64 b)
++{
++	struct timespec64 result;
++
++	if (!k3_timespec64_add(&a, &b, &result))
++		__builtin_trap();
++	return result;
++}
++
++static bool tk_nonzero(const struct timespec64 *ts)
++{
++	return ts->tv_sec.high || ts->tv_sec.low || ts->tv_nsec;
++}
++
++static struct timespec64 tk_elapsed(clock_cycle_t ns)
++{
++	struct timespec64 ts = { 0 };
++
++	if (!k3_timespec64_add_ns(&ts, &ns))
++		__builtin_trap();
++	return ts;
++}
++#else
++#define tk_sub_time timespec64_sub
++#define tk_add_time timespec64_add
++#endif
++
+ /**
+  * do_settimeofday64 - Sets the time of day.
+@@ -1936,5 +1973,5 @@
+ 
+ 		xt = tk_xtime(tks);
+-		ts_delta = timespec64_sub(*ts, xt);
++		ts_delta = tk_sub_time(*ts, xt);
+ 
+ 		if (timespec64_compare(&tks->wall_to_monotonic, &ts_delta) > 0) {
+@@ -1943,5 +1980,5 @@
+ 		}
+ 
+-		tk_set_wall_to_mono(tks, timespec64_sub(tks->wall_to_monotonic, ts_delta));
++		tk_set_wall_to_mono(tks, tk_sub_time(tks->wall_to_monotonic, ts_delta));
+ 		tk_set_xtime(tks, ts);
+ 		timekeeping_update_from_shadow(&tk_core, TK_UPDATE_ALL);
+@@ -1981,5 +2018,14 @@
+ 	if (timekeeper_is_core_tk(tks)) {
+ 		/* Make sure the proposed value is valid */
+-		tmp = timespec64_add(tk_xtime(tks), *ts);
++#ifdef __K3_NATIVE_T27__
++		struct timespec64 xt = tk_xtime(tks);
++
++		if (!k3_timespec64_add(&xt, ts, &tmp)) {
++			timekeeping_restore_shadow(tkd);
++			return -EINVAL;
++		}
++#else
++		tmp = tk_add_time(tk_xtime(tks), *ts);
++#endif
+ 		if (timespec64_compare(&tks->wall_to_monotonic, ts) > 0 ||
+ 		    !timespec64_valid_settod(&tmp)) {
+@@ -1989,5 +2035,5 @@
+ 
+ 		tk_xtime_add(tks, ts);
+-		tk_set_wall_to_mono(tks, timespec64_sub(tks->wall_to_monotonic, *ts));
++		tk_set_wall_to_mono(tks, tk_sub_time(tks->wall_to_monotonic, *ts));
+ 	} else {
+ 		struct tk_read_base *tkr_mono = &tks->tkr_mono;
+@@ -1996,4 +2042,12 @@
+ 		tk_update_ktime_data(tks);
+ 		/* Get the current time */
++#ifdef __K3_NATIVE_T27__
++		ktime_t zero = { 0, 0 }, sum;
++
++		now = k3_hrtimer_sum(tkr_mono->base, k3_hrtimer_from_ns(timekeeping_get_ns(tkr_mono)), false);
++		offs = k3_hrtimer_sum(tks->offs_aux, timespec64_to_ktime(*ts), false);
++		sum = k3_hrtimer_sum(now, offs, false);
++		if (k3_s54_compare(&sum, &zero) < 0) {
++#else
+ 		now = ktime_add_ns(tkr_mono->base, timekeeping_get_ns(tkr_mono));
+ 		/* Add the relative offset change */
+@@ -2002,4 +2056,5 @@
+ 		/* Prevent that the resulting time becomes negative */
+ 		if (ktime_add(now, offs) < 0) {
++#endif
+ 			timekeeping_restore_shadow(tkd);
+ 			return -EINVAL;
+@@ -2053,5 +2108,14 @@
+ 
+ 		persistent_clock_is_local = 1;
++#ifdef __K3_NATIVE_T27__
++		time64_t minutes = { sys_tz.tz_minuteswest, 0 };
++		clock_cycle_t mag, scale = { 60, 0 };
++		int negative = k3_s54_magnitude(&minutes, &mag);
++
++		k3_u54_mul_wrap(&mag, &scale, &mag);
++		k3_s54_from_magnitude(&mag, negative, &adjust.tv_sec);
++#else
+ 		adjust.tv_sec = sys_tz.tz_minuteswest * 60;
++#endif
+ 		adjust.tv_nsec = 0;
+ 		timekeeping_inject_offset(&adjust);
+@@ -2062,8 +2126,14 @@
+  * __timekeeping_set_tai_offset - Sets the TAI offset from UTC and monotonic
+  */
+-static void __timekeeping_set_tai_offset(struct timekeeper *tk, s32 tai_offset)
++static void __timekeeping_set_tai_offset(struct timekeeper *tk, tk_tai_t tai_offset)
+ {
+ 	tk->tai_offset = tai_offset;
++#ifdef __K3_NATIVE_T27__
++	struct timespec64 tai = { { tai_offset, 0 }, 0 };
++
++	tk->offs_tai = k3_hrtimer_sum(tk->offs_real, timespec64_to_ktime(tai), false);
++#else
+ 	tk->offs_tai = ktime_add(tk->offs_real, ktime_set(tai_offset, 0));
++#endif
+ }
+ 
+@@ -2175,5 +2245,9 @@
+ {
+ 	/* Invalidate time stamp */
++#ifdef __K3_NATIVE_T27__
++	ts->tv_sec = (time64_t){ -1, 0 };
++#else
+ 	ts->tv_sec = -1;
++#endif
+ 	ts->tv_nsec = 0;
+ 
+@@ -2220,9 +2294,9 @@
+  * timekeeping_max_deferment - Returns max time the clocksource can be deferred
+  */
+-u64 timekeeping_max_deferment(void)
++k3_clock_count_t timekeeping_max_deferment(void)
+ {
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+ 	unsigned int seq;
+-	u64 ret;
++	k3_clock_count_t ret;
+ 
+ 	do {
+@@ -2248,5 +2322,9 @@
+ void __weak read_persistent_clock64(struct timespec64 *ts)
+ {
++#ifdef __K3_NATIVE_T27__
++	ts->tv_sec = (time64_t){ 0, 0 };
++#else
+ 	ts->tv_sec = 0;
++#endif
+ 	ts->tv_nsec = 0;
+ }
+@@ -2270,5 +2348,9 @@
+ {
+ 	read_persistent_clock64(wall_time);
++#ifdef __K3_NATIVE_T27__
++	*boot_offset = tk_elapsed(local_clock());
++#else
+ 	*boot_offset = ns_to_timespec64(local_clock());
++#endif
+ }
+ 
+@@ -2312,8 +2394,14 @@
+ 
+ 	read_persistent_wall_and_boot_offset(&wall_time, &boot_offset);
++#ifdef __K3_NATIVE_T27__
++	if (timespec64_valid_settod(&wall_time) && tk_nonzero(&wall_time)) {
++		persistent_clock_exists = true;
++	} else if (tk_nonzero(&wall_time)) {
++#else
+ 	if (timespec64_valid_settod(&wall_time) &&
+ 	    timespec64_to_ns(&wall_time) > 0) {
+ 		persistent_clock_exists = true;
+ 	} else if (timespec64_to_ns(&wall_time) != 0) {
++#endif
+ 		pr_warn("Persistent clock returned invalid value");
+ 		wall_time = (struct timespec64){0};
+@@ -2327,5 +2415,5 @@
+ 	 * wall time + wall_to_mono = boot time
+ 	 */
+-	wall_to_mono = timespec64_sub(boot_offset, wall_time);
++	wall_to_mono = tk_sub_time(boot_offset, wall_time);
+ 
+ 	clock = clocksource_default_clock();
+@@ -2340,5 +2428,9 @@
+ 
+ 	tk_set_xtime(tks, &wall_time);
++#ifdef __K3_NATIVE_T27__
++	tks->raw_sec = (time64_t){ 0, 0 };
++#else
+ 	tks->raw_sec = 0;
++#endif
+ 
+ 	tk_set_wall_to_mono(tks, wall_to_mono);
+@@ -2368,5 +2460,5 @@
+ 	}
+ 	tk_xtime_add(tk, delta);
+-	tk_set_wall_to_mono(tk, timespec64_sub(tk->wall_to_monotonic, *delta));
++	tk_set_wall_to_mono(tk, tk_sub_time(tk->wall_to_monotonic, *delta));
+ 	tk_update_sleep_time(tk, timespec64_to_ktime(*delta));
+ 	tk_debug_account_sleep_time(delta);
+@@ -2445,5 +2537,5 @@
+ 	struct timespec64 ts_new, ts_delta;
+ 	bool inject_sleeptime = false;
+-	u64 cycle_now, nsec;
++	clock_cycle_t cycle_now, nsec;
+ 	unsigned long flags;
+ 
+@@ -2469,9 +2561,14 @@
+ 	cycle_now = tk_clock_read(&tks->tkr_mono);
+ 	nsec = clocksource_stop_suspend_timing(clock, cycle_now);
++#ifdef __K3_NATIVE_T27__
++	if (nsec.low || nsec.high) {
++		ts_delta = tk_elapsed(nsec);
++#else
+ 	if (nsec > 0) {
+ 		ts_delta = ns_to_timespec64(nsec);
++#endif
+ 		inject_sleeptime = true;
+ 	} else if (timespec64_compare(&ts_new, &timekeeping_suspend_time) > 0) {
+-		ts_delta = timespec64_sub(ts_new, timekeeping_suspend_time);
++		ts_delta = tk_sub_time(ts_new, timekeeping_suspend_time);
+ 		inject_sleeptime = true;
+ 	}
+@@ -2486,5 +2583,9 @@
+ 	tks->tkr_raw.cycle_last  = cycle_now;
+ 
++#ifdef __K3_NATIVE_T27__
++	tks->ntp_error = (tk_error_t){ 0, 0 };
++#else
+ 	tks->ntp_error = 0;
++#endif
+ 	timekeeping_suspended = 0;
+ 	timekeeping_update_from_shadow(&tk_core, TK_CLOCK_WAS_SET);
+@@ -2511,5 +2612,5 @@
+ 	struct clocksource *curr_clock;
+ 	unsigned long flags;
+-	u64 cycle_now;
++	clock_cycle_t cycle_now;
+ 
+ 	read_persistent_clock64(&timekeeping_suspend_time);
+@@ -2520,5 +2621,9 @@
+ 	 * value returned, update the persistent_clock_exists flag.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (tk_nonzero(&timekeeping_suspend_time))
++#else
+ 	if (timekeeping_suspend_time.tv_sec || timekeeping_suspend_time.tv_nsec)
++#endif
+ 		persistent_clock_exists = true;
+ 
+@@ -2545,7 +2650,12 @@
+ 		 * and persistent_clock time stays close to constant.
+ 		 */
+-		delta = timespec64_sub(tk_xtime(tks), timekeeping_suspend_time);
+-		delta_delta = timespec64_sub(delta, old_delta);
++		delta = tk_sub_time(tk_xtime(tks), timekeeping_suspend_time);
++		delta_delta = tk_sub_time(delta, old_delta);
++#ifdef __K3_NATIVE_T27__
++		if (delta_delta.tv_sec.high || delta_delta.tv_sec.low <= -2 ||
++		    delta_delta.tv_sec.low >= 2) {
++#else
+ 		if (abs(delta_delta.tv_sec) >= 2) {
++#endif
+ 			/*
+ 			 * if delta_delta is too large, assume time correction
+@@ -2556,5 +2666,5 @@
+ 			/* Otherwise try to adjust old_system to compensate */
+ 			timekeeping_suspend_time =
+-				timespec64_add(timekeeping_suspend_time, delta_delta);
++				tk_add_time(timekeeping_suspend_time, delta_delta);
+ 		}
+ 	}
+@@ -2772,5 +2882,5 @@
+ 			ts.tv_nsec = 0;
+ 			tk_set_wall_to_mono(tk,
+-				timespec64_sub(tk->wall_to_monotonic, ts));
++				tk_sub_time(tk->wall_to_monotonic, ts));
+ 
+ 			__timekeeping_set_tai_offset(tk, tk->tai_offset - leap);
