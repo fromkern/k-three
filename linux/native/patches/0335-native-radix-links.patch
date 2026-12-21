@@ -1,0 +1,239 @@
+--- a/include/linux/radix-tree.h
++++ b/include/linux/radix-tree.h
+@@ -55,6 +55,10 @@
+ static inline bool radix_tree_is_internal_node(void *ptr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return xa_is_internal(ptr);
++#else
+ 	return ((unsigned long)ptr & RADIX_TREE_ENTRY_MASK) ==
+ 				RADIX_TREE_INTERNAL_NODE;
++#endif
+ }
+ 
+@@ -68,10 +72,18 @@
+ #define RADIX_TREE_TAG_LONGS	XA_MARK_LONGS
+ 
++#ifdef __K3_NATIVE_T27__
++#define RADIX_TREE_INDEX_BITS 27
++#else
+ #define RADIX_TREE_INDEX_BITS  (8 /* CHAR_BIT */ * sizeof(unsigned long))
++#endif
+ #define RADIX_TREE_MAX_PATH (DIV_ROUND_UP(RADIX_TREE_INDEX_BITS, \
+ 					  RADIX_TREE_MAP_SHIFT))
+ 
+ /* The IDR tag is stored in the low bits of xa_flags */
++#ifdef __K3_NATIVE_T27__
++#define ROOT_IS_IDR XA_FLAGS_TRACK_FREE
++#else
+ #define ROOT_IS_IDR	((__force gfp_t)4)
++#endif
+ /* The top bits of xa_flags are used to store the root tags */
+ #define ROOT_TAG_SHIFT	(__GFP_BITS_SHIFT)
+@@ -214,5 +226,9 @@
+ static inline int radix_tree_exception(void *arg)
+ {
++#ifdef __K3_NATIVE_T27__
++	return unlikely((unsigned long)arg % K3_XA_ALIGN);
++#else
+ 	return unlikely((unsigned long)arg & RADIX_TREE_ENTRY_MASK);
++#endif
+ }
+ 
+--- a/lib/radix-tree.c
++++ b/lib/radix-tree.c
+@@ -10,4 +10,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/bitmap.h>
+ #include <linux/bitops.h>
+@@ -52,5 +55,9 @@
+  * signed integers, not unsigned longs.
+  */
++#ifdef __K3_NATIVE_T27__
++#define IDR_INDEX_BITS 27
++#else
+ #define IDR_INDEX_BITS		(8 /* CHAR_BIT */ * sizeof(int) - 1)
++#endif
+ #define IDR_MAX_PATH		(DIV_ROUND_UP(IDR_INDEX_BITS, \
+ 						RADIX_TREE_MAP_SHIFT))
+@@ -67,10 +74,18 @@
+ static inline struct radix_tree_node *entry_to_node(void *ptr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return xa_to_node(ptr);
++#else
+ 	return (void *)((unsigned long)ptr & ~RADIX_TREE_INTERNAL_NODE);
++#endif
+ }
+ 
+ static inline void *node_to_entry(void *ptr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return xa_mk_node(ptr);
++#else
+ 	return (void *)((unsigned long)ptr | RADIX_TREE_INTERNAL_NODE);
++#endif
+ }
+ 
+@@ -86,5 +101,9 @@
+ 			struct radix_tree_node **nodep, unsigned long index)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int offset = (index >> parent->shift) % RADIX_TREE_MAP_SIZE;
++#else
+ 	unsigned int offset = (index >> parent->shift) & RADIX_TREE_MAP_MASK;
++#endif
+ 	void __rcu **entry = rcu_dereference_raw(parent->slots[offset]);
+ 
+@@ -95,5 +114,9 @@
+ static inline gfp_t root_gfp_mask(const struct radix_tree_root *root)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_flags_word_clear(root->xa_flags & __GFP_BITS_MASK, GFP_ZONEMASK);
++#else
+ 	return root->xa_flags & (__GFP_BITS_MASK & ~GFP_ZONEMASK);
++#endif
+ }
+ 
+@@ -123,10 +146,18 @@
+ static inline void root_tag_clear(struct radix_tree_root *root, unsigned tag)
+ {
++#ifdef __K3_NATIVE_T27__
++	root->xa_flags = k3_flags_word_clear(root->xa_flags, XA_FLAGS_MARK(tag));
++#else
+ 	root->xa_flags &= (__force gfp_t)~(1 << (tag + ROOT_TAG_SHIFT));
++#endif
+ }
+ 
+ static inline void root_tag_clear_all(struct radix_tree_root *root)
+ {
++#ifdef __K3_NATIVE_T27__
++	root->xa_flags &= __GFP_BITS_MASK;
++#else
+ 	root->xa_flags &= (__force gfp_t)((1 << ROOT_TAG_SHIFT) - 1);
++#endif
+ }
+ 
+@@ -181,4 +212,7 @@
+ 			 unsigned long offset)
+ {
++#ifdef __K3_NATIVE_T27__
++	return find_next_bit(node->tags[tag], RADIX_TREE_MAP_SIZE, offset);
++#else
+ 	const unsigned long *addr = node->tags[tag];
+ 
+@@ -199,9 +233,14 @@
+ 	}
+ 	return RADIX_TREE_MAP_SIZE;
++#endif
+ }
+ 
+ static unsigned int iter_offset(const struct radix_tree_iter *iter)
+ {
++#ifdef __K3_NATIVE_T27__
++	return iter->index % RADIX_TREE_MAP_SIZE;
++#else
+ 	return iter->index & RADIX_TREE_MAP_MASK;
++#endif
+ }
+ 
+@@ -211,5 +250,11 @@
+ static inline unsigned long shift_maxindex(unsigned int shift)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (shift >= RADIX_TREE_INDEX_BITS - RADIX_TREE_MAP_SHIFT)
++		return ULONG_MAX;
+ 	return (RADIX_TREE_MAP_SIZE << shift) - 1;
++#else
++	return (RADIX_TREE_MAP_SIZE << shift) - 1;
++#endif
+ }
+ 
+@@ -223,5 +268,11 @@
+ 				unsigned long offset)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long span = node_maxindex(node) + 1UL;
++	unsigned long base = span ? index - index % span : 0;
++	return base + (offset << node->shift);
++#else
+ 	return (index & ~node_maxindex(node)) + (offset << node->shift);
++#endif
+ }
+ 
+@@ -330,5 +381,9 @@
+ 	 * they should never be accounted to any particular memory cgroup.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	gfp_mask = k3_flags_word_clear(gfp_mask, __GFP_ACCOUNT);
++#else
+ 	gfp_mask &= ~__GFP_ACCOUNT;
++#endif
+ 
+ 	local_lock(&radix_tree_preloads.lock);
+@@ -442,5 +497,9 @@
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		BUG_ON(shift > RADIX_TREE_INDEX_BITS);
++#else
+ 		BUG_ON(shift > BITS_PER_LONG);
++#endif
+ 		if (radix_tree_is_internal_node(entry)) {
+ 			entry_to_node(entry)->parent = node;
+@@ -1219,6 +1278,10 @@
+ 						break;
+ 				}
++#ifdef __K3_NATIVE_T27__
++			index = next_index(index, node, offset);
++#else
+ 			index &= ~node_maxindex(node);
+ 			index += offset << node->shift;
++#endif
+ 			/* Overflow after ~0UL */
+ 			if (!index)
+@@ -1236,6 +1299,11 @@
+ 
+ 	/* Update the iterator state */
++#ifdef __K3_NATIVE_T27__
++	iter->index = next_index(index, node, 0) + offset;
++	iter->next_index = next_index(index, node, RADIX_TREE_MAP_SIZE);
++#else
+ 	iter->index = (index &~ node_maxindex(node)) | offset;
+ 	iter->next_index = (index | node_maxindex(node)) + 1;
++#endif
+ 	iter->node = node;
+ 
+@@ -1545,5 +1613,9 @@
+ 	iter->index = start;
+ 	if (node)
++#ifdef __K3_NATIVE_T27__
++		iter->next_index = 1 + min(max, next_index(start, node, RADIX_TREE_MAP_SIZE) - 1UL);
++#else
+ 		iter->next_index = 1 + min(max, (start | node_maxindex(node)));
++#endif
+ 	else
+ 		iter->next_index = 1;
+@@ -1604,9 +1676,18 @@
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	BUILD_BUG_ON(RADIX_TREE_MAX_TAGS + __GFP_BITS_SHIFT > 27);
++	BUILD_BUG_ON((ROOT_IS_IDR & GFP_ZONEMASK) != ROOT_IS_IDR);
++#else
+ 	BUILD_BUG_ON(RADIX_TREE_MAX_TAGS + __GFP_BITS_SHIFT > 32);
+ 	BUILD_BUG_ON(ROOT_IS_IDR & ~GFP_ZONEMASK);
++#endif
+ 	BUILD_BUG_ON(XA_CHUNK_SIZE > 255);
+ 	radix_tree_node_cachep = kmem_cache_create("radix_tree_node",
++#ifdef __K3_NATIVE_T27__
++			sizeof(struct radix_tree_node), K3_XA_ALIGN,
++#else
+ 			sizeof(struct radix_tree_node), 0,
++#endif
+ 			SLAB_PANIC | SLAB_RECLAIM_ACCOUNT,
+ 			radix_tree_node_ctor);

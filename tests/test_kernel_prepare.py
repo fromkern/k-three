@@ -1079,6 +1079,19 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    radix=(source/'lib/radix-tree.c').read_text()
+    def radix_part(first,last):
+        i=radix.index(first)
+        return radix[i:radix.index(last,i)]
+    links=radix_part('static inline struct radix_tree_node *entry_to_node','static inline void tag_set')
+    links+=radix_part('static inline void root_tag_set','static inline int any_tag_set')
+    links+=radix_part('static inline unsigned long shift_maxindex','/*\n * This assumes that the caller')
+    links+=radix_part('static unsigned radix_tree_load_root','/*\n *\tExtend a radix tree')
+    links+=radix_part('void *__radix_tree_lookup(', '/**\n *\tradix_tree_lookup_slot')
+    fixture=(ROOT/'tests/linux/k3-radix-links.c').read_text().replace('/* upstream radix links */',links)
+    (source/'arch/k3/lib/k3-radix-links.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-radix-links')
+    extra.append(('k3-radix-links',[start,out/'arch/k3/lib/k3-radix-links.o',*native],2000000))
     maple=(source/'lib/maple_tree.c').read_text()
     def maple_part(first,last):
         i=maple.index(first)
@@ -1304,6 +1317,9 @@ halt
              {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf'}),
             ('lib','timerqueue',{'fn_k3_s54_compare','fn_rb_insert_color','fn_rb_erase','fn_rb_next'},
              {'fn_timerqueue_add','fn_timerqueue_del','fn_timerqueue_iterate_next'}),
+            ('lib','radix-tree',{'fn_find_next_bit','fn_k3_flags_word_clear',
+                                 'fn_call_rcu','fn___kmem_cache_create_args'},
+             {'fn_radix_tree_init','fn_radix_tree_lookup','fn_idr_get_free'}),
             ('lib','maple_tree',{'fn_kmem_cache_alloc_noprof','fn_k3_flags_word_clear',
                                  'fn_call_rcu','fn___kmem_cache_create_args'},
              {'fn_maple_tree_init','fn_mtree_load','fn_mtree_store','fn_mas_walk'}),
