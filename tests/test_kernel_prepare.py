@@ -1271,6 +1271,22 @@ halt
         return hrt[begin:hrt.index('\n}',begin)+2]
     advance=timer_body('static inline int k3_hr_compare(')+'\n'+timer_body('static hrtimer_delta_t k3_hrtimer_advance(')
     build_unit('arch/k3/kernel','jiffies')
+    tk=(source/'kernel/time/timekeeping.c').read_text()
+    ticks=(source/'kernel/time/jiffies.c').read_text()
+    def body(text,signature):
+        pos=text.index(signature)
+        return text[pos:text.index('\n}',pos)+2]+'\n'
+    data=tk[tk.index('struct tk_data {'):tk.index('#ifdef __K3_NATIVE_T27__',tk.index('struct tk_data {'))]
+    parts=[data,'static struct tk_data tk_core;\n',body(ticks,'static clock_cycle_t jiffies_read('),
+           body(tk,'static inline clock_cycle_t tk_clock_read('),
+           body(tk,'static inline clock_cycle_t timekeeping_cycles_to_ns('),
+           body(tk,'#ifdef __K3_NATIVE_T27__\nstatic inline clock_cycle_t timekeeping_get_ns('),
+           tk[tk.index('#define tk_read_add('):tk.index('#else',tk.index('#define tk_read_add('))],
+           body(tk,'void ktime_get_raw_ts64('),body(tk,'ktime_t ktime_get_update_offsets_now(')]
+    fixture=(ROOT/'tests/linux/k3-time-snapshot.c').read_text().replace('/* upstream snapshots */',''.join(parts))
+    (source/'arch/k3/lib/k3-time-snapshot.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-time-snapshot')
+    extra.append(('k3-time-snapshot',[start,out/'arch/k3/lib/k3-time-snapshot.o',out/'arch/k3/kernel/jiffies.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)
@@ -1447,7 +1463,10 @@ halt
             ('arch/k3/lib','time_read',{'g_timekeeper_data','g_timekeeping_suspended','fn_warn_slowpath_fmt',
                                         'fn_k3_timespec64_add_ns','fn_k3_u54_muladd_shr_wrap','fn_k3_s54_combine'},
              {'fn_ktime_get_real_ts64','fn_ktime_get','fn_ktime_get_raw','fn_ktime_get_with_offset',
-              'fn_ktime_get_coarse_with_offset','fn_ktime_mono_to_any','fn_ktime_get_resolution_ns'}),
+              'fn_ktime_get_coarse_with_offset','fn_ktime_mono_to_any','fn_ktime_get_resolution_ns',
+              'fn_ktime_get_ts64','fn_ktime_get_seconds','fn_ktime_get_real_seconds','fn_ktime_get_raw_ts64',
+              'fn_getboottime64','fn_ktime_get_coarse_real_ts64','fn_ktime_get_coarse_real_ts64_mg',
+              'fn_ktime_get_real_ts64_mg','fn_ktime_get_coarse_ts64','fn_ktime_get_update_offsets_now'}),
             ('kernel/time','clocksource',{'fn_timekeeping_notify','fn_clocksource_default_clock',
                                           'fn_clocks_calc_mult_shift','fn_k3_u54_divmod',
                                           'fn_k3_u54_muladd_shr','fn_k3_num_to_str54'},

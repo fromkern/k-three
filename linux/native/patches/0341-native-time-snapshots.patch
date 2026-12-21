@@ -1,0 +1,292 @@
+--- a/include/linux/timekeeper_internal.h
++++ b/include/linux/timekeeper_internal.h
+@@ -158,5 +158,9 @@
+ 	/* Cacheline 1: */
+ 	tk_seconds_t		xtime_sec;
++#ifdef __K3_NATIVE_T27__
++	time64_t		ktime_sec;
++#else
+ 	unsigned long		ktime_sec;
++#endif
+ 	struct timespec64	wall_to_monotonic;
+ 	ktime_t			offs_real;
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -10,4 +10,5 @@
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_hrtimer.h>
++#include <asm/k3_atomic54.h>
+ #include <asm/k3_clock_delta.h>
+ #endif
+@@ -42,6 +43,7 @@
+ #include "tick-internal.h"
+ #include "ntp_internal.h"
++#endif
++#include "timekeeping.h"
+ #include "timekeeping_internal.h"
+-#endif
+ 
+ #define TK_CLEAR_NTP		(1 << 0)
+@@ -212,5 +214,12 @@
+  * such an event occurs, a timestamp can appear to be earlier than a previous one.
+  */
++#endif
++#ifdef K3_TIME_READ_UNIT
++static __cacheline_aligned_in_smp k3_atomic54_t mg_floor;
++#elif !defined(__K3_NATIVE_T27__)
+ static __cacheline_aligned_in_smp atomic64_t mg_floor;
++#endif
++
++#ifndef K3_TIME_READ_UNIT
+ 
+ static inline void tk_normalize_xtime(struct timekeeper *tk)
+@@ -235,4 +244,6 @@
+ }
+ 
++#endif
++
+ static inline struct timespec64 tk_xtime_coarse(const struct timekeeper *tk)
+ {
+@@ -244,4 +255,5 @@
+ }
+ 
++#ifndef K3_TIME_READ_UNIT
+ /*
+  * Update the nanoseconds part for the coarse time keepers. They can't rely
+@@ -1025,9 +1037,4 @@
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_raw);
+-#undef tk_read_add
+-#undef tk_read_add_ns
+-#endif
+-
+-#ifndef K3_TIME_READ_UNIT
+ 
+ /**
+@@ -1044,5 +1051,5 @@
+ 	struct timespec64 tomono;
+ 	unsigned int seq;
+-	u64 nsec;
++	clock_cycle_t nsec;
+ 
+ 	WARN_ON(timekeeping_suspended);
+@@ -1056,7 +1063,13 @@
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
++#ifdef __K3_NATIVE_T27__
++	ts->tv_nsec = 0;
++	if (!k3_timespec64_add(ts, &tomono, ts) || !k3_timespec64_add_ns(ts, &nsec))
++		__builtin_trap();
++#else
+ 	ts->tv_sec += tomono.tv_sec;
+ 	ts->tv_nsec = 0;
+ 	timespec64_add_ns(ts, nsec + tomono.tv_nsec);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_ts64);
+@@ -1075,6 +1088,18 @@
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+ 
++#ifdef __K3_NATIVE_T27__
++	time64_t seconds;
++	unsigned int seq;
++
++	WARN_ON(timekeeping_suspended);
++	do {
++		seq = read_seqcount_begin(&tk_core.seq);
++		seconds = tk->ktime_sec;
++	} while (read_seqcount_retry(&tk_core.seq, seq));
++	return seconds;
++#else
+ 	WARN_ON(timekeeping_suspended);
+ 	return tk->ktime_sec;
++#endif
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_seconds);
+@@ -1096,6 +1121,8 @@
+ 	unsigned int seq;
+ 
++#ifndef __K3_NATIVE_T27__
+ 	if (IS_ENABLED(CONFIG_64BIT))
+ 		return tk->xtime_sec;
++#endif
+ 
+ 	do {
+@@ -1109,4 +1136,7 @@
+ EXPORT_SYMBOL_GPL(ktime_get_real_seconds);
+ 
++#endif
++
++#ifndef K3_TIME_READ_UNIT
+ /**
+  * __ktime_get_real_seconds - Unprotected access to CLOCK_REALTIME seconds
+@@ -1724,4 +1754,7 @@
+ }
+ 
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(K3_TIME_READ_UNIT)
+ /**
+  * ktime_get_raw_ts64 - Returns the raw monotonic time in a timespec
+@@ -1734,5 +1767,5 @@
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+ 	unsigned int seq;
+-	u64 nsecs;
++	clock_cycle_t nsecs;
+ 
+ 	do {
+@@ -1744,7 +1777,15 @@
+ 
+ 	ts->tv_nsec = 0;
++#ifdef __K3_NATIVE_T27__
++	if (!k3_timespec64_add_ns(ts, &nsecs))
++		__builtin_trap();
++#else
+ 	timespec64_add_ns(ts, nsecs);
++#endif
+ }
+ EXPORT_SYMBOL(ktime_get_raw_ts64);
++#endif
++
++#ifndef K3_TIME_READ_UNIT
+ 
+ /**
+@@ -2492,4 +2533,7 @@
+ }
+ 
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(K3_TIME_READ_UNIT)
+ /**
+  * getboottime64 - Return the real time of system boot.
+@@ -2511,5 +2555,9 @@
+ 	do {
+ 		seq = read_seqcount_begin(&tk_core.seq);
++#ifdef __K3_NATIVE_T27__
++		t = k3_hrtimer_sum(tk->offs_real, tk->offs_boot, true);
++#else
+ 		t = ktime_sub(tk->offs_real, tk->offs_boot);
++#endif
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
+@@ -2543,5 +2591,9 @@
+ {
+ 	struct timekeeper *tk = &tk_core.timekeeper;
++#ifdef __K3_NATIVE_T27__
++	ktime_t floor = k3_atomic54_read(&mg_floor);
++#else
+ 	u64 floor = atomic64_read(&mg_floor);
++#endif
+ 	ktime_t f_real, offset, coarse;
+ 	unsigned int seq;
+@@ -2554,6 +2606,10 @@
+ 
+ 	coarse = timespec64_to_ktime(*ts);
+-	f_real = ktime_add(floor, offset);
++	f_real = tk_read_add(floor, offset);
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&f_real, &coarse) > 0)
++#else
+ 	if (ktime_after(f_real, coarse))
++#endif
+ 		*ts = ktime_to_timespec64(f_real);
+ }
+@@ -2581,8 +2637,12 @@
+ {
+ 	struct timekeeper *tk = &tk_core.timekeeper;
++#ifdef __K3_NATIVE_T27__
++	ktime_t old = k3_atomic54_read(&mg_floor);
++#else
+ 	ktime_t old = atomic64_read(&mg_floor);
++#endif
+ 	ktime_t offset, mono;
+ 	unsigned int seq;
+-	u64 nsecs;
++	clock_cycle_t nsecs;
+ 
+ 	do {
+@@ -2595,5 +2655,5 @@
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
+-	mono = ktime_add_ns(mono, nsecs);
++	mono = tk_read_add_ns(mono, nsecs);
+ 
+ 	/*
+@@ -2604,7 +2664,16 @@
+ 	 * the swap.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_atomic54_try_cmpxchg(&mg_floor, &old, mono)) {
++#else
+ 	if (atomic64_try_cmpxchg(&mg_floor, &old, mono)) {
++#endif
+ 		ts->tv_nsec = 0;
++#ifdef __K3_NATIVE_T27__
++		if (!k3_timespec64_add_ns(ts, &nsecs))
++			__builtin_trap();
++#else
+ 		timespec64_add_ns(ts, nsecs);
++#endif
+ 		timekeeping_inc_mg_floor_swaps();
+ 	} else {
+@@ -2615,5 +2684,5 @@
+ 		 * is enough to effect a change to ctime. Accept it.
+ 		 */
+-		*ts = ktime_to_timespec64(ktime_add(old, offset));
++		*ts = ktime_to_timespec64(tk_read_add(old, offset));
+ 	}
+ }
+@@ -2632,6 +2701,11 @@
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_timespec64_add(&now, &mono, ts))
++		__builtin_trap();
++#else
+ 	set_normalized_timespec64(ts, now.tv_sec + mono.tv_sec,
+ 				  now.tv_nsec + mono.tv_nsec);
++#endif
+ }
+ EXPORT_SYMBOL(ktime_get_coarse_ts64);
+@@ -2665,8 +2739,8 @@
+ {
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+-	u32 cwsseq_orig = *cwsseq;
++	unsigned int cwsseq_orig = *cwsseq;
+ 	unsigned int seq;
+ 	ktime_t base;
+-	u64 nsecs;
++	clock_cycle_t nsecs;
+ 
+ 	do {
+@@ -2675,5 +2749,5 @@
+ 		base = tk->tkr_mono.base;
+ 		nsecs = timekeeping_get_ns(&tk->tkr_mono);
+-		base = ktime_add_ns(base, nsecs);
++		base = tk_read_add_ns(base, nsecs);
+ 
+ 		if (cwsseq_orig != tk->clock_was_set_seq) {
+@@ -2685,6 +2759,11 @@
+ 
+ 		/* Handle leapsecond insertion adjustments */
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_s54_compare(&base, &tk->next_leap_ktime) >= 0))
++			*offs_real = k3_hrtimer_sum(tk->offs_real, (ktime_t){ NSEC_PER_SEC, 0 }, true);
++#else
+ 		if (unlikely(base >= tk->next_leap_ktime))
+ 			*offs_real = ktime_sub(tk->offs_real, ktime_set(1, 0));
++#endif
+ 
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+@@ -2692,5 +2771,10 @@
+ 	return base;
+ }
+-
++#endif
++
++#ifndef K3_TIME_READ_UNIT
++
++#undef tk_read_add
++#undef tk_read_add_ns
+ /*
+  * timekeeping_validate_timex - Ensures the timex is ok for use in do_adjtimex
