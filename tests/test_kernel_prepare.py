@@ -1335,6 +1335,19 @@ halt
     (source/'arch/k3/lib/k3-time-adjust.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-time-adjust')
     extra.append(('k3-time-adjust',[start,out/'arch/k3/lib/k3-time-adjust.o',*native],2000000))
+    ntp=(source/'kernel/time/ntp.c').read_text()
+    parts=[ntp[ntp.index('#ifdef __K3_NATIVE_T27__'):ntp.index('#include "ntp_internal.h"')],
+           ntp[ntp.index('struct ntp_data {'):ntp.index('#define MAX_TICKADJ')]]
+    start_pps=ntp.index('#else /* !CONFIG_NTP_PPS */')
+    parts.append(ntp[ntp.index('\n',start_pps):ntp.index('#endif /* CONFIG_NTP_PPS */',start_pps)])
+    for sig in ('static void ntp_update_frequency(', 'static time64_t ntp_pll_delta(',
+                'static void __ntp_clear(', 'void ntp_clear(', 'k3_clock_count_t ntp_tick_length(',
+                'ktime_t ntp_get_next_leap(', 'static time64_t ntp_leap_boundary('):
+        parts.append(body(ntp,sig))
+    fixture=(ROOT/'tests/linux/k3-ntp.c').read_text().replace('/* upstream NTP */',''.join(parts))
+    (source/'arch/k3/lib/k3-ntp.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-ntp')
+    extra.append(('k3-ntp',[start,out/'arch/k3/lib/k3-ntp.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)
@@ -1508,6 +1521,10 @@ halt
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
+            ('kernel/time','ntp',{'fn_k3_flags_word_clear','fn_k3_s54_divmod','fn_k3_u54_muldiv',
+                                  'fn_kstrtoll','fn_ktime_get_ntp_seconds'},
+             {'fn_ntp_init','fn_ntp_clear','fn_ntp_tick_length','fn_ntp_get_next_leap','fn_second_overflow',
+              'fn_ntp_adjtimex'}),
             ('kernel/time','timekeeping',{'fn_ntp_init','fn_ntp_tick_length','fn_ntp_get_next_leap',
                                           'fn_clocksource_default_clock','fn_second_overflow','fn_k3_u54_muldiv'},
              {'fn_timekeeping_init','fn_timekeeping_notify','fn_update_wall_time','fn_do_settimeofday64',

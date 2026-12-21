@@ -1,0 +1,697 @@
+--- a/kernel/time/ntp.c
++++ b/kernel/time/ntp.c
+@@ -17,8 +17,32 @@
+ #include <linux/mm.h>
+ #include <linux/module.h>
++#if defined(CONFIG_GENERIC_CMOS_UPDATE) || defined(CONFIG_RTC_SYSTOHC)
+ #include <linux/rtc.h>
++#endif
+ #include <linux/audit.h>
+ #include <linux/timekeeper_internal.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#include <asm/k3_ntp.h>
++#include <asm/k3_hrtimer.h>
++#if defined(CONFIG_NTP_PPS) || NTP_SCALE_SHIFT != 32
++#error K3 requires the 32-trit NTP fraction without PPS
++#endif
++/* Preserve the protocol's phase limit in microseconds. */
++#undef NTP_PHASE_LIMIT
++#define NTP_PHASE_LIMIT ((MAXPHASE / NSEC_PER_USEC) * 32L)
++typedef time64_t ntp_value_t;
++typedef time64_t ntp_adjust_t;
++typedef int ntp_tai_t;
++#define NTP_NEVER ((time64_t)K3_TIME_MAX_INIT)
++#define NTP_ZERO ((time64_t){ 0, 0 })
++#else
++typedef s64 ntp_value_t;
++typedef long ntp_adjust_t;
++typedef s32 ntp_tai_t;
++#define NTP_NEVER TIME64_MAX
++#define NTP_ZERO 0
++#endif
+ #include "ntp_internal.h"
+ #include "timekeeping_internal.h"
+@@ -59,16 +83,16 @@
+ struct ntp_data {
+ 	unsigned long		tick_usec;
+-	u64			tick_length;
+-	u64			tick_length_base;
++	k3_clock_count_t	tick_length;
++	k3_clock_count_t	tick_length_base;
+ 	int			time_state;
+ 	int			time_status;
+-	s64			time_offset;
++	ntp_value_t		time_offset;
+ 	long			time_constant;
+ 	long			time_maxerror;
+ 	long			time_esterror;
+-	s64			time_freq;
++	ntp_value_t		time_freq;
+ 	time64_t		time_reftime;
+-	long			time_adjust;
+-	s64			ntp_tick_adj;
++	ntp_adjust_t		time_adjust;
++	ntp_value_t		ntp_tick_adj;
+ 	time64_t		ntp_next_leap_sec;
+ #ifdef CONFIG_NTP_PPS
+@@ -96,10 +120,98 @@
+ 		.time_maxerror		= NTP_PHASE_LIMIT,
+ 		.time_esterror		= NTP_PHASE_LIMIT,
++#ifdef __K3_NATIVE_T27__
++		.ntp_next_leap_sec	= K3_TIME_MAX_INIT,
++#else
+ 		.ntp_next_leap_sec	= TIME64_MAX,
++#endif
+ 	},
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++/* Signed nanoseconds with 32 fractional trits, truncated toward zero.
++ * The PLL and FLL gains are numerical constants of the upstream filter.
++ */
++static time64_t ntp_ratio(time64_t value, unsigned long numerator, unsigned long denominator)
++{
++	clock_cycle_t mag, quotient, n = { numerator, 0 }, d = { denominator, 0 };
++	int negative = k3_s54_magnitude(&value, &mag);
++	time64_t result;
++
++	if (!k3_u54_muldiv(&mag, &n, &d, &quotient))
++		__builtin_trap();
++	k3_s54_from_magnitude(&quotient, negative, &result);
++	return result;
++}
++
++static time64_t ntp_scaled(long ns)
++{
++	/* 3^32 = 243 * 3^27. */
++	if (ns > LONG_MAX / 243 || ns < -(LONG_MAX / 243))
++		__builtin_trap();
++	return (time64_t){ 0, ns * 243 };
++}
++
++static time64_t ntp_sum(time64_t a, time64_t b, bool subtract)
++{
++	time64_t result;
++
++	if (!k3_s54_combine(&a, &b, subtract, 0, &result))
++		__builtin_trap();
++	return result;
++}
++
++static long ntp_bound(time64_t value, long lo, long hi)
++{
++	if (value.high < 0 || (!value.high && value.low < lo))
++		return lo;
++	if (value.high > 0 || value.low > hi)
++		return hi;
++	return value.low;
++}
++
++static time64_t ntp_limit_frequency(time64_t value)
++{
++	time64_t upper = ntp_scaled(MAXFREQ), lower = ntp_scaled(-MAXFREQ);
++
++	if (k3_s54_compare(&value, &lower) < 0)
++		return lower;
++	if (k3_s54_compare(&value, &upper) > 0)
++		return upper;
++	return value;
++}
++
++/* Reverse the exact UAPI scale, truncating toward zero. */
++static time64_t ntp_export_ratio(time64_t value, unsigned long numerator, unsigned long high)
++{
++	clock_cycle_t mag, quotient, n = { numerator, 0 }, d = { 0, high };
++	int negative = k3_s54_magnitude(&value, &mag);
++	time64_t result;
++
++	if (!k3_u54_muldiv(&mag, &n, &d, &quotient))
++		__builtin_trap();
++	k3_s54_from_magnitude(&quotient, negative, &result);
++	return result;
++}
++
++static void ntp_add_tick(struct ntp_data *ntpdata, time64_t delta)
++{
++	time64_t prior = k3_hrtimer_from_ns(ntpdata->tick_length);
++	time64_t tick = ntp_sum(prior, delta, false);
++
++	ntpdata->tick_length = k3_ktime_unsigned_ns(tick);
++}
++
++static unsigned long ntp_gain(unsigned int exponent)
++{
++	unsigned long gain = 1;
++
++	while (exponent--)
++		gain *= 2;
++	return gain;
++}
++#endif
++
+ #define SECS_PER_DAY		86400
+-#define MAX_TICKADJ		500LL		/* usecs */
++#define MAX_TICKADJ		500L		/* usecs */
+ #define MAX_TICKADJ_SCALED \
+ 	(((MAX_TICKADJ * NSEC_PER_USEC) << NTP_SCALE_SHIFT) / NTP_INTERVAL_FREQ)
+@@ -215,8 +327,15 @@
+ #else /* !CONFIG_NTP_PPS */
+ 
++#ifdef __K3_NATIVE_T27__
++static inline time64_t ntp_offset_chunk(struct ntp_data *ntpdata, time64_t offset)
++{
++	return ntp_ratio(offset, 1, ntp_gain(SHIFT_PLL + ntpdata->time_constant));
++}
++#else
+ static inline s64 ntp_offset_chunk(struct ntp_data *ntpdata, s64 offset)
+ {
+ 	return shift_right(offset, SHIFT_PLL + ntpdata->time_constant);
+ }
++#endif
+ 
+ static inline void pps_reset_freq_interval(struct ntp_data *ntpdata) {}
+@@ -233,12 +352,12 @@
+ {
+ 	/* PPS is not implemented, so these are zero */
+-	txc->ppsfreq	   = 0;
+-	txc->jitter	   = 0;
++	txc->ppsfreq = NTP_ZERO;
++	txc->jitter = NTP_ZERO;
+ 	txc->shift	   = 0;
+-	txc->stabil	   = 0;
+-	txc->jitcnt	   = 0;
+-	txc->calcnt	   = 0;
+-	txc->errcnt	   = 0;
+-	txc->stbcnt	   = 0;
++	txc->stabil = NTP_ZERO;
++	txc->jitcnt = NTP_ZERO;
++	txc->calcnt = NTP_ZERO;
++	txc->errcnt = NTP_ZERO;
++	txc->stbcnt = NTP_ZERO;
+ }
+ 
+@@ -249,4 +368,18 @@
+  * time_freq:
+  */
++#ifdef __K3_NATIVE_T27__
++static void ntp_update_frequency(struct ntp_data *ntpdata)
++{
++	time64_t second = ntp_scaled(ntpdata->tick_usec * NSEC_PER_USEC * USER_HZ);
++	time64_t prior = k3_hrtimer_from_ns(ntpdata->tick_length_base);
++	time64_t base;
++
++	second = ntp_sum(second, ntpdata->ntp_tick_adj, false);
++	second = ntp_sum(second, ntpdata->time_freq, false);
++	base = ntp_ratio(second, 1, NTP_INTERVAL_FREQ);
++	ntp_add_tick(ntpdata, ntp_sum(base, prior, true));
++	ntpdata->tick_length_base = k3_ktime_unsigned_ns(base);
++}
++#else
+ static void ntp_update_frequency(struct ntp_data *ntpdata)
+ {
+@@ -267,5 +400,71 @@
+ 	ntpdata->tick_length_base	 = new_base;
+ }
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++static time64_t ntp_update_offset_fll(struct ntp_data *ntpdata, time64_t phase, time64_t elapsed)
++{
++	time64_t zero = { 0, 0 }, minimum = { MINSEC, 0 }, maximum = { MAXSEC, 0 };
++	time64_t ratio, rem;
++
++	ntpdata->time_status = k3_flags_word_clear(ntpdata->time_status, STA_MODE);
++	if (k3_s54_compare(&elapsed, &minimum) < 0 ||
++	    (!(ntpdata->time_status & STA_FLL) && k3_s54_compare(&elapsed, &maximum) <= 0))
++		return zero;
++	ntpdata->time_status |= STA_MODE;
++	phase = ntp_ratio(phase, 1, ntp_gain(SHIFT_FLL));
++	k3_s54_divmod(&phase, &elapsed, &ratio, &rem);
++	return ratio;
++}
++
++/* A backwards wall-clock step has no FLL term. Once its PLL term
++ * exceeds twice MAXFREQ, even the opposite frequency limit cannot
++ * change the final clamp. Bound only that out-of-range magnitude.
++ */
++static time64_t ntp_pll_delta(time64_t phase, time64_t elapsed, unsigned long gain)
++{
++	clock_cycle_t ns, secs, quotient, divisor = { 4 * gain * gain, 0 };
++	time64_t limit = ntp_scaled(2 * MAXFREQ), delta;
++	clock_cycle_t bound;
++	bool backward = k3_s54_magnitude(&elapsed, &secs);
++	bool negative = k3_s54_magnitude(&phase, &ns) != backward;
++
++	if (!backward && (secs.high || secs.low > gain))
++		secs = (clock_cycle_t){ gain, 0 };
++	k3_s54_magnitude(&limit, &bound);
++	if (!k3_u54_muldiv(&ns, &secs, &divisor, &quotient) ||
++	    (backward && k3_cycle_after(quotient, bound)))
++		quotient = bound;
++	k3_s54_from_magnitude(&quotient, negative, &delta);
++	return delta;
++}
++
++static void ntp_update_offset(struct ntp_data *ntpdata, time64_t offset)
++{
++	time64_t now, elapsed, phase, freq, pll;
++	long ns;
++	unsigned long gain;
++
++	if (!(ntpdata->time_status & STA_PLL))
++		return;
++	if (ntpdata->time_status & STA_NANO)
++		ns = ntp_bound(offset, -MAXPHASE, MAXPHASE);
++	else
++		ns = ntp_bound(offset, -MAXPHASE / NSEC_PER_USEC,
++			       MAXPHASE / NSEC_PER_USEC) * NSEC_PER_USEC;
++	now = ktime_get_ntp_seconds(ntpdata - tk_ntp_data);
++	elapsed = ntp_sum(now, ntpdata->time_reftime, true);
++	if (ntpdata->time_status & STA_FREQHOLD)
++		elapsed = NTP_ZERO;
++	ntpdata->time_reftime = now;
++	phase = ntp_scaled(ns);
++	freq = ntp_update_offset_fll(ntpdata, phase, elapsed);
++	gain = ntp_gain(SHIFT_PLL + 1 + ntpdata->time_constant);
++	pll = ntp_pll_delta(phase, elapsed, gain);
++	freq = ntp_sum(freq, pll, false);
++	ntpdata->time_freq = ntp_limit_frequency(ntp_sum(freq, ntpdata->time_freq, false));
++	ntpdata->time_offset = ntp_ratio(phase, 1, NTP_INTERVAL_FREQ);
++}
++#else
+ static inline s64 ntp_update_offset_fll(struct ntp_data *ntpdata, s64 offset64, long secs)
+ {
+@@ -331,9 +530,10 @@
+ 	ntpdata->time_offset = div_s64(offset64 << NTP_SCALE_SHIFT, NTP_INTERVAL_FREQ);
+ }
++#endif
+ 
+ static void __ntp_clear(struct ntp_data *ntpdata)
+ {
+ 	/* Stop active adjtime() */
+-	ntpdata->time_adjust	= 0;
++	ntpdata->time_adjust	= NTP_ZERO;
+ 	ntpdata->time_status	|= STA_UNSYNC;
+ 	ntpdata->time_maxerror	= NTP_PHASE_LIMIT;
+@@ -343,7 +543,7 @@
+ 
+ 	ntpdata->tick_length	= ntpdata->tick_length_base;
+-	ntpdata->time_offset	= 0;
+-
+-	ntpdata->ntp_next_leap_sec = TIME64_MAX;
++	ntpdata->time_offset	= NTP_ZERO;
++
++	ntpdata->ntp_next_leap_sec = NTP_NEVER;
+ 	/* Clear PPS state variables */
+ 	pps_clear(ntpdata);
+@@ -360,5 +560,5 @@
+ 
+ 
+-u64 ntp_tick_length(unsigned int tkid)
++k3_clock_count_t ntp_tick_length(unsigned int tkid)
+ {
+ 	return tk_ntp_data[tkid].tick_length;
+@@ -373,4 +573,28 @@
+  *	    leap second is pending. KTIME_MAX otherwise.
+  */
++#ifdef __K3_NATIVE_T27__
++ktime_t ntp_get_next_leap(unsigned int tkid)
++{
++	struct ntp_data *ntpdata = &tk_ntp_data[TIMEKEEPER_CORE];
++
++	if (tkid == TIMEKEEPER_CORE && ntpdata->time_state == TIME_INS &&
++	    (ntpdata->time_status & STA_INS)) {
++		struct timespec64 ts = { 0 };
++
++		ts.tv_sec = ntpdata->ntp_next_leap_sec;
++		return timespec64_to_ktime(ts);
++	}
++	return NTP_NEVER;
++}
++
++static time64_t ntp_leap_boundary(time64_t secs, int deletion)
++{
++	time64_t day = { SECS_PER_DAY, 0 }, q, rem;
++	time64_t sample = ntp_sum(secs, (time64_t){ deletion, 0 }, false);
++
++	k3_s54_divmod(&sample, &day, &q, &rem);
++	return ntp_sum(secs, (time64_t){ SECS_PER_DAY - rem.low, 0 }, false);
++}
++#else
+ ktime_t ntp_get_next_leap(unsigned int tkid)
+ {
+@@ -385,4 +609,5 @@
+ 	return KTIME_MAX;
+ }
++#endif
+ 
+ /*
+@@ -399,7 +624,9 @@
+ {
+ 	struct ntp_data *ntpdata = &tk_ntp_data[tkid];
+-	s64 delta;
++	ntp_value_t delta;
+ 	int leap = 0;
++#ifndef __K3_NATIVE_T27__
+ 	s32 rem;
++#endif
+ 
+ 	/*
+@@ -412,17 +639,30 @@
+ 		if (ntpdata->time_status & STA_INS) {
+ 			ntpdata->time_state = TIME_INS;
++#ifdef __K3_NATIVE_T27__
++			ntpdata->ntp_next_leap_sec = ntp_leap_boundary(secs, 0);
++#else
+ 			div_s64_rem(secs, SECS_PER_DAY, &rem);
+ 			ntpdata->ntp_next_leap_sec = secs + SECS_PER_DAY - rem;
++#endif
+ 		} else if (ntpdata->time_status & STA_DEL) {
+ 			ntpdata->time_state = TIME_DEL;
++#ifdef __K3_NATIVE_T27__
++			ntpdata->ntp_next_leap_sec = ntp_leap_boundary(secs, 1);
++#else
+ 			div_s64_rem(secs + 1, SECS_PER_DAY, &rem);
+ 			ntpdata->ntp_next_leap_sec = secs + SECS_PER_DAY - rem;
++#endif
+ 		}
+ 		break;
+ 	case TIME_INS:
+ 		if (!(ntpdata->time_status & STA_INS)) {
+-			ntpdata->ntp_next_leap_sec = TIME64_MAX;
++			ntpdata->ntp_next_leap_sec = NTP_NEVER;
+ 			ntpdata->time_state = TIME_OK;
+-		} else if (secs == ntpdata->ntp_next_leap_sec) {
++		}
++#ifdef __K3_NATIVE_T27__
++		else if (!k3_s54_compare(&secs, &ntpdata->ntp_next_leap_sec)) {
++#else
++		else if (secs == ntpdata->ntp_next_leap_sec) {
++#endif
+ 			leap = -1;
+ 			ntpdata->time_state = TIME_OOP;
+@@ -432,9 +672,14 @@
+ 	case TIME_DEL:
+ 		if (!(ntpdata->time_status & STA_DEL)) {
+-			ntpdata->ntp_next_leap_sec = TIME64_MAX;
++			ntpdata->ntp_next_leap_sec = NTP_NEVER;
+ 			ntpdata->time_state = TIME_OK;
+-		} else if (secs == ntpdata->ntp_next_leap_sec) {
++		}
++#ifdef __K3_NATIVE_T27__
++		else if (!k3_s54_compare(&secs, &ntpdata->ntp_next_leap_sec)) {
++#else
++		else if (secs == ntpdata->ntp_next_leap_sec) {
++#endif
+ 			leap = 1;
+-			ntpdata->ntp_next_leap_sec = TIME64_MAX;
++			ntpdata->ntp_next_leap_sec = NTP_NEVER;
+ 			ntpdata->time_state = TIME_WAIT;
+ 			pr_notice("Clock: deleting leap second 23:59:59 UTC\n");
+@@ -442,5 +687,5 @@
+ 		break;
+ 	case TIME_OOP:
+-		ntpdata->ntp_next_leap_sec = TIME64_MAX;
++		ntpdata->ntp_next_leap_sec = NTP_NEVER;
+ 		ntpdata->time_state = TIME_WAIT;
+ 		break;
+@@ -462,4 +707,16 @@
+ 
+ 	delta			 = ntp_offset_chunk(ntpdata, ntpdata->time_offset);
++#ifdef __K3_NATIVE_T27__
++	ntpdata->time_offset = ntp_sum(ntpdata->time_offset, delta, true);
++	ntp_add_tick(ntpdata, delta);
++	pps_dec_valid(ntpdata);
++
++	if (ntpdata->time_adjust.low || ntpdata->time_adjust.high) {
++		long step = ntp_bound(ntpdata->time_adjust, -MAX_TICKADJ, MAX_TICKADJ);
++
++		ntpdata->time_adjust = ntp_sum(ntpdata->time_adjust, (time64_t){ step, 0 }, true);
++		ntp_add_tick(ntpdata, ntp_ratio(ntp_scaled(step * NSEC_PER_USEC), 1, NTP_INTERVAL_FREQ));
++	}
++#else
+ 	ntpdata->time_offset	-= delta;
+ 	ntpdata->tick_length	+= delta;
+@@ -488,4 +745,5 @@
+ 
+ out:
++#endif
+ 	return leap;
+ }
+@@ -701,5 +959,5 @@
+ 		ntpdata->time_state = TIME_OK;
+ 		ntpdata->time_status = STA_UNSYNC;
+-		ntpdata->ntp_next_leap_sec = TIME64_MAX;
++		ntpdata->ntp_next_leap_sec = NTP_NEVER;
+ 		/* Restart PPS frequency calibration */
+ 		pps_reset_freq_interval(ntpdata);
+@@ -715,9 +973,13 @@
+ 	/* only set allowed bits */
+ 	ntpdata->time_status &= STA_RONLY;
++#ifdef __K3_NATIVE_T27__
++	ntpdata->time_status |= k3_flags_word_clear(txc->status, STA_RONLY);
++#else
+ 	ntpdata->time_status |= txc->status & ~STA_RONLY;
++#endif
+ }
+ 
+ static inline void process_adjtimex_modes(struct ntp_data *ntpdata, const struct __kernel_timex *txc,
+-					  s32 *time_tai)
++					  ntp_tai_t *time_tai)
+ {
+ 	if (txc->modes & ADJ_STATUS)
+@@ -728,22 +990,44 @@
+ 
+ 	if (txc->modes & ADJ_MICRO)
++#ifdef __K3_NATIVE_T27__
++		ntpdata->time_status = k3_flags_word_clear(ntpdata->time_status, STA_NANO);
++#else
+ 		ntpdata->time_status &= ~STA_NANO;
++#endif
+ 
+ 	if (txc->modes & ADJ_FREQUENCY) {
++#ifdef __K3_NATIVE_T27__
++		if (!k3_ntp_import_frequency(&txc->freq, &ntpdata->time_freq))
++			__builtin_trap();
++		ntpdata->time_freq = ntp_limit_frequency(ntpdata->time_freq);
++#else
+ 		ntpdata->time_freq = txc->freq * PPM_SCALE;
+ 		ntpdata->time_freq = min(ntpdata->time_freq, MAXFREQ_SCALED);
+ 		ntpdata->time_freq = max(ntpdata->time_freq, -MAXFREQ_SCALED);
+ 		/* Update pps_freq */
++#endif
+ 		pps_set_freq(ntpdata);
+ 	}
+ 
+ 	if (txc->modes & ADJ_MAXERROR)
++#ifdef __K3_NATIVE_T27__
++		ntpdata->time_maxerror = ntp_bound(txc->maxerror, 0, NTP_PHASE_LIMIT);
++#else
+ 		ntpdata->time_maxerror = clamp(txc->maxerror, 0, NTP_PHASE_LIMIT);
++#endif
+ 
+ 	if (txc->modes & ADJ_ESTERROR)
++#ifdef __K3_NATIVE_T27__
++		ntpdata->time_esterror = ntp_bound(txc->esterror, 0, NTP_PHASE_LIMIT);
++#else
+ 		ntpdata->time_esterror = clamp(txc->esterror, 0, NTP_PHASE_LIMIT);
++#endif
+ 
+ 	if (txc->modes & ADJ_TIMECONST) {
++#ifdef __K3_NATIVE_T27__
++		ntpdata->time_constant = ntp_bound(txc->constant, 0, MAXTC);
++#else
+ 		ntpdata->time_constant = clamp(txc->constant, 0, MAXTC);
++#endif
+ 		if (!(ntpdata->time_status & STA_NANO))
+ 			ntpdata->time_constant += 4;
+@@ -751,6 +1035,12 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((txc->modes & ADJ_TAI) && !txc->constant.high &&
++	    txc->constant.low >= 0 && txc->constant.low <= MAX_TAI_OFFSET)
++		*time_tai = txc->constant.low;
++#else
+ 	if (txc->modes & ADJ_TAI && txc->constant >= 0 && txc->constant <= MAX_TAI_OFFSET)
+ 		*time_tai = txc->constant;
++#endif
+ 
+ 	if (txc->modes & ADJ_OFFSET)
+@@ -758,5 +1048,9 @@
+ 
+ 	if (txc->modes & ADJ_TICK)
++#ifdef __K3_NATIVE_T27__
++		ntpdata->tick_usec = txc->tick.low;
++#else
+ 		ntpdata->tick_usec = txc->tick;
++#endif
+ 
+ 	if (txc->modes & (ADJ_TICK|ADJ_FREQUENCY|ADJ_OFFSET))
+@@ -769,5 +1063,5 @@
+  */
+ int ntp_adjtimex(unsigned int tkid, struct __kernel_timex *txc, const struct timespec64 *ts,
+-		 s32 *time_tai, struct audit_ntp_data *ad)
++		 ntp_tai_t *time_tai, struct audit_ntp_data *ad)
+ {
+ 	struct ntp_data *ntpdata = &tk_ntp_data[tkid];
+@@ -775,5 +1069,5 @@
+ 
+ 	if (txc->modes & ADJ_ADJTIME) {
+-		long save_adjust = ntpdata->time_adjust;
++		ntp_adjust_t save_adjust = ntpdata->time_adjust;
+ 
+ 		if (!(txc->modes & ADJ_OFFSET_READONLY)) {
+@@ -791,7 +1085,19 @@
+ 			audit_ntp_set_old(ad, AUDIT_NTP_OFFSET,	ntpdata->time_offset);
+ 			audit_ntp_set_old(ad, AUDIT_NTP_FREQ,	ntpdata->time_freq);
++#ifdef __K3_NATIVE_T27__
++			audit_ntp_set_old(ad, AUDIT_NTP_STATUS, (time64_t){ ntpdata->time_status, 0 });
++#else
+ 			audit_ntp_set_old(ad, AUDIT_NTP_STATUS,	ntpdata->time_status);
++#endif
++#ifdef __K3_NATIVE_T27__
++			audit_ntp_set_old(ad, AUDIT_NTP_TAI, (time64_t){ *time_tai, 0 });
++#else
+ 			audit_ntp_set_old(ad, AUDIT_NTP_TAI,	*time_tai);
++#endif
++#ifdef __K3_NATIVE_T27__
++			audit_ntp_set_old(ad, AUDIT_NTP_TICK, (time64_t){ ntpdata->tick_usec, 0 });
++#else
+ 			audit_ntp_set_old(ad, AUDIT_NTP_TICK,	ntpdata->tick_usec);
++#endif
+ 
+ 			process_adjtimex_modes(ntpdata, txc, time_tai);
+@@ -799,12 +1105,30 @@
+ 			audit_ntp_set_new(ad, AUDIT_NTP_OFFSET,	ntpdata->time_offset);
+ 			audit_ntp_set_new(ad, AUDIT_NTP_FREQ,	ntpdata->time_freq);
++#ifdef __K3_NATIVE_T27__
++			audit_ntp_set_new(ad, AUDIT_NTP_STATUS, (time64_t){ ntpdata->time_status, 0 });
++#else
+ 			audit_ntp_set_new(ad, AUDIT_NTP_STATUS,	ntpdata->time_status);
++#endif
++#ifdef __K3_NATIVE_T27__
++			audit_ntp_set_new(ad, AUDIT_NTP_TAI, (time64_t){ *time_tai, 0 });
++#else
+ 			audit_ntp_set_new(ad, AUDIT_NTP_TAI,	*time_tai);
++#endif
++#ifdef __K3_NATIVE_T27__
++			audit_ntp_set_new(ad, AUDIT_NTP_TICK, (time64_t){ ntpdata->tick_usec, 0 });
++#else
+ 			audit_ntp_set_new(ad, AUDIT_NTP_TICK,	ntpdata->tick_usec);
++#endif
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		txc->offset = ntp_export_ratio(ntpdata->time_offset, NTP_INTERVAL_FREQ, 243);
++		if (!(ntpdata->time_status & STA_NANO))
++			txc->offset = ntp_ratio(txc->offset, 1, NSEC_PER_USEC);
++#else
+ 		txc->offset = shift_right(ntpdata->time_offset * NTP_INTERVAL_FREQ, NTP_SCALE_SHIFT);
+ 		if (!(ntpdata->time_status & STA_NANO))
+ 			txc->offset = div_s64(txc->offset, NSEC_PER_USEC);
++#endif
+ 	}
+ 
+@@ -813,4 +1137,14 @@
+ 		result = TIME_ERROR;
+ 
++#ifdef __K3_NATIVE_T27__
++	txc->freq = ntp_export_ratio(ntpdata->time_freq, 65536, 243000);
++	txc->maxerror = (time64_t){ ntpdata->time_maxerror, 0 };
++	txc->esterror = (time64_t){ ntpdata->time_esterror, 0 };
++	txc->status = ntpdata->time_status;
++	txc->constant = (time64_t){ ntpdata->time_constant, 0 };
++	txc->precision = (time64_t){ 1, 0 };
++	txc->tolerance = (time64_t){ MAXFREQ * 65536L / NSEC_PER_USEC, 0 };
++	txc->tick = (time64_t){ ntpdata->tick_usec, 0 };
++#else
+ 	txc->freq	   = shift_right((ntpdata->time_freq >> PPM_SCALE_INV_SHIFT) *
+ 					 PPM_SCALE_INV, NTP_SCALE_SHIFT);
+@@ -822,4 +1156,5 @@
+ 	txc->tolerance	   = MAXFREQ_SCALED / PPM_SCALE;
+ 	txc->tick	   = ntpdata->tick_usec;
++#endif
+ 	txc->tai	   = *time_tai;
+ 
+@@ -828,21 +1163,43 @@
+ 
+ 	txc->time.tv_sec = ts->tv_sec;
++#ifdef __K3_NATIVE_T27__
++	txc->time.tv_usec = (time64_t){ ts->tv_nsec, 0 };
++	if (!(ntpdata->time_status & STA_NANO))
++		txc->time.tv_usec.low /= NSEC_PER_USEC;
++#else
+ 	txc->time.tv_usec = ts->tv_nsec;
+ 	if (!(ntpdata->time_status & STA_NANO))
+ 		txc->time.tv_usec = ts->tv_nsec / NSEC_PER_USEC;
++#endif
+ 
+ 	/* Handle leapsec adjustments */
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_s54_compare(&ts->tv_sec, &ntpdata->ntp_next_leap_sec) >= 0)) {
++#else
+ 	if (unlikely(ts->tv_sec >= ntpdata->ntp_next_leap_sec)) {
++#endif
+ 		if ((ntpdata->time_state == TIME_INS) && (ntpdata->time_status & STA_INS)) {
+ 			result = TIME_OOP;
+ 			txc->tai++;
++#ifdef __K3_NATIVE_T27__
++			txc->time.tv_sec = ntp_sum(txc->time.tv_sec, (time64_t){ 1, 0 }, true);
++#else
+ 			txc->time.tv_sec--;
++#endif
+ 		}
+ 		if ((ntpdata->time_state == TIME_DEL) && (ntpdata->time_status & STA_DEL)) {
+ 			result = TIME_WAIT;
+ 			txc->tai--;
++#ifdef __K3_NATIVE_T27__
++			txc->time.tv_sec = ntp_sum(txc->time.tv_sec, (time64_t){ 1, 0 }, false);
++#else
+ 			txc->time.tv_sec++;
++#endif
+ 		}
++#ifdef __K3_NATIVE_T27__
++		if (ntpdata->time_state == TIME_OOP && !k3_s54_compare(&ts->tv_sec, &ntpdata->ntp_next_leap_sec))
++#else
+ 		if ((ntpdata->time_state == TIME_OOP) && (ts->tv_sec == ntpdata->ntp_next_leap_sec))
++#endif
+ 			result = TIME_WAIT;
+ 	}
+@@ -1092,4 +1449,14 @@
+ static int __init ntp_tick_adj_setup(char *str)
+ {
++#ifdef __K3_NATIVE_T27__
++	time64_t ns;
++	int rc = kstrtoll(str, 0, &ns);
++
++	if (rc)
++		return rc;
++	if (ns.high || ns.low > LONG_MAX / 243 || ns.low < -(LONG_MAX / 243))
++		return -ERANGE;
++	tk_ntp_data[TIMEKEEPER_CORE].ntp_tick_adj = ntp_scaled(ns.low);
++#else
+ 	int rc = kstrtos64(str, 0, &tk_ntp_data[TIMEKEEPER_CORE].ntp_tick_adj);
+ 	if (rc)
+@@ -1097,4 +1464,5 @@
+ 
+ 	tk_ntp_data[TIMEKEEPER_CORE].ntp_tick_adj <<= NTP_SCALE_SHIFT;
++#endif
+ 	return 1;
+ }
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -3466,4 +3466,10 @@
+ static int timekeeping_validate_timex(const struct __kernel_timex *txc, bool aux_clock)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Reject non-Boolean trits before using the internal flag API. */
++	if (!k3_ntp_valid_flags(txc->modes) ||
++	    ((txc->modes & ADJ_STATUS) && !k3_ntp_valid_flags(txc->status)))
++		return -EINVAL;
++#endif
+ 	if (txc->modes & ADJ_ADJTIME) {
+ 		/* singleshot must not be used with any other mode bits */

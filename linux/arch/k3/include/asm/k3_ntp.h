@@ -4,6 +4,19 @@
 
 #include <asm/k3_math54.h>
 
+/* The native timex modes and status fields have 16 Boolean positions. */
+static inline bool k3_ntp_valid_flags(unsigned long value)
+{
+	unsigned int i;
+
+	for (i = 0; i < 16; i++) {
+		if (value % 3UL == 2)
+			return false;
+		value /= 3UL;
+	}
+	return value == 0;
+}
+
 /* Linux adjtimex expresses frequency in 1/65536 ppm. Convert at that
  * interface only. Internally an NTP nanosecond is scaled by 3^32.
  */
