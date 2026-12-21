@@ -1,0 +1,275 @@
+--- a/kernel/time/tick-common.c
++++ b/kernel/time/tick-common.c
+@@ -8,4 +8,7 @@
+  * Copyright(C) 2006-2007, Timesys Corp., Thomas Gleixner
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/compiler.h>
+ #include <linux/cpu.h>
+@@ -24,4 +27,15 @@
+ #include "tick-internal.h"
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_hrtimer.h>
++/* TICK_NSEC is a positive one-cell duration. Advance the phase with
++ * the same wrapping T54 arithmetic as the hrtimer expiry code. */
++static inline ktime_t k3_tick_advance(ktime_t next)
++{
++	ktime_t period = { TICK_NSEC, 0 };
++	return k3_hrtimer_sum(next, period, false);
++}
++#endif
++
+ /*
+  * Tick devices
+@@ -91,5 +105,9 @@
+ 
+ 		/* Keep track of the next tick event */
++#ifdef __K3_NATIVE_T27__
++		tick_next_period = k3_tick_advance(tick_next_period);
++#else
+ 		tick_next_period = ktime_add_ns(tick_next_period, TICK_NSEC);
++#endif
+ 
+ 		do_timer(1);
+@@ -128,5 +146,9 @@
+ 		 * periodic mode:
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		next = k3_tick_advance(next);
++#else
+ 		next = ktime_add_ns(next, TICK_NSEC);
++#endif
+ 
+ 		if (!clockevents_program_event(dev, next, false))
+@@ -174,5 +196,13 @@
+ 			if (!clockevents_program_event(dev, next, false))
+ 				return;
+-			next = ktime_add_ns(next, TICK_NSEC);
++#ifdef __K3_NATIVE_T27__
++			next = k3_tick_advance(next);
++#else
++	#ifdef __K3_NATIVE_T27__
++		next = k3_tick_advance(next);
++#else
++		next = ktime_add_ns(next, TICK_NSEC);
++#endif
++#endif
+ 		}
+ 	}
+@@ -187,5 +217,9 @@
+ {
+ 	void (*handler)(struct clock_event_device *) = NULL;
++#ifdef __K3_NATIVE_T27__
++	ktime_t next_event = { 0, 0 };
++#else
+ 	ktime_t next_event = 0;
++#endif
+ 
+ 	/*
+--- a/kernel/time/tick-internal.h
++++ b/kernel/time/tick-internal.h
+@@ -64,5 +64,5 @@
+ 				     ktime_t expires, bool force);
+ extern void clockevents_handle_noop(struct clock_event_device *dev);
+-extern int __clockevents_update_freq(struct clock_event_device *dev, u32 freq);
++extern int __clockevents_update_freq(struct clock_event_device *dev, clock_factor_t freq);
+ 
+ /* Broadcasting support */
+@@ -76,5 +76,5 @@
+ extern void tick_broadcast_init(void);
+ extern void tick_set_periodic_handler(struct clock_event_device *dev, int broadcast);
+-extern int tick_broadcast_update_freq(struct clock_event_device *dev, u32 freq);
++extern int tick_broadcast_update_freq(struct clock_event_device *dev, clock_factor_t freq);
+ extern struct tick_device *tick_get_broadcast_device(void);
+ extern struct cpumask *tick_get_broadcast_mask(void);
+@@ -89,5 +89,5 @@
+ static inline bool tick_resume_check_broadcast(void) { return false; }
+ static inline void tick_broadcast_init(void) { }
+-static inline int tick_broadcast_update_freq(struct clock_event_device *dev, u32 freq) { return -ENODEV; }
++static inline int tick_broadcast_update_freq(struct clock_event_device *dev, clock_factor_t freq) { return -ENODEV; }
+ 
+ /* Set the periodic handler in non broadcast mode */
+--- a/kernel/time/clockevents.c
++++ b/kernel/time/clockevents.c
+@@ -8,4 +8,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/clockchips.h>
+ #include <linux/hrtimer.h>
+@@ -30,4 +33,17 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_clockevent.h>
++#ifdef CONFIG_GENERIC_CLOCKEVENTS_MIN_ADJUST
++#error Native adaptive minimum clockevent intervals need a T54 implementation
++#endif
++static clock_cycle_t cev_delta2ns(unsigned long latch, struct clock_event_device *evt,
++				  bool ismax)
++{
++	if (WARN_ON(!evt->mult))
++		evt->mult = 1;
++	return k3_cev_delta(latch, evt->mult, evt->shift, ismax);
++}
++#else
+ static u64 cev_delta2ns(unsigned long latch, struct clock_event_device *evt,
+ 			bool ismax)
+@@ -75,4 +91,5 @@
+ 	return clc > 1000 ? clc : 1000;
+ }
++#endif
+ 
+ /**
+@@ -83,5 +100,5 @@
+  * Math helper, returns latch value converted to nanoseconds (bound checked)
+  */
+-u64 clockevent_delta2ns(unsigned long latch, struct clock_event_device *evt)
++clock_cycle_t clockevent_delta2ns(unsigned long latch, struct clock_event_device *evt)
+ {
+ 	return cev_delta2ns(latch, evt, false);
+@@ -172,5 +189,9 @@
+ {
+ 	clockevents_switch_state(dev, CLOCK_EVT_STATE_SHUTDOWN);
++#ifdef __K3_NATIVE_T27__
++	dev->next_event = (ktime_t)K3_TIME_MAX_INIT;
++#else
+ 	dev->next_event = KTIME_MAX;
++#endif
+ }
+ 
+@@ -206,5 +227,9 @@
+ 		printk_deferred(KERN_WARNING
+ 				"CE: Reprogramming failure. Giving up\n");
+-		dev->next_event = KTIME_MAX;
++	#ifdef __K3_NATIVE_T27__
++	dev->next_event = (ktime_t)K3_TIME_MAX_INIT;
++#else
++	dev->next_event = KTIME_MAX;
++#endif
+ 		return -ETIME;
+ 	}
+@@ -272,4 +297,22 @@
+ static int clockevents_program_min_delta(struct clock_event_device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t delta = { 0, 0 };
++	unsigned long clc;
++	int i;
++
++	for (i = 0; i < 10; i++) {
++		if (!k3_u54_add(&delta, &dev->min_delta_ns, &delta))
++			return -ETIME;
++		dev->next_event = k3_hrtimer_sum(ktime_get(), k3_hrtimer_from_ns(delta), false);
++		if (clockevent_state_shutdown(dev))
++			return 0;
++		dev->retries++;
++		if (!k3_cev_ticks(delta, dev->mult, dev->shift, &clc))
++			return -ETIME;
++		if (!dev->set_next_event(clc, dev))
++			return 0;
++	}
++#else
+ 	unsigned long long clc;
+ 	int64_t delta = 0;
+@@ -288,4 +331,5 @@
+ 			return 0;
+ 	}
++#endif
+ 	return -ETIME;
+ }
+@@ -304,9 +348,20 @@
+ 			      bool force)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long clc;
++	ktime_t diff;
++	clock_cycle_t delta;
++	int rc;
++#else
+ 	unsigned long long clc;
+ 	int64_t delta;
+ 	int rc;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (WARN_ON_ONCE(expires.high < 0 || (!expires.high && expires.low < 0)))
++#else
+ 	if (WARN_ON_ONCE(expires < 0))
++#endif
+ 		return -ETIME;
+ 
+@@ -324,4 +379,15 @@
+ 		return dev->set_next_ktime(expires, dev);
+ 
++#ifdef __K3_NATIVE_T27__
++	diff = k3_hrtimer_sum(expires, ktime_get(), true);
++	if (k3_s54_magnitude(&diff, &delta) || (!delta.high && !delta.low))
++		return force ? clockevents_program_min_delta(dev) : -ETIME;
++	if (k3_cev_less(dev->max_delta_ns, delta))
++		delta = dev->max_delta_ns;
++	if (k3_cev_less(delta, dev->min_delta_ns))
++		delta = dev->min_delta_ns;
++	if (!k3_cev_ticks(delta, dev->mult, dev->shift, &clc))
++		return force ? clockevents_program_min_delta(dev) : -ETIME;
++#else
+ 	delta = ktime_to_ns(ktime_sub(expires, ktime_get()));
+ 	if (delta <= 0)
+@@ -332,4 +398,5 @@
+ 
+ 	clc = ((unsigned long long) delta * dev->mult) >> dev->shift;
++#endif
+ 	rc = dev->set_next_event((unsigned long) clc, dev);
+ 
+@@ -477,7 +544,11 @@
+ EXPORT_SYMBOL_GPL(clockevents_register_device);
+ 
+-static void clockevents_config(struct clock_event_device *dev, u32 freq)
+-{
++static void clockevents_config(struct clock_event_device *dev, clock_factor_t freq)
++{
++#ifdef __K3_NATIVE_T27__
++	clock_factor_t sec;
++#else
+ 	u64 sec;
++#endif
+ 
+ 	if (!(dev->features & CLOCK_EVT_FEAT_ONESHOT))
+@@ -489,6 +560,10 @@
+ 	 * 32bit ticks so we still get reasonable conversion values.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	sec = dev->max_delta_ticks / freq;
++#else
+ 	sec = dev->max_delta_ticks;
+ 	do_div(sec, freq);
++#endif
+ 	if (!sec)
+ 		sec = 1;
+@@ -511,5 +586,5 @@
+  */
+ void clockevents_config_and_register(struct clock_event_device *dev,
+-				     u32 freq, unsigned long min_delta,
++				     clock_factor_t freq, unsigned long min_delta,
+ 				     unsigned long max_delta)
+ {
+@@ -521,5 +596,5 @@
+ EXPORT_SYMBOL_GPL(clockevents_config_and_register);
+ 
+-int __clockevents_update_freq(struct clock_event_device *dev, u32 freq)
++int __clockevents_update_freq(struct clock_event_device *dev, clock_factor_t freq)
+ {
+ 	clockevents_config(dev, freq);
+@@ -546,5 +621,5 @@
+  * Returns 0 on success, -ETIME when the event is in the past.
+  */
+-int clockevents_update_freq(struct clock_event_device *dev, u32 freq)
++int clockevents_update_freq(struct clock_event_device *dev, clock_factor_t freq)
+ {
+ 	unsigned long flags;

@@ -1079,6 +1079,26 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    tick=(source/'kernel/time/tick-common.c').read_text()
+    i=tick.index('static inline ktime_t k3_tick_advance(')
+    fixture=(ROOT/'tests/linux/k3-clockevent.c').read_text().replace('/* upstream tick advance */',tick[i:tick.index('\n}',i)+2])
+    cases=[]
+    radix=3**27
+    for latch,mult,shift,ismax in ((0,1,0,0),(5001,4,0,0),(5001,4,0,1),
+                                    (1001,7,3,1),(radix-1,radix-1,27,0),
+                                    (radix-1,radix-1,28,1),(radix-1,1,53,1)):
+        scaled=min(latch*3**shift,radix**2-1)
+        if (not ismax or mult<=3**shift) and scaled+mult-1<radix**2-1:
+            scaled+=mult-1
+        ns=max(1000,scaled//mult)
+        ticks=ns*mult//3**shift
+        cases.append(f'ns=k3_cev_delta({latch}UL,{mult}UL,{shift},{ismax});')
+        cases.append(f'if(ns.low!={ns%radix}UL || ns.high!={ns//radix}UL) return 4;')
+        cases.append(f'if(!k3_cev_ticks(ns,{mult}UL,{shift},&result) || result!={ticks}UL) return 5;')
+    fixture=fixture.replace('/* clockevent oracle */','\n'.join(cases))
+    (source/'arch/k3/lib/k3-clockevent.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-clockevent')
+    extra.append(('k3-clockevent',[start,out/'arch/k3/lib/k3-clockevent.o',*native],2000000))
     seq=(source/'fs/seq_file.c').read_text()
     seq_ops=seq[seq.index('#ifdef __K3_NATIVE_T27__\n#include <asm/k3_math54.h>'):seq.index('static struct kmem_cache *seq_file_cache')]
     for name in ('seq_list_start','seq_list_start_head','seq_list_next'):
@@ -1340,6 +1360,12 @@ halt
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
+            ('kernel/time','tick-common',{'fn_clockevents_program_event','fn_k3_s54_combine',
+                                          'fn_update_process_times','fn_do_timer','g_jiffies_seq'},
+             {'fn_tick_init','fn_tick_setup_periodic','fn_tick_handle_periodic'}),
+            ('kernel/time','clockevents',{'fn_k3_u54_muladd_shr','fn_k3_u54_add','fn_k3_s54_magnitude',
+                                           'fn_clocks_calc_mult_shift','fn_tick_check_new_device'},
+             {'fn_clockevents_program_event','fn_clockevent_delta2ns','fn_clockevents_register_device'}),
             ('kernel/time','timer',{'fn_find_next_bit','fn_hrtimer_run_queues',
                                     'fn_k3_flags_word_clear','g_jiffies'},
              {'fn_timer_init_key','fn_mod_timer','fn_timer_shutdown_sync','fn_timers_init'}),
