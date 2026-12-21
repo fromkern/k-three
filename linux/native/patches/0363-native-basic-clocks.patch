@@ -1,0 +1,64 @@
+--- a/kernel/time/posix-stubs.c
++++ b/kernel/time/posix-stubs.c
+@@ -16,5 +16,17 @@
+ #include <linux/posix-timers.h>
+ #include <linux/time_namespace.h>
++
++#ifdef __K3_NATIVE_T27__
++/* TIMER_ABSTIME is the low numeric flag in the syscall ABI. */
++static inline bool timer_is_absolute(int flags)
++{
++	return flags % (2 * TIMER_ABSTIME) != 0;
++}
++#else
++#define timer_is_absolute(flags) ((flags) & TIMER_ABSTIME)
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT_32BIT_TIME)
+ #include <linux/compat.h>
++#endif
+ 
+ /*
+@@ -76,5 +88,9 @@
+ {
+ 	struct timespec64 rtn_tp = {
++#ifdef __K3_NATIVE_T27__
++		.tv_sec = { 0, 0 },
++#else
+ 		.tv_sec = 0,
++#endif
+ 		.tv_nsec = hrtimer_resolution,
+ 	};
+@@ -112,5 +128,5 @@
+ 	if (!timespec64_valid(&t))
+ 		return -EINVAL;
+-	if (flags & TIMER_ABSTIME)
++	if (timer_is_absolute(flags))
+ 		rmtp = NULL;
+ 	current->restart_block.fn = do_no_restart_syscall;
+@@ -118,7 +134,7 @@
+ 	current->restart_block.nanosleep.rmtp = rmtp;
+ 	texp = timespec64_to_ktime(t);
+-	if (flags & TIMER_ABSTIME)
++	if (timer_is_absolute(flags))
+ 		texp = timens_ktime_to_host(which_clock, texp);
+-	return hrtimer_nanosleep(texp, flags & TIMER_ABSTIME ?
++	return hrtimer_nanosleep(texp, timer_is_absolute(flags) ?
+ 				 HRTIMER_MODE_ABS : HRTIMER_MODE_REL,
+ 				 which_clock);
+@@ -195,5 +211,5 @@
+ 	if (!timespec64_valid(&t))
+ 		return -EINVAL;
+-	if (flags & TIMER_ABSTIME)
++	if (timer_is_absolute(flags))
+ 		rmtp = NULL;
+ 	current->restart_block.fn = do_no_restart_syscall;
+@@ -201,7 +217,7 @@
+ 	current->restart_block.nanosleep.compat_rmtp = rmtp;
+ 	texp = timespec64_to_ktime(t);
+-	if (flags & TIMER_ABSTIME)
++	if (timer_is_absolute(flags))
+ 		texp = timens_ktime_to_host(which_clock, texp);
+-	return hrtimer_nanosleep(texp, flags & TIMER_ABSTIME ?
++	return hrtimer_nanosleep(texp, timer_is_absolute(flags) ?
+ 				 HRTIMER_MODE_ABS : HRTIMER_MODE_REL,
+ 				 which_clock);

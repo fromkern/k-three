@@ -1951,6 +1951,12 @@ halt
                 raise ValueError('legacy power-off callback lost weak binding')
             if not providers <= {s['name'] for s in obj['symbols'] if s['global']}:
                 raise ValueError('missing providers in '+unit)
+        if 'CONFIG_POSIX_TIMERS=y' not in (out/'.config').read_text().splitlines():
+            clocks=build_unit('kernel/time','posix-stubs')
+            requires(clocks,{'fn_hrtimer_nanosleep','fn_get_timespec64','fn_put_timespec64','fn_ktime_get_ts64'})
+            if not {'fn_sys_clock_gettime','fn_sys_clock_getres','fn_sys_clock_settime','fn_sys_clock_nanosleep'} \
+                    <= {s['name'] for s in clocks['symbols'] if s['global']}:
+                raise ValueError('missing basic clock syscalls')
         if 'CONFIG_SHMEM=y' not in (out/'.config').read_text().splitlines():
             tiny=build_unit('mm','shmem')
             requires(tiny,{'fn_ramfs_get_inode','fn_truncate_inode_pages_range','fn_ramfs_init_fs_context'})
