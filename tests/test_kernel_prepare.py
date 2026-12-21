@@ -1366,6 +1366,12 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    alarm_src=(source/'kernel/time/alarmtimer.c').read_text()
+    forward=body(alarm_src,'hrtimer_delta_t alarm_forward(')
+    fixture=(ROOT/'tests/linux/k3-alarm.c').read_text().replace('/* upstream alarm_forward */',forward)
+    (source/'arch/k3/lib/k3-alarm.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-alarm')
+    extra.append(('k3-alarm',[start,out/'arch/k3/lib/k3-alarm.o',*native],2000000))
     def counter_cases():
         radix=3**27
         full=radix**2
@@ -1683,6 +1689,8 @@ halt
             ('kernel/time','clockevents',{'fn_k3_u54_muladd_shr','fn_k3_u54_add','fn_k3_s54_magnitude',
                                            'fn_clocks_calc_mult_shift','fn_tick_check_new_device'},
              {'fn_clockevents_program_event','fn_clockevent_delta2ns','fn_clockevents_register_device'}),
+            ('kernel/time','alarmtimer',{'fn_k3_u54_divmod','fn_hrtimer_setup','fn_k3_ktime_add_safe'},
+             {'fn_alarm_forward','fn_alarm_forward_now','fn_alarm_start_relative'}),
             ('kernel/time','timecounter',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word'},
              {'fn_timecounter_init','fn_timecounter_read','fn_timecounter_cyc2time'}),
             ('kernel/time','timer_list',{'fn_k3_num_to_str54','fn_ktime_get','fn_vprintk','fn_seq_vprintf'},

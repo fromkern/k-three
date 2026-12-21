@@ -1,0 +1,160 @@
+--- a/include/linux/rtc.h
++++ b/include/linux/rtc.h
+@@ -16,4 +16,7 @@
+ #include <linux/cleanup.h>
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_ktime.h>
++#endif
+ #include <linux/interrupt.h>
+ #include <linux/nvmem-provider.h>
+@@ -33,5 +36,13 @@
+ static inline time64_t rtc_tm_sub(struct rtc_time *lhs, struct rtc_time *rhs)
+ {
++#ifdef __K3_NATIVE_T27__
++	time64_t a = rtc_tm_to_time64(lhs), b = rtc_tm_to_time64(rhs), delta;
++
++	if (!k3_s54_combine(&a, &b, true, 0, &delta))
++		__builtin_trap();
++	return delta;
++#else
+ 	return rtc_tm_to_time64(lhs) - rtc_tm_to_time64(rhs);
++#endif
+ }
+ 
+@@ -239,7 +250,25 @@
+ 					  ktime_t requested)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 limit = rtc->alarm_offset_max, thousand = { 1000, 0 };
++	__k3_u54 cap, value;
++	ktime_t ms, clamped;
++
++	k3_ktime_to_ms(&requested, &ms);
++	if ((!limit.low && !limit.high) || k3_s54_magnitude(&ms, &value))
++		return requested;
++	/* An unrepresentably large limit cannot constrain a signed ktime. */
++	if (!k3_u54_muladd_shr(&limit, &thousand, &(__k3_u54){ 0 }, 0, &cap))
++		return requested;
++	if (value.high < cap.high || (value.high == cap.high && value.low <= cap.low))
++		return requested;
++	k3_u54_mul_wrap(&cap, &(__k3_u54){ 1000000, 0 }, &value);
++	k3_s54_from_magnitude(&value, false, &clamped);
++	return clamped;
++#else
+ 	if (rtc->alarm_offset_max &&
+ 	    rtc->alarm_offset_max * MSEC_PER_SEC < ktime_to_ms(requested))
+ 		return ms_to_ktime(rtc->alarm_offset_max * MSEC_PER_SEC);
++#endif
+ 
+ 	return requested;
+--- a/include/linux/alarmtimer.h
++++ b/include/linux/alarmtimer.h
+@@ -51,6 +51,6 @@
+ int alarm_cancel(struct alarm *alarm);
+ 
+-u64 alarm_forward(struct alarm *alarm, ktime_t now, ktime_t interval);
+-u64 alarm_forward_now(struct alarm *alarm, ktime_t interval);
++hrtimer_delta_t alarm_forward(struct alarm *alarm, ktime_t now, ktime_t interval);
++hrtimer_delta_t alarm_forward_now(struct alarm *alarm, ktime_t interval);
+ ktime_t alarm_expires_remaining(const struct alarm *alarm);
+ 
+--- a/kernel/time/alarmtimer.c
++++ b/kernel/time/alarmtimer.c
+@@ -13,5 +13,12 @@
+  * Author: John Stultz <john.stultz@linaro.org>
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/time.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_hrtimer.h>
++#include <asm/k3_task_flags.h>
++#endif
+ #include <linux/hrtimer.h>
+ #include <linux/timerqueue.h>
+@@ -25,5 +32,7 @@
+ #include <linux/workqueue.h>
+ #include <linux/freezer.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/module.h>
+ #include <linux/time_namespace.h>
+@@ -171,5 +180,9 @@
+ 
+ 	timerqueue_del(&base->timerqueue, &alarm->node);
++#ifdef __K3_NATIVE_T27__
++	alarm->state = k3_flags_word_clear(alarm->state, ALARMTIMER_STATE_ENQUEUED);
++#else
+ 	alarm->state &= ~ALARMTIMER_STATE_ENQUEUED;
++#endif
+ }
+ 
+@@ -202,5 +215,9 @@
+ {
+ 	struct alarm_base *base = &alarm_bases[alarm->type];
++#ifdef __K3_NATIVE_T27__
++	return k3_hrtimer_sum(alarm->node.expires, base->get_ktime(), true);
++#else
+ 	return ktime_sub(alarm->node.expires, base->get_ktime());
++#endif
+ }
+ EXPORT_SYMBOL_GPL(alarm_expires_remaining);
+@@ -361,5 +378,9 @@
+ 	struct alarm_base *base = &alarm_bases[alarm->type];
+ 
++#ifdef __K3_NATIVE_T27__
++	start = k3_hrtimer_add_safe(start, base->get_ktime());
++#else
+ 	start = ktime_add_safe(start, base->get_ktime());
++#endif
+ 	alarm_start(alarm, start);
+ }
+@@ -419,6 +440,32 @@
+ 
+ 
+-u64 alarm_forward(struct alarm *alarm, ktime_t now, ktime_t interval)
+-{
++hrtimer_delta_t alarm_forward(struct alarm *alarm, ktime_t now, ktime_t interval)
++{
++#ifdef __K3_NATIVE_T27__
++	hrtimer_delta_t one = { 1, 0 }, overrun = one;
++	ktime_t delta = k3_hrtimer_sum(now, alarm->node.expires, true);
++	ktime_t zero = { 0, 0 };
++
++	if (k3_s54_compare(&delta, &zero) < 0)
++		return (hrtimer_delta_t){ 0, 0 };
++	if (k3_s54_compare(&interval, &zero) <= 0)
++		__builtin_trap();
++	if (k3_s54_compare(&delta, &interval) >= 0) {
++		hrtimer_delta_t elapsed = k3_ktime_unsigned_ns(delta);
++		hrtimer_delta_t period = k3_ktime_unsigned_ns(interval);
++		hrtimer_delta_t rem, advance;
++
++		k3_u54_divmod(&elapsed, &period, &overrun, &rem);
++		k3_u54_mul_wrap(&period, &overrun, &advance);
++		alarm->node.expires = k3_hrtimer_sum(alarm->node.expires,
++						      k3_hrtimer_from_ns(advance), false);
++		if (k3_s54_compare(&alarm->node.expires, &now) > 0)
++			return overrun;
++		if (!k3_u54_add(&overrun, &one, &overrun))
++			__builtin_trap();
++	}
++	alarm->node.expires = k3_hrtimer_add_safe(alarm->node.expires, interval);
++	return overrun;
++#else
+ 	u64 overrun = 1;
+ 	ktime_t delta;
+@@ -448,8 +495,9 @@
+ 	alarm->node.expires = ktime_add_safe(alarm->node.expires, interval);
+ 	return overrun;
++#endif
+ }
+ EXPORT_SYMBOL_GPL(alarm_forward);
+ 
+-u64 alarm_forward_now(struct alarm *alarm, ktime_t interval)
++hrtimer_delta_t alarm_forward_now(struct alarm *alarm, ktime_t interval)
+ {
+ 	struct alarm_base *base = &alarm_bases[alarm->type];
