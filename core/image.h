@@ -20,7 +20,7 @@
 #define K3B_VERSION 3
 /* Four banks of 3^12 cells keep a dense CLI image below the default
  * 64 MiB VM frame budget, including page mappings and stack headroom. */
-#define K3_IMAGE_MAX_WORDS 2125764 /* bounded tool storage, not address width */
+#define K3_IMAGE_MAX_WORDS 2302911 /* 13 * 3^11 cells, fits the 64 MiB VM frame budget */
 
 /* Logical header fields; disk serialization is 40 bytes, little-endian. */
 typedef struct k3b_header {

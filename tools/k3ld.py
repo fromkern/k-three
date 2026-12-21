@@ -14,7 +14,7 @@ from k3elf_sections import INITCALLS, INITCALL_LEVELS, SCHED_CLASSES, PROPERTIES
 ROOT=Path(__file__).resolve().parents[1]
 R=3**27
 MAX=(R-1)//2
-WORDS=2125764 # 4 * 3**12; bounded tool storage, matching core/image.h
+WORDS=2302911 # 13 * 3**11; bounded tool storage, matching core/image.h
 NAME=re.compile(r'[A-Za-z_.$][A-Za-z0-9_.$]{0,62}\Z',re.ASCII)
 
 def require(condition,message):
