@@ -2,8 +2,6 @@
 /* Constant expressions use exactly the native word domains. Products are
  * reduced trit by trit, so no host-wide multiplication can overflow. */
 static int64_t convert_constant(int64_t value,int type);
-#define C_WORD_MAX INT64_C(3812798742493)
-#define C_WORD_RANGE INT64_C(7625597484987)
 static int64_t constant_wrap(int64_t value)
 {
     if(value>C_WORD_MAX) return value-C_WORD_RANGE;

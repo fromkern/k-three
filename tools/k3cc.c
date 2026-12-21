@@ -1045,6 +1045,8 @@ static int find_global(const char *name)
  * scratch as JMP label, avoiding an absolute target load and relocation. */
 #define K3_LOCAL_JUMP "    ldi r5, #0\n    brz r5, .L%d\n"
 #include "k3cc_types.inc"
+#define C_WORD_MAX INT64_C(3812798742493)
+#define C_WORD_RANGE INT64_C(7625597484987)
 #include "k3cc_expr.inc"
 #include "k3cc_const.inc"
 /* Function label identifiers live in the current lexer window. Token

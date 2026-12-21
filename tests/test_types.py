@@ -1121,6 +1121,21 @@ int main(void) {
     return map->ranges[0].start+storage[4];
 }
 """)
+    def test_constant_offsetof_flexible_member(self):
+        header = "struct Pair{int a,b;};struct Tail{int n;struct Pair data[];};"
+        self.execute(header + """
+_Static_assert(__builtin_offsetof(struct Tail,data[0])==1);
+_Static_assert(__builtin_offsetof(struct Tail,data[1].b)==4);
+_Static_assert(__builtin_offsetof(struct Tail,data[3812798742492L].b)==7625597484986UL);
+int main(void){return 42;}
+""")
+        for sub in ['-1', 'i', '3812798742493L', '7625597484986UL']:
+            unit=self.path/'tail-offset.c'
+            unit.write_text(header+'int f(int i){return __builtin_offsetof(struct Tail,data['+sub+'].b);}')
+            result=self.run_tool([CC,str(unit),'-o',str(self.path/'tail-offset.s')])
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('offsetof',result.stderr)
+
     def test_flexible_array_layout_and_backed_tail_access(self):
         self.execute('''struct Tail{int count;int values[];};
 int cells[4];int main(void){struct Tail *tail=(struct Tail *)cells;

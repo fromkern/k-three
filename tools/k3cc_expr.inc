@@ -344,6 +344,7 @@ static int parse_postfix_node(int n)
                     int si=g_types[type].base,fi=find_field(si,field->text);
                     if(fi<0) type_error("unknown offsetof type/field: unknown field");
                     offset+=g_structs[si].fields[fi].offset;type=g_structs[si].fields[fi].type;
+                    if(offset>=C_WORD_RANGE) type_error("offsetof exceeds native address space");
                     while(match_tok(TOK_LBRACKET)) {
                         if(g_types[type].kind!=TY_ARRAY) type_error("offsetof subscript requires an array");
                         int sub=parse_assignment_node(),count=g_types[type].count;
@@ -352,8 +353,14 @@ static int parse_postfix_node(int n)
                         type=g_types[type].base;
                         int64_t index;
                         if(evaluate_constant(sub,&index)) {
-                            if(index<0 || index>=count) type_error("offsetof subscript outside object");
-                            offset+=index*type_words(type);
+                            /* A flexible member has a known origin and element stride.
+                             * Computing its offset performs no load from the tail. */
+                            int stride=type_words(type);
+                            if(index<0 && type_is_unsigned_word(value_type(sub))) index+=C_WORD_RANGE;
+                            if(index<0 || (count && index>=count)) type_error("offsetof subscript outside object");
+                            if(stride && index>(C_WORD_RANGE-1-offset)/stride)
+                                type_error("offsetof exceeds native address space");
+                            offset+=index*stride;
                         } else {
                             if(count<=0) type_error("dynamic offsetof requires a bounded array");
                             /* Each index is evaluated once. Retain its own bound
@@ -367,7 +374,8 @@ static int parse_postfix_node(int n)
                     if(!match_tok(TOK_DOT)) break;
                 }
                 expect_tok(TOK_RPAREN,"')' after offsetof");
-                int fixed=number_node(offset);
+                int fixed=number_node(offset>C_WORD_MAX ? offset-C_WORD_RANGE : offset);
+                if(offset>C_WORD_MAX) g_nodes[fixed].type=intern_type(TY_UNSIGNED_WORD,0,1,0);
                 return dynamic<0 ? fixed : binary_node(TOK_PLUS,dynamic,fixed);
             }
 direct_call:
