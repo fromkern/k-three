@@ -1,0 +1,384 @@
+--- a/include/linux/timekeeping.h
++++ b/include/linux/timekeeping.h
+@@ -306,5 +306,9 @@
+ 	enum clocksource_ids	cs_id;
+ 	unsigned int		clock_was_set_seq;
++#ifdef __K3_NATIVE_T27__
++	unsigned char		cs_was_changed_seq;
++#else
+ 	u8			cs_was_changed_seq;
++#endif
+ };
+ 
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -1386,7 +1386,4 @@
+ EXPORT_SYMBOL_GPL(ktime_get_real_seconds);
+ 
+-#endif
+-
+-#ifndef K3_TIME_READ_UNIT
+ /**
+  * __ktime_get_real_seconds - Unprotected access to CLOCK_REALTIME seconds
+@@ -1417,7 +1414,7 @@
+ 	ktime_t base_real;
+ 	ktime_t base_boot;
+-	u64 nsec_raw;
+-	u64 nsec_real;
+-	u64 now;
++	clock_cycle_t nsec_raw;
++	clock_cycle_t nsec_real;
++	clock_cycle_t now;
+ 
+ 	WARN_ON_ONCE(timekeeping_suspended);
+@@ -1429,7 +1426,7 @@
+ 		systime_snapshot->cs_was_changed_seq = tk->cs_was_changed_seq;
+ 		systime_snapshot->clock_was_set_seq = tk->clock_was_set_seq;
+-		base_real = ktime_add(tk->tkr_mono.base,
++		base_real = tk_read_add(tk->tkr_mono.base,
+ 				      tk_core.timekeeper.offs_real);
+-		base_boot = ktime_add(tk->tkr_mono.base,
++		base_boot = tk_read_add(tk->tkr_mono.base,
+ 				      tk_core.timekeeper.offs_boot);
+ 		base_raw = tk->tkr_raw.base;
+@@ -1439,11 +1436,38 @@
+ 
+ 	systime_snapshot->cycles = now;
+-	systime_snapshot->real = ktime_add_ns(base_real, nsec_real);
+-	systime_snapshot->boot = ktime_add_ns(base_boot, nsec_real);
+-	systime_snapshot->raw = ktime_add_ns(base_raw, nsec_raw);
++	systime_snapshot->real = tk_read_add_ns(base_real, nsec_real);
++	systime_snapshot->boot = tk_read_add_ns(base_boot, nsec_real);
++	systime_snapshot->raw = tk_read_add_ns(base_raw, nsec_raw);
+ }
+ EXPORT_SYMBOL_GPL(ktime_get_snapshot);
+ 
+ /* Scale base by mult/div checking for overflow */
++#ifdef __K3_NATIVE_T27__
++static int scale64_check_overflow(clock_cycle_t mult, clock_cycle_t div, clock_cycle_t *base)
++{
++	if (!div.low && !div.high)
++		return -EINVAL;
++	return k3_u54_muldiv(base, &mult, &div, base) ? 0 : -EOVERFLOW;
++}
++
++static clock_cycle_t tk_counter_sum(clock_cycle_t a, clock_cycle_t b)
++{
++	clock_cycle_t sum;
++
++	sum.low = a.low + b.low;
++	sum.high = a.high + b.high + (sum.low < a.low);
++	return sum;
++}
++
++static clock_cycle_t tk_counter_sub(clock_cycle_t a, clock_cycle_t b)
++{
++	return k3_cycle_distance(a, b, (clock_cycle_t){ ULONG_MAX, ULONG_MAX });
++}
++
++static clock_cycle_t tk_ns_distance(ktime_t a, ktime_t b)
++{
++	return k3_ktime_unsigned_ns(k3_hrtimer_sum(a, b, true));
++}
++#else
+ static int scale64_check_overflow(u64 mult, u64 div, u64 *base)
+ {
+@@ -1461,4 +1485,5 @@
+ 	return 0;
+ }
++#endif
+ 
+ /**
+@@ -1480,14 +1505,25 @@
+  */
+ static int adjust_historical_crosststamp(struct system_time_snapshot *history,
+-					 u64 partial_history_cycles,
+-					 u64 total_history_cycles,
++					 clock_cycle_t partial_history_cycles,
++					 clock_cycle_t total_history_cycles,
+ 					 bool discontinuity,
+ 					 struct system_device_crosststamp *ts)
+ {
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+-	u64 corr_raw, corr_real;
++	clock_cycle_t corr_raw, corr_real;
+ 	bool interp_forward;
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t half = total_history_cycles;
++
++	if ((!total_history_cycles.low && !total_history_cycles.high) ||
++	    (!partial_history_cycles.low && !partial_history_cycles.high))
++		return 0;
++	k3_u54_div_word(&half, 2);
++	interp_forward = k3_cycle_after(partial_history_cycles, half);
++	if (interp_forward)
++		partial_history_cycles = tk_counter_sub(total_history_cycles, partial_history_cycles);
++#else
+ 	if (total_history_cycles == 0 || partial_history_cycles == 0)
+ 		return 0;
+@@ -1498,4 +1534,5 @@
+ 		total_history_cycles - partial_history_cycles :
+ 		partial_history_cycles;
++#endif
+ 
+ 	/*
+@@ -1503,6 +1540,10 @@
+ 	 *	partial_history_cycles / total_history_cycles
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	corr_raw = tk_ns_distance(ts->sys_monoraw, history->raw);
++#else
+ 	corr_raw = (u64)ktime_to_ns(
+ 		ktime_sub(ts->sys_monoraw, history->raw));
++#endif
+ 	ret = scale64_check_overflow(partial_history_cycles,
+ 				     total_history_cycles, &corr_raw);
+@@ -1518,9 +1559,23 @@
+ 	 */
+ 	if (discontinuity) {
++#ifdef __K3_NATIVE_T27__
++		clock_cycle_t num = { tk->tkr_mono.mult, 0 };
++		clock_cycle_t den = { tk->tkr_raw.mult, 0 };
++
++		corr_real = corr_raw;
++		ret = scale64_check_overflow(num, den, &corr_real);
++		if (ret)
++			return ret;
++#else
+ 		corr_real = mul_u64_u32_div
+ 			(corr_raw, tk->tkr_mono.mult, tk->tkr_raw.mult);
++#endif
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		corr_real = tk_ns_distance(ts->sys_realtime, history->real);
++#else
+ 		corr_real = (u64)ktime_to_ns(
+ 			ktime_sub(ts->sys_realtime, history->real));
++#endif
+ 		ret = scale64_check_overflow(partial_history_cycles,
+ 					     total_history_cycles, &corr_real);
+@@ -1531,9 +1586,14 @@
+ 	/* Fixup monotonic raw and real time time values */
+ 	if (interp_forward) {
+-		ts->sys_monoraw = ktime_add_ns(history->raw, corr_raw);
+-		ts->sys_realtime = ktime_add_ns(history->real, corr_real);
++		ts->sys_monoraw = tk_read_add_ns(history->raw, corr_raw);
++		ts->sys_realtime = tk_read_add_ns(history->real, corr_real);
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		ts->sys_monoraw = k3_hrtimer_sum(ts->sys_monoraw, k3_hrtimer_from_ns(corr_raw), true);
++		ts->sys_realtime = k3_hrtimer_sum(ts->sys_realtime, k3_hrtimer_from_ns(corr_real), true);
++#else
+ 		ts->sys_monoraw = ktime_sub_ns(ts->sys_monoraw, corr_raw);
+ 		ts->sys_realtime = ktime_sub_ns(ts->sys_realtime, corr_real);
++#endif
+ 	}
+ 
+@@ -1546,6 +1606,11 @@
+  * True if ts occurs chronologically at or after start, and before or at end.
+  */
+-static bool timestamp_in_interval(u64 start, u64 end, u64 ts)
+-{
++static bool timestamp_in_interval(clock_cycle_t start, clock_cycle_t end, clock_cycle_t ts)
++{
++#ifdef __K3_NATIVE_T27__
++	if (k3_cycle_after(start, end))
++		return !k3_cycle_after(start, ts) || !k3_cycle_after(ts, end);
++	return !k3_cycle_after(start, ts) && !k3_cycle_after(ts, end);
++#else
+ 	if (ts >= start && ts <= end)
+ 		return true;
+@@ -1553,8 +1618,14 @@
+ 		return true;
+ 	return false;
+-}
+-
+-static bool convert_clock(u64 *val, u32 numerator, u32 denominator)
+-{
++#endif
++}
++
++static bool convert_clock(clock_cycle_t *val, clock_factor_t numerator, clock_factor_t denominator)
++{
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t n = { numerator, 0 }, d = { denominator, 0 };
++
++	return numerator && denominator && k3_u54_muldiv(val, &n, &d, val);
++#else
+ 	u64 rem, res;
+ 
+@@ -1565,4 +1636,5 @@
+ 	*val = res + div_u64(rem * numerator, denominator);
+ 	return true;
++#endif
+ }
+ 
+@@ -1571,5 +1643,5 @@
+ 	struct clocksource *cs = tk_core.timekeeper.tkr_mono.clock;
+ 	struct clocksource_base *base;
+-	u32 num, den;
++	clock_factor_t num, den;
+ 
+ 	/* The timestamp was taken from the time keeper clock source */
+@@ -1591,9 +1663,13 @@
+ 		return false;
+ 
++#ifdef __K3_NATIVE_T27__
++	scv->cycles = tk_counter_sum(scv->cycles, base->offset);
++#else
+ 	scv->cycles += base->offset;
++#endif
+ 	return true;
+ }
+ 
+-static bool convert_cs_to_base(u64 *cycles, enum clocksource_ids base_id)
++static bool convert_cs_to_base(clock_cycle_t *cycles, enum clocksource_ids base_id)
+ {
+ 	struct clocksource *cs = tk_core.timekeeper.tkr_mono.clock;
+@@ -1608,5 +1684,9 @@
+ 		return false;
+ 
++#ifdef __K3_NATIVE_T27__
++	*cycles = tk_counter_sub(*cycles, base->offset);
++#else
+ 	*cycles -= base->offset;
++#endif
+ 	if (!convert_clock(cycles, base->denominator, base->numerator))
+ 		return false;
+@@ -1614,8 +1694,25 @@
+ }
+ 
+-static bool convert_ns_to_cs(u64 *delta)
++static bool convert_ns_to_cs(clock_cycle_t *delta)
+ {
+ 	struct tk_read_base *tkr = &tk_core.timekeeper.tkr_mono;
+ 
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t radix = { 0, 0 }, zero = { 0, 0 }, scaled;
++
++	if (!tkr->mult || tkr->shift >= 54)
++		return false;
++	if (tkr->shift < 27)
++		radix.low = 1UL << tkr->shift;
++	else
++		radix.high = 1UL << (tkr->shift - 27);
++	if (!k3_u54_muladd_shr(delta, &radix, &zero, 0, &scaled) ||
++	    k3_cycle_after(tkr->xtime_nsec, scaled))
++		return false;
++	scaled = tk_counter_sub(scaled, tkr->xtime_nsec);
++	k3_u54_div_word(&scaled, tkr->mult);
++	*delta = scaled;
++	return true;
++#else
+ 	if (BITS_TO_BYTES(fls64(*delta) + tkr->shift) >= sizeof(*delta))
+ 		return false;
+@@ -1623,4 +1720,5 @@
+ 	*delta = div_u64((*delta << tkr->shift) - tkr->xtime_nsec, tkr->mult);
+ 	return true;
++#endif
+ }
+ 
+@@ -1635,18 +1733,28 @@
+  * Return:  true if the conversion is successful, false otherwise.
+  */
+-bool ktime_real_to_base_clock(ktime_t treal, enum clocksource_ids base_id, u64 *cycles)
++bool ktime_real_to_base_clock(ktime_t treal, enum clocksource_ids base_id, clock_cycle_t *cycles)
+ {
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+ 	unsigned int seq;
+-	u64 delta;
++	clock_cycle_t delta;
+ 
+ 	do {
+ 		seq = read_seqcount_begin(&tk_core.seq);
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_compare(&treal, &tk->tkr_mono.base_real) < 0)
++			return false;
++		delta = tk_ns_distance(treal, tk->tkr_mono.base_real);
++#else
+ 		if ((u64)treal < tk->tkr_mono.base_real)
+ 			return false;
+ 		delta = (u64)treal - tk->tkr_mono.base_real;
++#endif
+ 		if (!convert_ns_to_cs(&delta))
+ 			return false;
++#ifdef __K3_NATIVE_T27__
++		*cycles = tk_counter_sum(tk->tkr_mono.cycle_last, delta);
++#else
+ 		*cycles = tk->tkr_mono.cycle_last + delta;
++#endif
+ 		if (!convert_cs_to_base(cycles, base_id))
+ 			return false;
+@@ -1678,9 +1786,13 @@
+ 	struct system_counterval_t system_counterval = {};
+ 	struct timekeeper *tk = &tk_core.timekeeper;
+-	u64 cycles, now, interval_start;
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t cycles, now, interval_start, mask;
++#else
++	clock_cycle_t cycles, now, interval_start;
++#endif
+ 	unsigned int clock_was_set_seq = 0;
+ 	ktime_t base_real, base_raw;
+-	u64 nsec_real, nsec_raw;
+-	u8 cs_was_changed_seq;
++	clock_cycle_t nsec_real, nsec_raw;
++	tk_state_t cs_was_changed_seq;
+ 	unsigned int seq;
+ 	bool do_interp;
+@@ -1712,5 +1824,10 @@
+ 		 */
+ 		now = tk_clock_read(&tk->tkr_mono);
++#ifdef __K3_NATIVE_T27__
+ 		interval_start = tk->tkr_mono.cycle_last;
++		mask = tk->tkr_mono.mask;
++#else
++		interval_start = tk->tkr_mono.cycle_last;
++#endif
+ 		if (!timestamp_in_interval(interval_start, now, cycles)) {
+ 			clock_was_set_seq = tk->clock_was_set_seq;
+@@ -1722,5 +1839,5 @@
+ 		}
+ 
+-		base_real = ktime_add(tk->tkr_mono.base,
++		base_real = tk_read_add(tk->tkr_mono.base,
+ 				      tk_core.timekeeper.offs_real);
+ 		base_raw = tk->tkr_raw.base;
+@@ -1730,6 +1847,6 @@
+ 	} while (read_seqcount_retry(&tk_core.seq, seq));
+ 
+-	xtstamp->sys_realtime = ktime_add_ns(base_real, nsec_real);
+-	xtstamp->sys_monoraw = ktime_add_ns(base_raw, nsec_raw);
++	xtstamp->sys_realtime = tk_read_add_ns(base_real, nsec_real);
++	xtstamp->sys_monoraw = tk_read_add_ns(base_raw, nsec_raw);
+ 
+ 	/*
+@@ -1738,5 +1855,5 @@
+ 	 */
+ 	if (do_interp) {
+-		u64 partial_history_cycles, total_history_cycles;
++		clock_cycle_t partial_history_cycles, total_history_cycles;
+ 		bool discontinuity;
+ 
+@@ -1751,6 +1868,11 @@
+ 		    history_begin->cs_was_changed_seq != cs_was_changed_seq)
+ 			return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++		partial_history_cycles = k3_cycle_distance(cycles, system_counterval.cycles, mask);
++		total_history_cycles = k3_cycle_distance(cycles, history_begin->cycles, mask);
++#else
+ 		partial_history_cycles = cycles - system_counterval.cycles;
+ 		total_history_cycles = cycles - history_begin->cycles;
++#endif
+ 		discontinuity =
+ 			history_begin->clock_was_set_seq != clock_was_set_seq;
+@@ -1767,4 +1889,7 @@
+ }
+ EXPORT_SYMBOL_GPL(get_device_system_crosststamp);
++#endif
++
++#ifndef K3_TIME_READ_UNIT
+ 
+ /**

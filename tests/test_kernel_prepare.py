@@ -1312,6 +1312,16 @@ halt
     (source/'arch/k3/lib/k3-time-latch.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-time-latch')
     extra.append(('k3-time-latch',[start,out/'arch/k3/lib/k3-time-latch.o',out/'arch/k3/kernel/jiffies.o',*native],2000000))
+    parts=[data,'static struct tk_data tk_core;\n',
+           tk[tk.index('#define tk_read_add('):tk.index('#else',tk.index('#define tk_read_add('))]]
+    for signature in ('static int scale64_check_overflow(clock_cycle_t','static clock_cycle_t tk_counter_sub(',
+                      'static clock_cycle_t tk_ns_distance(', 'static int adjust_historical_crosststamp(',
+                      'static bool timestamp_in_interval(', 'static bool convert_clock(', 'static bool convert_ns_to_cs('):
+        parts.append(body(tk,signature))
+    fixture=(ROOT/'tests/linux/k3-time-correlation.c').read_text().replace('/* upstream clock correlation */',''.join(parts))
+    (source/'arch/k3/lib/k3-time-correlation.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-time-correlation')
+    extra.append(('k3-time-correlation',[start,out/'arch/k3/lib/k3-time-correlation.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)
@@ -1489,7 +1499,8 @@ halt
                                         'fn_k3_timespec64_add_ns','fn_k3_u54_muladd_shr_wrap','fn_k3_s54_combine'},
              {'fn_ktime_get_real_ts64','fn_ktime_get','fn_ktime_get_raw','fn_ktime_get_with_offset',
               'fn_ktime_get_coarse_with_offset','fn_ktime_mono_to_any','fn_ktime_get_resolution_ns',
-              'fn_ktime_get_ts64','fn_ktime_get_seconds','fn_ktime_get_real_seconds','fn_ktime_get_raw_ts64',
+              'fn___ktime_get_real_seconds','fn_ktime_get_snapshot','fn_get_device_system_crosststamp',
+              'fn_ktime_real_to_base_clock','fn_ktime_get_ts64','fn_ktime_get_seconds','fn_ktime_get_real_seconds','fn_ktime_get_raw_ts64',
               'fn_getboottime64','fn_ktime_get_coarse_real_ts64','fn_ktime_get_coarse_real_ts64_mg',
               'fn_ktime_get_real_ts64_mg','fn_ktime_get_coarse_ts64','fn_ktime_get_update_offsets_now'}),
             ('kernel/time','clocksource',{'fn_timekeeping_notify','fn_clocksource_default_clock',
