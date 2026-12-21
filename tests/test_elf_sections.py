@@ -332,6 +332,48 @@ int main(void){
         run=self.run_tool([VM,'-d',image])
         self.assertIn('r0 = 42\n',run.stdout)
 
+    def test_constant_control_keeps_goto_entries_and_checks_inactive_arms(self):
+        unit=self.path/'conditions.c'; obj=unit.with_suffix('.o')
+        unit.write_text("""
+extern int unused_external(void);
+static inline int dead_predicate(void) { return unused_external(); }
+int side;
+int note(void) { side++;return 3; }
+int check(int n) {
+ int x=0;
+ if (n) goto inside;
+ if (!__builtin_constant_p(n)) x++;
+ else if(n) unused_external();
+ if (0) { inside: x+=10; }
+ do { x++; } while (0 && dead_predicate());
+ if (n && (1 || unused_external())) x++;
+ x+=0 && unused_external();
+ x+=1 || unused_external();
+ x+=1 && note();
+ x+=0 || note();
+ return x;
+}
+int main(void) {
+ if (check(0)!=5 || check(1)!=15 || side!=4) return 1;
+ return 42;
+}
+""")
+        cmd=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',unit,'-o',obj]
+        self.run_tool(cmd)
+        native=read_object(obj)
+        self.assertNotIn('fn_unused_external',{r['symbol'] for r in native['relocations']})
+        self.assertNotIn('fn_dead_predicate',{s['name'] for s in native['symbols']})
+        entry=self.path/'start.s';start=entry.with_suffix('.o')
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        image=self.path/'conditions.k3b'
+        self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',3**27//2+1000,start,obj,'-o',image])
+        run=self.run_tool([VM,'--stack','2000000','-d',image])
+        self.assertIn('r0 = 42\n',run.stdout)
+        self.assertIn('r7 = 2000000\n',run.stdout)
+        unit.write_text('int f(void){if(0)return unknown_name;return 1;}')
+        self.run_tool(cmd,False)
+
     def test_private_natural_projections_preserve_store_and_call_state(self):
         objects=[]
         for i in (1,2):

@@ -1123,13 +1123,29 @@ static void parse_statement_labels(FILE *out)
 #include "k3cc_statement.inc"
 #include "k3cc_asm.inc"
 
-static bool parse_condition(FILE *out,bool *always_true,int label,bool repeat)
+/* Keep calls available for prototype diagnostics but out of the emitted
+ * inline dependency closure, just as for unselected _Generic arms. */
+static void mark_unevaluated_calls(size_t first)
 {
+    for(size_t i=first;i<g_call_count;i++) g_calls[i].unevaluated=true;
+}
+
+static bool parse_condition(FILE *out,bool *always_true,int label,bool repeat,int *known)
+{
+    size_t first=g_call_count;
     reset_expression_arena();
     int node=parse_comma_node();
     g_last_expression_type=value_type(node);
     bool unlikely=!always_true && g_nodes[node].unlikely;
-    emit_test_jump(out,node,repeat || unlikely,label);
+    int64_t folded;
+    if(g_sections && type_is_integer(g_last_expression_type) &&
+       constant_query(node) && evaluate_constant(node,&folded)) {
+        mark_unevaluated_calls(first);
+        if(known) *known=folded!=0;
+        /* A label can still enter the other arm from outside the if. */
+        unlikely=false;
+        if((folded!=0)==repeat) fprintf(out,K3_LOCAL_JUMP,label);
+    } else emit_test_jump(out,node,repeat || unlikely,label);
     if(!type_is_integer(g_last_expression_type) && !type_is_pointer(g_last_expression_type))
         type_error("condition requires a scalar value");
     if(always_true)
@@ -1317,6 +1333,20 @@ static bool parse_switch(FILE *out)
     return falls;
 }
 
+/* Even when the condition is constant, type-check both arms and keep
+ * any arm with an independent goto entry. A switch owns its case labels
+ * and is parsed as a unit. Do not discard code with source labels. */
+static void parse_if_arm(FILE *out,bool inactive)
+{
+    if(!inactive) { parse_statement(out,false);return; }
+    int labels=g_label_definitions;
+    size_t first=g_call_count;
+    FILE *stage=compiler_stage();
+    parse_statement(stage,false);
+    if(labels!=g_label_definitions) compiler_copy_stage(out,stage);
+    else { mark_unevaluated_calls(first);close_compiler_stage(stage); }
+}
+
 static void parse_statement(FILE *out,bool block_item)
 {
     bool falls=true;
@@ -1347,12 +1377,13 @@ static void parse_statement(FILE *out,bool block_item)
         int lbl_end = ++g_label_counter;
 
         expect_tok(TOK_LPAREN, "'(' after if");
-        bool unlikely=parse_condition(out,NULL,lbl_else,false);
+        int known=-1;
+        bool unlikely=parse_condition(out,NULL,lbl_else,false,&known);
         expect_tok(TOK_RPAREN, "')' after if condition");
 
         /* Keep the predicted path first. Parse both arms in source order. */
         FILE *then_code=unlikely ? compiler_stage() : out;
-        parse_statement(then_code,false);
+        parse_if_arm(then_code,known==0);
         bool then_falls=g_last_statement_falls;
         if(unlikely) {
             bool else_falls=true;
@@ -1368,7 +1399,7 @@ static void parse_statement(FILE *out,bool block_item)
         } else if (match_tok(TOK_ELSE)) {
             if(then_falls) fprintf(out, K3_LOCAL_JUMP, lbl_end);
             fprintf(out, ".L%d:\n", lbl_else);
-            parse_statement(out,false);
+            parse_if_arm(out,known==1);
             falls=then_falls || g_last_statement_falls;
             fprintf(out, ".L%d:\n", lbl_end);
         } else {
@@ -1390,7 +1421,7 @@ static void parse_statement(FILE *out,bool block_item)
         expect_tok(TOK_WHILE, "'while' after do body");
         expect_tok(TOK_LPAREN, "'(' after do-while");
         bool forever;
-        parse_condition(out,&forever,lbl_body,true);
+        parse_condition(out,&forever,lbl_body,true,NULL);
         falls=falls || (reaches_test && !forever);
         expect_tok(TOK_RPAREN, "')' after do-while condition");
         expect_tok(TOK_SEMI, "';' after do-while");
@@ -1402,7 +1433,7 @@ static void parse_statement(FILE *out,bool block_item)
         fprintf(out, ".L%d:\n", lbl_loop);
         expect_tok(TOK_LPAREN, "'(' after while");
         bool forever;
-        parse_condition(out,&forever,lbl_end,false);
+        parse_condition(out,&forever,lbl_end,false,NULL);
         expect_tok(TOK_RPAREN, "')' after while condition");
 
         loop_push(lbl_end, lbl_loop);
@@ -1435,7 +1466,7 @@ static void parse_statement(FILE *out,bool block_item)
         bool forever=true;
         /* Condition: expression or empty (always true) */
         if (cur_tok()->type != TOK_SEMI) {
-            parse_condition(out,&forever,lbl_end,false);
+            parse_condition(out,&forever,lbl_end,false,NULL);
         }
         expect_tok(TOK_SEMI, "';' after for condition");
 

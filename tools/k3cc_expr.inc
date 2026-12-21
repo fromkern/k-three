@@ -1136,6 +1136,12 @@ static void emit_test_jump(FILE *out,int n,bool when_true,int label)
     }
     if(e->kind==EX_BINARY && (op==TOK_ANDAND || op==TOK_OROR)) {
         bool shortcut=op==TOK_OROR;
+        int64_t left;
+        if(g_sections && constant_query(e->left) && evaluate_constant(e->left,&left)) {
+            if((left!=0)!=shortcut) emit_test_jump(out,e->right,when_true,label);
+            else if(shortcut==when_true) fprintf(out,K3_LOCAL_JUMP,label);
+            return;
+        }
         int skip=shortcut==when_true ? label : ++g_label_counter;
         emit_test_jump(out,e->left,shortcut,skip);
         emit_test_jump(out,e->right,when_true,label);
@@ -1308,6 +1314,14 @@ static void emit_value(FILE *out,int n)
     }
     case EX_BINARY:
         diagnose_binary(n);
+        if(g_sections && (e->op==TOK_ANDAND || e->op==TOK_OROR)) {
+            int64_t left;
+            if(constant_query(e->left) && evaluate_constant(e->left,&left)) {
+                if((left!=0)==(e->op==TOK_OROR)) emit_integer_load(out,0,left!=0);
+                else { emit_value(out,e->right);emit_truth_value(out); }
+                break;
+            }
+        }
         emit_value(out,e->left);
         if(e->op==TOK_COMMA) { emit_value(out,e->right);break; }
         if(e->op==TOK_ANDAND || e->op==TOK_OROR) {
