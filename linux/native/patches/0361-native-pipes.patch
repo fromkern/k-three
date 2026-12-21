@@ -1,0 +1,513 @@
+--- a/include/linux/pipe_fs_i.h
++++ b/include/linux/pipe_fs_i.h
+@@ -5,4 +5,15 @@
+ #define PIPE_DEF_BUFFERS	16
+ 
++#ifdef __K3_NATIVE_T27__
++#define PIPE_BUF_FLAG_LRU	(1U << 0)	/* page is on the LRU */
++#define PIPE_BUF_FLAG_ATOMIC	(1U << 1)	/* was atomically mapped */
++#define PIPE_BUF_FLAG_GIFT	(1U << 2)	/* page is a gift */
++#define PIPE_BUF_FLAG_PACKET	(1U << 3)	/* read() as a packet */
++#define PIPE_BUF_FLAG_CAN_MERGE	(1U << 4)	/* can merge buffers */
++#define PIPE_BUF_FLAG_WHOLE	(1U << 5)	/* read() must return entire buffer or error */
++#ifdef CONFIG_WATCH_QUEUE
++#define PIPE_BUF_FLAG_LOSS	(1U << 6)	/* Message loss happened after this buffer */
++#endif
++#else
+ #define PIPE_BUF_FLAG_LRU	0x01	/* page is on the LRU */
+ #define PIPE_BUF_FLAG_ATOMIC	0x02	/* was atomically mapped */
+@@ -13,4 +24,5 @@
+ #ifdef CONFIG_WATCH_QUEUE
+ #define PIPE_BUF_FLAG_LOSS	0x40	/* Message loss happened after this buffer */
++#endif
+ #endif
+ 
+@@ -32,4 +44,10 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++typedef unsigned int pipe_index_t;
++struct pipe_index {
++	pipe_index_t head, tail;
++};
++#else
+ /*
+  * Really only alpha needs 32-bit fields, but
+@@ -58,4 +76,5 @@
+ 	};
+ };
++#endif
+ 
+ /**
+@@ -88,4 +107,7 @@
+ 	wait_queue_head_t rd_wait, wr_wait;
+ 
++#ifdef __K3_NATIVE_T27__
++	pipe_index_t head, tail;
++#else
+ 	/* This has to match the 'union pipe_index' above */
+ 	union {
+@@ -96,4 +118,5 @@
+ 		};
+ 	};
++#endif
+ 
+ 	unsigned int max_usage;
+@@ -244,5 +267,9 @@
+ 					   unsigned int slot)
+ {
++#ifdef __K3_NATIVE_T27__
++	return &pipe->bufs[slot % pipe->ring_size];
++#else
+ 	return &pipe->bufs[slot & (pipe->ring_size - 1)];
++#endif
+ }
+ 
+--- a/fs/pipe.c
++++ b/fs/pipe.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/mm.h>
+ #include <linux/file.h>
+@@ -34,4 +37,46 @@
+ #include "internal.h"
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#ifdef CONFIG_SMP
++#error T27 pipe index snapshots require a cross-CPU synchronization protocol
++#endif
++
++/* An interrupt cannot interleave with the two loads on this UP port. */
++static struct pipe_index pipe_snapshot(const struct pipe_inode_info *pipe)
++{
++	unsigned long irq = arch_local_irq_save();
++	struct pipe_index idx;
++
++	idx.head = READ_ONCE(pipe->head);
++	idx.tail = READ_ONCE(pipe->tail);
++	arch_local_irq_restore(irq);
++	return idx;
++}
++
++/* A power-of-three ring divides the natural counter period 3^27.
++ * Spare descriptors do not increase max_usage or the user page charge.
++ */
++static unsigned int pipe_ring_capacity(unsigned int slots)
++{
++	unsigned int n = 1;
++
++	while (n < slots) {
++		if (n > UINT_MAX / 3)
++			return 0;
++		n *= 3;
++	}
++	return n;
++}
++
++static bool invalid_pipe_flags(unsigned int flags)
++{
++	flags = k3_abi_drop(flags, O_CLOEXEC);
++	flags = k3_abi_drop(flags, O_NONBLOCK);
++	flags = k3_abi_drop(flags, O_DIRECT);
++	return k3_abi_drop(flags, O_NOTIFICATION_PIPE) != 0;
++}
++#endif
++
+ /*
+  * New pipe buffers will be restricted to this size while the user is exceeding
+@@ -230,5 +275,9 @@
+ static inline bool pipe_readable(const struct pipe_inode_info *pipe)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct pipe_index idx = pipe_snapshot(pipe);
++#else
+ 	union pipe_index idx = { .head_tail = READ_ONCE(pipe->head_tail) };
++#endif
+ 	unsigned int writers = READ_ONCE(pipe->writers);
+ 
+@@ -372,5 +421,9 @@
+ 		if (ret)
+ 			break;
++#ifdef __K3_NATIVE_T27__
++		if ((k3_abi_has(filp->f_flags, O_NONBLOCK)) ||
++#else
+ 		if ((filp->f_flags & O_NONBLOCK) ||
++#endif
+ 		    (iocb->ki_flags & IOCB_NOWAIT)) {
+ 			ret = -EAGAIN;
+@@ -415,5 +468,9 @@
+ static inline int is_packetized(struct file *file)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (k3_abi_has(file->f_flags, O_DIRECT)) != 0;
++#else
+ 	return (file->f_flags & O_DIRECT) != 0;
++#endif
+ }
+ 
+@@ -421,5 +478,9 @@
+ static inline bool pipe_writable(const struct pipe_inode_info *pipe)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct pipe_index idx = pipe_snapshot(pipe);
++#else
+ 	union pipe_index idx = { .head_tail = READ_ONCE(pipe->head_tail) };
++#endif
+ 	unsigned int max_usage = READ_ONCE(pipe->max_usage);
+ 
+@@ -475,5 +536,9 @@
+ 	head = pipe->head;
+ 	was_empty = pipe_empty(head, pipe->tail);
++#ifdef __K3_NATIVE_T27__
++	chars = total_len % PAGE_SIZE;
++#else
+ 	chars = total_len & (PAGE_SIZE-1);
++#endif
+ 	if (chars && !was_empty) {
+ 		struct pipe_buffer *buf = pipe_buf(pipe, head - 1);
+@@ -549,5 +614,9 @@
+ 
+ 		/* Wait for buffer space to become available. */
++#ifdef __K3_NATIVE_T27__
++		if ((k3_abi_has(filp->f_flags, O_NONBLOCK)) ||
++#else
+ 		if ((filp->f_flags & O_NONBLOCK) ||
++#endif
+ 		    (iocb->ki_flags & IOCB_NOWAIT)) {
+ 			if (!ret)
+@@ -662,5 +731,9 @@
+ 	__poll_t mask;
+ 	struct pipe_inode_info *pipe = filp->private_data;
++#ifdef __K3_NATIVE_T27__
++	struct pipe_index idx;
++#else
+ 	union pipe_index idx;
++#endif
+ 
+ 	/* Epoll has some historical nasty semantics, this enables them */
+@@ -673,7 +746,15 @@
+ 	 * entry to the poll table _first_ ..
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&filp->f_mode, FMODE_READ))
++#else
+ 	if (filp->f_mode & FMODE_READ)
++#endif
+ 		poll_wait(filp, &pipe->rd_wait, wait);
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&filp->f_mode, FMODE_WRITE))
++#else
+ 	if (filp->f_mode & FMODE_WRITE)
++#endif
+ 		poll_wait(filp, &pipe->wr_wait, wait);
+ 
+@@ -683,8 +764,16 @@
+ 	 * table entry will wake you up and fix it.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	idx = pipe_snapshot(pipe);
++#else
+ 	idx.head_tail = READ_ONCE(pipe->head_tail);
++#endif
+ 
+ 	mask = 0;
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&filp->f_mode, FMODE_READ)) {
++#else
+ 	if (filp->f_mode & FMODE_READ) {
++#endif
+ 		if (!pipe_empty(idx.head, idx.tail))
+ 			mask |= EPOLLIN | EPOLLRDNORM;
+@@ -693,5 +782,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&filp->f_mode, FMODE_WRITE)) {
++#else
+ 	if (filp->f_mode & FMODE_WRITE) {
++#endif
+ 		if (!pipe_full(idx.head, idx.tail, pipe->max_usage))
+ 			mask |= EPOLLOUT | EPOLLWRNORM;
+@@ -728,7 +821,15 @@
+ 
+ 	mutex_lock(&pipe->mutex);
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, FMODE_READ))
++#else
+ 	if (file->f_mode & FMODE_READ)
++#endif
+ 		pipe->readers--;
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, FMODE_WRITE))
++#else
+ 	if (file->f_mode & FMODE_WRITE)
++#endif
+ 		pipe->writers--;
+ 
+@@ -753,7 +854,15 @@
+ 
+ 	mutex_lock(&pipe->mutex);
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&filp->f_mode, FMODE_READ))
++#else
+ 	if (filp->f_mode & FMODE_READ)
++#endif
+ 		retval = fasync_helper(fd, filp, on, &pipe->fasync_readers);
++#ifdef __K3_NATIVE_T27__
++	if ((k3_fmode_has(&filp->f_mode, FMODE_WRITE)) && retval >= 0) {
++#else
+ 	if ((filp->f_mode & FMODE_WRITE) && retval >= 0) {
++#endif
+ 		int read_ret = retval;
+ 
+@@ -805,5 +914,9 @@
+ 
+ 	if (pipe_bufs * PAGE_SIZE > max_size && !capable(CAP_SYS_RESOURCE))
++#ifdef __K3_NATIVE_T27__
++		pipe_bufs = max_size / PAGE_SIZE;
++#else
+ 		pipe_bufs = max_size >> PAGE_SHIFT;
++#endif
+ 
+ 	user_bufs = account_pipe_buffers(user, 0, pipe_bufs);
+@@ -817,5 +930,9 @@
+ 		goto out_revert_acct;
+ 
++#ifdef __K3_NATIVE_T27__
++	pipe->bufs = kcalloc(pipe_ring_capacity(pipe_bufs), sizeof(struct pipe_buffer),
++#else
+ 	pipe->bufs = kcalloc(pipe_bufs, sizeof(struct pipe_buffer),
++#endif
+ 			     GFP_KERNEL_ACCOUNT);
+ 
+@@ -825,5 +942,9 @@
+ 		pipe->r_counter = pipe->w_counter = 1;
+ 		pipe->max_usage = pipe_bufs;
++#ifdef __K3_NATIVE_T27__
++		pipe->ring_size = pipe_ring_capacity(pipe_bufs);
++#else
+ 		pipe->ring_size = pipe_bufs;
++#endif
+ 		pipe->nr_accounted = pipe_bufs;
+ 		pipe->user = user;
+@@ -912,5 +1033,9 @@
+ 	 */
+ 	inode->i_state = I_DIRTY;
++#ifdef __K3_NATIVE_T27__
++	inode->i_mode = S_IFIFO + S_IRUSR + S_IWUSR;
++#else
+ 	inode->i_mode = S_IFIFO | S_IRUSR | S_IWUSR;
++#endif
+ 	inode->i_uid = current_fsuid();
+ 	inode->i_gid = current_fsgid();
+@@ -935,5 +1060,9 @@
+ 		return -ENFILE;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, O_NOTIFICATION_PIPE)) {
++#else
+ 	if (flags & O_NOTIFICATION_PIPE) {
++#endif
+ 		error = watch_queue_init(inode->i_pipe);
+ 		if (error) {
+@@ -945,5 +1074,10 @@
+ 
+ 	f = alloc_file_pseudo(inode, pipe_mnt, "",
++#ifdef __K3_NATIVE_T27__
++				O_WRONLY + k3_abi_has(flags, O_NONBLOCK) * O_NONBLOCK +
++				k3_abi_has(flags, O_DIRECT) * O_DIRECT,
++#else
+ 				O_WRONLY | (flags & (O_NONBLOCK | O_DIRECT)),
++#endif
+ 				&pipeanon_fops);
+ 	if (IS_ERR(f)) {
+@@ -956,5 +1090,9 @@
+ 	f->f_pipe = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	res[0] = alloc_file_clone(f, O_RDONLY + k3_abi_has(flags, O_NONBLOCK) * O_NONBLOCK,
++#else
+ 	res[0] = alloc_file_clone(f, O_RDONLY | (flags & O_NONBLOCK),
++#endif
+ 				  &pipeanon_fops);
+ 	if (IS_ERR(res[0])) {
+@@ -970,6 +1108,14 @@
+ 
+ 	/* pipe groks IOCB_NOWAIT */
++#ifdef __K3_NATIVE_T27__
++	res[0]->f_mode = k3_fmode_join(res[0]->f_mode, FMODE_NOWAIT);
++#else
+ 	res[0]->f_mode |= FMODE_NOWAIT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	res[1]->f_mode = k3_fmode_join(res[1]->f_mode, FMODE_NOWAIT);
++#else
+ 	res[1]->f_mode |= FMODE_NOWAIT;
++#endif
+ 
+ 	/*
+@@ -987,5 +1133,9 @@
+ 	int fdw, fdr;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (invalid_pipe_flags(flags))
++#else
+ 	if (flags & ~(O_CLOEXEC | O_NONBLOCK | O_DIRECT | O_NOTIFICATION_PIPE))
++#endif
+ 		return -EINVAL;
+ 
+@@ -1159,6 +1309,15 @@
+ 	stream_open(inode, filp);
+ 
++#ifdef __K3_NATIVE_T27__
++	switch (k3_fmode_has(&filp->f_mode, FMODE_READ) +
++		2 * k3_fmode_has(&filp->f_mode, FMODE_WRITE)) {
++#else
+ 	switch (filp->f_mode & (FMODE_READ | FMODE_WRITE)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++	case 1:
++#else
+ 	case FMODE_READ:
++#endif
+ 	/*
+ 	 *  O_RDONLY
+@@ -1171,5 +1330,9 @@
+ 
+ 		if (!is_pipe && !pipe->writers) {
++#ifdef __K3_NATIVE_T27__
++			if ((k3_abi_has(filp->f_flags, O_NONBLOCK))) {
++#else
+ 			if ((filp->f_flags & O_NONBLOCK)) {
++#endif
+ 				/* suppress EPOLLHUP until we have
+ 				 * seen a writer */
+@@ -1182,5 +1345,9 @@
+ 		break;
+ 
++#ifdef __K3_NATIVE_T27__
++	case 2:
++#else
+ 	case FMODE_WRITE:
++#endif
+ 	/*
+ 	 *  O_WRONLY
+@@ -1189,5 +1356,9 @@
+ 	 */
+ 		ret = -ENXIO;
++#ifdef __K3_NATIVE_T27__
++		if (!is_pipe && (k3_abi_has(filp->f_flags, O_NONBLOCK)) && !pipe->readers)
++#else
+ 		if (!is_pipe && (filp->f_flags & O_NONBLOCK) && !pipe->readers)
++#endif
+ 			goto err;
+ 
+@@ -1202,5 +1373,9 @@
+ 		break;
+ 
++#ifdef __K3_NATIVE_T27__
++	case 3:
++#else
+ 	case FMODE_READ | FMODE_WRITE:
++#endif
+ 	/*
+ 	 *  O_RDWR
+@@ -1274,4 +1449,12 @@
+ unsigned int round_pipe_size(unsigned int size)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int slots = size / PAGE_SIZE + !!(size % PAGE_SIZE);
++	unsigned int capacity = pipe_ring_capacity(slots);
++
++	if (capacity > LONG_MAX / PAGE_SIZE)
++		return 0;
++	return capacity * PAGE_SIZE;
++#else
+ 	if (size > (1U << 31))
+ 		return 0;
+@@ -1282,4 +1465,5 @@
+ 
+ 	return roundup_pow_of_two(size);
++#endif
+ }
+ 
+@@ -1294,8 +1478,16 @@
+ {
+ 	struct pipe_buffer *bufs;
++#ifdef __K3_NATIVE_T27__
++	unsigned int head, tail, n;
++#else
+ 	unsigned int head, tail, mask, n;
++#endif
+ 
+ 	/* nr_slots larger than limits of pipe->{head,tail} */
++#ifdef __K3_NATIVE_T27__
++	if (!nr_slots || nr_slots != pipe_ring_capacity(nr_slots))
++#else
+ 	if (unlikely(nr_slots > (pipe_index_t)-1u))
++#endif
+ 		return -EINVAL;
+ 
+@@ -1306,5 +1498,7 @@
+ 
+ 	spin_lock_irq(&pipe->rd_wait.lock);
++#ifndef __K3_NATIVE_T27__
+ 	mask = pipe->ring_size - 1;
++#endif
+ 	head = pipe->head;
+ 	tail = pipe->tail;
+@@ -1322,6 +1516,14 @@
+ 	 */
+ 	if (n > 0) {
++#ifdef __K3_NATIVE_T27__
++		unsigned int h = head % pipe->ring_size;
++#else
+ 		unsigned int h = head & mask;
++#endif
++#ifdef __K3_NATIVE_T27__
++		unsigned int t = tail % pipe->ring_size;
++#else
+ 		unsigned int t = tail & mask;
++#endif
+ 		if (h > t) {
+ 			memcpy(bufs, pipe->bufs + t,
+@@ -1374,5 +1576,9 @@
+ 
+ 	size = round_pipe_size(arg);
++#ifdef __K3_NATIVE_T27__
++	nr_slots = size / PAGE_SIZE;
++#else
+ 	nr_slots = size >> PAGE_SHIFT;
++#endif
+ 
+ 	if (!nr_slots)
+--- a/include/linux/watch_queue.h
++++ b/include/linux/watch_queue.h
+@@ -11,5 +11,10 @@
+ #define _LINUX_WATCH_QUEUE_H
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_WATCH_QUEUE)
++/* Only the pipe2 selector is needed without the notification records. */
++#define O_NOTIFICATION_PIPE O_EXCL
++#else
+ #include <uapi/linux/watch_queue.h>
++#endif
+ #include <linux/kref.h>
+ #include <linux/rcupdate.h>
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -1435,5 +1435,9 @@
+ 		struct mutex		f_pos_lock;
+ 		/* pipes */
++#ifdef __K3_NATIVE_T27__
++		unsigned int		f_pipe; /* snapshot of pipe->w_counter */
++#else
+ 		u64			f_pipe;
++#endif
+ 	};
+ 	loff_t				f_pos;

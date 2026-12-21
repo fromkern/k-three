@@ -1366,6 +1366,13 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    pipes=(source/'fs/pipe.c').read_text()
+    methods=''.join(body(pipes,sig) for sig in ('static struct pipe_index pipe_snapshot(',
+        'static unsigned int pipe_ring_capacity(', 'static bool invalid_pipe_flags(', 'unsigned int round_pipe_size('))
+    fixture=(ROOT/'tests/linux/k3-pipe.c').read_text().replace('/* upstream pipe helpers */',methods)
+    (source/'arch/k3/lib/k3-pipe.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-pipe')
+    extra.append(('k3-pipe',[start,out/'arch/k3/lib/k3-pipe.o',*native],2000000))
     alarm_src=(source/'kernel/time/alarmtimer.c').read_text()
     forward=body(alarm_src,'hrtimer_delta_t alarm_forward(')
     fixture=(ROOT/'tests/linux/k3-alarm.c').read_text().replace('/* upstream alarm_forward */',forward)
@@ -1653,6 +1660,8 @@ halt
              {'fn_sys_fsopen','fn_sys_fspick','fn_sys_fsconfig'}),
             ('drivers/base','dd',{'fn_async_synchronize_full','fn_k3_ktime_to_us','fn_k3_num_to_str54'},
              {'fn_driver_probe_done','fn_wait_for_device_probe'}),
+            ('fs','pipe',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_copy_page_from_iter'},
+             {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
             ('fs','namei_access',{'fn_dput','fn_mntput','fn_make_vfsuid','fn_vfsgid_in_group_p'},
              {'fn_path_get','fn_path_put','fn_getname_kernel','fn_putname','fn_inode_permission'}),
             ('fs','nsfs',{'fn_kern_mount','fn_ns_tree_lookup_rcu','fn_k3_flags_word_clear',
