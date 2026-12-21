@@ -1366,6 +1366,32 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    def counter_cases():
+        radix=3**27
+        full=radix**2
+        def pair(n):
+            return f'{{ {n%radix}UL, {n//radix}UL }}'
+        for i,(width,shift,mult) in enumerate([(1,0,1),(6,3,19),(27,26,radix-3),
+                                                 (28,27,radix-1),(54,53,radix-5)]):
+            span=3**width
+            before=span-1
+            after=span//3
+            start=full-2
+            ns,frac=divmod(((after-before)%span*mult)%full,3**shift)
+            expected=(start+ns)%full
+            for j,d in enumerate((0,span//2,span//2+1,span-1)):
+                stamp=(after+d)%span
+                if d>span//2:
+                    converted=expected-(((span-d)*mult-frac)%full//3**shift)
+                else:
+                    converted=expected+((d*mult+frac)%full//3**shift)
+                args=', '.join(map(pair,[before,after,stamp,start,expected,frac,converted%full]))
+                yield f'{{ {width}, {shift}, {mult}UL, {args} }},'
+    fixture=(ROOT/'tests/linux/k3-timecounter.c').read_text().replace('/* timecounter vectors */','\n\t'.join(counter_cases()))
+    (source/'arch/k3/lib/k3-timecounter.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-timecounter')
+    build_unit('kernel/time','timecounter')
+    extra.append(('k3-timecounter',[start,out/'arch/k3/lib/k3-timecounter.o',out/'kernel/time/timecounter.o',*native],2000000))
     namei=(source/'fs/namei.c').read_text()
     maps=(source/'fs/mnt_idmapping.c').read_text()
     groups_text=(source/'kernel/groups.c').read_text()
@@ -1655,6 +1681,8 @@ halt
             ('kernel/time','clockevents',{'fn_k3_u54_muladd_shr','fn_k3_u54_add','fn_k3_s54_magnitude',
                                            'fn_clocks_calc_mult_shift','fn_tick_check_new_device'},
              {'fn_clockevents_program_event','fn_clockevent_delta2ns','fn_clockevents_register_device'}),
+            ('kernel/time','timecounter',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word'},
+             {'fn_timecounter_init','fn_timecounter_read','fn_timecounter_cyc2time'}),
             ('kernel/time','timer_list',{'fn_k3_num_to_str54','fn_ktime_get','fn_vprintk','fn_seq_vprintf'},
              {'fn_sysrq_timer_list_show'}),
             ('kernel/time','timer',{'fn_find_next_bit','fn_hrtimer_run_queues',

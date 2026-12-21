@@ -1,0 +1,147 @@
+--- a/include/linux/timecounter.h
++++ b/include/linux/timecounter.h
+@@ -11,4 +11,7 @@
+ #include <linux/types.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_timecounter.h>
++#else
+ /* simplify initialization of mask field */
+ #define CYCLECOUNTER_MASK(bits) (u64)((bits) < 64 ? ((1ULL<<(bits))-1) : -1)
+@@ -135,3 +138,4 @@
+ 				u64 cycle_tstamp);
+ 
++#endif /* __K3_NATIVE_T27__ */
+ #endif
+--- a/kernel/time/timecounter.c
++++ b/kernel/time/timecounter.c
+@@ -3,16 +3,32 @@
+  * Based on clocksource code. See commit 74d23cc704d1
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/timecounter.h>
+ 
++#ifdef __K3_NATIVE_T27__
++typedef __k3_u54 counter_value_t;
++#else
++typedef u64 counter_value_t;
++#endif
++
+ void timecounter_init(struct timecounter *tc,
+ 		      struct cyclecounter *cc,
+-		      u64 start_tstamp)
++		      counter_value_t start_tstamp)
+ {
+ 	tc->cc = cc;
+ 	tc->cycle_last = cc->read(cc);
+ 	tc->nsec = start_tstamp;
++#ifdef __K3_NATIVE_T27__
++	if (!k3_clock_span(cc->mask) || cc->shift >= 54)
++		__builtin_trap();
++	tc->mask = k3_counter_mask(cc->shift);
++	tc->frac = (counter_value_t){ 0, 0 };
++#else
+ 	tc->mask = (1ULL << cc->shift) - 1;
+ 	tc->frac = 0;
++#endif
+ }
+ EXPORT_SYMBOL_GPL(timecounter_init);
+@@ -29,8 +45,8 @@
+  * the time tracking and returns an undefined result.
+  */
+-static u64 timecounter_read_delta(struct timecounter *tc)
++static counter_value_t timecounter_read_delta(struct timecounter *tc)
+ {
+-	u64 cycle_now, cycle_delta;
+-	u64 ns_offset;
++	counter_value_t cycle_now, cycle_delta;
++	counter_value_t ns_offset;
+ 
+ 	/* read cycle counter: */
+@@ -38,5 +54,9 @@
+ 
+ 	/* calculate the delta since the last timecounter_read_delta(): */
++#ifdef __K3_NATIVE_T27__
++	cycle_delta = k3_cycle_distance(cycle_now, tc->cycle_last, tc->cc->mask);
++#else
+ 	cycle_delta = (cycle_now - tc->cycle_last) & tc->cc->mask;
++#endif
+ 
+ 	/* convert to nanoseconds: */
+@@ -50,11 +70,15 @@
+ }
+ 
+-u64 timecounter_read(struct timecounter *tc)
++counter_value_t timecounter_read(struct timecounter *tc)
+ {
+-	u64 nsec;
++	counter_value_t nsec;
+ 
+ 	/* increment time by nanoseconds since last call */
+ 	nsec = timecounter_read_delta(tc);
++#ifdef __K3_NATIVE_T27__
++	nsec = k3_counter_add(nsec, tc->nsec);
++#else
+ 	nsec += tc->nsec;
++#endif
+ 	tc->nsec = nsec;
+ 
+@@ -67,8 +91,18 @@
+  * time previous to the time stored in the cycle counter.
+  */
+-static u64 cc_cyc2ns_backwards(const struct cyclecounter *cc,
+-			       u64 cycles, u64 mask, u64 frac)
++#ifdef __K3_NATIVE_T27__
++static counter_value_t cc_cyc2ns_backwards(const struct cyclecounter *cc,
++		counter_value_t cycles, counter_value_t frac)
+ {
+-	u64 ns = (u64) cycles;
++	counter_value_t factor = { cc->mult, 0 }, product;
++
++	k3_u54_mul_wrap(&cycles, &factor, &product);
++	return k3_scaled_cycles(k3_counter_sub(product, frac), 1, cc->shift);
++}
++#else
++static counter_value_t cc_cyc2ns_backwards(const struct cyclecounter *cc,
++			       counter_value_t cycles, counter_value_t mask, counter_value_t frac)
++{
++	counter_value_t ns = (counter_value_t) cycles;
+ 
+ 	ns = ((ns * cc->mult) - frac) >> cc->shift;
+@@ -76,10 +110,23 @@
+ 	return ns;
+ }
++#endif
+ 
+-u64 timecounter_cyc2time(const struct timecounter *tc,
+-			 u64 cycle_tstamp)
++counter_value_t timecounter_cyc2time(const struct timecounter *tc,
++			 counter_value_t cycle_tstamp)
+ {
+-	u64 delta = (cycle_tstamp - tc->cycle_last) & tc->cc->mask;
+-	u64 nsec = tc->nsec, frac = tc->frac;
++#ifdef __K3_NATIVE_T27__
++	counter_value_t half = tc->cc->mask;
++	counter_value_t delta = k3_cycle_distance(cycle_tstamp, tc->cycle_last, half);
++	counter_value_t frac = tc->frac;
++
++	k3_u54_div_word(&half, 2);
++	if (k3_cycle_after(delta, half)) {
++		delta = k3_cycle_distance(tc->cycle_last, cycle_tstamp, tc->cc->mask);
++		return k3_counter_sub(tc->nsec, cc_cyc2ns_backwards(tc->cc, delta, frac));
++	}
++	return k3_counter_add(tc->nsec, cyclecounter_cyc2ns(tc->cc, delta, tc->mask, &frac));
++#else
++	counter_value_t delta = (cycle_tstamp - tc->cycle_last) & tc->cc->mask;
++	counter_value_t nsec = tc->nsec, frac = tc->frac;
+ 
+ 	/*
+@@ -96,4 +143,5 @@
+ 
+ 	return nsec;
++#endif
+ }
+ EXPORT_SYMBOL_GPL(timecounter_cyc2time);
