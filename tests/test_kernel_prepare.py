@@ -727,7 +727,7 @@ int k3_verify_mm_inherit(void)
     def build_unit(directory,unit):
         path=directory+'/'+unit+'.o'
         cmd=[('obj='+directory if arg.startswith('obj=') else arg) for arg in base]
-        run([*cmd,path],(directory+'-' if unit=='extable' else '')+unit+'-kbuild')
+        run([*cmd,path],(directory.replace('/','-')+'-' if unit in ('extable','inode') else '')+unit+'-kbuild')
         return read_object(out/path)
     def requires(obj,names):
         refs={r['symbol'] for r in obj['relocations']}-{s['name'] for s in obj['symbols']}
@@ -1366,6 +1366,12 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    ramfs=(source/'fs/ramfs/file-nommu.c').read_text()
+    mapping_size=body(ramfs,'static bool ramfs_mapping_size(')
+    fixture=(ROOT/'tests/linux/k3-ramfs.c').read_text().replace('/* upstream ramfs mapping size */',mapping_size)
+    (source/'arch/k3/lib/k3-ramfs.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-ramfs')
+    extra.append(('k3-ramfs',[start,out/'arch/k3/lib/k3-ramfs.o',*native],2000000))
     inode_text=(source/'fs/inode.c').read_text()
     methods=body(inode_text,'static unsigned long hash(')+body(inode_text,'static bool relatime_need_update(')
     fixture=(ROOT/'tests/linux/k3-inode.c').read_text().replace('/* upstream inode operations */',methods)
@@ -1545,6 +1551,10 @@ halt
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
             ('fs','inode',{'fn_k3_hash_word','fn_k3_s54_compare','fn_k3_flags_word_clear'},
              {'fn_inode_init','fn_inode_add_lru','fn_inode_init_owner'}),
+            ('fs/ramfs','inode',{'fn_new_inode','fn_inode_init_owner','fn_get_tree_nodev'},
+             {'fn_ramfs_get_inode','fn_ramfs_init_fs_context','fn_ramfs_kill_sb'}),
+            ('fs/ramfs','file-nommu',{'fn_k3_s54_magnitude','fn_nommu_shrink_inode_mappings','fn_k3_get_order'},
+             {'fn_ramfs_nommu_expand_for_mapping','g_ramfs_file_operations','g_ramfs_file_inode_operations'}),
             ('fs','nsfs',{'fn_kern_mount','fn_ns_tree_lookup_rcu','fn_k3_flags_word_clear',
                           'fn_get_sequential_mnt_ns'}, {'fn_nsfs_init','fn_open_namespace','fn_ns_match'}),
             ('fs','pidfs',{'fn_kern_mount','fn_k3_flags_word_clear','fn_rb_insert_color','fn_open_namespace'},

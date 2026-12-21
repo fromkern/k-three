@@ -1,0 +1,184 @@
+--- a/fs/ramfs/inode.c
++++ b/fs/ramfs/inode.c
+@@ -67,5 +67,9 @@
+ 		mapping_set_unevictable(inode->i_mapping);
+ 		simple_inode_init_ts(inode);
++#ifdef __K3_NATIVE_T27__
++		switch (K3_MODE_TYPE(mode)) {
++#else
+ 		switch (mode & S_IFMT) {
++#endif
+ 		default:
+ 			init_special_inode(inode, mode, dev);
+@@ -123,5 +127,9 @@
+ 				 struct dentry *dentry, umode_t mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	int retval = ramfs_mknod(&nop_mnt_idmap, dir, dentry, mode % 4096U + S_IFDIR, 0);
++#else
+ 	int retval = ramfs_mknod(&nop_mnt_idmap, dir, dentry, mode | S_IFDIR, 0);
++#endif
+ 	if (!retval)
+ 		inc_nlink(dir);
+@@ -132,5 +140,9 @@
+ 			struct dentry *dentry, umode_t mode, bool excl)
+ {
++#ifdef __K3_NATIVE_T27__
++	return ramfs_mknod(&nop_mnt_idmap, dir, dentry, mode % 4096U + S_IFREG, 0);
++#else
+ 	return ramfs_mknod(&nop_mnt_idmap, dir, dentry, mode | S_IFREG, 0);
++#endif
+ }
+ 
+@@ -141,5 +153,9 @@
+ 	int error = -ENOSPC;
+ 
++#ifdef __K3_NATIVE_T27__
++	inode = ramfs_get_inode(dir->i_sb, dir, S_IFLNK + S_IRWXUGO, 0);
++#else
+ 	inode = ramfs_get_inode(dir->i_sb, dir, S_IFLNK|S_IRWXUGO, 0);
++#endif
+ 	if (inode) {
+ 		int l = strlen(symname)+1;
+@@ -253,5 +269,9 @@
+ 	switch (opt) {
+ 	case Opt_mode:
++#ifdef __K3_NATIVE_T27__
++		fsi->mount_opts.mode = result.uint_32 % (S_IALLUGO + 1U);
++#else
+ 		fsi->mount_opts.mode = result.uint_32 & S_IALLUGO;
++#endif
+ 		break;
+ 	}
+@@ -267,5 +287,9 @@
+ 	sb->s_maxbytes		= MAX_LFS_FILESIZE;
+ 	sb->s_blocksize		= PAGE_SIZE;
++#ifdef __K3_NATIVE_T27__
++	sb->s_blocksize_bits	= K3_PAGE_TRITS;
++#else
+ 	sb->s_blocksize_bits	= PAGE_SHIFT;
++#endif
+ 	sb->s_magic		= RAMFS_MAGIC;
+ 	sb->s_op		= &ramfs_ops;
+@@ -273,5 +297,9 @@
+ 	sb->s_time_gran		= 1;
+ 
++#ifdef __K3_NATIVE_T27__
++	inode = ramfs_get_inode(sb, NULL, S_IFDIR + fsi->mount_opts.mode, 0);
++#else
+ 	inode = ramfs_get_inode(sb, NULL, S_IFDIR | fsi->mount_opts.mode, 0);
++#endif
+ 	sb->s_root = d_make_root(inode);
+ 	if (!sb->s_root)
+--- a/fs/ramfs/file-nommu.c
++++ b/fs/ramfs/file-nommu.c
+@@ -74,9 +74,21 @@
+ 		return -EFBIG;
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 words = { newsize, 0 };
++	loff_t length;
++
++	k3_s54_from_magnitude(&words, false, &length);
++	ret = inode_newsize_ok(inode, length);
++#else
+ 	ret = inode_newsize_ok(inode, newsize);
++#endif
+ 	if (ret)
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	i_size_write(inode, length);
++#else
+ 	i_size_write(inode, newsize);
++#endif
+ 
+ 	/* allocate enough contiguous pages to be able to satisfy the
+@@ -88,5 +100,9 @@
+ 	/* split the high-order page into an array of single pages */
+ 	xpages = 1UL << order;
++#ifdef __K3_NATIVE_T27__
++	npages = k3_position_index(length, true);
++#else
+ 	npages = (newsize + PAGE_SIZE - 1) >> PAGE_SHIFT;
++#endif
+ 
+ 	split_page(pages, order);
+@@ -130,4 +146,17 @@
+  *
+  */
++#ifdef __K3_NATIVE_T27__
++/* NOMMU mapping lengths are unsigned cell counts, unlike file offsets. */
++static bool ramfs_mapping_size(loff_t length, size_t *out)
++{
++	__k3_u54 words;
++
++	if (k3_s54_magnitude(&length, &words) || words.high)
++		return false;
++	*out = words.low;
++	return true;
++}
++#endif
++
+ static int ramfs_nommu_resize(struct inode *inode, loff_t newsize, loff_t size)
+ {
+@@ -136,4 +165,13 @@
+ 	/* assume a truncate from zero size is going to be for the purposes of
+ 	 * shared mmap */
++#ifdef __K3_NATIVE_T27__
++	size_t old_words, new_words;
++
++	if (!ramfs_mapping_size(newsize, &new_words) ||
++	    !ramfs_mapping_size(size, &old_words))
++		return -EFBIG;
++	if (!old_words)
++		return ramfs_nommu_expand_for_mapping(inode, new_words);
++#else
+ 	if (size == 0) {
+ 		if (unlikely(newsize >> 32))
+@@ -142,8 +180,17 @@
+ 		return ramfs_nommu_expand_for_mapping(inode, newsize);
+ 	}
++#endif
+ 
+ 	/* check that a decrease in size doesn't cut off any shared mappings */
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&newsize, &size) < 0) {
++#else
+ 	if (newsize < size) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		ret = nommu_shrink_inode_mappings(inode, old_words, new_words);
++#else
+ 		ret = nommu_shrink_inode_mappings(inode, size, newsize);
++#endif
+ 		if (ret < 0)
+ 			return ret;
+@@ -175,5 +222,9 @@
+ 		loff_t size = inode->i_size;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_compare(&ia->ia_size, &size)) {
++#else
+ 		if (ia->ia_size != size) {
++#endif
+ 			ret = ramfs_nommu_resize(inode, ia->ia_size, size);
+ 			if (ret < 0 || ia->ia_valid == ATTR_SIZE)
+@@ -210,9 +261,17 @@
+ 
+ 	/* the mapping mustn't extend beyond the EOF */
++#ifdef __K3_NATIVE_T27__
++	lpages = len / PAGE_SIZE + !!(len % PAGE_SIZE);
++#else
+ 	lpages = (len + PAGE_SIZE - 1) >> PAGE_SHIFT;
++#endif
+ 	isize = i_size_read(inode);
+ 
+ 	ret = -ENOSYS;
++#ifdef __K3_NATIVE_T27__
++	maxpages = k3_position_index(isize, true);
++#else
+ 	maxpages = (isize + PAGE_SIZE - 1) >> PAGE_SHIFT;
++#endif
+ 	if (pgoff >= maxpages)
+ 		goto out;
