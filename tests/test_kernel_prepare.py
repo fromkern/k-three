@@ -1366,6 +1366,12 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    inode_text=(source/'fs/inode.c').read_text()
+    methods=body(inode_text,'static unsigned long hash(')+body(inode_text,'static bool relatime_need_update(')
+    fixture=(ROOT/'tests/linux/k3-inode.c').read_text().replace('/* upstream inode operations */',methods)
+    (source/'arch/k3/lib/k3-inode.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-inode')
+    extra.append(('k3-inode',[start,out/'arch/k3/lib/k3-inode.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)
@@ -1537,6 +1543,8 @@ halt
             ('fs','dcache',{'fn_alloc_large_system_hash','fn_k3_flags_word_clear',
                              'fn_kmem_cache_alloc_lru_noprof','fn_preempt_disable','fn_preempt_enable'},
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
+            ('fs','inode',{'fn_k3_hash_word','fn_k3_s54_compare','fn_k3_flags_word_clear'},
+             {'fn_inode_init','fn_inode_add_lru','fn_inode_init_owner'}),
             ('fs','nsfs',{'fn_kern_mount','fn_ns_tree_lookup_rcu','fn_k3_flags_word_clear',
                           'fn_get_sequential_mnt_ns'}, {'fn_nsfs_init','fn_open_namespace','fn_ns_match'}),
             ('fs','pidfs',{'fn_kern_mount','fn_k3_flags_word_clear','fn_rb_insert_color','fn_open_namespace'},

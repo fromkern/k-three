@@ -1,0 +1,509 @@
+--- a/fs/inode.c
++++ b/fs/inode.c
+@@ -4,4 +4,7 @@
+  * (C) 1999 Andrea Arcangeli <andrea@suse.de> (dynamic inode allocation)
+  */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/fs.h>
+@@ -27,4 +30,8 @@
+ #include <trace/events/timestamp.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#include <asm/k3_open.h>
++#endif
+ #include "internal.h"
+ 
+@@ -238,5 +245,9 @@
+ 	inode->i_flags = 0;
+ 	inode->i_state = 0;
++#ifdef __K3_NATIVE_T27__
++	k3_atomic54_set(&inode->i_sequence, (__k3_s54){ 0, 0 });
++#else
+ 	atomic64_set(&inode->i_sequence, 0);
++#endif
+ 	atomic_set(&inode->i_count, 1);
+ 	inode->i_op = &empty_iops;
+@@ -258,5 +269,9 @@
+ #endif
+ 	inode->i_write_hint = WRITE_LIFE_NOT_SET;
++#ifdef __K3_NATIVE_T27__
++	inode->i_blocks = (blkcnt_t){ 0, 0 };
++#else
+ 	inode->i_blocks = 0;
++#endif
+ 	inode->i_bytes = 0;
+ 	inode->i_generation = 0;
+@@ -597,5 +612,9 @@
+ 	lockdep_assert_held(&inode->i_lock);
+ 	WARN_ON(!(inode->i_state & I_LRU_ISOLATING));
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_LRU_ISOLATING);
++#else
+ 	inode->i_state &= ~I_LRU_ISOLATING;
++#endif
+ 	/* Called with inode->i_lock which ensures memory ordering. */
+ 	inode_wake_up_bit(inode, __I_LRU_ISOLATING);
+@@ -655,4 +674,9 @@
+ static unsigned long hash(struct super_block *sb, unsigned long hashval)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long salt = k3_hash_word((unsigned long)sb);
++
++	return k3_hash_word(hashval + salt) % (i_hash_mask + 1UL);
++#else
+ 	unsigned long tmp;
+ 
+@@ -661,4 +685,5 @@
+ 	tmp = tmp ^ ((tmp ^ GOLDEN_RATIO_PRIME) >> i_hash_shift);
+ 	return tmp & i_hash_mask;
++#endif
+ }
+ 
+@@ -951,5 +976,9 @@
+ 	 */
+ 	if (icount_read(inode) ||
++#ifdef __K3_NATIVE_T27__
++	    (k3_flags_word_clear(inode->i_state, I_REFERENCED)) ||
++#else
+ 	    (inode->i_state & ~I_REFERENCED) ||
++#endif
+ 	    !mapping_shrinkable(&inode->i_data)) {
+ 		list_lru_isolate(lru, &inode->i_lru);
+@@ -961,5 +990,9 @@
+ 	/* Recently referenced inodes get one more pass */
+ 	if (inode->i_state & I_REFERENCED) {
++#ifdef __K3_NATIVE_T27__
++		inode->i_state = k3_flags_word_clear(inode->i_state, I_REFERENCED);
++#else
+ 		inode->i_state &= ~I_REFERENCED;
++#endif
+ 		spin_unlock(&inode->i_lock);
+ 		return LRU_ROTATE;
+@@ -1203,5 +1236,9 @@
+ 	 */
+ 	smp_wmb();
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_NEW | I_CREATING);
++#else
+ 	inode->i_state &= ~I_NEW & ~I_CREATING;
++#endif
+ 	/*
+ 	 * Pairs with the barrier in prepare_to_wait_event() to make sure
+@@ -1224,5 +1261,9 @@
+ 	 */
+ 	smp_wmb();
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_NEW);
++#else
+ 	inode->i_state &= ~I_NEW;
++#endif
+ 	/*
+ 	 * Pairs with the barrier in prepare_to_wait_event() to make sure
+@@ -1936,5 +1977,9 @@
+ 		state = inode->i_state;
+ 		WARN_ON(state & I_NEW);
++#ifdef __K3_NATIVE_T27__
++		state = k3_flags_word_clear(state, I_WILL_FREE);
++#else
+ 		state &= ~I_WILL_FREE;
++#endif
+ 	}
+ 
+@@ -2068,5 +2113,13 @@
+ 	 * update atime:
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	time64_t elapsed, day = { 86400, 0 };
++	bool fits = k3_s54_combine(&now.tv_sec, &atime.tv_sec, true, 0, &elapsed);
++
++	if (fits ? k3_s54_compare(&elapsed, &day) >= 0 :
++	    k3_s54_compare(&now.tv_sec, &atime.tv_sec) > 0)
++#else
+ 	if ((long)(now.tv_sec - atime.tv_sec) >= 24*60*60)
++#endif
+ 		return true;
+ 	/*
+@@ -2333,5 +2386,9 @@
+ {
+ 	struct timespec64 now;
++#ifdef __K3_NATIVE_T27__
++	unsigned int cns;
++#else
+ 	u32 cns;
++#endif
+ 
+ 	ktime_get_coarse_real_ts64_mg(&now);
+@@ -2342,10 +2399,18 @@
+ 	/* If nothing has queried it, then coarse time is fine */
+ 	cns = smp_load_acquire(&inode->i_ctime_nsec);
++#ifdef __K3_NATIVE_T27__
++	if (cns >= I_CTIME_QUERIED) {
++#else
+ 	if (cns & I_CTIME_QUERIED) {
++#endif
+ 		/*
+ 		 * If there is no apparent change, then get a fine-grained
+ 		 * timestamp.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (now.tv_nsec == ((cns % I_CTIME_QUERIED)))
++#else
+ 		if (now.tv_nsec == (cns & ~I_CTIME_QUERIED))
++#endif
+ 			ktime_get_real_ts64(&now);
+ 	}
+@@ -2365,5 +2430,9 @@
+ 	if (IS_NOCMTIME(inode))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&file->f_mode, FMODE_NOCMTIME)))
++#else
+ 	if (unlikely(file->f_mode & FMODE_NOCMTIME))
++#endif
+ 		return 0;
+ 
+@@ -2585,5 +2654,9 @@
+ {
+ 	inode->i_mode = mode;
++#ifdef __K3_NATIVE_T27__
++	switch (K3_MODE_TYPE(inode->i_mode)) {
++#else
+ 	switch (inode->i_mode & S_IFMT) {
++#endif
+ 	case S_IFCHR:
+ 		inode->i_fop = &def_chr_fops;
+@@ -2603,5 +2676,5 @@
+ 	default:
+ 		printk(KERN_DEBUG "init_special_inode: bogus i_mode (%o) for"
+-				  " inode %s:%lu\n", mode, inode->i_sb->s_id,
++				  " inode %s:%lu\n", (unsigned int)mode, inode->i_sb->s_id,
+ 				  inode->i_ino);
+ 		break;
+@@ -2627,10 +2700,18 @@
+ {
+ 	inode_fsuid_set(inode, idmap);
++#ifdef __K3_NATIVE_T27__
++	if (dir && k3_abi_has(dir->i_mode, S_ISGID)) {
++#else
+ 	if (dir && dir->i_mode & S_ISGID) {
++#endif
+ 		inode->i_gid = dir->i_gid;
+ 
+ 		/* Directories are special, and always inherit S_ISGID */
+ 		if (S_ISDIR(mode))
++#ifdef __K3_NATIVE_T27__
++			mode = k3_abi_enable(mode, S_ISGID);
++#else
+ 			mode |= S_ISGID;
++#endif
+ 	} else
+ 		inode_fsgid_set(inode, idmap);
+@@ -2721,6 +2802,16 @@
+ 		     unsigned int mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int old, next;
++
++	WARN_ON_ONCE(k3_flags_word_clear(flags, mask));
++	old = READ_ONCE(inode->i_flags);
++	do {
++		next = k3_flags_word_clear(old, mask) | flags;
++	} while (!try_cmpxchg(&inode->i_flags, &old, next));
++#else
+ 	WARN_ON_ONCE(flags & ~mask);
+ 	set_mask_bits(&inode->i_flags, mask, flags);
++#endif
+ }
+ EXPORT_SYMBOL(inode_set_flags);
+@@ -2735,6 +2826,14 @@
+ {
+ 	trace_inode_set_ctime_to_ts(inode, &ts);
++#ifdef __K3_NATIVE_T27__
++	time64_t ns = { ts.tv_nsec, 0 };
++
++	if (!k3_set_normalized_timespec64(&ts, &ts.tv_sec, &ns))
++		__builtin_trap();
++	k3_atomic54_set(&inode->i_ctime_sec, ts.tv_sec);
++#else
+ 	set_normalized_timespec64(&ts, ts.tv_sec, ts.tv_nsec);
+ 	WRITE_ONCE(inode->i_ctime_sec, ts.tv_sec);
++#endif
+ 	WRITE_ONCE(inode->i_ctime_nsec, ts.tv_nsec);
+ 	return ts;
+@@ -2757,6 +2856,14 @@
+ 	time64_t seconds = t.tv_sec;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&seconds, &sb->s_time_min) < 0)
++		t.tv_sec = sb->s_time_min;
++	else if (k3_s54_compare(&seconds, &sb->s_time_max) > 0)
++		t.tv_sec = sb->s_time_max;
++	if (unlikely(k3_s54_compare(&t.tv_sec, &seconds)))
++#else
+ 	t.tv_sec = clamp(t.tv_sec, sb->s_time_min, sb->s_time_max);
+ 	if (unlikely(t.tv_sec != seconds))
++#endif
+ 		t.tv_nsec = 0;
+ 
+@@ -2794,5 +2901,9 @@
+ {
+ 	struct timespec64 now;
++#ifdef __K3_NATIVE_T27__
++	unsigned int cns, cur;
++#else
+ 	u32 cns, cur;
++#endif
+ 
+ 	ktime_get_coarse_real_ts64_mg(&now);
+@@ -2811,7 +2922,15 @@
+ 	 */
+ 	cns = smp_load_acquire(&inode->i_ctime_nsec);
++#ifdef __K3_NATIVE_T27__
++	if (cns >= I_CTIME_QUERIED) {
++#else
+ 	if (cns & I_CTIME_QUERIED) {
++#endif
+ 		struct timespec64 ctime = { .tv_sec = inode_get_ctime_sec(inode),
++#ifdef __K3_NATIVE_T27__
++					    .tv_nsec = (cns % I_CTIME_QUERIED) };
++#else
+ 					    .tv_nsec = cns & ~I_CTIME_QUERIED };
++#endif
+ 
+ 		if (timespec64_compare(&now, &ctime) <= 0) {
+@@ -2824,5 +2943,11 @@
+ 
+ 	/* No need to cmpxchg if it's exactly the same */
++#ifdef __K3_NATIVE_T27__
++	time64_t observed = inode_get_ctime_sec(inode);
++
++	if (cns == now.tv_nsec && !k3_s54_compare(&observed, &now.tv_sec)) {
++#else
+ 	if (cns == now.tv_nsec && inode_get_ctime_sec(inode) == now.tv_sec) {
++#endif
+ 		trace_ctime_xchg_skip(inode, &now);
+ 		goto out;
+@@ -2833,5 +2958,9 @@
+ 	if (try_cmpxchg(&inode->i_ctime_nsec, &cur, now.tv_nsec)) {
+ 		/* If swap occurred, then we're (mostly) done */
++#ifdef __K3_NATIVE_T27__
++		k3_atomic54_set(&inode->i_ctime_sec, now.tv_sec);
++#else
+ 		WRITE_ONCE(inode->i_ctime_sec, now.tv_sec);
++#endif
+ 		trace_ctime_ns_xchg(inode, cns, now.tv_nsec, cur);
+ 		mgtime_counter_inc(mg_ctime_swaps);
+@@ -2843,5 +2972,9 @@
+ 		 * with a new ctime.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!(cns >= I_CTIME_QUERIED) && (cns + I_CTIME_QUERIED) == cur) {
++#else
+ 		if (!(cns & I_CTIME_QUERIED) && (cns | I_CTIME_QUERIED) == cur) {
++#endif
+ 			cns = cur;
+ 			goto retry;
+@@ -2849,5 +2982,9 @@
+ 		/* Otherwise, keep the existing ctime */
+ 		now.tv_sec = inode_get_ctime_sec(inode);
++#ifdef __K3_NATIVE_T27__
++		now.tv_nsec = (cur % I_CTIME_QUERIED);
++#else
+ 		now.tv_nsec = cur & ~I_CTIME_QUERIED;
++#endif
+ 	}
+ out:
+@@ -2876,9 +3013,17 @@
+ {
+ 	struct timespec64 now, cur_ts;
++#ifdef __K3_NATIVE_T27__
++	unsigned int cur, old;
++#else
+ 	u32 cur, old;
++#endif
+ 
+ 	/* pairs with try_cmpxchg below */
+ 	cur = smp_load_acquire(&inode->i_ctime_nsec);
++#ifdef __K3_NATIVE_T27__
++	cur_ts.tv_nsec = (cur % I_CTIME_QUERIED);
++#else
+ 	cur_ts.tv_nsec = cur & ~I_CTIME_QUERIED;
++#endif
+ 	cur_ts.tv_sec = inode_get_ctime_sec(inode);
+ 
+@@ -2907,5 +3052,9 @@
+ 	old = cur;
+ 	if (try_cmpxchg(&inode->i_ctime_nsec, &cur, update.tv_nsec)) {
++#ifdef __K3_NATIVE_T27__
++		k3_atomic54_set(&inode->i_ctime_sec, update.tv_sec);
++#else
+ 		WRITE_ONCE(inode->i_ctime_sec, update.tv_sec);
++#endif
+ 		mgtime_counter_inc(mg_ctime_swaps);
+ 		return update;
+@@ -2919,10 +3068,18 @@
+ 	 * with a new ctime.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!(old >= I_CTIME_QUERIED) && (cur == (old + I_CTIME_QUERIED)))
++#else
+ 	if (!(old & I_CTIME_QUERIED) && (cur == (old | I_CTIME_QUERIED)))
++#endif
+ 		goto retry;
+ 
+ 	/* Otherwise, it was a new timestamp. */
+ 	cur_ts.tv_sec = inode_get_ctime_sec(inode);
++#ifdef __K3_NATIVE_T27__
++	cur_ts.tv_nsec = (cur % I_CTIME_QUERIED);
++#else
+ 	cur_ts.tv_nsec = cur & ~I_CTIME_QUERIED;
++#endif
+ 	return cur_ts;
+ }
+@@ -2969,11 +3126,23 @@
+ 			const struct inode *dir, umode_t mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(mode, S_ISGID) || !k3_abi_has(mode, S_IXGRP))
++#else
+ 	if ((mode & (S_ISGID | S_IXGRP)) != (S_ISGID | S_IXGRP))
++#endif
+ 		return mode;
++#ifdef __K3_NATIVE_T27__
++	if (S_ISDIR(mode) || !dir || !(k3_abi_has(dir->i_mode, S_ISGID)))
++#else
+ 	if (S_ISDIR(mode) || !dir || !(dir->i_mode & S_ISGID))
++#endif
+ 		return mode;
+ 	if (in_group_or_capable(idmap, dir, i_gid_into_vfsgid(idmap, dir)))
+ 		return mode;
++#ifdef __K3_NATIVE_T27__
++	return k3_abi_drop(mode, S_ISGID);
++#else
+ 	return mode & ~S_ISGID;
++#endif
+ }
+ EXPORT_SYMBOL(mode_strip_sgid);
+--- a/include/trace/events/timestamp.h
++++ b/include/trace/events/timestamp.h
+@@ -8,4 +8,14 @@
+ #include <linux/tracepoint.h>
+ #include <linux/fs.h>
++
++#ifdef __K3_NATIVE_T27__
++#define CTIME_WORD unsigned int
++#define CTIME_VALUE(x) ((x) % I_CTIME_QUERIED)
++#define CTIME_MARK(x) ((x) >= I_CTIME_QUERIED ? I_CTIME_QUERIED : 0)
++#else
++#define CTIME_WORD u32
++#define CTIME_VALUE(x) ((x) & ~I_CTIME_QUERIED)
++#define CTIME_MARK(x) ((x) & I_CTIME_QUERIED)
++#endif
+ 
+ #define CTIME_QUERIED_FLAGS \
+@@ -22,6 +32,6 @@
+ 		__field(ino_t,		ino)
+ 		__field(time64_t,	ctime_s)
+-		__field(u32,		ctime_ns)
+-		__field(u32,		gen)
++		__field(CTIME_WORD,		ctime_ns)
++		__field(CTIME_WORD,		gen)
+ 	),
+ 
+@@ -52,7 +62,7 @@
+ TRACE_EVENT(ctime_ns_xchg,
+ 	TP_PROTO(struct inode *inode,
+-		 u32 old,
+-		 u32 new,
+-		 u32 cur),
++		 CTIME_WORD old,
++		 CTIME_WORD new,
++		 CTIME_WORD cur),
+ 
+ 	TP_ARGS(inode, old, new, cur),
+@@ -61,8 +71,8 @@
+ 		__field(dev_t,		dev)
+ 		__field(ino_t,		ino)
+-		__field(u32,		gen)
+-		__field(u32,		old)
+-		__field(u32,		new)
+-		__field(u32,		cur)
++		__field(CTIME_WORD,		gen)
++		__field(CTIME_WORD,		old)
++		__field(CTIME_WORD,		new)
++		__field(CTIME_WORD,		cur)
+ 	),
+ 
+@@ -78,9 +88,9 @@
+ 	TP_printk("ino=%d:%d:%ld:%u old=%u:%s new=%u cur=%u:%s",
+ 		MAJOR(__entry->dev), MINOR(__entry->dev), __entry->ino, __entry->gen,
+-		__entry->old & ~I_CTIME_QUERIED,
+-		__print_flags(__entry->old & I_CTIME_QUERIED, "|", CTIME_QUERIED_FLAGS),
++		CTIME_VALUE(__entry->old),
++		__print_flags(CTIME_MARK(__entry->old), "|", CTIME_QUERIED_FLAGS),
+ 		__entry->new,
+-		__entry->cur & ~I_CTIME_QUERIED,
+-		__print_flags(__entry->cur & I_CTIME_QUERIED, "|", CTIME_QUERIED_FLAGS)
++		CTIME_VALUE(__entry->cur),
++		__print_flags(CTIME_MARK(__entry->cur), "|", CTIME_QUERIED_FLAGS)
+ 	)
+ );
+@@ -98,7 +108,7 @@
+ 		__field(time64_t,	ctime_s)
+ 		__field(time64_t,	mtime_s)
+-		__field(u32,		ctime_ns)
+-		__field(u32,		mtime_ns)
+-		__field(u32,		gen)
++		__field(CTIME_WORD,		ctime_ns)
++		__field(CTIME_WORD,		mtime_ns)
++		__field(CTIME_WORD,		gen)
+ 	),
+ 
+@@ -119,4 +129,7 @@
+ 	)
+ );
++#undef CTIME_MARK
++#undef CTIME_VALUE
++#undef CTIME_WORD
+ #endif /* _TRACE_TIMESTAMP_H */
+ 
+--- a/fs/nsfs.c
++++ b/fs/nsfs.c
+@@ -3,4 +3,7 @@
+ #ifndef CONFIG_MODULES
+ #define __DISABLE_EXPORTS
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
+ #endif
+ #include <asm/k3_task_flags.h>
+@@ -443,5 +446,11 @@
+ 
+ 	inode->i_private = data;
++#ifdef __K3_NATIVE_T27__
++	inode->i_mode = k3_abi_enable(inode->i_mode, S_IRUSR);
++	inode->i_mode = k3_abi_enable(inode->i_mode, S_IRGRP);
++	inode->i_mode = k3_abi_enable(inode->i_mode, S_IROTH);
++#else
+ 	inode->i_mode |= S_IRUGO;
++#endif
+ 	inode->i_fop = &ns_file_operations;
+ 	inode->i_ino = ns->inum;
+--- a/fs/pidfs.c
++++ b/fs/pidfs.c
+@@ -1105,5 +1105,11 @@
+ 	inode->i_flags &= ~S_IMMUTABLE;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	inode->i_mode = k3_abi_enable(inode->i_mode, S_IRUSR);
++	inode->i_mode = k3_abi_enable(inode->i_mode, S_IWUSR);
++	inode->i_mode = k3_abi_enable(inode->i_mode, S_IXUSR);
++#else
+ 	inode->i_mode |= S_IRWXU;
++#endif
+ 	inode->i_op = &pidfs_inode_operations;
+ 	inode->i_fop = &pidfs_file_operations;
