@@ -418,21 +418,29 @@ int project{i}(int x,int u,int v,int keep,int fifth){{
             unit.write_text(f"""
 int __attribute__((__noinline__)) __attribute__((__no_instrument_function__)) __attribute((__section__(".cpuidle.text"))) idle{i}(int);
 int __attribute__((section(".sched.text"))) sched{i}(int n) {{return n + {i};}}
-int idle{i}(int n) {{return sched{i}(n);}}
+int __attribute__((__noinline__,__no_instrument_function__,__section__(".noinstr.text"))) critical{i}(int);
+int critical{i}(int n) {{return sched{i}(n);}}
+int idle{i}(int n) {{return critical{i}(n);}}
 """)
             obj=unit.with_suffix('.o')
             self.run_tool([*cc,unit,'-o',obj])
             sections=read_object(obj)['sections']
-            self.assertEqual([s['name'] for s in sections[-2:]],['.cpuidle.text','.sched.text'])
+            self.assertEqual([s['name'] for s in sections[-3:]],['.cpuidle.text','.sched.text','.noinstr.text'])
             objects.append(obj)
         unit=self.path/'idle-main.c'
         unit.write_text("""
 extern char __cpuidle_text_start[],__cpuidle_text_end[];
+extern char __noinstr_text_start[],__noinstr_text_end[],__sched_text_end[];
+int critical1(int); int critical2(int);
 int idle1(int); int idle2(int); int sched1(int);
 int main(void) {
  unsigned long lo=(unsigned long)__cpuidle_text_start,hi=(unsigned long)__cpuidle_text_end;
  if ((unsigned long)idle1!=lo || (unsigned long)idle2<=lo || (unsigned long)idle2>=hi) return -1;
  if ((unsigned long)sched1!=hi) return -2;
+ lo=(unsigned long)__noinstr_text_start;
+ hi=(unsigned long)__noinstr_text_end;
+ if (lo!=(unsigned long)__sched_text_end || (unsigned long)critical1!=lo) return -3;
+ if ((unsigned long)critical2<=lo || (unsigned long)critical2>=hi) return -4;
  return idle2(idle1(39));
 }
 """)
@@ -450,6 +458,12 @@ int main(void) {
         unit.write_text('int __attribute__((section(".cpuidle.text"))) f(void);\n'
                         'int __attribute__((section(".sched.text"))) f(void){return 0;}\n')
         self.run_tool([*cc,unit,'-o',obj],good=False)
+
+        for invalid in ('int __attribute__((section(".noinstr.text"))) data;',
+                        'int __attribute__((section(".noinstr.text"))) f(void);'
+                        'int __attribute__((section(".sched.text"))) f(void){return 0;}'):
+            unit.write_text(invalid)
+            self.run_tool([*cc,unit,'-o',obj],good=False)
 
     def test_sched_class_tables_are_contiguous_and_ordered(self):
         cc=[ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections']

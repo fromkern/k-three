@@ -103,6 +103,7 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 else if(!strcmp(section,".init.rodata")) contract->init_rodata=true;
                 else if(!strcmp(section,".cpuidle.text")) contract->cpuidle_text=true;
                 else if(!strcmp(section,".softirqentry.text")) contract->softirq_text=true;
+                else if(!strcmp(section,".noinstr.text")) contract->noinstr_text=true;
                 else if(!strcmp(section,".sched.text")) contract->sched_text=true;
                 else if(!strcmp(section,".ref.text")) contract->ref_text=true;
                 else if(!strcmp(section,".init.text")) contract->init_text=true;
@@ -217,8 +218,9 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
     old->init_text |= contract.init_text;
     old->cpuidle_text |= contract.cpuidle_text;
     old->softirq_text |= contract.softirq_text;
+    old->noinstr_text |= contract.noinstr_text;
     old->sched_text |= contract.sched_text;
-    if(old->init_text + old->ref_text + old->sched_text + old->cpuidle_text + old->softirq_text > 1) type_error("conflicting native text sections");
+    if(old->init_text + old->ref_text + old->sched_text + old->noinstr_text + old->cpuidle_text + old->softirq_text > 1) type_error("conflicting native text sections");
 }
 
 static void check_pointer_contracts(const expression *call,function_contract contract)

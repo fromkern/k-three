@@ -127,7 +127,7 @@ def initial_stack(obj):
         return section
     return None
 
-TEXT_SETS=('.cpuidle.text','.softirqentry.text','.sched.text')
+TEXT_SETS=('.cpuidle.text','.softirqentry.text','.sched.text','.noinstr.text')
 
 LITERALS='.k3.literals'
 UWORD='.k3.uword'
@@ -183,6 +183,7 @@ def linker_sets():
              '.cpuidle.text':(1,'g___cpuidle_text_start','g___cpuidle_text_end'),
              '.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
              '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
+             '.noinstr.text':(1,'g___noinstr_text_start','g___noinstr_text_end'),
              '.k3.linux.notes':(1,'g___start_notes','g___stop_notes'),
              '__ex_table':(2,'g___start___ex_table','g___stop___ex_table'),
              '__param':(7,'g___start___param','g___stop___param'),
