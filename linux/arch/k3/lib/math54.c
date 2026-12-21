@@ -53,8 +53,8 @@ static void product(const int *a,const int *b,const int *add,int *digits)
     }
     if(carry) __builtin_trap();
 }
-_Bool k3_u54_muladd_shr(const __k3_u54 *a,const __k3_u54 *b,
-                       const __k3_u54 *add,unsigned long shift,__k3_u54 *out)
+static _Bool muladd_shift(const __k3_u54 *a,const __k3_u54 *b,
+                       const __k3_u54 *add,unsigned long shift,__k3_u54 *out, _Bool wrap)
 {
     int left[6],right[6],extra[6],digits[12],result[6];
     unpack(a,left);unpack(b,right);unpack(add,extra);
@@ -77,13 +77,23 @@ _Bool k3_u54_muladd_shr(const __k3_u54 *a,const __k3_u54 *b,
             tail=(next-quotient*scale)*upper_scale;
         }
         int digit=low+tail;
-        if(i>=6) { if(digit) return 0; }
+        if(i>=6) { if(digit && !wrap) return 0; }
         else result[i]=digit;
         i++;
     }
     while(i<6) { result[i]=0;i++; }
     unsigned long low=pack_word(result),high=pack_word(result+3);
     out->low=low;out->high=high;return 1;
+}
+_Bool k3_u54_muladd_shr(const __k3_u54 *a,const __k3_u54 *b,
+                       const __k3_u54 *add,unsigned long shift,__k3_u54 *out)
+{
+    return muladd_shift(a,b,add,shift,out,0);
+}
+void k3_u54_muladd_shr_wrap(const __k3_u54 *a,const __k3_u54 *b,
+                       const __k3_u54 *add,unsigned long shift,__k3_u54 *out)
+{
+    muladd_shift(a,b,add,shift,out,1);
 }
 void k3_u54_mul_wrap(const __k3_u54 *a, const __k3_u54 *b, __k3_u54 *out)
 {
