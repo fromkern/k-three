@@ -1287,6 +1287,16 @@ halt
     (source/'arch/k3/lib/k3-time-snapshot.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-time-snapshot')
     extra.append(('k3-time-snapshot',[start,out/'arch/k3/lib/k3-time-snapshot.o',out/'arch/k3/kernel/jiffies.o',*native],2000000))
+    parts=[body(ticks,'static clock_cycle_t jiffies_read(')]
+    for signature in ('static inline clock_cycle_t tk_clock_read(', 'static clock_cycle_t tk_scale(',
+                      'static void tk_carry_seconds(', 'static inline void tk_normalize_xtime(',
+                      'static inline struct timespec64 tk_xtime(', 'static inline void tk_update_coarse_nsecs(',
+                      'static void tk_set_xtime(', 'static void tk_xtime_add(', 'static void tk_setup_internals('):
+        parts.append(body(tk,signature))
+    fixture=(ROOT/'tests/linux/k3-time-writer.c').read_text().replace('/* upstream writer */',''.join(parts))
+    (source/'arch/k3/lib/k3-time-writer.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-time-writer')
+    extra.append(('k3-time-writer',[start,out/'arch/k3/lib/k3-time-writer.o',out/'arch/k3/kernel/jiffies.o',*native],2000000))
     for stem in ('k3-timer-wheel','k3-hrtimer-advance','k3-super-flags'):
         fixture=(ROOT/'tests/linux'/(stem+'.c')).read_text()
         fixture=fixture.replace('/* upstream wheel */',geo+code)

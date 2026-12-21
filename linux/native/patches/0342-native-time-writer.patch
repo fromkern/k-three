@@ -1,0 +1,198 @@
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -223,4 +223,42 @@
+ #ifndef K3_TIME_READ_UNIT
+ 
++#ifdef __K3_NATIVE_T27__
++/* Convert nanoseconds to fractional units without losing the high limb. */
++static clock_cycle_t tk_scale(clock_cycle_t n, unsigned int shift)
++{
++	clock_cycle_t radix = { 0, 0 }, zero = { 0, 0 }, product;
++
++	if (shift >= 54)
++		__builtin_trap();
++	if (shift < 27)
++		radix.low = 1UL << shift;
++	else
++		radix.high = 1UL << (shift - 27);
++	if (!k3_u54_muladd_shr(&n, &radix, &zero, 0, &product))
++		__builtin_trap();
++	return product;
++}
++
++static void tk_carry_seconds(struct tk_read_base *base, time64_t *seconds)
++{
++	clock_cycle_t unit = tk_scale((clock_cycle_t){ NSEC_PER_SEC, 0 }, base->shift);
++	clock_cycle_t count, remainder;
++	time64_t carry;
++
++	if (k3_cycle_after(unit, base->xtime_nsec))
++		return;
++	k3_u54_divmod(&base->xtime_nsec, &unit, &count, &remainder);
++	k3_s54_from_magnitude(&count, 0, &carry);
++	if (!k3_s54_combine(seconds, &carry, false, 0, seconds))
++		__builtin_trap();
++	base->xtime_nsec = remainder;
++}
++
++static inline void tk_normalize_xtime(struct timekeeper *tk)
++{
++	tk_carry_seconds(&tk->tkr_mono, &tk->xtime_sec);
++	tk_carry_seconds(&tk->tkr_raw, &tk->raw_sec);
++}
++#else
+ static inline void tk_normalize_xtime(struct timekeeper *tk)
+ {
+@@ -234,4 +272,5 @@
+ 	}
+ }
++#endif
+ 
+ static inline struct timespec64 tk_xtime(const struct timekeeper *tk)
+@@ -240,5 +279,9 @@
+ 
+ 	ts.tv_sec = tk->xtime_sec;
++#ifdef __K3_NATIVE_T27__
++	ts.tv_nsec = k3_scaled_cycles(tk->tkr_mono.xtime_nsec, 1, tk->tkr_mono.shift).low;
++#else
+ 	ts.tv_nsec = (long)(tk->tkr_mono.xtime_nsec >> tk->tkr_mono.shift);
++#endif
+ 	return ts;
+ }
+@@ -267,5 +310,9 @@
+ static inline void tk_update_coarse_nsecs(struct timekeeper *tk)
+ {
++#ifdef __K3_NATIVE_T27__
++	tk->coarse_nsec = tk_xtime(tk).tv_nsec;
++#else
+ 	tk->coarse_nsec = tk->tkr_mono.xtime_nsec >> tk->tkr_mono.shift;
++#endif
+ }
+ 
+@@ -273,5 +320,9 @@
+ {
+ 	tk->xtime_sec = ts->tv_sec;
++#ifdef __K3_NATIVE_T27__
++	tk->tkr_mono.xtime_nsec = tk_scale((clock_cycle_t){ ts->tv_nsec, 0 }, tk->tkr_mono.shift);
++#else
+ 	tk->tkr_mono.xtime_nsec = (u64)ts->tv_nsec << tk->tkr_mono.shift;
++#endif
+ 	tk_update_coarse_nsecs(tk);
+ }
+@@ -279,6 +330,14 @@
+ static void tk_xtime_add(struct timekeeper *tk, const struct timespec64 *ts)
+ {
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t delta = tk_scale((clock_cycle_t){ ts->tv_nsec, 0 }, tk->tkr_mono.shift);
++
++	if (!k3_s54_combine(&tk->xtime_sec, &ts->tv_sec, false, 0, &tk->xtime_sec) ||
++	    !k3_u54_add(&tk->tkr_mono.xtime_nsec, &delta, &tk->tkr_mono.xtime_nsec))
++		__builtin_trap();
++#else
+ 	tk->xtime_sec += ts->tv_sec;
+ 	tk->tkr_mono.xtime_nsec += (u64)ts->tv_nsec << tk->tkr_mono.shift;
++#endif
+ 	tk_normalize_xtime(tk);
+ 	tk_update_coarse_nsecs(tk);
+@@ -293,4 +352,19 @@
+ 	 * before modifying anything
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	struct timespec64 zero = { 0 }, tai = { { tk->tai_offset, 0 }, 0 };
++	ktime_t previous;
++
++	if (!k3_timespec64_sub(&zero, &tk->wall_to_monotonic, &tmp))
++		__builtin_trap();
++	previous = timespec64_to_ktime(tmp);
++	WARN_ON_ONCE(k3_s54_compare(&tk->offs_real, &previous));
++	tk->wall_to_monotonic = wtm;
++	if (!k3_timespec64_sub(&zero, &wtm, &tmp))
++		__builtin_trap();
++	/* The T54 readers use tk_core.seq for both limbs. */
++	tk->offs_real = timespec64_to_ktime(tmp);
++	tk->offs_tai = k3_hrtimer_sum(tk->offs_real, timespec64_to_ktime(tai), false);
++#else
+ 	set_normalized_timespec64(&tmp, -tk->wall_to_monotonic.tv_sec,
+ 					-tk->wall_to_monotonic.tv_nsec);
+@@ -301,10 +375,15 @@
+ 	WRITE_ONCE(tk->offs_real, timespec64_to_ktime(tmp));
+ 	WRITE_ONCE(tk->offs_tai, ktime_add(tk->offs_real, ktime_set(tk->tai_offset, 0)));
++#endif
+ }
+ 
+ static inline void tk_update_sleep_time(struct timekeeper *tk, ktime_t delta)
+ {
++#ifdef __K3_NATIVE_T27__
++	tk->offs_boot = k3_hrtimer_sum(tk->offs_boot, delta, false);
++#else
+ 	/* Paired with READ_ONCE() in ktime_mono_to_any() */
+ 	WRITE_ONCE(tk->offs_boot, ktime_add(tk->offs_boot, delta));
++#endif
+ 	/*
+ 	 * Timespec representation for VDSO update to avoid 64bit division
+@@ -350,6 +429,12 @@
+ static void tk_setup_internals(struct timekeeper *tk, struct clocksource *clock)
+ {
++#ifdef __K3_NATIVE_T27__
++	clock_cycle_t interval, ntpinterval, divisor;
++	ktime_t target, actual;
++	clock_cycle_t zero = { 0, 0 };
++#else
+ 	u64 interval;
+ 	u64 tmp, ntpinterval;
++#endif
+ 	struct clocksource *old_clock;
+ 
+@@ -365,4 +450,33 @@
+ 
+ 	/* Do the ns -> cycle conversion first, using original mult */
++#ifdef __K3_NATIVE_T27__
++	if (!clock->mult || clock->shift > NTP_SCALE_SHIFT)
++		__builtin_trap();
++	ntpinterval = tk_scale((clock_cycle_t){ NTP_INTERVAL_LENGTH, 0 }, clock->shift);
++	divisor = (clock_cycle_t){ clock->mult, 0 };
++	k3_u54_div_round(&ntpinterval, &divisor, K3_DIV_NEAREST, &interval);
++	if (!interval.low && !interval.high)
++		interval.low = 1;
++	tk->cycle_interval = interval;
++	if (!k3_u54_muladd_shr(&interval, &divisor, &zero, 0, &tk->xtime_interval))
++		__builtin_trap();
++	tk->raw_interval = tk->xtime_interval;
++	k3_s54_from_magnitude(&ntpinterval, 0, &target);
++	k3_s54_from_magnitude(&tk->xtime_interval, 0, &actual);
++	if (!k3_s54_combine(&target, &actual, true, 0, &tk->xtime_remainder))
++		__builtin_trap();
++
++	if (old_clock) {
++		int change = (int)clock->shift - (int)old_clock->shift;
++
++		if (change < 0) {
++			tk->tkr_mono.xtime_nsec = k3_scaled_cycles(tk->tkr_mono.xtime_nsec, 1, -change);
++			tk->tkr_raw.xtime_nsec = k3_scaled_cycles(tk->tkr_raw.xtime_nsec, 1, -change);
++		} else {
++			tk->tkr_mono.xtime_nsec = tk_scale(tk->tkr_mono.xtime_nsec, change);
++			tk->tkr_raw.xtime_nsec = tk_scale(tk->tkr_raw.xtime_nsec, change);
++		}
++	}
++#else
+ 	tmp = NTP_INTERVAL_LENGTH;
+ 	tmp <<= clock->shift;
+@@ -392,11 +506,18 @@
+ 		}
+ 	}
++#endif
+ 
+ 	tk->tkr_mono.shift = clock->shift;
+ 	tk->tkr_raw.shift = clock->shift;
+ 
++#ifdef __K3_NATIVE_T27__
++	tk->ntp_error = (tk_error_t){ 0, 0 };
++	tk->ntp_error_shift = NTP_SCALE_SHIFT - clock->shift;
++	tk->ntp_tick = tk_scale(ntpinterval, tk->ntp_error_shift);
++#else
+ 	tk->ntp_error = 0;
+ 	tk->ntp_error_shift = NTP_SCALE_SHIFT - clock->shift;
+ 	tk->ntp_tick = ntpinterval << tk->ntp_error_shift;
++#endif
+ 
+ 	/*
