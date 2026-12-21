@@ -1,0 +1,347 @@
+--- a/include/linux/maple_tree.h
++++ b/include/linux/maple_tree.h
+@@ -510,6 +510,10 @@
+  * top of the tree as the tree may have been modified.
+  */
++#ifdef __K3_NATIVE_T27__
++#define MA_ERROR(err) ((struct maple_enode *)xa_mk_internal((unsigned long)(err)))
++#else
+ #define MA_ERROR(err) \
+ 		((struct maple_enode *)(((unsigned long)err << 2) | 2UL))
++#endif
+ 
+ /*
+--- a/lib/maple_tree.c
++++ b/lib/maple_tree.c
+@@ -54,4 +54,7 @@
+ 
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/maple_tree.h>
+ #include <linux/xarray.h>
+@@ -91,5 +94,19 @@
+ 
+ #define ma_parent_ptr(x) ((struct maple_pnode *)(x))
++#ifdef __K3_NATIVE_T27__
++/* An aligned node occupies an 81-cell slot. A link uses residues
++ * 18 * type + 9 * has_null, plus 5 for XArray node roots.
++ * Parent links use slot + 2, a bare self pointer for dead nodes,
++ * and sentinel 1 at the root. ma_state carries the untagged tree. */
++#define K3_MT_ALIGN 81UL
++#define mas_tree_parent(x) MA_ROOT_PARENT
++static inline unsigned long k3_mt_base(const void *p)
++{
++	unsigned long addr = (unsigned long)p;
++	return addr - addr % K3_MT_ALIGN;
++}
++#else
+ #define mas_tree_parent(x) ((unsigned long)(x->tree) | MA_ROOT_PARENT)
++#endif
+ #define ma_mnode_ptr(x) ((struct maple_node *)(x))
+ #define ma_enode_ptr(x) ((struct maple_enode *)(x))
+@@ -97,5 +114,5 @@
+ 
+ #ifdef CONFIG_DEBUG_MAPLE_TREE
+-static const unsigned long mt_max[] = {
++static const unsigned long mt_max[maple_arange_64 + 1] = {
+ 	[maple_dense]		= MAPLE_NODE_SLOTS,
+ 	[maple_leaf_64]		= ULONG_MAX,
+@@ -106,5 +123,5 @@
+ #endif
+ 
+-static const unsigned char mt_slots[] = {
++static const unsigned char mt_slots[maple_arange_64 + 1] = {
+ 	[maple_dense]		= MAPLE_NODE_SLOTS,
+ 	[maple_leaf_64]		= MAPLE_RANGE64_SLOTS,
+@@ -114,5 +131,5 @@
+ #define mt_slot_count(x) mt_slots[mte_node_type(x)]
+ 
+-static const unsigned char mt_pivots[] = {
++static const unsigned char mt_pivots[maple_arange_64 + 1] = {
+ 	[maple_dense]		= 0,
+ 	[maple_leaf_64]		= MAPLE_RANGE64_SLOTS - 1,
+@@ -122,5 +139,5 @@
+ #define mt_pivot_count(x) mt_pivots[mte_node_type(x)]
+ 
+-static const unsigned char mt_min_slots[] = {
++static const unsigned char mt_min_slots[maple_arange_64 + 1] = {
+ 	[maple_dense]		= MAPLE_NODE_SLOTS / 2,
+ 	[maple_leaf_64]		= (MAPLE_RANGE64_SLOTS / 2) - 2,
+@@ -241,6 +258,10 @@
+ 		const struct maple_enode *entry)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (unsigned long)entry % K3_MT_ALIGN / 18UL;
++#else
+ 	return ((unsigned long)entry >> MAPLE_NODE_TYPE_SHIFT) &
+ 		MAPLE_NODE_TYPE_MASK;
++#endif
+ }
+ 
+@@ -309,5 +330,9 @@
+ 		const struct maple_enode *entry)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (struct maple_node *)k3_mt_base(entry);
++#else
+ 	return (struct maple_node *)((unsigned long)entry & ~MAPLE_NODE_MASK);
++#endif
+ }
+ 
+@@ -320,6 +345,10 @@
+ static inline struct maple_topiary *mte_to_mat(const struct maple_enode *entry)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (struct maple_topiary *)k3_mt_base(entry);
++#else
+ 	return (struct maple_topiary *)
+ 		((unsigned long)entry & ~MAPLE_NODE_MASK);
++#endif
+ }
+ 
+@@ -355,36 +384,66 @@
+ 					     enum maple_type type)
+ {
++#ifdef __K3_NATIVE_T27__
++	if ((unsigned long)node % K3_MT_ALIGN || (unsigned int)type > maple_arange_64)
++		__builtin_trap();
++	return (void *)((unsigned long)node + 18UL * type + 9UL);
++#else
+ 	return (void *)((unsigned long)node |
+ 			(type << MAPLE_ENODE_TYPE_SHIFT) | MAPLE_ENODE_NULL);
++#endif
+ }
+ 
+ static inline void *mte_mk_root(const struct maple_enode *node)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (void *)((unsigned long)node - (unsigned long)node % 9UL + 5UL);
++#else
+ 	return (void *)((unsigned long)node | MAPLE_ROOT_NODE);
++#endif
+ }
+ 
+ static inline void *mte_safe_root(const struct maple_enode *node)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (void *)((unsigned long)node - (unsigned long)node % 9UL);
++#else
+ 	return (void *)((unsigned long)node & ~MAPLE_ROOT_NODE);
++#endif
+ }
+ 
+ static inline void __maybe_unused *mte_set_full(const struct maple_enode *node)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (void *)((unsigned long)node - (unsigned long)node % K3_MT_ALIGN / 9UL % 2 * 9UL);
++#else
+ 	return (void *)((unsigned long)node & ~MAPLE_ENODE_NULL);
++#endif
+ }
+ 
+ static inline void __maybe_unused *mte_clear_full(const struct maple_enode *node)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (void *)((unsigned long)mte_set_full(node) + 9UL);
++#else
+ 	return (void *)((unsigned long)node | MAPLE_ENODE_NULL);
++#endif
+ }
+ 
+ static inline bool __maybe_unused mte_has_null(const struct maple_enode *node)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (unsigned long)node % K3_MT_ALIGN / 9UL % 2;
++#else
+ 	return (unsigned long)node & MAPLE_ENODE_NULL;
++#endif
+ }
+ 
+ static __always_inline bool ma_is_root(struct maple_node *node)
+ {
++#ifdef __K3_NATIVE_T27__
++	return READ_ONCE(node->parent) == ma_parent_ptr(MA_ROOT_PARENT);
++#else
+ 	return ((unsigned long)node->parent & MA_ROOT_PARENT);
++#endif
+ }
+ 
+@@ -475,4 +534,12 @@
+ enum maple_type mas_parent_type(struct ma_state *mas, struct maple_enode *enode)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long p = (unsigned long)READ_ONCE(mte_to_node(enode)->parent);
++	if (WARN_ON(p == MA_ROOT_PARENT))
++		return maple_dense;
++	if (p % K3_MT_ALIGN < 2)
++		return maple_dense;
++	return mt_is_alloc(mas->tree) ? maple_arange_64 : maple_range_64;
++#else
+ 	unsigned long p_type;
+ 
+@@ -491,4 +558,5 @@
+ 
+ 	return 0;
++#endif
+ }
+ 
+@@ -507,4 +575,13 @@
+ 		    const struct maple_enode *parent, unsigned char slot)
+ {
++#ifdef __K3_NATIVE_T27__
++	enum maple_type type = mte_node_type(parent);
++	unsigned long base = k3_mt_base(parent);
++
++	MAS_BUG_ON(mas, type < maple_range_64);
++	if (slot >= (type == maple_range_64 ? MAPLE_RANGE64_SLOTS : MAPLE_ARANGE64_SLOTS))
++		__builtin_trap();
++	WRITE_ONCE(mte_to_node(enode)->parent, ma_parent_ptr(base + slot + 2));
++#else
+ 	unsigned long val = (unsigned long)parent;
+ 	unsigned long shift;
+@@ -531,4 +608,5 @@
+ 	val |= (slot << shift) | type;
+ 	mte_to_node(enode)->parent = ma_parent_ptr(val);
++#endif
+ }
+ 
+@@ -542,4 +620,8 @@
+ unsigned int mte_parent_slot(const struct maple_enode *enode)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long tag = (unsigned long)READ_ONCE(mte_to_node(enode)->parent) % K3_MT_ALIGN;
++	return tag < 2 ? 0 : tag - 2;
++#else
+ 	unsigned long val = (unsigned long)mte_to_node(enode)->parent;
+ 
+@@ -552,4 +634,5 @@
+ 	 */
+ 	return (val & MAPLE_PARENT_16B_SLOT_MASK) >> mte_parent_shift(val);
++#endif
+ }
+ 
+@@ -563,6 +646,10 @@
+ struct maple_node *mte_parent(const struct maple_enode *enode)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (void *)k3_mt_base(READ_ONCE(mte_to_node(enode)->parent));
++#else
+ 	return (void *)((unsigned long)
+ 			(mte_to_node(enode)->parent) & ~MAPLE_NODE_MASK);
++#endif
+ }
+ 
+@@ -579,5 +666,9 @@
+ 	/* Do not reorder reads from the node prior to the parent check */
+ 	smp_rmb();
++#ifdef __K3_NATIVE_T27__
++	parent = (void *)k3_mt_base(READ_ONCE(node->parent));
++#else
+ 	parent = (void *)((unsigned long) node->parent & ~MAPLE_NODE_MASK);
++#endif
+ 	return (parent == node);
+ }
+@@ -3103,5 +3194,9 @@
+ 	} else if (likely((mas->last != 0) || (mas->index != 0)))
+ 		mas_root_expand(mas, entry);
++#ifdef __K3_NATIVE_T27__
++	else if (xa_is_internal(entry))
++#else
+ 	else if (((unsigned long) (entry) & 3) == 2)
++#endif
+ 		mas_root_expand(mas, entry);
+ 	else {
+@@ -3724,5 +3819,5 @@
+ 	case wr_exact_fit:
+ 		rcu_assign_pointer(wr_mas->slots[mas->offset], wr_mas->entry);
+-		if (!!wr_mas->entry ^ !!wr_mas->content)
++		if (!!wr_mas->entry != !!wr_mas->content)
+ 			mas_update_gap(mas);
+ 		break;
+@@ -3844,5 +3939,9 @@
+ 		if (likely((mas->last != 0) || (mas->index != 0)))
+ 			ret = 1;
++#ifdef __K3_NATIVE_T27__
++		else if (xa_is_internal(entry))
++#else
+ 		else if (((unsigned long) (entry) & 3) == 2)
++#endif
+ 			ret = 1;
+ 		else
+@@ -4027,5 +4126,9 @@
+         mas->tree->ma_flags = k3_flags_word_clear(mas->tree->ma_flags, MT_FLAGS_ALLOC_WRAPPED);
+ #else
++#ifdef __K3_NATIVE_T27__
++		mas->tree->ma_flags = k3_flags_word_clear(mas->tree->ma_flags, MT_FLAGS_ALLOC_WRAPPED);
++#else
+ 		mas->tree->ma_flags &= ~MT_FLAGS_ALLOC_WRAPPED;
++#endif
+ #endif
+ 		ret = 1;
+@@ -5232,5 +5335,9 @@
+ 		goto set_flag;
+ 
++#ifdef __K3_NATIVE_T27__
++	mas->mas_flags = k3_flags_word_clear(mas->mas_flags, MA_STATE_PREALLOC);
++#else
+ 	mas->mas_flags &= ~MA_STATE_PREALLOC;
++#endif
+ 	mas_alloc_nodes(mas, gfp);
+ 	if (mas_is_err(mas)) {
+@@ -5259,5 +5366,9 @@
+ void mas_destroy(struct ma_state *mas)
+ {
++#ifdef __K3_NATIVE_T27__
++	mas->mas_flags = k3_flags_word_clear(mas->mas_flags, MA_STATE_PREALLOC);
++#else
+ 	mas->mas_flags &= ~MA_STATE_PREALLOC;
++#endif
+ 	mas_empty_nodes(mas);
+ }
+@@ -5907,5 +6018,9 @@
+ {
+ 	struct kmem_cache_args args = {
++#ifdef __K3_NATIVE_T27__
++		.align = K3_MT_ALIGN,
++#else
+ 		.align  = sizeof(struct maple_node),
++#endif
+ 		.sheaf_capacity = 32,
+ 	};
+@@ -6241,5 +6356,9 @@
+ 		count = mas_data_end(mas) + 1;
+ 		for (i = 0; i < count; i++)
++#ifdef __K3_NATIVE_T27__
++			slots[i] = (void *)k3_mt_base(slots[i]);
++#else
+ 			((unsigned long *)slots)[i] &= ~MAPLE_NODE_MASK;
++#endif
+ 		mt_free_bulk(count, slots);
+ 	}
+@@ -6268,6 +6387,11 @@
+ 	memcpy(new_node, node, sizeof(struct maple_node));
+ 	/* Update the parent node pointer. */
++#ifdef __K3_NATIVE_T27__
++	val = (unsigned long)node->parent % K3_MT_ALIGN;
++	new_node->parent = ma_parent_ptr(val + (unsigned long)parent);
++#else
+ 	val = (unsigned long)node->parent & MAPLE_NODE_MASK;
+ 	new_node->parent = ma_parent_ptr(val | (unsigned long)parent);
++#endif
+ }
+ 
+@@ -6303,7 +6427,12 @@
+ 	for (i = 0; i < count; i++) {
+ 		val = (unsigned long)mt_slot_locked(mas->tree, slots, i);
++#ifdef __K3_NATIVE_T27__
++		val %= K3_MT_ALIGN;
++		new_slots[i] = ma_mnode_ptr((unsigned long)mas_pop_node(mas) + val);
++#else
+ 		val &= MAPLE_NODE_MASK;
+ 		new_slots[i] = ma_mnode_ptr((unsigned long)mas_pop_node(mas) |
+ 					    val);
++#endif
+ 	}
+ }

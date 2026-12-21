@@ -1079,6 +1079,18 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    maple=(source/'lib/maple_tree.c').read_text()
+    def maple_part(first,last):
+        i=maple.index(first)
+        return maple[i:maple.index(last,i)]
+    links=maple_part('#define MA_ROOT_PARENT','static struct kmem_cache *maple_node_cache')
+    links+=maple_part('static __always_inline enum maple_type mte_node_type','static __always_inline bool ma_is_dense')
+    links+=maple_part('static __always_inline struct maple_node *mte_to_node','static inline bool mas_is_root_limits')
+    links+=maple_part('static inline\nvoid mas_set_parent','/*\n * mte_dead_node()')
+    fixture=(ROOT/'tests/linux/k3-maple-links.c').read_text().replace('/* upstream maple links */',links)
+    (source/'arch/k3/lib/k3-maple-links.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-maple-links')
+    extra.append(('k3-maple-links',[start,out/'arch/k3/lib/k3-maple-links.o',*native],2000000))
     requires(build_unit('arch/k3/lib','iversion'),{'fn_arch_local_irq_save',
              'fn_arch_local_irq_restore','fn_k3_s54_compare'})
     (source/'arch/k3/lib/k3-iversion.c').write_bytes((ROOT/'tests/linux/k3-iversion.c').read_bytes())
@@ -1292,6 +1304,9 @@ halt
              {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf'}),
             ('lib','timerqueue',{'fn_k3_s54_compare','fn_rb_insert_color','fn_rb_erase','fn_rb_next'},
              {'fn_timerqueue_add','fn_timerqueue_del','fn_timerqueue_iterate_next'}),
+            ('lib','maple_tree',{'fn_kmem_cache_alloc_noprof','fn_k3_flags_word_clear',
+                                 'fn_call_rcu','fn___kmem_cache_create_args'},
+             {'fn_maple_tree_init','fn_mtree_load','fn_mtree_store','fn_mas_walk'}),
             ('fs','dcache',{'fn_alloc_large_system_hash','fn_k3_flags_word_clear',
                              'fn_kmem_cache_alloc_lru_noprof','fn_preempt_disable','fn_preempt_enable'},
              {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
