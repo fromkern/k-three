@@ -1079,6 +1079,12 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    requires(build_unit('arch/k3/lib','iversion'),{'fn_arch_local_irq_save',
+             'fn_arch_local_irq_restore','fn_k3_s54_compare'})
+    (source/'arch/k3/lib/k3-iversion.c').write_bytes((ROOT/'tests/linux/k3-iversion.c').read_bytes())
+    build_unit('arch/k3/lib','k3-iversion')
+    extra.append(('k3-iversion',[start,out/'arch/k3/lib/k3-iversion.o',
+                                 out/'arch/k3/lib/iversion.o',*native],2000000))
     dc=(source/'fs/dcache.c').read_text()
     first=dc.index('#ifdef __K3_NATIVE_T27__\nstatic unsigned int k3_d_hash_mask')
     last=dc.index('\n}',dc.index('static inline struct hlist_bl_head *d_hash(',first))+2

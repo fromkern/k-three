@@ -1,0 +1,145 @@
+--- a/include/linux/iversion.h
++++ b/include/linux/iversion.h
+@@ -93,4 +93,7 @@
+  * avoid incrementing it again until it has again been queried.
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_iversion.h>
++#else
+ #define I_VERSION_QUERIED_SHIFT	(1)
+ #define I_VERSION_QUERIED	(1ULL << (I_VERSION_QUERIED_SHIFT - 1))
+@@ -299,2 +302,3 @@
+ }
+ #endif
++#endif
+--- a/include/linux/stat.h
++++ b/include/linux/stat.h
+@@ -59,5 +59,9 @@
+ 	u64		blocks;
+ 	u64		mnt_id;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54	change_cookie;
++#else
+ 	u64		change_cookie;
++#endif
+ 	u64		subvol;
+ 	u32		dio_mem_align;
+--- a/fs/libfs.c
++++ b/fs/libfs.c
+@@ -5,4 +5,9 @@
+  */
+ 
++#ifdef K3_IVERSION_UNIT
++#include <linux/sched.h>
++#include <linux/iversion.h>
++#include <linux/export.h>
++#else
+ #include <linux/blkdev.h>
+ #include <linux/export.h>
+@@ -2006,4 +2011,12 @@
+ EXPORT_SYMBOL(generic_set_sb_d_ops);
+ 
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(K3_IVERSION_UNIT)
++#ifdef __K3_NATIVE_T27__
++#define iversion_was_queried(cur) ((cur).low % 3U == 1)
++#else
++#define iversion_was_queried(cur) ((cur) & I_VERSION_QUERIED)
++#endif
+ /**
+  * inode_maybe_inc_iversion - increments i_version
+@@ -2025,5 +2038,9 @@
+ bool inode_maybe_inc_iversion(struct inode *inode, bool force)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 cur, new;
++#else
+ 	u64 cur, new;
++#endif
+ 
+ 	/*
+@@ -2040,5 +2057,5 @@
+ 	 */
+ 	cur = inode_peek_iversion_raw(inode);
+-	if (!force && !(cur & I_VERSION_QUERIED)) {
++	if (!force && !iversion_was_queried(cur)) {
+ 		smp_mb();
+ 		cur = inode_peek_iversion_raw(inode);
+@@ -2047,10 +2064,19 @@
+ 	do {
+ 		/* If flag is clear then we needn't do anything */
+-		if (!force && !(cur & I_VERSION_QUERIED))
++		if (!force && !iversion_was_queried(cur))
+ 			return false;
+ 
++#ifdef __K3_NATIVE_T27__
++		new.low = cur.low - cur.low % 3U + 3U;
++		new.high = cur.high + (new.low == 0);
++#else
+ 		/* Since lowest bit is flag, add 2 to avoid it */
+ 		new = (cur & ~I_VERSION_QUERIED) + I_VERSION_INCREMENT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	} while (!k3_version_swap(inode, &cur, new));
++#else
+ 	} while (!atomic64_try_cmpxchg(&inode->i_version, &cur, new));
++#endif
+ 	return true;
+ }
+@@ -2070,7 +2096,15 @@
+  * that fails, we try again with the newly fetched value from the cmpxchg.
+  */
++#ifdef __K3_NATIVE_T27__
++__k3_u54 inode_query_iversion(struct inode *inode)
++#else
+ u64 inode_query_iversion(struct inode *inode)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 cur, new;
++#else
+ 	u64 cur, new;
++#endif
+ 	bool fenced = false;
+ 
+@@ -2082,5 +2116,5 @@
+ 	do {
+ 		/* If flag is already set, then no need to swap */
+-		if (cur & I_VERSION_QUERIED) {
++		if (iversion_was_queried(cur)) {
+ 			if (!fenced)
+ 				smp_mb();
+@@ -2089,10 +2123,27 @@
+ 
+ 		fenced = true;
++#ifdef __K3_NATIVE_T27__
++		new = cur;
++		new.low = cur.low - cur.low % 3U + 1U;
++#else
+ 		new = cur | I_VERSION_QUERIED;
++#endif
++#ifdef __K3_NATIVE_T27__
++	} while (!k3_version_swap(inode, &cur, new));
++#else
+ 	} while (!atomic64_try_cmpxchg(&inode->i_version, &cur, new));
++#endif
++#ifdef __K3_NATIVE_T27__
++	return k3_version_unpack(cur);
++#else
+ 	return cur >> I_VERSION_QUERIED_SHIFT;
++#endif
+ }
+ EXPORT_SYMBOL(inode_query_iversion);
+ 
++#undef iversion_was_queried
++#endif
++
++#ifndef K3_IVERSION_UNIT
+ ssize_t direct_write_fallback(struct kiocb *iocb, struct iov_iter *iter,
+ 		ssize_t direct_written, ssize_t buffered_written)
+@@ -2332,2 +2383,3 @@
+ }
+ EXPORT_SYMBOL(simple_start_creating);
++#endif
