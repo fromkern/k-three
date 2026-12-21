@@ -392,6 +392,7 @@ static int64_t g_global_values[MAX_GLOBALS];
 static int g_global_sizes[MAX_GLOBALS];
 static int g_global_types[MAX_GLOBALS];
 static int g_initcall[MAX_GLOBALS],g_sched_class[MAX_GLOBALS];
+static bool g_global_initialized[MAX_GLOBALS];
 static bool g_global_external[MAX_GLOBALS],g_init_data[MAX_GLOBALS],g_explicit_data[MAX_GLOBALS],g_once_data[MAX_GLOBALS],g_initial_thread[MAX_GLOBALS],g_param[MAX_GLOBALS],g_modinfo[MAX_GLOBALS],g_linux_notes[MAX_GLOBALS],g_setup[MAX_GLOBALS],g_init_rodata[MAX_GLOBALS];
 static bool g_global_is_array[MAX_GLOBALS];
 static bool g_global_weak[MAX_GLOBALS];

@@ -40,6 +40,17 @@ class ObjectInitializers(unittest.TestCase):
             self.assertIn('r0 = 42\n',result.stdout)
             self.assertIn(f'r7 = {stack}\n',result.stdout)
             self.assertIn('status=halted',result.stdout)
+    def test_tentative_definitions_share_initialized_storage(self):
+        self.execute("""
+struct ops { int (*call)(int); };
+static const struct ops table;
+static const struct ops *saved = &table;
+static int add(int n) { return n+2; }
+static const struct ops table = { .call=add };
+static const struct ops table;
+int value; int value; int value=40; int value;
+int main(void) { return saved==&table ? saved->call(value) : -1; }
+""", "g_table")
     def test_large_local_clear_reinitializes_reused_frame(self):
         # Exercise a frame spanning two identity-mapped pages as well as
         # the normal single-page test stack.
@@ -157,6 +168,8 @@ int main(void){char local[4]="42";char empty[3]={};
         self.execute(source,'g_values')
     def test_invalid_initializers_reject_and_preserve_output(self):
         cases=[
+          'int n=0; int n=1;', 'static int a[2]; static int a[3];',
+          'int n; static int n;', 'int x=0; int x; int x=0;',
           'int a[2]={[2]=42};','int a[2]={[-1]=42};','int a[2]={[1UL<<26]=42};',
           'int a[2]={1,2,3};','int a[2]={.value=42};','int scalar={[0]=42};',
           'struct S{int a;};struct S s={.missing=42};',

@@ -408,8 +408,14 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
         native_type prior=g_types[g_global_types[index]];
         bool compatible_arrays=prior.kind==TY_ARRAY && g_types[type].kind==TY_ARRAY &&
             prior.base==g_types[type].base && (!prior.count || unbounded);
-        if((g_global_types[index]!=type && !compatible_arrays) ||
-           (!external && !g_global_external[index])) type_error("global already declared");
+        if(g_global_types[index]!=type && !compatible_arrays)
+            type_error("incompatible global redeclaration");
+        /* C11 6.9.2: tentative declarations share storage with the
+         * definition, including when they appear after its initializer. */
+        if(!external && !g_global_external[index]) {
+            if(cur_tok()->type!=TOK_ASSIGN) return;
+            if(g_global_initialized[index]) type_error("multiple global initializers");
+        }
         if(compatible_arrays && prior.count && unbounded) return;
         if(external && !g_global_external[index]) return;
     } else {
@@ -433,6 +439,7 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
     }
     g_global_external[index]=false;
     if(!match_tok(TOK_ASSIGN)) return;
+    g_global_initialized[index]=true;
     if(aggregate_type(type)) {
         if(g_sections && words>K3_MAX_WORDS && g_types[type].kind==TY_ARRAY &&
            cur_tok()->type==TOK_LBRACE && g_tokens[g_token_pos+1].type==TOK_LBRACKET) {
