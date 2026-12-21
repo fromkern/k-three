@@ -1,0 +1,16 @@
+--- a/fs/init.c
++++ b/fs/init.c
+@@ -166,11 +166,6 @@
+ 		return error;
+ #ifdef __K3_NATIVE_T27__
+-	u32 request;
+-
+-	if (!k3_wire_put(request.octets, 4, 0, 32, STATX_BASIC_STATS))
+-		error = -EOVERFLOW;
+-	else
+-		error = vfs_getattr(&path, stat, request,
+-				    k3_abi_enable(flags, AT_NO_AUTOMOUNT));
++	error = vfs_getattr(&path, stat, STATX_BASIC_STATS,
++			    k3_abi_enable(flags, AT_NO_AUTOMOUNT));
+ #else
+ 	error = vfs_getattr(&path, stat, STATX_BASIC_STATS,
