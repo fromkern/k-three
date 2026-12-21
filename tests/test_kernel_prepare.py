@@ -1366,6 +1366,22 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    from struct import pack_into
+    wire_record=bytearray(256)
+    pack_into('<IIQIIIH',wire_record,0,0x7ff,729,0x200010,3,2**32-1,42,0o100640)
+    pack_into('<QQQQ',wire_record,32,3**27-1,3**27,2**64-1,0x200030)
+    pack_into('<qI',wire_record,96,-1,999999999)
+    pack_into('<II',wire_record,136,17,101)
+    pack_into('<I',wire_record,176,19)
+    stat_text=(source/'fs/stat.c').read_text()
+    methods=body(stat_text,'#ifdef __K3_NATIVE_T27__\nvoid fill_mg_cmtime(')
+    for sig in ('void inode_set_bytes(', 'void __inode_add_bytes(', 'void __inode_sub_bytes('):
+        methods+=body(stat_text,sig)
+    fixture=(ROOT/'tests/linux/k3-statx.c').read_text().replace('/* upstream byte accounting and multigrain dates */',methods)
+    fixture=fixture.replace('/* wire oracle */',','.join(map(str,wire_record)))
+    (source/'arch/k3/lib/k3-statx.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-statx')
+    extra.append(('k3-statx',[start,out/'arch/k3/lib/k3-statx.o',*native],2000000))
     pipes=(source/'fs/pipe.c').read_text()
     methods=''.join(body(pipes,sig) for sig in ('static struct pipe_index pipe_snapshot(',
         'static unsigned int pipe_ring_capacity(', 'static bool invalid_pipe_flags(', 'unsigned int round_pipe_size('))
@@ -1660,6 +1676,10 @@ halt
              {'fn_sys_fsopen','fn_sys_fspick','fn_sys_fsconfig'}),
             ('drivers/base','dd',{'fn_async_synchronize_full','fn_k3_ktime_to_us','fn_k3_num_to_str54'},
              {'fn_driver_probe_done','fn_wait_for_device_probe'}),
+            ('fs','stat',{'fn_k3_time_encode_le64','fn_k3_wire_put','fn_k3_u54_div_word'},
+             {'fn_sys_statx','fn_vfs_getattr','fn_inode_get_bytes','fn_inode_set_bytes'}),
+            ('fs','anon_inodes',{'fn_generic_fillattr','fn_alloc_anon_inode','fn_init_pseudo'},
+             {'fn_anon_inode_getattr','fn_anon_inode_getfd','fn_anon_inode_getfile_fmode'}),
             ('fs','pipe',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_copy_page_from_iter'},
              {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
             ('fs','namei_access',{'fn_dput','fn_mntput','fn_make_vfsuid','fn_vfsgid_in_group_p'},

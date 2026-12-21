@@ -1,0 +1,719 @@
+--- a/include/linux/stat.h
++++ b/include/linux/stat.h
+@@ -28,4 +28,41 @@
+ #include <linux/uidgid.h>
+ 
++#ifdef __K3_NATIVE_T27__
++/* Internal attributes are Boolean trits. The published numeric selectors
++ * are applied only when constructing the statx record.
++ */
++#define K3_ATTR_COMPRESSED (1U << 0)
++#define K3_ATTR_IMMUTABLE (1U << 1)
++#define K3_ATTR_APPEND (1U << 2)
++#define K3_ATTR_NODUMP (1U << 3)
++#define K3_ATTR_ENCRYPTED (1U << 4)
++#define K3_ATTR_AUTOMOUNT (1U << 5)
++#define K3_ATTR_MOUNT_ROOT (1U << 6)
++#define K3_ATTR_VERITY (1U << 7)
++#define K3_ATTR_DAX (1U << 8)
++#define K3_ATTR_WRITE_ATOMIC (1U << 9)
++#define K3_ATTR_CHANGE_MONOTONIC (1U << 10)
++#define KSTAT_ATTR_FS_IOC_FLAGS (K3_ATTR_COMPRESSED | K3_ATTR_IMMUTABLE | \
++	K3_ATTR_APPEND | K3_ATTR_NODUMP | K3_ATTR_ENCRYPTED | K3_ATTR_VERITY)
++#define KSTAT_ATTR_VFS_FLAGS (K3_ATTR_IMMUTABLE | K3_ATTR_APPEND)
++
++struct kstat {
++	unsigned int result_mask;
++	umode_t mode;
++	unsigned int nlink, blksize;
++	unsigned long attributes, attributes_mask;
++	unsigned long ino;
++	dev_t dev, rdev;
++	kuid_t uid;
++	kgid_t gid;
++	loff_t size;
++	struct timespec64 atime, mtime, ctime, btime;
++	__k3_u54 blocks, change_cookie, subvol;
++	u64 mnt_id; /* same fixed-format identifier as struct mount */
++	unsigned int dio_mem_align, dio_offset_align, dio_read_offset_align;
++	unsigned int atomic_write_unit_min, atomic_write_unit_max;
++	unsigned int atomic_write_unit_max_opt, atomic_write_segments_max;
++};
++#else
+ struct kstat {
+ 	u32		result_mask;	/* What fields the user got */
+@@ -73,4 +110,5 @@
+ 	u32		atomic_write_segments_max;
+ };
++#endif
+ 
+ /* These definitions are internal to the kernel for now. Mainly used by nfsd. */
+@@ -80,5 +118,9 @@
+ 
+ /* file attribute values */
++#ifdef __K3_NATIVE_T27__
++#define STATX_ATTR_CHANGE_MONOTONIC K3_ATTR_CHANGE_MONOTONIC
++#else
+ #define STATX_ATTR_CHANGE_MONOTONIC	0x8000000000000000ULL /* version monotonically increases */
++#endif
+ 
+ /* mask of STATX_ATTR_* bits that is private to the kernel */
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -2678,5 +2678,9 @@
+ 	int (*setattr) (struct mnt_idmap *, struct dentry *, struct iattr *);
+ 	int (*getattr) (struct mnt_idmap *, const struct path *,
++#ifdef __K3_NATIVE_T27__
++			struct kstat *, unsigned int, unsigned int);
++#else
+ 			struct kstat *, u32, unsigned int);
++#endif
+ 	ssize_t (*listxattr) (struct dentry *, char *, size_t);
+ 	int (*fiemap)(struct inode *, struct fiemap_extent_info *, u64 start,
+@@ -3296,5 +3300,9 @@
+ static inline struct filename *getname_maybe_null(const char __user *name, int flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!(((unsigned int)flags / AT_EMPTY_PATH) % 2))
++#else
+ 	if (!(flags & AT_EMPTY_PATH))
++#endif
+ 		return getname(name);
+ 
+@@ -3971,6 +3979,14 @@
+ extern const struct inode_operations page_symlink_inode_operations;
+ extern void kfree_link(void *);
++#ifdef __K3_NATIVE_T27__
++void fill_mg_cmtime(struct kstat *stat, unsigned int request_mask, struct inode *inode);
++#else
+ void fill_mg_cmtime(struct kstat *stat, u32 request_mask, struct inode *inode);
++#endif
++#ifdef __K3_NATIVE_T27__
++void generic_fillattr(struct mnt_idmap *, unsigned int, struct inode *, struct kstat *);
++#else
+ void generic_fillattr(struct mnt_idmap *, u32, struct inode *, struct kstat *);
++#endif
+ void generic_fill_statx_attr(struct inode *inode, struct kstat *stat);
+ void generic_fill_statx_atomic_writes(struct kstat *stat,
+@@ -3978,6 +3994,14 @@
+ 				      unsigned int unit_max,
+ 				      unsigned int unit_max_opt);
++#ifdef __K3_NATIVE_T27__
++extern int vfs_getattr_nosec(const struct path *, struct kstat *, unsigned int, unsigned int);
++#else
+ extern int vfs_getattr_nosec(const struct path *, struct kstat *, u32, unsigned int);
++#endif
++#ifdef __K3_NATIVE_T27__
++extern int vfs_getattr(const struct path *, struct kstat *, unsigned int, unsigned int);
++#else
+ extern int vfs_getattr(const struct path *, struct kstat *, u32, unsigned int);
++#endif
+ void __inode_add_bytes(struct inode *inode, loff_t bytes);
+ void inode_add_bytes(struct inode *inode, loff_t bytes);
+@@ -4034,5 +4058,9 @@
+ 			  struct iattr *);
+ extern int simple_getattr(struct mnt_idmap *, const struct path *,
++#ifdef __K3_NATIVE_T27__
++			  struct kstat *, unsigned int, unsigned int);
++#else
+ 			  struct kstat *, u32, unsigned int);
++#endif
+ extern int simple_statfs(struct dentry *, struct kstatfs *);
+ extern int simple_open(struct inode *inode, struct file *file);
+--- a/include/linux/blkdev.h
++++ b/include/linux/blkdev.h
+@@ -1926,5 +1926,9 @@
+ int sync_blockdev_nowait(struct block_device *bdev);
+ void sync_bdevs(bool wait);
++#ifdef __K3_NATIVE_T27__
++void bdev_statx(const struct path *path, struct kstat *stat, unsigned int request_mask);
++#else
+ void bdev_statx(const struct path *path, struct kstat *stat, u32 request_mask);
++#endif
+ void printk_all_partitions(void);
+ int __init early_lookup_bdev(const char *pathname, dev_t *dev);
+@@ -1945,5 +1949,9 @@
+ }
+ static inline void bdev_statx(const struct path *path, struct kstat *stat,
++#ifdef __K3_NATIVE_T27__
++		unsigned int request_mask)
++#else
+ 		u32 request_mask)
++#endif
+ {
+ }
+--- a/fs/stat.c
++++ b/fs/stat.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/blkdev.h>
+ #include <linux/export.h>
+@@ -18,5 +21,7 @@
+ #include <linux/syscalls.h>
+ #include <linux/pagemap.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/iversion.h>
+ 
+@@ -28,4 +33,10 @@
+ #include "internal.h"
+ #include "mount.h"
++
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#include <asm/k3_time_wire.h>
++#include <asm/k3_statx.h>
++#endif
+ 
+ /**
+@@ -43,6 +54,27 @@
+  * change will be distinct.
+  */
++#ifdef __K3_NATIVE_T27__
++void fill_mg_cmtime(struct kstat *stat, unsigned int request_mask, struct inode *inode)
++#else
+ void fill_mg_cmtime(struct kstat *stat, u32 request_mask, struct inode *inode)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	unsigned int ns;
++
++	if (!k3_abi_has(request_mask, STATX_CTIME) &&
++	    !k3_abi_has(request_mask, STATX_MTIME)) {
++		stat->result_mask = k3_abi_drop(stat->result_mask, STATX_CTIME);
++		stat->result_mask = k3_abi_drop(stat->result_mask, STATX_MTIME);
++		return;
++	}
++	stat->mtime = inode_get_mtime(inode);
++	stat->ctime.tv_sec = inode_get_ctime_sec(inode);
++	ns = READ_ONCE(inode->i_ctime_nsec);
++	while (ns < I_CTIME_QUERIED &&
++	       !try_cmpxchg(&inode->i_ctime_nsec, &ns, ns + I_CTIME_QUERIED))
++		cpu_relax();
++	stat->ctime.tv_nsec = ns % I_CTIME_QUERIED;
++#else
+ 	atomic_t *pcn = (atomic_t *)&inode->i_ctime_nsec;
+ 
+@@ -59,4 +91,5 @@
+ 		stat->ctime.tv_nsec = ((u32)atomic_fetch_or(I_CTIME_QUERIED, pcn));
+ 	stat->ctime.tv_nsec &= ~I_CTIME_QUERIED;
++#endif
+ 	trace_fill_mg_cmtime(inode, &stat->ctime, &stat->mtime);
+ }
+@@ -80,5 +113,9 @@
+  * performed on the raw inode simply pass @nop_mnt_idmap.
+  */
++#ifdef __K3_NATIVE_T27__
++void generic_fillattr(struct mnt_idmap *idmap, unsigned int request_mask,
++#else
+ void generic_fillattr(struct mnt_idmap *idmap, u32 request_mask,
++#endif
+ 		      struct inode *inode, struct kstat *stat)
+ {
+@@ -106,6 +143,14 @@
+ 	stat->blocks = inode->i_blocks;
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((k3_abi_has(request_mask, STATX_CHANGE_COOKIE)) && IS_I_VERSION(inode)) {
++#else
+ 	if ((request_mask & STATX_CHANGE_COOKIE) && IS_I_VERSION(inode)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		stat->result_mask = k3_abi_enable(stat->result_mask, STATX_CHANGE_COOKIE);
++#else
+ 		stat->result_mask |= STATX_CHANGE_COOKIE;
++#endif
+ 		stat->change_cookie = inode_query_iversion(inode);
+ 	}
+@@ -125,7 +170,15 @@
+ {
+ 	if (inode->i_flags & S_IMMUTABLE)
++#ifdef __K3_NATIVE_T27__
++		stat->attributes |= K3_ATTR_IMMUTABLE;
++#else
+ 		stat->attributes |= STATX_ATTR_IMMUTABLE;
++#endif
+ 	if (inode->i_flags & S_APPEND)
++#ifdef __K3_NATIVE_T27__
++		stat->attributes |= K3_ATTR_APPEND;
++#else
+ 		stat->attributes |= STATX_ATTR_APPEND;
++#endif
+ 	stat->attributes_mask |= KSTAT_ATTR_VFS_FLAGS;
+ }
+@@ -148,8 +201,16 @@
+ {
+ 	/* Confirm that the request type is known */
++#ifdef __K3_NATIVE_T27__
++	stat->result_mask = k3_abi_enable(stat->result_mask, STATX_WRITE_ATOMIC);
++#else
+ 	stat->result_mask |= STATX_WRITE_ATOMIC;
++#endif
+ 
+ 	/* Confirm that the file attribute type is known */
++#ifdef __K3_NATIVE_T27__
++	stat->attributes_mask |= K3_ATTR_WRITE_ATOMIC;
++#else
+ 	stat->attributes_mask |= STATX_ATTR_WRITE_ATOMIC;
++#endif
+ 
+ 	if (unit_min) {
+@@ -161,5 +222,9 @@
+ 
+ 		/* Confirm atomic writes are actually supported */
++#ifdef __K3_NATIVE_T27__
++		stat->attributes |= K3_ATTR_WRITE_ATOMIC;
++#else
+ 		stat->attributes |= STATX_ATTR_WRITE_ATOMIC;
++#endif
+ 	}
+ }
+@@ -180,5 +245,9 @@
+  */
+ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
++#ifdef __K3_NATIVE_T27__
++		      unsigned int request_mask, unsigned int query_flags)
++#else
+ 		      u32 request_mask, unsigned int query_flags)
++#endif
+ {
+ 	struct mnt_idmap *idmap;
+@@ -186,11 +255,23 @@
+ 
+ 	memset(stat, 0, sizeof(*stat));
++#ifdef __K3_NATIVE_T27__
++	stat->result_mask = STATX_BASIC_STATS;
++#else
+ 	stat->result_mask |= STATX_BASIC_STATS;
++#endif
++#ifdef __K3_NATIVE_T27__
++	query_flags = query_flags / AT_STATX_FORCE_SYNC % 4 * AT_STATX_FORCE_SYNC;
++#else
+ 	query_flags &= AT_STATX_SYNC_TYPE;
++#endif
+ 
+ 	/* allow the fs to override these if it really wants to */
+ 	/* SB_NOATIME means filesystem supplies dummy atime value */
+ 	if (inode->i_sb->s_flags & SB_NOATIME)
++#ifdef __K3_NATIVE_T27__
++		stat->result_mask = k3_abi_drop(stat->result_mask, STATX_ATIME);
++#else
+ 		stat->result_mask &= ~STATX_ATIME;
++#endif
+ 
+ 	/*
+@@ -199,15 +280,39 @@
+ 	 */
+ 	if (IS_AUTOMOUNT(inode))
++#ifdef __K3_NATIVE_T27__
++		stat->attributes |= K3_ATTR_AUTOMOUNT;
++#else
+ 		stat->attributes |= STATX_ATTR_AUTOMOUNT;
++#endif
+ 
+ 	if (IS_DAX(inode))
++#ifdef __K3_NATIVE_T27__
++		stat->attributes |= K3_ATTR_DAX;
++#else
+ 		stat->attributes |= STATX_ATTR_DAX;
++#endif
+ 
+ 	if (IS_VERITY(inode))
++#ifdef __K3_NATIVE_T27__
++		stat->attributes |= K3_ATTR_VERITY;
++#else
+ 		stat->attributes |= STATX_ATTR_VERITY;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	stat->attributes_mask |= (K3_ATTR_AUTOMOUNT |
++#else
+ 	stat->attributes_mask |= (STATX_ATTR_AUTOMOUNT |
++#endif
++#ifdef __K3_NATIVE_T27__
++				  K3_ATTR_DAX |
++#else
+ 				  STATX_ATTR_DAX |
++#endif
++#ifdef __K3_NATIVE_T27__
++				  K3_ATTR_VERITY);
++#else
+ 				  STATX_ATTR_VERITY);
++#endif
+ 
+ 	idmap = mnt_idmap(path->mnt);
+@@ -257,5 +362,9 @@
+  */
+ int vfs_getattr(const struct path *path, struct kstat *stat,
++#ifdef __K3_NATIVE_T27__
++		unsigned int request_mask, unsigned int query_flags)
++#else
+ 		u32 request_mask, unsigned int query_flags)
++#endif
+ {
+ 	int retval;
+@@ -290,7 +399,15 @@
+ 	int lookup_flags = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_abi_has(flags, AT_SYMLINK_NOFOLLOW)))
++#else
+ 	if (!(flags & AT_SYMLINK_NOFOLLOW))
++#endif
+ 		lookup_flags |= LOOKUP_FOLLOW;
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_abi_has(flags, AT_NO_AUTOMOUNT)))
++#else
+ 	if (!(flags & AT_NO_AUTOMOUNT))
++#endif
+ 		lookup_flags |= LOOKUP_AUTOMOUNT;
+ 
+@@ -299,5 +416,9 @@
+ 
+ static int vfs_statx_path(const struct path *path, int flags, struct kstat *stat,
++#ifdef __K3_NATIVE_T27__
++			  unsigned int request_mask)
++#else
+ 			  u32 request_mask)
++#endif
+ {
+ 	int error = vfs_getattr(path, stat, request_mask, flags);
+@@ -305,20 +426,49 @@
+ 		return error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(request_mask, STATX_MNT_ID_UNIQUE)) {
++#else
+ 	if (request_mask & STATX_MNT_ID_UNIQUE) {
++#endif
+ 		stat->mnt_id = real_mount(path->mnt)->mnt_id_unique;
++#ifdef __K3_NATIVE_T27__
++		stat->result_mask = k3_abi_enable(stat->result_mask, STATX_MNT_ID_UNIQUE);
++#else
+ 		stat->result_mask |= STATX_MNT_ID_UNIQUE;
++#endif
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		if (!k3_statx_u64(&stat->mnt_id, (__k3_u54){ real_mount(path->mnt)->mnt_id, 0 }))
++			return -EOVERFLOW;
++#else
+ 		stat->mnt_id = real_mount(path->mnt)->mnt_id;
++#endif
++#ifdef __K3_NATIVE_T27__
++		stat->result_mask = k3_abi_enable(stat->result_mask, STATX_MNT_ID);
++#else
+ 		stat->result_mask |= STATX_MNT_ID;
++#endif
+ 	}
+ 
+ 	if (path_mounted(path))
++#ifdef __K3_NATIVE_T27__
++		stat->attributes |= K3_ATTR_MOUNT_ROOT;
++#else
+ 		stat->attributes |= STATX_ATTR_MOUNT_ROOT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	stat->attributes_mask |= K3_ATTR_MOUNT_ROOT;
++#else
+ 	stat->attributes_mask |= STATX_ATTR_MOUNT_ROOT;
++#endif
+ 	return 0;
+ }
+ 
+ static int vfs_statx_fd(int fd, int flags, struct kstat *stat,
++#ifdef __K3_NATIVE_T27__
++			  unsigned int request_mask)
++#else
+ 			  u32 request_mask)
++#endif
+ {
+ 	CLASS(fd_raw, f)(fd);
+@@ -344,5 +494,9 @@
+  */
+ static int vfs_statx(int dfd, struct filename *filename, int flags,
++#ifdef __K3_NATIVE_T27__
++	      struct kstat *stat, unsigned int request_mask)
++#else
+ 	      struct kstat *stat, u32 request_mask)
++#endif
+ {
+ 	struct path path;
+@@ -350,6 +504,15 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned int extra = k3_abi_drop(flags, AT_SYMLINK_NOFOLLOW);
++
++	extra = k3_abi_drop(extra, AT_NO_AUTOMOUNT);
++	extra = k3_abi_drop(extra, AT_EMPTY_PATH);
++	extra = k3_abi_drop(extra, AT_STATX_FORCE_SYNC);
++	if (k3_abi_drop(extra, AT_STATX_DONT_SYNC))
++#else
+ 	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |
+ 		      AT_STATX_SYNC_TYPE))
++#endif
+ 		return -EINVAL;
+ 
+@@ -371,5 +534,9 @@
+ {
+ 	int ret;
++#ifdef __K3_NATIVE_T27__
++	int statx_flags = k3_abi_enable(flags, AT_NO_AUTOMOUNT);
++#else
+ 	int statx_flags = flags | AT_NO_AUTOMOUNT;
++#endif
+ 	struct filename *name = getname_maybe_null(filename, flags);
+ 
+@@ -716,4 +883,10 @@
+ 	memset(&tmp, 0, sizeof(tmp));
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_statx_encode(&tmp, stat,
++			     from_kuid_munged(current_user_ns(), stat->uid),
++			     from_kgid_munged(current_user_ns(), stat->gid)))
++		return -EOVERFLOW;
++#else
+ 	/* STATX_CHANGE_COOKIE is kernel-only for now */
+ 	tmp.stx_mask = stat->result_mask & ~STATX_CHANGE_COOKIE;
+@@ -751,4 +924,5 @@
+ 	tmp.stx_atomic_write_unit_max_opt = stat->atomic_write_unit_max_opt;
+ 
++#endif
+ 	return copy_to_user(buffer, &tmp, sizeof(tmp)) ? -EFAULT : 0;
+ }
+@@ -760,7 +934,15 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (mask >= STATX__RESERVED)
++#else
+ 	if (mask & STATX__RESERVED)
++#endif
+ 		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_STATX_FORCE_SYNC) && k3_abi_has(flags, AT_STATX_DONT_SYNC))
++#else
+ 	if ((flags & AT_STATX_SYNC_TYPE) == AT_STATX_SYNC_TYPE)
++#endif
+ 		return -EINVAL;
+ 
+@@ -769,5 +951,9 @@
+ 	 * from userland.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	mask = k3_abi_drop(mask, STATX_CHANGE_COOKIE);
++#else
+ 	mask &= ~STATX_CHANGE_COOKIE;
++#endif
+ 
+ 	error = vfs_statx(dfd, filename, flags, &stat, mask);
+@@ -784,7 +970,15 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (mask >= STATX__RESERVED)
++#else
+ 	if (mask & STATX__RESERVED)
++#endif
+ 		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_STATX_FORCE_SYNC) && k3_abi_has(flags, AT_STATX_DONT_SYNC))
++#else
+ 	if ((flags & AT_STATX_SYNC_TYPE) == AT_STATX_SYNC_TYPE)
++#endif
+ 		return -EINVAL;
+ 
+@@ -793,5 +987,9 @@
+ 	 * from userland.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	mask = k3_abi_drop(mask, STATX_CHANGE_COOKIE);
++#else
+ 	mask &= ~STATX_CHANGE_COOKIE;
++#endif
+ 
+ 	error = vfs_statx_fd(fd, flags, &stat, mask);
+@@ -823,5 +1021,9 @@
+ 
+ 	if (!name && dfd >= 0)
++#ifdef __K3_NATIVE_T27__
++		return do_statx_fd(dfd, k3_abi_drop(flags, AT_NO_AUTOMOUNT), mask, buffer);
++#else
+ 		return do_statx_fd(dfd, flags & ~AT_NO_AUTOMOUNT, mask, buffer);
++#endif
+ 
+ 	ret = do_statx(dfd, name, flags, mask, buffer);
+@@ -921,4 +1123,11 @@
+ void __inode_add_bytes(struct inode *inode, loff_t bytes)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t count = __inode_get_bytes(inode);
++
++	if (!k3_s54_combine(&count, &bytes, false, 0, &count))
++		__builtin_trap();
++	inode_set_bytes(inode, count);
++#else
+ 	inode->i_blocks += bytes >> 9;
+ 	bytes &= 511;
+@@ -928,4 +1137,5 @@
+ 		inode->i_bytes -= 512;
+ 	}
++#endif
+ }
+ EXPORT_SYMBOL(__inode_add_bytes);
+@@ -942,4 +1152,11 @@
+ void __inode_sub_bytes(struct inode *inode, loff_t bytes)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t count = __inode_get_bytes(inode);
++
++	if (!k3_s54_combine(&count, &bytes, true, 0, &count))
++		__builtin_trap();
++	inode_set_bytes(inode, count);
++#else
+ 	inode->i_blocks -= bytes >> 9;
+ 	bytes &= 511;
+@@ -949,4 +1166,5 @@
+ 	}
+ 	inode->i_bytes -= bytes;
++#endif
+ }
+ 
+@@ -976,8 +1194,17 @@
+ void inode_set_bytes(struct inode *inode, loff_t bytes)
+ {
++#ifdef __K3_NATIVE_T27__
++	blkcnt_t blocks;
++
++	if (k3_s54_magnitude(&bytes, &blocks))
++		__builtin_trap();
++	inode->i_bytes = k3_u54_div_word(&blocks, 512);
++	inode->i_blocks = blocks;
++#else
+ 	/* Caller is here responsible for sufficient locking
+ 	 * (ie. inode->i_lock) */
+ 	inode->i_blocks = bytes >> 9;
+ 	inode->i_bytes = bytes & 511;
++#endif
+ }
+ 
+--- a/fs/pidfs.c
++++ b/fs/pidfs.c
+@@ -863,5 +863,9 @@
+ 
+ static int pidfs_getattr(struct mnt_idmap *idmap, const struct path *path,
++#ifdef __K3_NATIVE_T27__
++			 struct kstat *stat, unsigned int request_mask,
++#else
+ 			 struct kstat *stat, u32 request_mask,
++#endif
+ 			 unsigned int query_flags)
+ {
+--- a/fs/internal.h
++++ b/fs/internal.h
+@@ -365,5 +365,9 @@
+ struct dentry *find_next_child(struct dentry *parent, struct dentry *prev);
+ int anon_inode_getattr(struct mnt_idmap *idmap, const struct path *path,
++#ifdef __K3_NATIVE_T27__
++		       struct kstat *stat, unsigned int request_mask,
++#else
+ 		       struct kstat *stat, u32 request_mask,
++#endif
+ 		       unsigned int query_flags);
+ int anon_inode_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
+--- a/fs/anon_inodes.c
++++ b/fs/anon_inodes.c
+@@ -10,4 +10,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/cred.h>
+ #include <linux/file.h>
+@@ -25,4 +28,8 @@
+ #include <linux/uaccess.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#include <asm/k3_task_flags.h>
++#endif
+ #include "internal.h"
+ 
+@@ -48,5 +55,9 @@
+  */
+ int anon_inode_getattr(struct mnt_idmap *idmap, const struct path *path,
++#ifdef __K3_NATIVE_T27__
++		       struct kstat *stat, unsigned int request_mask,
++#else
+ 		       struct kstat *stat, u32 request_mask,
++#endif
+ 		       unsigned int query_flags)
+ {
+@@ -54,5 +65,9 @@
+ 
+ 	generic_fillattr(&nop_mnt_idmap, request_mask, inode, stat);
++#ifdef __K3_NATIVE_T27__
++	stat->mode %= 4096U;
++#else
+ 	stat->mode &= ~S_IFMT;
++#endif
+ 	return 0;
+ }
+@@ -75,5 +90,5 @@
+ {
+ 	return dynamic_dname(buffer, buflen, "anon_inode:%s",
+-				dentry->d_name.name);
++				(const char *)dentry->d_name.name);
+ }
+ 
+@@ -120,5 +135,9 @@
+ 	if (IS_ERR(inode))
+ 		return inode;
++#ifdef __K3_NATIVE_T27__
++	inode->i_flags = k3_flags_word_clear(inode->i_flags, S_PRIVATE);
++#else
+ 	inode->i_flags &= ~S_PRIVATE;
++#endif
+ 	inode->i_op = &anon_inode_operations;
+ 	error =	security_inode_init_security_anon(inode, &QSTR(name),
+@@ -165,5 +184,10 @@
+ 
+ 	file = alloc_file_pseudo(inode, anon_inode_mnt, name,
++#ifdef __K3_NATIVE_T27__
++				 (unsigned int)flags % (O_ACCMODE + 1) +
++				 k3_abi_has(flags, O_NONBLOCK) * O_NONBLOCK, fops);
++#else
+ 				 flags & (O_ACCMODE | O_NONBLOCK), fops);
++#endif
+ 	if (IS_ERR(file))
+ 		goto err_iput;
+@@ -232,5 +256,9 @@
+ 	file = __anon_inode_getfile(name, fops, priv, flags, NULL, false);
+ 	if (!IS_ERR(file))
++#ifdef __K3_NATIVE_T27__
++		file->f_mode = k3_fmode_join(file->f_mode, f_mode);
++#else
+ 		file->f_mode |= f_mode;
++#endif
+ 
+ 	return file;
+--- a/fs/libfs.c
++++ b/fs/libfs.c
+@@ -36,5 +36,9 @@
+ 
+ int simple_getattr(struct mnt_idmap *idmap, const struct path *path,
++#ifdef __K3_NATIVE_T27__
++		   struct kstat *stat, unsigned int request_mask,
++#else
+ 		   struct kstat *stat, u32 request_mask,
++#endif
+ 		   unsigned int query_flags)
+ {
