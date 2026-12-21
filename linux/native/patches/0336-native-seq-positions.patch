@@ -1,0 +1,468 @@
+--- a/fs/seq_file.c
++++ b/fs/seq_file.c
+@@ -9,4 +9,7 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/cache.h>
+ #include <linux/fs.h>
+@@ -24,4 +27,37 @@
+ #include <asm/page.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math54.h>
++#include <asm/k3_task_flags.h>
++#define K3_SEQ_ZERO ((loff_t){ 0, 0 })
++
++static inline bool k3_seq_zero(loff_t pos)
++{
++	return !pos.high && !pos.low;
++}
++
++/* Signed position arithmetic modulo 3^54 for iterator increments.
++ * Only the high limb can wrap. Byte counts are bounded by MAX_RW_COUNT. */
++static inline loff_t k3_seq_move(loff_t pos, long delta)
++{
++	loff_t amount = { delta, 0 };
++	loff_t result;
++
++	if (!k3_s54_combine(&pos, &amount, false, 0, &result)) {
++		result.high = -pos.high;
++		result.low = (long)((unsigned long)pos.low + (unsigned long)delta);
++	}
++	return result;
++}
++
++static inline bool k3_seq_take(loff_t *pos)
++{
++	if (k3_seq_zero(*pos))
++		return true;
++	*pos = k3_seq_move(*pos, -1);
++	return false;
++}
++#endif
++
+ static struct kmem_cache *seq_file_cache __ro_after_init;
+ 
+@@ -83,5 +119,9 @@
+ 	 * file.open() which calls seq_open() and then sets FMODE_PWRITE.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&file->f_mode, FMODE_PWRITE, (fmode_t){ 0 });
++#else
+ 	file->f_mode &= ~FMODE_PWRITE;
++#endif
+ 	return 0;
+ }
+@@ -90,11 +130,23 @@
+ static int traverse(struct seq_file *m, loff_t offset)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t pos = K3_SEQ_ZERO;
++#else
+ 	loff_t pos = 0;
++#endif
+ 	int error = 0;
+ 	void *p;
+ 
++#ifdef __K3_NATIVE_T27__
++	m->index = K3_SEQ_ZERO;
++#else
+ 	m->index = 0;
++#endif
+ 	m->count = m->from = 0;
++#ifdef __K3_NATIVE_T27__
++	if (k3_seq_zero(offset))
++#else
+ 	if (!offset)
++#endif
+ 		return 0;
+ 
+@@ -119,12 +171,31 @@
+ 			goto Eoverflow;
+ 		p = m->op->next(m, p, &m->index);
++#ifdef __K3_NATIVE_T27__
++		loff_t remaining;
++		if (!k3_s54_combine(&offset, &pos, true, 0, &remaining) ||
++		    remaining.high < 0 || (!remaining.high && remaining.low < 0)) {
++			error = -EINVAL;
++			break;
++		}
++		if (!remaining.high && remaining.low < m->count) {
++			m->from = remaining.low;
++#else
+ 		if (pos + m->count > offset) {
+ 			m->from = offset - pos;
++#endif
+ 			m->count -= m->from;
+ 			break;
+ 		}
++#ifdef __K3_NATIVE_T27__
++		pos = k3_seq_move(pos, m->count);
++#else
+ 		pos += m->count;
++#endif
+ 		m->count = 0;
++#ifdef __K3_NATIVE_T27__
++		if (!k3_s54_compare(&pos, &offset))
++#else
+ 		if (pos == offset)
++#endif
+ 			break;
+ 	}
+@@ -136,5 +207,9 @@
+ 	kvfree(m->buf);
+ 	m->count = 0;
++#ifdef __K3_NATIVE_T27__
++	m->buf = seq_buf_alloc(m->size *= 2);
++#else
+ 	m->buf = seq_buf_alloc(m->size <<= 1);
++#endif
+ 	return !m->buf ? -ENOMEM : -EAGAIN;
+ }
+@@ -186,17 +261,37 @@
+ 	 * record as it might have been already advanced by previous requests
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_seq_zero(iocb->ki_pos)) {
++#else
+ 	if (iocb->ki_pos == 0) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		m->index = K3_SEQ_ZERO;
++#else
+ 		m->index = 0;
++#endif
+ 		m->count = 0;
+ 	}
+ 
+ 	/* Don't assume ki_pos is where we left it */
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_s54_compare(&iocb->ki_pos, &m->read_pos))) {
++#else
+ 	if (unlikely(iocb->ki_pos != m->read_pos)) {
++#endif
+ 		while ((err = traverse(m, iocb->ki_pos)) == -EAGAIN)
+ 			;
+ 		if (err) {
+ 			/* With prejudice... */
++#ifdef __K3_NATIVE_T27__
++			m->read_pos = K3_SEQ_ZERO;
++#else
+ 			m->read_pos = 0;
++#endif
++#ifdef __K3_NATIVE_T27__
++			m->index = K3_SEQ_ZERO;
++#else
+ 			m->index = 0;
++#endif
+ 			m->count = 0;
+ 			goto Done;
+@@ -243,5 +338,9 @@
+ 		kvfree(m->buf);
+ 		m->count = 0;
++#ifdef __K3_NATIVE_T27__
++		m->buf = seq_buf_alloc(m->size *= 2);
++#else
+ 		m->buf = seq_buf_alloc(m->size <<= 1);
++#endif
+ 		if (!m->buf)
+ 			goto Enomem;
+@@ -261,8 +360,16 @@
+ 
+ 		p = m->op->next(m, p, &m->index);
++#ifdef __K3_NATIVE_T27__
++		if (!k3_s54_compare(&pos, &m->index)) {
++#else
+ 		if (pos == m->index) {
++#endif
+ 			pr_info_ratelimited("buggy .next function %ps did not update position index\n",
+ 					    m->op->next);
++#ifdef __K3_NATIVE_T27__
++			m->index = k3_seq_move(m->index, 1);
++#else
+ 			m->index++;
++#endif
+ 		}
+ 		if (!p || IS_ERR(p))	// no next record for us
+@@ -287,6 +394,14 @@
+ 		copied = m->count ? -EFAULT : err;
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		iocb->ki_pos = k3_seq_move(iocb->ki_pos, copied);
++#else
+ 		iocb->ki_pos += copied;
++#endif
++#ifdef __K3_NATIVE_T27__
++		m->read_pos = k3_seq_move(m->read_pos, copied);
++#else
+ 		m->read_pos += copied;
++#endif
+ 	}
+ 	mutex_unlock(&m->lock);
+@@ -309,23 +424,58 @@
+ {
+ 	struct seq_file *m = file->private_data;
++#ifdef __K3_NATIVE_T27__
++	loff_t retval = { -EINVAL, 0 };
++#else
+ 	loff_t retval = -EINVAL;
++#endif
+ 
+ 	mutex_lock(&m->lock);
+ 	switch (whence) {
+ 	case SEEK_CUR:
++#ifdef __K3_NATIVE_T27__
++		if (!k3_s54_combine(&offset, &file->f_pos, false, 0, &offset))
++			break;
++#else
+ 		offset += file->f_pos;
++#endif
+ 		fallthrough;
+ 	case SEEK_SET:
++#ifdef __K3_NATIVE_T27__
++		if (offset.high < 0 || (!offset.high && offset.low < 0))
++#else
+ 		if (offset < 0)
++#endif
+ 			break;
+ 		retval = offset;
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_compare(&offset, &m->read_pos)) {
++			int err;
++			do {
++				err = traverse(m, offset);
++			} while (err == -EAGAIN);
++			if (err) {
++				retval = (loff_t){ err, 0 };
++#else
+ 		if (offset != m->read_pos) {
+ 			while ((retval = traverse(m, offset)) == -EAGAIN)
+ 				;
+ 			if (retval) {
++#endif
+ 				/* with extreme prejudice... */
++#ifdef __K3_NATIVE_T27__
++				file->f_pos = K3_SEQ_ZERO;
++#else
+ 				file->f_pos = 0;
++#endif
++#ifdef __K3_NATIVE_T27__
++				m->read_pos = K3_SEQ_ZERO;
++#else
+ 				m->read_pos = 0;
++#endif
++#ifdef __K3_NATIVE_T27__
++				m->index = K3_SEQ_ZERO;
++#else
+ 				m->index = 0;
++#endif
+ 				m->count = 0;
+ 			} else {
+@@ -450,7 +600,17 @@
+ 		} else {
+ 			*s++ = '\\';
++#ifdef __K3_NATIVE_T27__
++			/* The mount-table escape is exactly three octal digits. */
++			unsigned int code = (unsigned char)c;
++			if (code > 511)
++				break;
++			*s++ = '0' + code / 64;
++			*s++ = '0' + code / 8 % 8;
++			*s++ = '0' + code % 8;
++#else
+ 			*s++ = '0' + ((c & 0300) >> 6);
+ 			*s++ = '0' + ((c & 070) >> 3);
+ 			*s++ = '0' + (c & 07);
++#endif
+ 		}
+ 	}
+@@ -557,10 +717,18 @@
+ void *single_start(struct seq_file *p, loff_t *pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_seq_zero(*pos) ? SEQ_START_TOKEN : NULL;
++#else
+ 	return *pos ? NULL : SEQ_START_TOKEN;
++#endif
+ }
+ 
+ static void *single_next(struct seq_file *p, void *v, loff_t *pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	*pos = k3_seq_move(*pos, 1);
++#else
+ 	++*pos;
++#endif
+ 	return NULL;
+ }
+@@ -927,5 +1095,9 @@
+ 
+ 	list_for_each(lh, head)
++#ifdef __K3_NATIVE_T27__
++		if (k3_seq_take(&pos))
++#else
+ 		if (pos-- == 0)
++#endif
+ 			return lh;
+ 
+@@ -936,8 +1108,16 @@
+ struct list_head *seq_list_start_head(struct list_head *head, loff_t pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_seq_zero(pos))
++#else
+ 	if (!pos)
++#endif
+ 		return head;
+ 
++#ifdef __K3_NATIVE_T27__
++	return seq_list_start(head, k3_seq_move(pos, -1));
++#else
+ 	return seq_list_start(head, pos - 1);
++#endif
+ }
+ EXPORT_SYMBOL(seq_list_start_head);
+@@ -948,5 +1128,9 @@
+ 
+ 	lh = ((struct list_head *)v)->next;
++#ifdef __K3_NATIVE_T27__
++	*ppos = k3_seq_move(*ppos, 1);
++#else
+ 	++*ppos;
++#endif
+ 	return lh == head ? NULL : lh;
+ }
+@@ -958,5 +1142,9 @@
+ 
+ 	list_for_each_rcu(lh, head)
++#ifdef __K3_NATIVE_T27__
++		if (k3_seq_take(&pos))
++#else
+ 		if (pos-- == 0)
++#endif
+ 			return lh;
+ 
+@@ -967,8 +1155,16 @@
+ struct list_head *seq_list_start_head_rcu(struct list_head *head, loff_t pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_seq_zero(pos))
++#else
+ 	if (!pos)
++#endif
+ 		return head;
+ 
++#ifdef __K3_NATIVE_T27__
++	return seq_list_start_rcu(head, k3_seq_move(pos, -1));
++#else
+ 	return seq_list_start_rcu(head, pos - 1);
++#endif
+ }
+ EXPORT_SYMBOL(seq_list_start_head_rcu);
+@@ -980,5 +1176,9 @@
+ 
+ 	lh = list_next_rcu((struct list_head *)v);
++#ifdef __K3_NATIVE_T27__
++	*ppos = k3_seq_move(*ppos, 1);
++#else
+ 	++*ppos;
++#endif
+ 	return lh == head ? NULL : lh;
+ }
+@@ -997,5 +1197,9 @@
+ 
+ 	hlist_for_each(node, head)
++#ifdef __K3_NATIVE_T27__
++		if (k3_seq_take(&pos))
++#else
+ 		if (pos-- == 0)
++#endif
+ 			return node;
+ 	return NULL;
+@@ -1013,8 +1217,16 @@
+ struct hlist_node *seq_hlist_start_head(struct hlist_head *head, loff_t pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_seq_zero(pos))
++#else
+ 	if (!pos)
++#endif
+ 		return SEQ_START_TOKEN;
+ 
++#ifdef __K3_NATIVE_T27__
++	return seq_hlist_start(head, k3_seq_move(pos, -1));
++#else
+ 	return seq_hlist_start(head, pos - 1);
++#endif
+ }
+ EXPORT_SYMBOL(seq_hlist_start_head);
+@@ -1033,5 +1245,9 @@
+ 	struct hlist_node *node = v;
+ 
++#ifdef __K3_NATIVE_T27__
++	*ppos = k3_seq_move(*ppos, 1);
++#else
+ 	++*ppos;
++#endif
+ 	if (v == SEQ_START_TOKEN)
+ 		return head->first;
+@@ -1058,5 +1274,9 @@
+ 
+ 	__hlist_for_each_rcu(node, head)
++#ifdef __K3_NATIVE_T27__
++		if (k3_seq_take(&pos))
++#else
+ 		if (pos-- == 0)
++#endif
+ 			return node;
+ 	return NULL;
+@@ -1079,8 +1299,16 @@
+ 					    loff_t pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_seq_zero(pos))
++#else
+ 	if (!pos)
++#endif
+ 		return SEQ_START_TOKEN;
+ 
++#ifdef __K3_NATIVE_T27__
++	return seq_hlist_start_rcu(head, k3_seq_move(pos, -1));
++#else
+ 	return seq_hlist_start_rcu(head, pos - 1);
++#endif
+ }
+ EXPORT_SYMBOL(seq_hlist_start_head_rcu);
+@@ -1104,5 +1332,9 @@
+ 	struct hlist_node *node = v;
+ 
++#ifdef __K3_NATIVE_T27__
++	*ppos = k3_seq_move(*ppos, 1);
++#else
+ 	++*ppos;
++#endif
+ 	if (v == SEQ_START_TOKEN)
+ 		return rcu_dereference(head->first);
+@@ -1127,5 +1359,9 @@
+ 	for_each_possible_cpu(*cpu) {
+ 		hlist_for_each(node, per_cpu_ptr(head, *cpu)) {
++#ifdef __K3_NATIVE_T27__
++			if (k3_seq_take(&pos))
++#else
+ 			if (pos-- == 0)
++#endif
+ 				return node;
+ 		}
+@@ -1150,5 +1386,9 @@
+ 	struct hlist_node *node = v;
+ 
++#ifdef __K3_NATIVE_T27__
++	*pos = k3_seq_move(*pos, 1);
++#else
+ 	++*pos;
++#endif
+ 
+ 	if (node->next)

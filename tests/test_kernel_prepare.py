@@ -1079,6 +1079,15 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    seq=(source/'fs/seq_file.c').read_text()
+    seq_ops=seq[seq.index('#ifdef __K3_NATIVE_T27__\n#include <asm/k3_math54.h>'):seq.index('static struct kmem_cache *seq_file_cache')]
+    for name in ('seq_list_start','seq_list_start_head','seq_list_next'):
+        i=seq.index('struct list_head *'+name+'(')
+        seq_ops+=seq[i:seq.index('\n}',i)+2]+'\n'
+    fixture=(ROOT/'tests/linux/k3-seq-offsets.c').read_text().replace('/* upstream seq positions */',seq_ops)
+    (source/'arch/k3/lib/k3-seq-offsets.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-seq-offsets')
+    extra.append(('k3-seq-offsets',[start,out/'arch/k3/lib/k3-seq-offsets.o',*native],2000000))
     radix=(source/'lib/radix-tree.c').read_text()
     def radix_part(first,last):
         i=radix.index(first)
@@ -1317,6 +1326,9 @@ halt
              {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf'}),
             ('lib','timerqueue',{'fn_k3_s54_compare','fn_rb_insert_color','fn_rb_erase','fn_rb_next'},
              {'fn_timerqueue_add','fn_timerqueue_del','fn_timerqueue_iterate_next'}),
+            ('fs','seq_file',{'fn_k3_s54_combine','fn_k3_s54_compare',
+                                 'fn_k3_num_to_str54','fn_k3_task_flags_clear'},
+             {'fn_seq_file_init','fn_seq_read_iter','fn_seq_lseek','fn_seq_list_start'}),
             ('lib','radix-tree',{'fn_find_next_bit','fn_k3_flags_word_clear',
                                  'fn_call_rcu','fn___kmem_cache_create_args'},
              {'fn_radix_tree_init','fn_radix_tree_lookup','fn_idr_get_free'}),
