@@ -1366,6 +1366,21 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    namei=(source/'fs/namei.c').read_text()
+    maps=(source/'fs/mnt_idmapping.c').read_text()
+    groups_text=(source/'kernel/groups.c').read_text()
+    user_text=(source/'kernel/user.c').read_text()
+    methods=user_text[user_text.index('struct user_namespace init_user_ns ='):user_text.index('EXPORT_SYMBOL_GPL(init_user_ns)')]
+    methods+=maps[maps.index('#define VFSUIDT_INIT_RAW'):maps.index('EXPORT_SYMBOL_GPL(invalid_mnt_idmap)')].replace('EXPORT_SYMBOL_GPL(nop_mnt_idmap);','')
+    for sig in ('static inline bool initial_idmapping(', 'vfsuid_t make_vfsuid(', 'vfsgid_t make_vfsgid(', 'int vfsgid_in_group_p('):
+        methods+=body(maps,sig)
+    methods+=body(groups_text,'int groups_search(')+body(groups_text,'int in_group_p(')
+    for sig in ('static int check_acl(', 'static inline bool no_acl_inode(', 'static int acl_permission_check('):
+        methods+=body(namei,sig)
+    fixture=(ROOT/'tests/linux/k3-namei-access.c').read_text().replace('/* upstream idmaps and access checks */',methods)
+    (source/'arch/k3/lib/k3-namei-access.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-namei-access')
+    extra.append(('k3-namei-access',[start,out/'arch/k3/lib/k3-namei-access.o',*native],2000000))
     parser_text=(source/'fs/fs_parser.c').read_text()
     methods=body(parser_text,'static inline bool is_flag(')+body(parser_text,'static const struct fs_parameter_spec *fs_lookup_key(')
     methods+=body((source/'lib/string.c').read_text(),'int strcmp(')
@@ -1601,6 +1616,8 @@ halt
              {'fn___fs_parse','fn_fs_param_is_u32','fn_fs_param_is_u64'}),
             ('fs','fsopen',{'fn_fdget','fn_anon_inode_getfd'},
              {'fn_sys_fsopen','fn_sys_fspick','fn_sys_fsconfig'}),
+            ('fs','namei_access',{'fn_dput','fn_mntput','fn_make_vfsuid','fn_vfsgid_in_group_p'},
+             {'fn_path_get','fn_path_put','fn_getname_kernel','fn_putname','fn_inode_permission'}),
             ('fs','nsfs',{'fn_kern_mount','fn_ns_tree_lookup_rcu','fn_k3_flags_word_clear',
                           'fn_get_sequential_mnt_ns'}, {'fn_nsfs_init','fn_open_namespace','fn_ns_match'}),
             ('fs','pidfs',{'fn_kern_mount','fn_k3_flags_word_clear','fn_rb_insert_color','fn_open_namespace'},

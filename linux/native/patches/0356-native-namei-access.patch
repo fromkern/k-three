@@ -1,0 +1,110 @@
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -16,4 +16,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/init.h>
+ #include <linux/export.h>
+@@ -115,4 +118,9 @@
+  * any extra contention...
+  */
++
++#if !defined(__K3_NATIVE_T27__) || defined(K3_NAMEI_ACCESS)
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
+ 
+ /* In order to reduce some races, while at the same time doing additional
+@@ -218,5 +226,9 @@
+ struct filename *getname_uflags(const char __user *filename, int uflags)
+ {
++#ifdef __K3_NATIVE_T27__
++	int flags = (k3_abi_has(uflags, AT_EMPTY_PATH)) ? LOOKUP_EMPTY : 0;
++#else
+ 	int flags = (uflags & AT_EMPTY_PATH) ? LOOKUP_EMPTY : 0;
++#endif
+ 
+ 	return getname_flags(filename, flags);
+@@ -385,4 +397,32 @@
+ 	vfsuid_t vfsuid;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* i_mode retains the published octal digits. MAY_* are trits. */
++	int want = mask & (MAY_READ | MAY_WRITE | MAY_EXEC);
++	int owner = k3_access_mode(mode / 64);
++	int group = k3_access_mode(mode / 8);
++	int other = k3_access_mode(mode);
++
++	if ((owner & group & other & want) == want &&
++	    (no_acl_inode(inode) || !IS_POSIXACL(inode)))
++		return 0;
++	vfsuid = i_uid_into_vfsuid(idmap, inode);
++	if (vfsuid_eq_kuid(vfsuid, current_fsuid()))
++		return (owner & want) == want ? 0 : -EACCES;
++
++	if (IS_POSIXACL(inode) && group) {
++		int error = check_acl(idmap, inode, mask);
++
++		if (error != -EAGAIN)
++			return error;
++	}
++	if ((group & want) != (other & want)) {
++		vfsgid_t vfsgid = i_gid_into_vfsgid(idmap, inode);
++
++		if (vfsgid_in_group_p(vfsgid))
++			other = group;
++	}
++	return (other & want) == want ? 0 : -EACCES;
++#else
+ 	/*
+ 	 * Common cheap case: everybody has the requested
+@@ -438,4 +478,5 @@
+ 	/* Bits in 'mode' clear that we require? */
+ 	return (mask & ~mode) ? -EACCES : 0;
++#endif
+ }
+ 
+@@ -499,5 +540,10 @@
+ 	 * at least one exec bit set.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (!(mask & MAY_EXEC) || k3_abi_has(inode->i_mode, S_IXUSR) ||
++	    k3_abi_has(inode->i_mode, S_IXGRP) || k3_abi_has(inode->i_mode, S_IXOTH))
++#else
+ 	if (!(mask & MAY_EXEC) || (inode->i_mode & S_IXUGO))
++#endif
+ 		if (capable_wrt_inode_uidgid(idmap, inode,
+ 					     CAP_DAC_OVERRIDE))
+@@ -629,4 +675,7 @@
+ EXPORT_SYMBOL(path_put);
+ 
++#endif /* name acquisition, permissions and path references */
++
++#ifndef K3_NAMEI_ACCESS
+ #define EMBEDDED_LEVELS 2
+ struct nameidata {
+@@ -5625,2 +5674,3 @@
+ };
+ EXPORT_SYMBOL(page_symlink_inode_operations);
++#endif /* pathname walk and mutation */
+--- a/fs/Makefile
++++ b/fs/Makefile
+@@ -22,5 +22,5 @@
+ obj-$(CONFIG_PROC_FS)		+= proc_namespace.o
+ obj-$(CONFIG_LEGACY_DIRECT_IO)	+= direct-io.o
+-obj-$(CONFIG_K3) += rw_scalar.o open_flags.o
++obj-$(CONFIG_K3) += rw_scalar.o open_flags.o namei_access.o
+ obj-y				+= notify/
+ obj-$(CONFIG_EPOLL)		+= eventpoll.o
+--- /dev/null
++++ b/fs/namei_access.c
+@@ -0,0 +1,6 @@
++// SPDX-License-Identifier: GPL-2.0
++/* Compile the VFS access helpers once, separately from path walking.
++ * Both translation units remain mandatory in fs/built-in.a.
++ */
++#define K3_NAMEI_ACCESS
++#include "namei.c"
