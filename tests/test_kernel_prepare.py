@@ -1079,6 +1079,13 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    dc=(source/'fs/dcache.c').read_text()
+    first=dc.index('#ifdef __K3_NATIVE_T27__\nstatic unsigned int k3_d_hash_mask')
+    last=dc.index('\n}',dc.index('static inline struct hlist_bl_head *d_hash(',first))+2
+    fixture=(ROOT/'tests/linux/k3-dcache.c').read_text().replace('/* upstream index */',dc[first:last])
+    (source/'arch/k3/lib/k3-dcache.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-dcache')
+    extra.append(('k3-dcache',[start,out/'arch/k3/lib/k3-dcache.o',*native],2000000))
     irq=(source/'kernel/irq_work.c').read_text()
     claim=irq.index('static bool irq_work_claim(')
     release=irq.index('flags = atomic_read(',irq.index('void irq_work_single('))
@@ -1279,6 +1286,9 @@ halt
              {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf'}),
             ('lib','timerqueue',{'fn_k3_s54_compare','fn_rb_insert_color','fn_rb_erase','fn_rb_next'},
              {'fn_timerqueue_add','fn_timerqueue_del','fn_timerqueue_iterate_next'}),
+            ('fs','dcache',{'fn_alloc_large_system_hash','fn_k3_flags_word_clear',
+                             'fn_kmem_cache_alloc_lru_noprof','fn_preempt_disable','fn_preempt_enable'},
+             {'fn_vfs_caches_init_early','fn_vfs_caches_init','fn_d_lookup'}),
             ('fs','super',{'fn_hweight_long','fn_k3_flags_word_clear','fn_wake_up_var'},
              {'fn_reconfigure_super','fn_generic_shutdown_super','fn_vfs_get_tree'}),
             ('kernel/time','timer',{'fn_find_next_bit','fn_hrtimer_run_queues',

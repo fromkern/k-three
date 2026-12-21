@@ -1,0 +1,547 @@
+--- a/include/linux/dcache.h
++++ b/include/linux/dcache.h
+@@ -82,5 +82,8 @@
+  * large memory footprint increase).
+  */
+-#ifdef CONFIG_64BIT
++#ifdef __K3_NATIVE_T27__
++/* '#' + 13 decimal digits of a full inode number + NUL. */
++# define DNAME_INLINE_WORDS 15
++#elif defined(CONFIG_64BIT)
+ # define DNAME_INLINE_WORDS 5 /* 192 bytes */
+ #else
+@@ -225,4 +228,14 @@
+ 	DCACHE_MANAGE_TRANSIT		= BIT(17),	/* manage transit from this dirent */
+ 	DCACHE_LRU_LIST			= BIT(18),
++#ifdef __K3_NATIVE_T27__
++	DCACHE_ENTRY_TYPE		= ((13U) << 19),	/* Boolean trits 19..21 are for storing type: */
++	DCACHE_MISS_TYPE		= ((0U) << 19),	/* Negative dentry */
++	DCACHE_WHITEOUT_TYPE		= ((1U) << 19),	/* Whiteout dentry (stop pathwalk) */
++	DCACHE_DIRECTORY_TYPE		= ((3U) << 19),	/* Normal directory */
++	DCACHE_AUTODIR_TYPE		= ((4U) << 19),	/* Lookupless directory (presumed automount) */
++	DCACHE_REGULAR_TYPE		= ((9U) << 19),	/* Regular file type */
++	DCACHE_SPECIAL_TYPE		= ((10U) << 19),	/* Other file type */
++	DCACHE_SYMLINK_TYPE		= ((12U) << 19),	/* Symlink */
++#else
+ 	DCACHE_ENTRY_TYPE		= (7 << 19),	/* bits 19..21 are for storing type: */
+ 	DCACHE_MISS_TYPE		= (0 << 19),	/* Negative dentry */
+@@ -233,4 +246,5 @@
+ 	DCACHE_SPECIAL_TYPE		= (5 << 19),	/* Other file type */
+ 	DCACHE_SYMLINK_TYPE		= (6 << 19),	/* Symlink */
++#endif
+ 	DCACHE_NOKEY_NAME		= BIT(22),	/* Encrypted name encoded without key */
+ 	DCACHE_OP_REAL			= BIT(23),
+--- a/include/linux/memblock.h
++++ b/include/linux/memblock.h
+@@ -670,5 +670,9 @@
+ 
+ #define HASH_EARLY	0x00000001	/* Allocating during early boot? */
++#ifdef __K3_NATIVE_T27__
++#define HASH_ZERO	3U	/* Zero allocated hash table */
++#else
+ #define HASH_ZERO	0x00000002	/* Zero allocated hash table */
++#endif
+ 
+ /* Only NUMA needs hash distribution. 64bit NUMA architectures have
+--- a/fs/mount.h
++++ b/fs/mount.h
+@@ -61,7 +61,12 @@
+ 	struct list_head mnt_child;	/* and going through their mnt_child */
+ 	struct mount *mnt_next_for_sb;	/* the next two fields are hlist_node, */
++#ifdef __K3_NATIVE_T27__
++	struct mount **mnt_pprev_for_sb;
++	bool mnt_write_hold; /* A T27 pointer has no spare tag values. */
++#else
+ 	struct mount * __aligned(1) *mnt_pprev_for_sb;
+ 					/* except that LSB of pprev is stolen */
+ #define WRITE_HOLD 1			/* ... for use by mnt_hold_writers() */
++#endif
+ 	const char *mnt_devname;	/* Name of device e.g. /dev/dsk/hda1 */
+ 	struct list_head mnt_list;
+@@ -185,5 +190,9 @@
+ static inline bool is_anon_ns(struct mnt_namespace *ns)
+ {
++#ifdef __K3_NATIVE_T27__
++	return !ns->ns.ns_id.low && !ns->ns.ns_id.high;
++#else
+ 	return ns->ns.ns_id == 0;
++#endif
+ }
+ 
+@@ -252,4 +261,20 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static inline bool test_write_hold(const struct mount *m)
++{
++	return READ_ONCE(m->mnt_write_hold);
++}
++
++static inline void set_write_hold(struct mount *m)
++{
++	WRITE_ONCE(m->mnt_write_hold, true);
++}
++
++static inline void clear_write_hold(struct mount *m)
++{
++	WRITE_ONCE(m->mnt_write_hold, false);
++}
++#else
+ static inline bool __test_write_hold(struct mount * __aligned(1) *val)
+ {
+@@ -273,4 +298,5 @@
+ 				       & ~WRITE_HOLD);
+ }
++#endif
+ 
+ struct mnt_namespace *mnt_ns_from_dentry(struct dentry *dentry);
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -465,5 +465,9 @@
+ 	smp_mb();
+ 	might_lock(&mount_lock.lock);
++#ifdef __K3_NATIVE_T27__
++	while (test_write_hold(mnt)) {
++#else
+ 	while (__test_write_hold(READ_ONCE(mnt->mnt_pprev_for_sb))) {
++#endif
+ 		if (!IS_ENABLED(CONFIG_PREEMPT_RT)) {
+ 			cpu_relax();
+--- a/fs/dcache.c
++++ b/fs/dcache.c
+@@ -16,9 +16,17 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/ratelimit.h>
+ #include <linux/string.h>
+ #include <linux/mm.h>
+ #include <linux/fs.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_ENCRYPTION)
+ #include <linux/fscrypt.h>
++#endif
+ #include <linux/fsnotify.h>
+ #include <linux/slab.h>
+@@ -33,5 +41,7 @@
+ #include <linux/rculist_bl.h>
+ #include <linux/list_lru.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_QUOTA)
+ #include <linux/quotaops.h>
++#endif
+ #include "internal.h"
+ #include "mount.h"
+@@ -111,5 +121,9 @@
+  */
+ 
++#ifdef __K3_NATIVE_T27__
++static unsigned int k3_d_hash_mask __ro_after_init __used;
++#else
+ static unsigned int d_hash_shift __ro_after_init __used;
++#endif
+ 
+ static struct hlist_bl_head *dentry_hashtable __ro_after_init __used;
+@@ -117,9 +131,18 @@
+ static inline struct hlist_bl_head *d_hash(unsigned long hashlen)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* alloc_large_system_hash returns count - 1 via the mask slot. */
++	return dentry_hashtable + hashlen % (k3_d_hash_mask + 1UL);
++#else
+ 	return runtime_const_ptr(dentry_hashtable) +
+ 		runtime_const_shift_right_32(hashlen, d_hash_shift);
+-}
+-
++#endif
++}
++
++#ifdef __K3_NATIVE_T27__
++#define IN_LOOKUP_SHIFT 6 /* 729 chained buckets */
++#else
+ #define IN_LOOKUP_SHIFT 10
++#endif
+ static struct hlist_bl_head in_lookup_hashtable[1 << IN_LOOKUP_SHIFT];
+ 
+@@ -368,5 +391,10 @@
+ 	seq = read_seqcount_begin(&dentry->d_seq);
+ 	s = READ_ONCE(dentry->d_name.name);
++#ifdef __K3_NATIVE_T27__
++	name->name.hash = READ_ONCE(dentry->d_name.hash);
++	name->name.len = READ_ONCE(dentry->d_name.len);
++#else
+ 	name->name.hash_len = dentry->d_name.hash_len;
++#endif
+ 	name->name.name = name->inline_name.string;
+ 	if (likely(s == dentry->d_shortname.string)) {
+@@ -407,5 +435,13 @@
+ 	dentry->d_inode = inode;
+ 	flags = READ_ONCE(dentry->d_flags);
++#ifdef __K3_NATIVE_T27__
++	flags = k3_flags_word_clear(flags, DCACHE_ENTRY_TYPE);
++#else
++#ifdef __K3_NATIVE_T27__
++	flags = k3_flags_word_clear(flags, DCACHE_ENTRY_TYPE);
++#else
+ 	flags &= ~DCACHE_ENTRY_TYPE;
++#endif
++#endif
+ 	flags |= type_flags;
+ 	smp_store_release(&dentry->d_flags, flags);
+@@ -416,5 +452,13 @@
+ 	unsigned flags = READ_ONCE(dentry->d_flags);
+ 
++#ifdef __K3_NATIVE_T27__
++	flags = k3_flags_word_clear(flags, DCACHE_ENTRY_TYPE);
++#else
++#ifdef __K3_NATIVE_T27__
++	flags = k3_flags_word_clear(flags, DCACHE_ENTRY_TYPE);
++#else
+ 	flags &= ~DCACHE_ENTRY_TYPE;
++#endif
++#endif
+ 	WRITE_ONCE(dentry->d_flags, flags);
+ 	dentry->d_inode = NULL;
+@@ -514,5 +558,13 @@
+ {
+ 	D_FLAG_VERIFY(dentry, DCACHE_LRU_LIST);
++#ifdef __K3_NATIVE_T27__
++	dentry->d_flags = k3_flags_word_clear(dentry->d_flags, DCACHE_LRU_LIST);
++#else
++#ifdef __K3_NATIVE_T27__
++	dentry->d_flags = k3_flags_word_clear(dentry->d_flags, DCACHE_LRU_LIST);
++#else
+ 	dentry->d_flags &= ~DCACHE_LRU_LIST;
++#endif
++#endif
+ 	this_cpu_dec(nr_dentry_unused);
+ 	if (d_is_negative(dentry))
+@@ -526,5 +578,9 @@
+ 	D_FLAG_VERIFY(dentry, DCACHE_SHRINK_LIST | DCACHE_LRU_LIST);
+ 	list_del_init(&dentry->d_lru);
++#ifdef __K3_NATIVE_T27__
++	dentry->d_flags = k3_flags_word_clear(dentry->d_flags, (DCACHE_SHRINK_LIST | DCACHE_LRU_LIST));
++#else
+ 	dentry->d_flags &= ~(DCACHE_SHRINK_LIST | DCACHE_LRU_LIST);
++#endif
+ 	this_cpu_dec(nr_dentry_unused);
+ }
+@@ -547,5 +603,13 @@
+ {
+ 	D_FLAG_VERIFY(dentry, DCACHE_LRU_LIST);
++#ifdef __K3_NATIVE_T27__
++	dentry->d_flags = k3_flags_word_clear(dentry->d_flags, DCACHE_LRU_LIST);
++#else
++#ifdef __K3_NATIVE_T27__
++	dentry->d_flags = k3_flags_word_clear(dentry->d_flags, DCACHE_LRU_LIST);
++#else
+ 	dentry->d_flags &= ~DCACHE_LRU_LIST;
++#endif
++#endif
+ 	this_cpu_dec(nr_dentry_unused);
+ 	if (d_is_negative(dentry))
+@@ -1183,5 +1247,9 @@
+ 
+ 	if (dentry->d_flags & DCACHE_REFERENCED) {
++#ifdef __K3_NATIVE_T27__
++		dentry->d_flags = k3_flags_word_clear(dentry->d_flags, DCACHE_REFERENCED);
++#else
+ 		dentry->d_flags &= ~DCACHE_REFERENCED;
++#endif
+ 		spin_unlock(&dentry->d_lock);
+ 
+@@ -1711,5 +1779,9 @@
+ {
+ 	struct dentry *dentry;
++#ifdef __K3_NATIVE_T27__
++	unsigned char *dname;
++#else
+ 	char *dname;
++#endif
+ 	int err;
+ 
+@@ -1731,4 +1803,10 @@
+ 	} else if (name->len > DNAME_INLINE_LEN-1) {
+ 		size_t size = offsetof(struct external_name, name[1]);
++#ifdef __K3_NATIVE_T27__
++		if (name->len > SIZE_MAX - size) {
++			kmem_cache_free(dentry_cache, dentry);
++			return NULL;
++		}
++#endif
+ 		struct external_name *p = kmalloc(size + name->len,
+ 						  GFP_KERNEL_ACCOUNT |
+@@ -1859,6 +1937,15 @@
+ 	struct qstr q;
+ 
++#ifdef __K3_NATIVE_T27__
++	q.name = (const unsigned char *)name;
++#else
+ 	q.name = name;
++#endif
++#ifdef __K3_NATIVE_T27__
++	q.len = strlen(name);
++	q.hash = full_name_hash(parent, name, q.len);
++#else
+ 	q.hash_len = hashlen_string(parent, name);
++#endif
+ 	return d_alloc(parent, &q);
+ }
+@@ -1906,5 +1993,9 @@
+ 	unsigned int flags = d_op_flags(ops);
+ 	s->__s_d_op = ops;
++#ifdef __K3_NATIVE_T27__
++	s->s_d_flags = (k3_flags_word_clear(s->s_d_flags, DCACHE_OP_FLAGS)) | flags;
++#else
+ 	s->s_d_flags = (s->s_d_flags & ~DCACHE_OP_FLAGS) | flags;
++#endif
+ }
+ EXPORT_SYMBOL(set_default_d_op);
+@@ -2012,5 +2103,9 @@
+ 	 */
+ 	smp_wmb();
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_NEW | I_CREATING);
++#else
+ 	inode->i_state &= ~I_NEW & ~I_CREATING;
++#endif
+ 	/*
+ 	 * Pairs with the barrier in prepare_to_wait_event() to make sure
+@@ -2208,5 +2303,9 @@
+ 	}
+ 	return parent->d_op->d_compare(dentry,
++#ifdef __K3_NATIVE_T27__
++				       dentry->d_name.len, (const char *)dentry->d_name.name,
++#else
+ 				       dentry->d_name.len, dentry->d_name.name,
++#endif
+ 				       name) == 0;
+ }
+@@ -2222,5 +2321,9 @@
+ 	unsigned *seqp)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int hashlen = name->hash;
++#else
+ 	u64 hashlen = name->hash_len;
++#endif
+ 	struct hlist_bl_head *b = d_hash(hashlen);
+ 	struct hlist_bl_node *node;
+@@ -2238,8 +2341,16 @@
+ 		if (d_unhashed(dentry))
+ 			continue;
++#ifdef __K3_NATIVE_T27__
++		if (dentry->d_name.hash != hashlen)
++#else
+ 		if (dentry->d_name.hash != hashlen_hash(hashlen))
++#endif
+ 			continue;
+ 		tlen = dentry->d_name.len;
++#ifdef __K3_NATIVE_T27__
++		tname = (const char *)dentry->d_name.name;
++#else
+ 		tname = dentry->d_name.name;
++#endif
+ 		/* we want a consistent (name,len) pair */
+ 		if (read_seqcount_retry(&dentry->d_seq, seq)) {
+@@ -2285,5 +2396,9 @@
+ 				unsigned *seqp)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int hashlen = name->hash;
++#else
+ 	u64 hashlen = name->hash_len;
++#endif
+ 	const unsigned char *str = name->name;
+ 	struct hlist_bl_head *b = d_hash(hashlen);
+@@ -2339,7 +2454,15 @@
+ 		if (d_unhashed(dentry))
+ 			continue;
++#ifdef __K3_NATIVE_T27__
++		if (READ_ONCE(dentry->d_name.hash) != hashlen || READ_ONCE(dentry->d_name.len) != name->len)
++#else
+ 		if (dentry->d_name.hash_len != hashlen)
++#endif
+ 			continue;
++#ifdef __K3_NATIVE_T27__
++		if (dentry_cmp(dentry, str, name->len) != 0)
++#else
+ 		if (dentry_cmp(dentry, str, hashlen_len(hashlen)) != 0)
++#endif
+ 			continue;
+ 		*seqp = seq;
+@@ -2460,5 +2583,9 @@
+ 	 * routine may choose to leave the hash value unchanged.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	name->hash = full_name_hash(dir, (const char *)name->name, name->len);
++#else
+ 	name->hash = full_name_hash(dir, name->name, name->len);
++#endif
+ 	if (dir->d_flags & DCACHE_OP_HASH) {
+ 		int err = dir->d_op->d_hash(dir, name);
+@@ -2502,5 +2629,9 @@
+ 		if (dentry_negative_policy)
+ 			__d_drop(dentry);
++#ifdef __K3_NATIVE_T27__
++		dentry->d_flags = k3_flags_word_clear(dentry->d_flags, DCACHE_CANT_MOUNT);
++#else
+ 		dentry->d_flags &= ~DCACHE_CANT_MOUNT;
++#endif
+ 		dentry_unlink_inode(dentry);
+ 	} else {
+@@ -2538,8 +2669,16 @@
+ static inline unsigned start_dir_add(struct inode *dir)
+ {
++#ifdef __K3_NATIVE_T27__
++	preempt_disable();
++#else
+ 	preempt_disable_nested();
++#endif
+ 	for (;;) {
+ 		unsigned n = READ_ONCE(dir->i_dir_seq);
++#ifdef __K3_NATIVE_T27__
++		if (n % 3 == 0 && try_cmpxchg(&dir->i_dir_seq, &n, n + 1))
++#else
+ 		if (!(n & 1) && try_cmpxchg(&dir->i_dir_seq, &n, n + 1))
++#endif
+ 			return n;
+ 		cpu_relax();
+@@ -2550,6 +2689,14 @@
+ 			       wait_queue_head_t *d_wait)
+ {
++#ifdef __K3_NATIVE_T27__
++	smp_store_release(&dir->i_dir_seq, n + 3);
++#else
+ 	smp_store_release(&dir->i_dir_seq, n + 2);
++#endif
++#ifdef __K3_NATIVE_T27__
++	preempt_enable();
++#else
+ 	preempt_enable_nested();
++#endif
+ 	if (wq_has_sleeper(d_wait))
+ 		wake_up_all(d_wait);
+@@ -2616,5 +2763,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(seq % 3)) {
++#else
+ 	if (unlikely(seq & 1)) {
++#endif
+ 		rcu_read_unlock();
+ 		goto retry;
+@@ -2700,5 +2851,9 @@
+ 	b = in_lookup_hash(dentry->d_parent, dentry->d_name.hash);
+ 	hlist_bl_lock(b);
++#ifdef __K3_NATIVE_T27__
++	dentry->d_flags = k3_flags_word_clear(dentry->d_flags, DCACHE_PAR_LOOKUP);
++#else
+ 	dentry->d_flags &= ~DCACHE_PAR_LOOKUP;
++#endif
+ 	__hlist_bl_del(&dentry->d_u.d_in_lookup_hash);
+ 	d_wait = dentry->d_wait;
+@@ -2804,5 +2959,10 @@
+ 		}
+ 	}
++#ifdef __K3_NATIVE_T27__
++	swap(dentry->__d_name.hash, target->__d_name.hash);
++	swap(dentry->__d_name.len, target->__d_name.len);
++#else
+ 	swap(dentry->__d_name.hash_len, target->__d_name.hash_len);
++#endif
+ }
+ 
+@@ -2818,5 +2978,10 @@
+ 		dentry->d_shortname = target->d_shortname;
+ 		dentry->__d_name.name = dentry->d_shortname.string;
++#ifdef __K3_NATIVE_T27__
++		dentry->__d_name.hash = READ_ONCE(target->__d_name.hash);
++		dentry->__d_name.len = READ_ONCE(target->__d_name.len);
++#else
+ 		dentry->__d_name.hash_len = target->__d_name.hash_len;
++#endif
+ 	}
+ 	if (old_name && likely(atomic_dec_and_test(&old_name->count)))
+@@ -2904,5 +3069,7 @@
+ 	__d_rehash(dentry);
+ 	fsnotify_update_flags(dentry);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_ENCRYPTION)
+ 	fscrypt_handle_d_move(dentry);
++#endif
+ 
+ 	write_seqcount_end(&target->d_seq);
+@@ -3044,5 +3211,5 @@
+ 					"VFS: Lookup of '%s' in %s %s"
+ 					" would have caused loop\n",
+-					dentry->d_name.name,
++					(const char *)dentry->d_name.name,
+ 					inode->i_sb->s_type->name,
+ 					inode->i_sb->s_id);
+@@ -3167,6 +3334,14 @@
+ 	spin_lock(&dentry->d_parent->d_lock);
+ 	spin_lock_nested(&dentry->d_lock, DENTRY_D_LOCK_NESTED);
++#ifdef __K3_NATIVE_T27__
++	dentry->__d_name.len = sprintf((char *)dentry->d_shortname.string, "#%lu",
++#else
+ 	dentry->__d_name.len = sprintf(dentry->d_shortname.string, "#%llu",
++#endif
++#ifdef __K3_NATIVE_T27__
++				(unsigned long)inode->i_ino);
++#else
+ 				(unsigned long long)inode->i_ino);
++#endif
+ 	spin_unlock(&dentry->d_lock);
+ 	spin_unlock(&dentry->d_parent->d_lock);
+@@ -3236,12 +3411,19 @@
+ 					13,
+ 					HASH_EARLY | HASH_ZERO,
++#ifdef __K3_NATIVE_T27__
++					NULL,
++					&k3_d_hash_mask,
++#else
+ 					&d_hash_shift,
+ 					NULL,
++#endif
+ 					2,
+ 					0);
++#ifndef __K3_NATIVE_T27__
+ 	d_hash_shift = 32 - d_hash_shift;
+ 
+ 	runtime_const_init(shift, d_hash_shift);
+ 	runtime_const_init(ptr, dentry_hashtable);
++#endif
+ }
+ 
+@@ -3267,12 +3449,19 @@
+ 					13,
+ 					HASH_ZERO,
++#ifdef __K3_NATIVE_T27__
++					NULL,
++					&k3_d_hash_mask,
++#else
+ 					&d_hash_shift,
+ 					NULL,
++#endif
+ 					2,
+ 					0);
++#ifndef __K3_NATIVE_T27__
+ 	d_hash_shift = 32 - d_hash_shift;
+ 
+ 	runtime_const_init(shift, d_hash_shift);
+ 	runtime_const_init(ptr, dentry_hashtable);
++#endif
+ }
+ 
+@@ -3301,5 +3490,7 @@
+ 	files_init();
+ 	files_maxfiles_init();
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_QUOTA)
+ 	dquot_cache_init();
++#endif
+ 	mnt_init();
+ 	bdev_cache_init();
