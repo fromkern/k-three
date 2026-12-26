@@ -1,0 +1,119 @@
+--- a/include/uapi/linux/mount.h
++++ b/include/uapi/linux/mount.h
+@@ -28,4 +28,25 @@
+ 				   MS_VERBOSE is deprecated. */
+ #define MS_SILENT	32768
++#ifdef __K3_NATIVE_T27__
++/* Numeric mount(2) selectors, independent of native shift radix. */
++#define MS_POSIXACL	65536U	/* VFS does not apply the umask */
++#define MS_UNBINDABLE	131072U	/* change to unbindable */
++#define MS_PRIVATE	262144U	/* change to private */
++#define MS_SLAVE	524288U	/* change to slave */
++#define MS_SHARED	1048576U	/* change to shared */
++#define MS_RELATIME	2097152U	/* Update atime relative to mtime/ctime. */
++#define MS_KERNMOUNT	4194304U /* this is a kern_mount call */
++#define MS_I_VERSION	8388608U /* Update inode I_version field */
++#define MS_STRICTATIME	16777216U /* Always perform atime updates */
++#define MS_LAZYTIME	33554432U /* Update the on-disk [acm]times lazily */
++
++/* These sb flags are internal to the kernel */
++#define MS_SUBMOUNT     67108864U
++#define MS_NOREMOTELOCK	134217728U
++#define MS_NOSEC	268435456U
++#define MS_BORN		536870912U
++#define MS_ACTIVE	1073741824U
++#define MS_NOUSER	2147483648U
++#else
+ #define MS_POSIXACL	(1<<16)	/* VFS does not apply the umask */
+ #define MS_UNBINDABLE	(1<<17)	/* change to unbindable */
+@@ -46,10 +67,16 @@
+ #define MS_ACTIVE	(1<<30)
+ #define MS_NOUSER	(1<<31)
++#endif
+ 
+ /*
+  * Superblock flags that can be altered by MS_REMOUNT
+  */
++#ifdef __K3_NATIVE_T27__
++#define MS_RMT_MASK	(MS_RDONLY+MS_SYNCHRONOUS+MS_MANDLOCK+MS_I_VERSION+\
++			 MS_LAZYTIME)
++#else
+ #define MS_RMT_MASK	(MS_RDONLY|MS_SYNCHRONOUS|MS_MANDLOCK|MS_I_VERSION|\
+ 			 MS_LAZYTIME)
++#endif
+ 
+ /*
+--- a/fs/mount.h
++++ b/fs/mount.h
+@@ -5,4 +5,34 @@
+ #include <linux/ns_common.h>
+ #include <linux/fs_pin.h>
++
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_namespace_id.h>
++#include <asm/k3_statx.h>
++
++static inline int k3_mnt_cmp(__k3_u54 a, __k3_u54 b)
++{
++	return k3_namespace_order(a, b);
++}
++
++static inline bool k3_mnt_pack(__k3_u54 id, __u64 *out)
++{
++	return k3_statx_u64(out, id);
++}
++
++/* The unique ID is published to other readers only after xa_alloc
++ * succeeds. Reserve the next value without consuming it on failure.
++ * Reject exhaustion of the public eight-octet ID space. */
++static inline bool k3_mnt_next(__k3_u54 last, __k3_u54 *next)
++{
++	const __k3_u54 max = { 4349664324330UL, 2419055UL }; /* 2^64 - 1 */
++
++	if (k3_mnt_cmp(last, max) >= 0)
++		return false;
++	if (++last.low == 0)
++		last.high++;
++	*next = last;
++	return true;
++}
++#endif
+ 
+ extern struct list_head notify_list;
+@@ -19,6 +49,11 @@
+ 	struct ucounts		*ucounts;
+ 	wait_queue_head_t	poll;
++#ifdef __K3_NATIVE_T27__
++	k3_ns_id_t		seq_origin;
++	__k3_u54		event;
++#else
+ 	u64			seq_origin; /* Sequence number of origin mount namespace */
+ 	u64 event;
++#endif
+ #ifdef CONFIG_FSNOTIFY
+ 	__u32			n_fsnotify_mask;
+@@ -97,6 +132,11 @@
+ #endif
+ 	int mnt_t_flags;		/* namespace_sem-protected flags */
++#ifdef __K3_NATIVE_T27__
++	unsigned int mnt_id;		/* reusable ID in the 31-bit numeric range */
++	__k3_u54 mnt_id_unique;		/* unique until reboot */
++#else
+ 	int mnt_id;			/* mount identifier, reused */
+ 	u64 mnt_id_unique;		/* mount ID unique until reboot */
++#endif
+ 	int mnt_group_id;		/* peer group identifier */
+ 	int mnt_expiry_mark;		/* true if marked for expiry */
+--- a/fs/stat.c
++++ b/fs/stat.c
+@@ -431,5 +431,10 @@
+ 	if (request_mask & STATX_MNT_ID_UNIQUE) {
+ #endif
++#ifdef __K3_NATIVE_T27__
++		if (!k3_mnt_pack(real_mount(path->mnt)->mnt_id_unique, &stat->mnt_id))
++			return -EOVERFLOW;
++#else
+ 		stat->mnt_id = real_mount(path->mnt)->mnt_id_unique;
++#endif
+ #ifdef __K3_NATIVE_T27__
+ 		stat->result_mask = k3_abi_enable(stat->result_mask, STATX_MNT_ID_UNIQUE);

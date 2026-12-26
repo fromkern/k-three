@@ -1402,6 +1402,9 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    (source/'arch/k3/lib/k3-mount-ids.c').write_bytes((ROOT/'tests/linux/k3-mount-ids.c').read_bytes())
+    build_unit('arch/k3/lib','k3-mount-ids')
+    extra.append(('k3-mount-ids',[start,out/'arch/k3/lib/k3-mount-ids.o',*native],2000000))
     (source/'arch/k3/lib/k3-fprop.c').write_bytes((ROOT/'tests/linux/k3-fprop.c').read_bytes())
     proportions=build_unit('lib','flex_proportions')
     requires(proportions,{'fn_k3_s54_combine','fn_k3_u54_div_word','fn_k3_u54_muladd_shr',
