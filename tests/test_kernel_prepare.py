@@ -1366,6 +1366,15 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    cap_source=(source/'security/commoncap.c').read_text()
+    headers=body(cap_source,'static bool is_v2header(')+body(cap_source,'static bool is_v3header(')
+    fixture=(ROOT/'tests/linux/k3-file-caps.c').read_text().replace('/* upstream capability header checks */',headers)
+    # Each guest checks a disjoint quarter of all 12-bit prctl encodings.
+    for first in range(0,4096,1024):
+        stem='k3-file-caps-'+str(first)
+        (source/'arch/k3/lib'/(stem+'.c')).write_text('#define K3_FIRST_MASK '+str(first)+'\n'+fixture)
+        build_unit('arch/k3/lib',stem)
+        extra.append((stem,[start,out/'arch/k3/lib'/(stem+'.o'),*native],2000000))
     from struct import pack_into
     wire_record=bytearray(256)
     pack_into('<IIQIIIH',wire_record,0,0x7ff,729,0x200010,3,2**32-1,42,0o100640)
@@ -1768,8 +1777,11 @@ halt
                                     'fn_bdi_init','g_noop_backing_dev_info'}, {'fn_driver_init'}),
             ('drivers/base','map',{'fn_mutex_lock','fn_mutex_unlock','fn_kfree'},
              {'fn_kobj_map','fn_kobj_unmap','fn_kobj_lookup','fn_kobj_map_init'}),
+            ('security','commoncap',{'fn_bitmap_from_arr32','fn_k3_wire_get','fn_k3_wire_put',
+                                     'fn_k3_task_flags_set','fn_commit_creds','fn___vfs_getxattr'},
+             {'fn_cap_task_prctl','fn_cap_bprm_creds_from_file','fn_get_vfs_caps_from_disk','fn_cap_capable'}),
             ('fs','init',{'fn_get_unused_fd_flags','fn_fd_install','fn_inode_permission',
-                          'fn_kern_path','fn_path_put','fn_k3_wire_put','fn_vfs_getattr'},
+                          'fn_kern_path','fn_path_put','fn_vfs_getattr','fn_mnt_drop_write'},
              {'fn_init_dup','fn_init_eaccess','fn_init_stat','fn_init_umount','fn_init_chroot'}),
             ('fs','char_dev',{'fn_kobj_map','fn_kobj_lookup','fn_device_add','fn_device_del'},
              {'fn_cdev_add','fn_cdev_put','fn_cdev_del','fn_alloc_chrdev_region'}),
@@ -1933,6 +1945,9 @@ halt
              {'fn_vprintk','fn___printk_safe_enter','fn___printk_safe_exit'})):
             obj=build_unit(directory,unit)
             requires(obj,deps)
+            if directory=='fs' and unit=='init':
+                if any(r['symbol']=='fn_k3_wire_put' for r in obj['relocations']):
+                    raise ValueError('init_stat must pass a native request mask to vfs_getattr')
             if unit=='slub' and 'CONFIG_DEBUG_PAGEALLOC=y' not in (out/'.config').read_text().splitlines():
                 if any(r['symbol']=='g__debug_pagealloc_enabled' for r in obj['relocations']):
                     raise ValueError('SLUB references an unavailable debug_page_alloc.o key')

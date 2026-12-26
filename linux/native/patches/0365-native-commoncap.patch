@@ -1,0 +1,408 @@
+--- a/security/commoncap.c
++++ b/security/commoncap.c
+@@ -3,9 +3,20 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/capability.h>
+ #include <linux/audit.h>
+ #include <linux/init.h>
+ #include <linux/kernel.h>
++#ifdef __K3_NATIVE_T27__
++#ifdef CONFIG_SECURITY
+ #include <linux/lsm_hooks.h>
++#else
++#include <linux/security.h>
++#endif
++#else
++#include <linux/lsm_hooks.h>
++#endif
+ #include <linux/file.h>
+ #include <linux/mm.h>
+@@ -13,6 +24,8 @@
+ #include <linux/pagemap.h>
+ #include <linux/swap.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <linux/skbuff.h>
+ #include <linux/netlink.h>
++#endif
+ #include <linux/ptrace.h>
+ #include <linux/xattr.h>
+@@ -378,4 +391,20 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_file_caps.h>
++#include <asm/k3_open.h>
++
++static bool is_v2header(int size, const struct vfs_cap_data *cap)
++{
++	return size == XATTR_CAPS_SZ_2 && k3_cap_record(cap, size) &&
++	       k3_cap_read(cap->magic_etc) / 2 == VFS_CAP_REVISION_2 / 2;
++}
++
++static bool is_v3header(int size, const struct vfs_cap_data *cap)
++{
++	return size == XATTR_CAPS_SZ_3 && k3_cap_record(cap, size) &&
++	       k3_cap_read(cap->magic_etc) / 2 == VFS_CAP_REVISION_3 / 2;
++}
++#else
+ static __u32 sansflags(__u32 m)
+ {
+@@ -396,4 +425,5 @@
+ 	return sansflags(le32_to_cpu(cap->magic_etc)) == VFS_CAP_REVISION_3;
+ }
++#endif
+ 
+ /*
+@@ -415,5 +445,9 @@
+ 	kuid_t kroot;
+ 	vfsuid_t vfsroot;
++#ifdef __K3_NATIVE_T27__
++	unsigned long nsmagic, magic;
++#else
+ 	u32 nsmagic, magic;
++#endif
+ 	uid_t root, mappedroot;
+ 	char *tmpbuf = NULL;
+@@ -442,5 +476,9 @@
+ 	} else if (is_v3header(size, cap)) {
+ 		nscap = (struct vfs_ns_cap_data *) tmpbuf;
++#ifdef __K3_NATIVE_T27__
++		root = k3_cap_read(nscap->rootid);
++#else
+ 		root = le32_to_cpu(nscap->rootid);
++#endif
+ 	} else {
+ 		size = -EINVAL;
+@@ -457,4 +495,10 @@
+ 	mappedroot = from_kuid(current_user_ns(), vfsuid_into_kuid(vfsroot));
+ 	if (mappedroot != (uid_t)-1 && mappedroot != (uid_t)0) {
++#ifdef __K3_NATIVE_T27__
++		if (mappedroot > 4294967295UL) {
++			size = -EOVERFLOW;
++			goto out_free;
++		}
++#endif
+ 		size = sizeof(struct vfs_ns_cap_data);
+ 		if (alloc) {
+@@ -467,14 +511,34 @@
+ 				}
+ 				nsmagic = VFS_CAP_REVISION_3;
++#ifdef __K3_NATIVE_T27__
++				magic = k3_cap_read(cap->magic_etc);
++#else
+ 				magic = le32_to_cpu(cap->magic_etc);
++#endif
++#ifdef __K3_NATIVE_T27__
++				if (magic % 2)
++#else
+ 				if (magic & VFS_CAP_FLAGS_EFFECTIVE)
++#endif
++#ifdef __K3_NATIVE_T27__
++					nsmagic += VFS_CAP_FLAGS_EFFECTIVE;
++#else
+ 					nsmagic |= VFS_CAP_FLAGS_EFFECTIVE;
++#endif
+ 				memcpy(&nscap->data, &cap->data, sizeof(__le32) * 2 * VFS_CAP_U32);
++#ifdef __K3_NATIVE_T27__
++				nscap->magic_etc = k3_cap_write(nsmagic);
++#else
+ 				nscap->magic_etc = cpu_to_le32(nsmagic);
++#endif
+ 			} else {
+ 				/* use allocated v3 buffer */
+ 				tmpbuf = NULL;
+ 			}
++#ifdef __K3_NATIVE_T27__
++			nscap->rootid = k3_cap_write(mappedroot);
++#else
+ 			nscap->rootid = cpu_to_le32(mappedroot);
++#endif
+ 			*buffer = nscap;
+ 		}
+@@ -498,9 +562,25 @@
+ 			}
+ 			magic = VFS_CAP_REVISION_2;
++#ifdef __K3_NATIVE_T27__
++			nsmagic = k3_cap_read(nscap->magic_etc);
++#else
+ 			nsmagic = le32_to_cpu(nscap->magic_etc);
++#endif
++#ifdef __K3_NATIVE_T27__
++			if (nsmagic % 2)
++#else
+ 			if (nsmagic & VFS_CAP_FLAGS_EFFECTIVE)
++#endif
++#ifdef __K3_NATIVE_T27__
++				magic += VFS_CAP_FLAGS_EFFECTIVE;
++#else
+ 				magic |= VFS_CAP_FLAGS_EFFECTIVE;
++#endif
+ 			memcpy(&cap->data, &nscap->data, sizeof(__le32) * 2 * VFS_CAP_U32);
++#ifdef __K3_NATIVE_T27__
++			cap->magic_etc = k3_cap_write(magic);
++#else
+ 			cap->magic_etc = cpu_to_le32(magic);
++#endif
+ 		} else {
+ 			/* use unconverted v2 */
+@@ -528,5 +608,9 @@
+ 
+ 	if (size == XATTR_CAPS_SZ_3)
++#ifdef __K3_NATIVE_T27__
++		rootid = k3_cap_read(nscap->rootid);
++#else
+ 		rootid = le32_to_cpu(nscap->rootid);
++#endif
+ 
+ 	return VFSUIDT_INIT(make_kuid(task_ns, rootid));
+@@ -563,5 +647,9 @@
+ 	uid_t nsrootid;
+ 	const struct vfs_cap_data *cap = *ivalue;
++#ifdef __K3_NATIVE_T27__
++	unsigned long magic, nsmagic;
++#else
+ 	__u32 magic, nsmagic;
++#endif
+ 	struct inode *inode = d_backing_inode(dentry);
+ 	struct user_namespace *task_ns = current_user_ns(),
+@@ -594,14 +682,38 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (nsrootid > 4294967295UL)
++		return -EOVERFLOW;
++#endif
+ 	newsize = sizeof(struct vfs_ns_cap_data);
+ 	nscap = kmalloc(newsize, GFP_ATOMIC);
+ 	if (!nscap)
+ 		return -ENOMEM;
++#ifdef __K3_NATIVE_T27__
++	nscap->rootid = k3_cap_write(nsrootid);
++#else
+ 	nscap->rootid = cpu_to_le32(nsrootid);
++#endif
+ 	nsmagic = VFS_CAP_REVISION_3;
++#ifdef __K3_NATIVE_T27__
++	magic = k3_cap_read(cap->magic_etc);
++#else
+ 	magic = le32_to_cpu(cap->magic_etc);
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (magic % 2)
++#else
+ 	if (magic & VFS_CAP_FLAGS_EFFECTIVE)
++#endif
++#ifdef __K3_NATIVE_T27__
++		nsmagic += VFS_CAP_FLAGS_EFFECTIVE;
++#else
+ 		nsmagic |= VFS_CAP_FLAGS_EFFECTIVE;
++#endif
++#ifdef __K3_NATIVE_T27__
++	nscap->magic_etc = k3_cap_write(nsmagic);
++#else
+ 	nscap->magic_etc = cpu_to_le32(nsmagic);
++#endif
+ 	memcpy(&nscap->data, &cap->data, sizeof(__le32) * 2 * VFS_CAP_U32);
+ 
+@@ -622,4 +734,12 @@
+ 	int ret = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long magic = k3_cap_read(caps->magic_etc);
++
++	if (magic % 2)
++		*effective = true;
++	if (magic / 16777216UL)
++		*has_fcap = true;
++#else
+ 	if (caps->magic_etc & VFS_CAP_FLAGS_EFFECTIVE)
+ 		*effective = true;
+@@ -627,4 +747,5 @@
+ 	if (caps->magic_etc & VFS_CAP_REVISION_MASK)
+ 		*has_fcap = true;
++#endif
+ 
+ 	/*
+@@ -632,4 +753,11 @@
+ 	 * The addition of pA' is handled later.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	new->cap_permitted = cap_combine(
++		cap_intersect(new->cap_bset, caps->permitted),
++		cap_intersect(new->cap_inheritable, caps->inheritable));
++
++	if (!cap_issubset(caps->permitted, new->cap_permitted))
++#else
+ 	new->cap_permitted.val =
+ 		(new->cap_bset.val & caps->permitted.val) |
+@@ -637,4 +765,5 @@
+ 
+ 	if (caps->permitted.val & ~new->cap_permitted.val)
++#endif
+ 		/* insufficient to execute correctly */
+ 		ret = -EPERM;
+@@ -668,5 +797,9 @@
+ {
+ 	struct inode *inode = d_backing_inode(dentry);
++#ifdef __K3_NATIVE_T27__
++	unsigned long magic_etc;
++#else
+ 	__u32 magic_etc;
++#endif
+ 	int size;
+ 	struct vfs_ns_cap_data data, *nscaps = &data;
+@@ -691,11 +824,22 @@
+ 		return size;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_cap_record(caps, size))
++		return -EINVAL;
++	cpu_caps->magic_etc = caps->magic_etc;
++	magic_etc = k3_cap_read(caps->magic_etc);
++#else
+ 	if (size < sizeof(magic_etc))
+ 		return -EINVAL;
+ 
+ 	cpu_caps->magic_etc = magic_etc = le32_to_cpu(caps->magic_etc);
++#endif
+ 
+ 	rootkuid = make_kuid(fs_ns, 0);
++#ifdef __K3_NATIVE_T27__
++	switch (magic_etc / 16777216UL * 16777216UL) {
++#else
+ 	switch (magic_etc & VFS_CAP_REVISION_MASK) {
++#endif
+ 	case VFS_CAP_REVISION_1:
+ 		if (size != XATTR_CAPS_SZ_1)
+@@ -709,5 +853,9 @@
+ 		if (size != XATTR_CAPS_SZ_3)
+ 			return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++		rootkuid = make_kuid(fs_ns, k3_cap_read(nscaps->rootid));
++#else
+ 		rootkuid = make_kuid(fs_ns, le32_to_cpu(nscaps->rootid));
++#endif
+ 		break;
+ 
+@@ -726,4 +874,8 @@
+ 		return -ENODATA;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_file_cap_sets(cpu_caps, caps, size == XATTR_CAPS_SZ_1))
++		return -EINVAL;
++#else
+ 	cpu_caps->permitted.val = le32_to_cpu(caps->data[0].permitted);
+ 	cpu_caps->inheritable.val = le32_to_cpu(caps->data[0].inheritable);
+@@ -740,4 +892,5 @@
+ 	cpu_caps->permitted.val &= CAP_VALID_MASK;
+ 	cpu_caps->inheritable.val &= CAP_VALID_MASK;
++#endif
+ 
+ 	cpu_caps->rootid = vfsuid_into_kuid(rootvfsuid);
+@@ -929,5 +1082,11 @@
+ 	/* if we have fs caps, clear dangerous personality flags */
+ 	if (__cap_gained(permitted, new, old))
++#ifdef __K3_NATIVE_T27__
++		bprm->per_clear = k3_abi_enable(k3_abi_enable(
++			k3_abi_enable(k3_abi_enable(bprm->per_clear, READ_IMPLIES_EXEC),
++			ADDR_NO_RANDOMIZE), ADDR_COMPAT_LAYOUT), MMAP_PAGE_ZERO);
++#else
+ 		bprm->per_clear |= PER_CLEAR_ON_SETID;
++#endif
+ 
+ 	/* Don't let someone trace a set[ug]id/setpcap binary with the revised
+@@ -939,9 +1098,17 @@
+ 
+ 	if ((id_changed || __cap_gained(permitted, new, old)) &&
++#ifdef __K3_NATIVE_T27__
++	    ((k3_abi_drop(bprm->unsafe, LSM_UNSAFE_PTRACE)) ||
++#else
+ 	    ((bprm->unsafe & ~LSM_UNSAFE_PTRACE) ||
++#endif
+ 	     !ptracer_capable(current, new->user_ns))) {
+ 		/* downgrade; they get no more than they had, and maybe less */
+ 		if (!ns_capable(new->user_ns, CAP_SETUID) ||
++#ifdef __K3_NATIVE_T27__
++		    (k3_abi_has(bprm->unsafe, LSM_UNSAFE_NO_NEW_PRIVS))) {
++#else
+ 		    (bprm->unsafe & LSM_UNSAFE_NO_NEW_PRIVS)) {
++#endif
+ 			new->euid = new->uid;
+ 			new->egid = new->gid;
+@@ -982,5 +1149,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	new->securebits = k3_flags_word_clear(new->securebits, issecure_mask(SECURE_KEEP_CAPS));
++#else
+ 	new->securebits &= ~issecure_mask(SECURE_KEEP_CAPS);
++#endif
+ 
+ 	if (WARN_ON(!cap_ambient_invariant_ok(new)))
+@@ -1323,4 +1494,23 @@
+ 	 * capability-based-privilege environment.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	case PR_SET_SECUREBITS: {
++		unsigned long next;
++
++		if (!k3_secure_decode(old->securebits, arg2, &next))
++			return -EPERM;
++		if (cap_capable(current_cred(), current_cred()->user_ns,
++				CAP_SETPCAP, CAP_OPT_NONE) != 0 &&
++		    !k3_secure_unprivileged(old->securebits, next))
++			return -EPERM;
++		new = prepare_creds();
++		if (!new)
++			return -ENOMEM;
++		new->securebits = next;
++		return commit_creds(new);
++	}
++	case PR_GET_SECUREBITS:
++		return k3_secure_encode(old->securebits);
++#else
+ 	case PR_SET_SECUREBITS:
+ 		if ((((old->securebits & SECURE_ALL_LOCKS) >> 1)
+@@ -1368,4 +1558,5 @@
+ 	case PR_GET_SECUREBITS:
+ 		return old->securebits;
++#endif
+ 
+ 	case PR_GET_KEEPCAPS:
+@@ -1384,10 +1575,14 @@
+ 			new->securebits |= issecure_mask(SECURE_KEEP_CAPS);
+ 		else
++#ifdef __K3_NATIVE_T27__
++			new->securebits = k3_flags_word_clear(new->securebits, issecure_mask(SECURE_KEEP_CAPS));
++#else
+ 			new->securebits &= ~issecure_mask(SECURE_KEEP_CAPS);
++#endif
+ 		return commit_creds(new);
+ 
+ 	case PR_CAP_AMBIENT:
+ 		if (arg2 == PR_CAP_AMBIENT_CLEAR_ALL) {
+-			if (arg3 | arg4 | arg5)
++			if (arg3 || arg4 || arg5)
+ 				return -EINVAL;
+ 
+@@ -1399,5 +1594,5 @@
+ 		}
+ 
+-		if (((!cap_valid(arg3)) | arg4 | arg5))
++		if (((!cap_valid(arg3)) || arg4 || arg5))
+ 			return -EINVAL;
+ 
+@@ -1466,5 +1661,9 @@
+ 		/* set PF_SUPERPRIV if it turns out we allow the low mmap */
+ 		if (ret == 0)
++#ifdef __K3_NATIVE_T27__
++			k3_task_flags_set(&current->flags, &PF_SUPERPRIV);
++#else
+ 			current->flags |= PF_SUPERPRIV;
++#endif
+ 	}
+ 	return ret;
