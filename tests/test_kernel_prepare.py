@@ -1381,6 +1381,13 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    libfs_text=(source/'fs/libfs.c').read_text()
+    helpers=''.join(body(libfs_text,sig) for sig in ('int simple_statfs(', 'ssize_t memory_read_from_buffer(',
+                                                       'int generic_encode_ino32_fh(', 'int generic_check_addressable('))
+    fixture=(ROOT/'tests/linux/k3-libfs.c').read_text().replace('/* real libfs helpers */',helpers)
+    (source/'arch/k3/lib/k3-libfs.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-libfs')
+    extra.append(('k3-libfs',[start,out/'arch/k3/lib/k3-libfs.o',*native],2000000))
     scan_code=body(printf,'static inline int skip_atoi(')
     scan_code+=body((source/'lib/string_helpers.c').read_text(),'char *skip_spaces(')
     for sig in ('static bool k3_scan_member(', 'int vsscanf(', 'int sscanf('):
@@ -1735,6 +1742,9 @@ halt
              {'fn_anon_inode_getattr','fn_anon_inode_getfd','fn_anon_inode_getfile_fmode'}),
             ('fs','pipe',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_copy_page_from_iter'},
              {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
+            ('fs','libfs',{'fn_k3_s54_combine','fn_k3_u54_div_word','fn_get_tree_nodev','fn_generic_fillattr'},
+             {'fn_init_pseudo','fn_simple_statfs','fn_alloc_anon_inode','fn_dcache_readdir',
+              'fn_simple_attr_read','fn_memory_read_from_buffer'}),
             ('fs','namei',{'fn___d_lookup_rcu','fn_hash_long','fn_k3_task_flags_set','fn_path_put'},
              {'fn_full_name_hash','fn_hashlen_string','fn_filename_lookup','fn_vfs_rename','fn_kern_path'}),
             ('fs','namei_access',{'fn_dput','fn_mntput','fn_make_vfsuid','fn_vfsgid_in_group_p'},
