@@ -256,8 +256,8 @@ not a trap, syscall number assignment or userspace ABI.
   convention and gives userspace no stack inspection interface.
 - Kbuild emits 28-cell stop, deadline, RT, fair and idle class records in the
   boot configuration. The linker orders classes by scheduler priority.
-  Isolated supervisor switches have run. Scheduler startup and the first
-  handoff from the boot task remain unverified.
+  The later boot capture records the first switch from the boot task
+  and the schedule_tail handoff to kernel_init.
 - A virtual clock is a pair of natural T27 limbs. Its differences use
   signed T54 values. The weighted average rounds toward minus infinity.
   Lag scaling truncates toward zero. The fair parameter reader validates
@@ -340,7 +340,7 @@ the initial loops-per-jiffy value and the convergence seed are 4096.
 A T27 left shift by 12 would give 531441. Trial counts double, refinement
 halves the increment down to 1/256 precision and retry multiplies the
 range by four. The object references volatile jiffies and printk.
-No timer rate, measured delay or live clock interrupt is established.
+The later periodic timer capture verifies calibration in VM fetch units.
 
 ## Execution and I/O contracts (overlays 0315 through 0325)
 
@@ -349,9 +349,9 @@ They establish no new userspace entry convention for Trinitas.
 
 - The exclusive task extent is 3^27 cells, represented in an unsigned
   two-limb value with high limb 1 and low limb 0. Pointers still occupy
-  one T27 cell. Argument pages hold 729 cells. Upstream kernel_execve
-  compiles, but a working executable loader and thread reset are still
-  required before a process can start.
+  one T27 cell. Argument pages hold 729 cells. The selected boot reaches
+  upstream kernel_execve for four missing paths. Successful executable
+  loading and return to user mode remain unverified.
 - Direct streaming DMA returns a dma_map_result_t containing a T27 addr
   and a separate failed flag. Test dma_mapping_error before consuming
   addr. Never reserve the highest address for failure. Bus and device
@@ -421,12 +421,12 @@ They establish no new syscall, libc or userspace startup ABI for Trinitas.
   Conversion factors use mult / 3^shift. Clockevents use a checked
   one-cell hardware latch and two-cell nanosecond intervals. Guest tests
   cover rounding, rollover, rollback rejection and maximum idle bounds.
-  Clocksource registration, timer delivery and scheduler startup have
-  not executed. Adaptive minimum adjustment is unsupported.
+  The selected boot image registered jiffies and delivered IRQ 0.
+  Adaptive minimum adjustment is unsupported.
 - The upstream printf core exports sprintf and the bounded variants.
   The single-cell integer formatter and native numeric parsers have
-  guest coverage. Wide printf arguments remain unsupported. The full
-  pointer formatter and Linux printk console path still need integration.
+  guest coverage. The selected boot image links the extended pointer
+  formatter and sends printk through the K3 boot console.
 
 ### Kernel timekeeping
 
@@ -481,6 +481,28 @@ They establish no new syscall, libc or userspace startup ABI for Trinitas.
   threshold calculation keeps the full product until division. Sync
   ranges reject negative positions, negative lengths and signed overflow.
   Zero length extends to EOF. Guest checks do not establish durable I/O.
-- A boot memory map and reservations still need to reach memblock in
-  setup_arch. Neither the selected input set nor an isolated component
-  execution defines a bootable kernel or a Trinitas launch contract.
+
+## Boot through the missing-init panic (overlays 0403 through 0415)
+
+- The reference UP NOMMU boot uses 6,561 pages of 729 native cells.
+  Supervisor RAM starts at cell 1,594,323. The early allocator reserves
+  the image through BSS before releasing spare pages to Linux. An
+  independent single-cell compound head keeps every slab or LRU address
+  distinct from the tail link. This changes the internal struct page size.
+- MMIO cells 6006 and 6007 control the periodic instruction timer. At
+  HZ=100 one jiffy spans 14,348,907 fetched instructions by default.
+  IRQ 0 is an actual line. The VM consumes its edge on entry. A second
+  acknowledgment in the handler could lose the next interval. The trace
+  connects the saved PC to do_IRQ, the clockevent callback, do_timer
+  and update_process_times. This measures guest virtual time only.
+- The k3_ret_from_fork path hands control to Linux schedule_tail and
+  kernel_init. After async initcalls finish, permanent supervisor text
+  changes the identity-mapped init pages to read/write with execution
+  disabled. Linux poisons and frees those pages. The boot console and
+  its write callback remain resident. Strict kernel RWX is incomplete.
+- The boot console is a printk sink. Opening /dev/console failed. The
+  ramfs root contained no /init, /sbin/init, /etc/init, /bin/init or
+  /bin/sh. No initial userspace stack, executable format, syscall ABI
+  or successful user return has been verified for Trinitas.
+
+See [the capture and reproduction procedure](35-first-kernel-entry.md).
