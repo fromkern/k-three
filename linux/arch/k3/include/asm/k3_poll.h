@@ -5,6 +5,13 @@
 #include <asm/k3_wire.h>
 #include <vdso/limits.h>
 
+/* poll(2) uses a native descriptor with two explicit 16-bit event fields. */
+struct pollfd {
+    int fd;
+    __u16 events;
+    __u16 revents;
+};
+
 /* Native keys keep positions 0..15 for poll and 22..26 for epoll's
  * five high flags. Unassigned external bits cannot alias real events.
  * Both a validated 32-bit wire value and the 27 Boolean trits are

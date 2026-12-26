@@ -1381,6 +1381,14 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    select_text=(source/'fs/select.c').read_text()
+    helpers=next(line for line in select_text.splitlines() if line.startswith('#define MAX_SLACK'))+'\n'
+    helpers+=body(select_text,'static unsigned long k3_select_slack(')
+    helpers+=select_text[select_text.index('typedef struct {'):select_text.index('#define POLLIN_SET')]
+    fixture=(ROOT/'tests/linux/k3-select.c').read_text().replace('/* upstream select helpers */',helpers)
+    (source/'arch/k3/lib/k3-select.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-select')
+    extra.append(('k3-select',[start,out/'arch/k3/lib/k3-select.o',*native],2000000))
     iter_src=(source/'lib/iov_iter.c').read_text()
     steps=''.join(body(iter_src,sig) for sig in (
         'size_t copy_to_user_iter(', 'size_t copy_from_user_iter(',
@@ -1828,6 +1836,9 @@ halt
             ('lib','iov_iter',{'fn_k3_s54_combine','fn_k3_u54_div_word','fn_raw_copy_to_user','fn_raw_copy_from_user',
                                 'fn_get_user_pages_fast','fn_pin_user_pages_fast','fn_xas_load','fn_vmalloc_to_page'},
              {'fn__copy_to_iter','fn__copy_from_iter','fn_iov_iter_alignment','fn_iov_iter_extract_pages','fn_import_iovec'}),
+            ('fs','select',{'fn_k3_timespec64_sub','fn_k3_wire_get','fn_k3_wire_put','fn_schedule_hrtimeout_range','fn_fdget','fn_fput',
+                            'fn__copy_from_user','fn_raw_copy_to_user','fn_get_timespec64','fn_put_timespec64'},
+             {'fn_sys_select','fn_sys_pselect6','fn_sys_poll','fn_sys_ppoll','fn_poll_select_set_timeout','fn_select_estimate_accuracy'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},
              {'fn_iterate_dir','fn_sys_getdents','fn_sys_getdents64','fn_wrap_directory_iterator'}),
             ('fs','d_path',{'fn_copy_from_kernel_nofault','fn_vsnprintf','g_mount_lock','g_rename_lock'},

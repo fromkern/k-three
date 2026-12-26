@@ -1,0 +1,459 @@
+--- a/include/linux/restart_block.h
++++ b/include/linux/restart_block.h
+@@ -55,5 +55,9 @@
+ 			int nfds;
+ 			int has_timeout;
++#ifdef __K3_NATIVE_T27__
++			__k3_s54 tv_sec;
++#else
+ 			unsigned long tv_sec;
++#endif
+ 			unsigned long tv_nsec;
+ 		} poll;
+--- a/include/linux/poll.h
++++ b/include/linux/poll.h
+@@ -116,5 +116,9 @@
+ extern void poll_initwait(struct poll_wqueues *pwq);
+ extern void poll_freewait(struct poll_wqueues *pwq);
++#ifdef __K3_NATIVE_T27__
++extern __k3_u54 select_estimate_accuracy(struct timespec64 *tv);
++#else
+ extern u64 select_estimate_accuracy(struct timespec64 *tv);
++#endif
+ 
+ #define MAX_INT64_SECONDS (((s64)(~((u64)0)>>1)/HZ)-1)
+--- a/fs/select.c
++++ b/fs/select.c
+@@ -16,5 +16,15 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <linux/time32.h>
++#ifdef CONFIG_COMPAT
+ #include <linux/compat.h>
++#endif
++#else
++#include <linux/compat.h>
++#endif
+ #include <linux/kernel.h>
+ #include <linux/sched/signal.h>
+@@ -31,5 +41,10 @@
+ #include <linux/hrtimer.h>
+ #include <linux/freezer.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET_RX_BUSY_POLL)
+ #include <net/busy_poll.h>
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
+ #include <linux/vmalloc.h>
+ 
+@@ -51,4 +66,37 @@
+ #define MAX_SLACK	(100 * NSEC_PER_MSEC)
+ 
++#ifdef __K3_NATIVE_T27__
++/* Account for the complete T54 interval before reducing to capped slack. */
++static unsigned long k3_select_slack(const struct timespec64 *remaining, bool nice)
++{
++	unsigned long divisor = nice ? 200 : 1000;
++	unsigned long unit = NSEC_PER_SEC / divisor;
++	unsigned long slack;
++
++	if (!timespec64_valid(remaining))
++		return 0;
++	if (remaining->tv_sec.high || remaining->tv_sec.low > MAX_SLACK / unit)
++		return MAX_SLACK;
++	slack = remaining->tv_sec.low * unit + remaining->tv_nsec / divisor;
++	return min_t(unsigned long, slack, MAX_SLACK);
++}
++
++__k3_u54 select_estimate_accuracy(struct timespec64 *tv)
++{
++	struct timespec64 now, remaining;
++	__k3_u54 floor = current->timer_slack_ns;
++	unsigned long slack;
++
++	if (!floor.high && !floor.low)
++		return floor;
++	ktime_get_ts64(&now);
++	if (!k3_timespec64_sub(tv, &now, &remaining))
++		return floor;
++	slack = k3_select_slack(&remaining, task_nice(current) > 0);
++	if (!floor.high && slack > floor.low)
++		floor.low = slack;
++	return floor;
++}
++#else
+ static long __estimate_accuracy(struct timespec64 *tv)
+ {
+@@ -90,4 +138,5 @@
+ 	return ret;
+ }
++#endif
+ 
+ 
+@@ -233,5 +282,9 @@
+ 
+ static int poll_schedule_timeout(struct poll_wqueues *pwq, int state,
++#ifdef __K3_NATIVE_T27__
++			  ktime_t *expires, hrtimer_delta_t slack)
++#else
+ 			  ktime_t *expires, unsigned long slack)
++#endif
+ {
+ 	int rc = -EINTR;
+@@ -277,6 +330,11 @@
+ 
+ 	/* Optimize for the zero timeout value here */
++#ifdef __K3_NATIVE_T27__
++	if (timespec64_is_epoch(&ts)) {
++		*to = ts;
++#else
+ 	if (!sec && !nsec) {
+ 		to->tv_sec = to->tv_nsec = 0;
++#endif
+ 	} else {
+ 		ktime_get_ts64(to);
+@@ -304,15 +362,28 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(current->personality, STICKY_TIMEOUTS))
++#else
+ 	if (current->personality & STICKY_TIMEOUTS)
++#endif
+ 		goto sticky;
+ 
+ 	/* No update for zero timeout */
++#ifdef __K3_NATIVE_T27__
++	if (timespec64_is_epoch(end_time))
++#else
+ 	if (!end_time->tv_sec && !end_time->tv_nsec)
++#endif
+ 		return ret;
+ 
+ 	ktime_get_ts64(&rts);
++#ifdef __K3_NATIVE_T27__
++	if (!k3_timespec64_sub(end_time, &rts, &rts) || !timespec64_valid(&rts))
++		rts = (struct timespec64){ 0 };
++#else
+ 	rts = timespec64_sub(*end_time, rts);
+ 	if (rts.tv_sec < 0)
+ 		rts.tv_sec = rts.tv_nsec = 0;
++#endif
+ 
+ 
+@@ -324,4 +395,21 @@
+ 			if (sizeof(rtv) > sizeof(rtv.tv_sec) + sizeof(rtv.tv_usec))
+ 				memset(&rtv, 0, sizeof(rtv));
++#ifdef __K3_NATIVE_T27__
++			if (rts.tv_sec.high)
++				return -EOVERFLOW;
++			rtv.tv_sec = rts.tv_sec.low;
++#else
++			rtv.tv_sec = rts.tv_sec;
++#endif
++			rtv.tv_usec = rts.tv_nsec / NSEC_PER_USEC;
++			if (!copy_to_user(p, &rtv, sizeof(rtv)))
++				return ret;
++		}
++		break;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
++	case PT_OLD_TIMEVAL:
++		{
++			struct old_timeval32 rtv;
++
+ 			rtv.tv_sec = rts.tv_sec;
+ 			rtv.tv_usec = rts.tv_nsec / NSEC_PER_USEC;
+@@ -330,22 +418,15 @@
+ 		}
+ 		break;
+-	case PT_OLD_TIMEVAL:
+-		{
+-			struct old_timeval32 rtv;
+-
+-			rtv.tv_sec = rts.tv_sec;
+-			rtv.tv_usec = rts.tv_nsec / NSEC_PER_USEC;
+-			if (!copy_to_user(p, &rtv, sizeof(rtv)))
+-				return ret;
+-		}
+-		break;
++#endif
+ 	case PT_TIMESPEC:
+ 		if (!put_timespec64(&rts, p))
+ 			return ret;
+ 		break;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT_32BIT_TIME)
+ 	case PT_OLD_TIMESPEC:
+ 		if (!put_old_timespec32(&rts, p))
+ 			return ret;
+ 		break;
++#endif
+ 	default:
+ 		BUG();
+@@ -377,5 +458,9 @@
+  * How many longwords for "nr" bits?
+  */
++#ifdef __K3_NATIVE_T27__
++#define FDS_BITPERLONG K3_FLAGS_PER_WORD
++#else
+ #define FDS_BITPERLONG	(8*sizeof(long))
++#endif
+ #define FDS_LONGS(nr)	(((nr)+FDS_BITPERLONG-1)/FDS_BITPERLONG)
+ #define FDS_BYTES(nr)	(FDS_LONGS(nr)*sizeof(long))
+@@ -384,10 +469,41 @@
+  * Use "unsigned long" accesses to let user-mode fd_set's be long-aligned.
+  */
++#ifdef __K3_NATIVE_T27__
++static int k3_select_validate(unsigned long nr, unsigned long *fdset)
++{
++	unsigned long cells = FDS_LONGS(nr);
++	unsigned long tail = nr % K3_FLAGS_PER_WORD;
++
++	/* Padding above nfds cannot name a descriptor. */
++	if (tail)
++		fdset[cells - 1] %= 1UL << tail;
++	for (unsigned long i = 0; i < cells; i++) {
++		unsigned long digits = fdset[i];
++
++		while (digits) {
++			if (digits % 3 == 2)
++				return -EINVAL;
++			digits /= 3;
++		}
++	}
++	return 0;
++}
++#endif
++
+ static inline
+ int get_fd_set(unsigned long nr, void __user *ufdset, unsigned long *fdset)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (ufdset) {
++		if (copy_from_user(fdset, ufdset, FDS_BYTES(nr)))
++			return -EFAULT;
++		return k3_select_validate(nr, fdset);
++	}
++	nr = FDS_BYTES(nr);
++#else
+ 	nr = FDS_BYTES(nr);
+ 	if (ufdset)
+ 		return copy_from_user(fdset, ufdset, nr) ? -EFAULT : 0;
++#endif
+ 
+ 	memset(fdset, 0, nr);
+@@ -423,6 +539,14 @@
+ 
+ 	/* handle last in-complete long-word first */
++#ifdef __K3_NATIVE_T27__
++	set = n % K3_FLAGS_PER_WORD ? BITMAP_LAST_WORD_MASK(n) : 0;
++#else
+ 	set = ~(~0UL << (n & (BITS_PER_LONG-1)));
++#endif
++#ifdef __K3_NATIVE_T27__
++	n /= K3_FLAGS_PER_WORD;
++#else
+ 	n /= BITS_PER_LONG;
++#endif
+ 	fdt = files_fdtable(current->files);
+ 	open_fds = fdt->open_fds + n;
+@@ -431,5 +555,9 @@
+ 		set &= BITS(fds, n);
+ 		if (set) {
++#ifdef __K3_NATIVE_T27__
++			if ((set & *open_fds) == set)
++#else
+ 			if (!(set & ~*open_fds))
++#endif
+ 				goto get_max;
+ 			return -EBADF;
+@@ -442,5 +570,9 @@
+ 		if (!set)
+ 			continue;
++#ifdef __K3_NATIVE_T27__
++		if ((set & *open_fds) != set)
++#else
+ 		if (set & ~*open_fds)
++#endif
+ 			return -EBADF;
+ 		if (max)
+@@ -449,7 +581,15 @@
+ 		do {
+ 			max++;
++#ifdef __K3_NATIVE_T27__
++			set /= 3;
++#else
+ 			set >>= 1;
++#endif
+ 		} while (set);
++#ifdef __K3_NATIVE_T27__
++		max += n * K3_FLAGS_PER_WORD;
++#else
+ 		max += n * BITS_PER_LONG;
++#endif
+ 	}
+ 
+@@ -487,7 +627,15 @@
+ 	poll_table *wait;
+ 	int retval, i, timed_out = 0;
++#ifdef __K3_NATIVE_T27__
++	hrtimer_delta_t slack = { 0 };
++#else
+ 	u64 slack = 0;
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET_RX_BUSY_POLL)
+ 	__poll_t busy_flag = net_busy_loop_on() ? POLL_BUSY_LOOP : 0;
+ 	unsigned long busy_start = 0;
++#else
++	__poll_t busy_flag = 0;
++#endif
+ 
+ 	rcu_read_lock();
+@@ -501,5 +649,9 @@
+ 	poll_initwait(&table);
+ 	wait = &table.pt;
++#ifdef __K3_NATIVE_T27__
++	if (end_time && timespec64_is_epoch(end_time)) {
++#else
+ 	if (end_time && !end_time->tv_sec && !end_time->tv_nsec) {
++#endif
+ 		wait->_qproc = NULL;
+ 		timed_out = 1;
+@@ -525,9 +677,17 @@
+ 			all_bits = in | out | ex;
+ 			if (all_bits == 0) {
++#ifdef __K3_NATIVE_T27__
++				i += K3_FLAGS_PER_WORD;
++#else
+ 				i += BITS_PER_LONG;
++#endif
+ 				continue;
+ 			}
+ 
++#ifdef __K3_NATIVE_T27__
++			for (j = 0; j < K3_FLAGS_PER_WORD; ++j, ++i, bit *= 3) {
++#else
+ 			for (j = 0; j < BITS_PER_LONG; ++j, ++i, bit <<= 1) {
++#endif
+ 				if (i >= n)
+ 					break;
+@@ -581,4 +741,5 @@
+ 
+ 		/* only if found POLL_BUSY_LOOP sockets && not out of time */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET_RX_BUSY_POLL)
+ 		if (can_busy_loop && !need_resched()) {
+ 			if (!busy_start) {
+@@ -590,4 +751,5 @@
+ 		}
+ 		busy_flag = 0;
++#endif
+ 
+ 		/*
+@@ -709,7 +871,18 @@
+ 			return -EFAULT;
+ 
++#ifdef __K3_NATIVE_T27__
++		time64_t seconds = { tv.tv_sec, 0 };
++		time64_t carry = { tv.tv_usec / USEC_PER_SEC, 0 };
++
++		if (!k3_s54_combine(&seconds, &carry, false, 0, &seconds))
++			return -EOVERFLOW;
++#endif
+ 		to = &end_time;
+ 		if (poll_select_set_timeout(to,
++#ifdef __K3_NATIVE_T27__
++				seconds,
++#else
+ 				tv.tv_sec + (tv.tv_usec / USEC_PER_SEC),
++#endif
+ 				(tv.tv_usec % USEC_PER_SEC) * NSEC_PER_USEC))
+ 			return -EINVAL;
+@@ -740,8 +913,10 @@
+ 				return -EFAULT;
+ 			break;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT_32BIT_TIME)
+ 		case PT_OLD_TIMESPEC:
+ 			if (get_old_timespec32(&ts, tsp))
+ 				return -EFAULT;
+ 			break;
++#endif
+ 		default:
+ 			BUG();
+@@ -880,10 +1055,22 @@
+ 	ktime_t expire, *to = NULL;
+ 	int timed_out = 0, count = 0;
++#ifdef __K3_NATIVE_T27__
++	hrtimer_delta_t slack = { 0 };
++#else
+ 	u64 slack = 0;
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET_RX_BUSY_POLL)
+ 	__poll_t busy_flag = net_busy_loop_on() ? POLL_BUSY_LOOP : 0;
+ 	unsigned long busy_start = 0;
++#else
++	__poll_t busy_flag = 0;
++#endif
+ 
+ 	/* Optimise the no-wait case */
++#ifdef __K3_NATIVE_T27__
++	if (end_time && timespec64_is_epoch(end_time)) {
++#else
+ 	if (end_time && !end_time->tv_sec && !end_time->tv_nsec) {
++#endif
+ 		pt->_qproc = NULL;
+ 		timed_out = 1;
+@@ -936,4 +1123,5 @@
+ 
+ 		/* only if found POLL_BUSY_LOOP sockets && not out of time */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET_RX_BUSY_POLL)
+ 		if (can_busy_loop && !need_resched()) {
+ 			if (!busy_start) {
+@@ -945,4 +1133,5 @@
+ 		}
+ 		busy_flag = 0;
++#endif
+ 
+ 		/*
+@@ -993,5 +1182,18 @@
+ 			goto out_fds;
+ 
++#ifdef __K3_NATIVE_T27__
++		for (unsigned int j = 0; j < walk->len; ++j) {
++			struct pollfd *pfd = &walk->entries[j];
++
++			if (pfd->fd >= 0 && (pfd->events.octets[0] > 255 ||
++					     pfd->events.octets[1] > 255)) {
++				err = -EINVAL;
++				goto out_fds;
++			}
++		}
+ 		if (walk->len >= todo)
++#else
++		if (walk->len >= todo)
++#endif
+ 			break;
+ 		todo -= walk->len;
+@@ -1018,5 +1220,9 @@
+ 
+ 		for (j = walk->len; j; fds++, ufds++, j--)
++#ifdef __K3_NATIVE_T27__
++			unsafe_copy_to_user(&ufds->revents, &fds->revents, sizeof(fds->revents), Efault);
++#else
+ 			unsafe_put_user(fds->revents, &ufds->revents, Efault);
++#endif
+   	}
+ 	user_write_access_end();
+@@ -1068,5 +1274,9 @@
+ 	if (timeout_msecs >= 0) {
+ 		to = &end_time;
++#ifdef __K3_NATIVE_T27__
++		poll_select_set_timeout(to, (time64_t){ timeout_msecs / MSEC_PER_SEC, 0 },
++#else
+ 		poll_select_set_timeout(to, timeout_msecs / MSEC_PER_SEC,
++#endif
+ 			NSEC_PER_MSEC * (timeout_msecs % MSEC_PER_SEC));
+ 	}
