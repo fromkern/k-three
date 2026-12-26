@@ -32,6 +32,18 @@ class Diagnostics(unittest.TestCase):
                     'int f(void) __attribute__((pure));int f(void) __attribute__((noreturn));']:
             self.compile(bad,[],False)
 
+    def test_const_function_contract(self):
+        for attr in ['__const__','const']:
+            mark='__attribute__(('+attr+'))'
+            decl='unsigned long gcd(unsigned long a,unsigned long b) '+mark+';'
+            decl+='unsigned long gcd(unsigned long,unsigned long);'
+            msg=self.compile(decl+'void f(void){gcd(2,3);}', ['-Wall','-Werror'],False)
+            self.assertIn('discarded result of const function',msg)
+            self.compile('int '+mark+' inspect(int);void f(int n){(void)inspect(n++);}', ['-Wall','-Werror'])
+            for bad in ['int obj '+mark+';', 'void f(void) '+mark+';',
+                        'int f(void) '+mark+';int f(void) __attribute__((noreturn));']:
+                self.compile(bad,[],False)
+
     def test_allocation_and_pointer_contracts(self):
         contract=('extern void *alloc(unsigned long n,unsigned long width) __attribute__((__alloc_size__(1,2)));'
                   'extern void publish(int *p,int *q) __attribute__((nonnull(1,2)));')

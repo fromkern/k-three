@@ -246,12 +246,14 @@ static void parse_word_layout_attributes(void)
           (strcmp(cur_tok()->text,"__attribute__")==0 || strcmp(cur_tok()->text,"__attribute")==0)) {
         /* The external declarator owns placement and function contracts.
          * Keep layout handling here, including unsupported layout errors. */
-        if(g_token_pos+3<g_token_count && g_tokens[g_token_pos+3].type==TOK_IDENT) {
+        if(g_token_pos+3<g_token_count &&
+           (g_tokens[g_token_pos+3].type==TOK_IDENT || g_tokens[g_token_pos+3].type==TOK_CONST)) {
             const char *name=g_tokens[g_token_pos+3].text;
             if(!strcmp(name,"unused") || !strcmp(name,"__unused__") ||
                !strcmp(name,"weak") || !strcmp(name,"__weak__") ||
                !strcmp(name,"noinline") || !strcmp(name,"__noinline__") ||
                !strcmp(name,"no_instrument_function") || !strcmp(name,"__no_instrument_function__") ||
+               !strcmp(name,"const") || !strcmp(name,"__const__") ||
                !strcmp(name,"pure") || !strcmp(name,"__pure__") ||
                !strcmp(name,"alloc_size") || !strcmp(name,"__alloc_size__") ||
                !strcmp(name,"nonnull") || !strcmp(name,"__nonnull__") ||

@@ -675,7 +675,8 @@ static void diagnose_discard_value(int node,bool explicit_void)
         } else if(f>=0 && g_functions[f].contract.pure && !explicit_void) {
             /* Keep argument effects and reads at -O0. The pure contract
              * makes an unconsumed result diagnosable at the call site. */
-            native_diagnostic("unused-value",e->line,"discarded result of pure function");
+            native_diagnostic("unused-value",e->line,g_functions[f].contract.const_function ?
+                              "discarded result of const function" : "discarded result of pure function");
         }
     } else if(e->kind==EX_CAST || (e->kind==EX_STATEMENT && e->left>=0)) {
         diagnose_discard_value(e->left,explicit_void || g_types[e->type].kind==TY_VOID);

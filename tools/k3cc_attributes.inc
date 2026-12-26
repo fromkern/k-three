@@ -47,7 +47,8 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
         expect_tok(TOK_LPAREN,"'(' before attribute list");
         do {
             token *name=cur_tok();
-            expect_tok(TOK_IDENT,"function attribute");
+            if(name->type==TOK_CONST) advance_tok();
+            else expect_tok(TOK_IDENT,"function attribute");
             if(!strcmp(name->text,"__unused__") || !strcmp(name->text,"unused")) contract->maybe_unused=true;
             else if(!strcmp(name->text,"__used__") || !strcmp(name->text,"used")) contract->retain=true;
             else if(!strcmp(name->text,"__cleanup__") || !strcmp(name->text,"cleanup")) {
@@ -81,6 +82,13 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
             else if(!strcmp(name->text,"weak") || !strcmp(name->text,"__weak__")) contract->weak=true;
             else if(!strcmp(name->text,"__no_instrument_function__") ||
                     !strcmp(name->text,"no_instrument_function")) contract->no_instrument=true;
+            else if(name->type==TOK_CONST || !strcmp(name->text,"__const__")) {
+                /* A const function also satisfies the pure contract. Keep
+                 * the stronger promise across redeclarations without
+                 * folding calls or losing argument effects at -O0. */
+                contract->pure=true;
+                contract->const_function=true;
+            }
             else if(!strcmp(name->text,"pure") || !strcmp(name->text,"__pure__")) contract->pure=true;
             else if(!strcmp(name->text,"__warn_unused_result__") || !strcmp(name->text,"warn_unused_result"))
                 contract->warn_unused=true;
@@ -207,6 +215,7 @@ static void merge_contract(function_symbol *symbol,function_contract contract)
         type_error("weak functions require external linkage and sectioned relocatable output");
     old->weak |= contract.weak;
     old->pure |= contract.pure;
+    old->const_function |= contract.const_function;
     old->no_return |= contract.no_return;
     if(contract.warn_unused && g_types[symbol->result_type].kind==TY_VOID)
         type_error("warn_unused_result requires a value");

@@ -172,7 +172,7 @@ static size_t g_fragment_bytes;
 #include "k3cc_diag.inc"
 #include "k3cc_initcalls.inc"
 
-typedef struct { bool weak,no_instrument,pure,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,sched_text,noinstr_text,cpuidle_text,softirq_text,ref_text,init_text,init_data,explicit_data,once_data,retain,initial_thread,setup,init_rodata,param,modinfo,linux_notes; int sched_class,initcall,format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
+typedef struct { bool weak,no_instrument,pure,const_function,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,sched_text,noinstr_text,cpuidle_text,softirq_text,ref_text,init_text,init_data,explicit_data,once_data,retain,initial_thread,setup,init_rodata,param,modinfo,linux_notes; int sched_class,initcall,format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
