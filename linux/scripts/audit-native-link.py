@@ -16,7 +16,8 @@ from k3ld import active_sets, kernel_layout, initial_stack, link, read_object
 # independent of Kbuild's complete vmlinux target.
 TARGETS = [
     'arch/k3/kernel/head.o', 'arch/k3/kernel/jiffies.o', 'arch/k3/kernel/entry.o',
-    'arch/k3/kernel/process.o', 'arch/k3/kernel/sched.o',
+    'arch/k3/kernel/process.o', 'arch/k3/kernel/switch.o', 'arch/k3/kernel/resume.o',
+    'arch/k3/kernel/clone.o', 'arch/k3/kernel/sched.o',
     'arch/k3/kernel/setup.o', 'arch/k3/kernel/traps.o',
     'arch/k3/kernel/irq.o', 'arch/k3/kernel/signal.o',
     'arch/k3/kernel/time.o', 'arch/k3/kernel/sys_k3.o',

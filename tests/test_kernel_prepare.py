@@ -1381,9 +1381,25 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
-    (source/'arch/k3/lib/k3-ft.c').write_bytes((ROOT/'tests/linux/k3-ft.c').read_bytes())
-    build_unit('arch/k3/lib','k3-ft')
-    extra.append(('k3-ft',[start,out/'arch/k3/lib/k3-ft.o',out/'fs/fs_types.o',*native],2000000))
+    switch=build_unit('arch/k3/kernel','switch')
+    build_unit('arch/k3/kernel','resume')
+    clone=build_unit('arch/k3/kernel','clone')
+    (source/'arch/k3/lib/k3-switch.c').write_bytes((ROOT/'tests/linux/k3-switch.c').read_bytes())
+    build_unit('arch/k3/lib','k3-switch')
+    switch_entry=work/'switch-entry.s'
+    switch_entry.write_text('.global _start\n.extern fn_main\n.extern g_k3_primary\n'
+                            '_start: mov r2,r7\nli r7,g_k3_primary+6561\npush r2\ncall fn_main\npop r2\nmov r7,r2\nhalt\n')
+    run([asm,'-r',switch_entry,'-o',work/'switch-entry.o'],'switch-entry')
+    requires(switch,{'fn_k3_preempt_bind','fn_k3_swap_context','fn_arch_irqs_disabled','fn_k3t_read'})
+    requires(clone,{'fn_k3_prepare_context','fn_schedule_tail','fn_do_exit'})
+    if not any(sym['name']=='fn_copy_thread' and sym['global'] for sym in clone['symbols']):
+        raise ValueError('missing K3 copy_thread')
+    extra.append(('k3-switch',[work/'switch-entry.o',out/'arch/k3/lib/k3-switch.o',
+                               out/'arch/k3/kernel/switch.o',out/'arch/k3/kernel/resume.o',*native],2000000))
+    if 'CONFIG_MODULES=y' not in (out/'.config').read_text().splitlines():
+        (source/'arch/k3/lib/k3-ft.c').write_bytes((ROOT/'tests/linux/k3-ft.c').read_bytes())
+        build_unit('arch/k3/lib','k3-ft')
+        extra.append(('k3-ft',[start,out/'arch/k3/lib/k3-ft.o',out/'fs/fs_types.o',*native],2000000))
     libfs_text=(source/'fs/libfs.c').read_text()
     helpers=''.join(body(libfs_text,sig) for sig in ('int simple_statfs(', 'ssize_t memory_read_from_buffer(',
                                                        'int generic_encode_ino32_fh(', 'int generic_check_addressable('))
