@@ -67,4 +67,20 @@ with tempfile.TemporaryDirectory(prefix='k3-native-control-') as directory:
     expected=[value for _,value in probes]
     assert actual==expected,(actual,expected,result.stdout[-1000:])
     assert 'r7 = 2000000\n' in result.stdout,result.stdout[-300:]
+    # Sparse observation must not change execution. Exercise a hash
+    # collision, duplicate entry, both address-space endpoints and limits.
+    watch = [0, 3**27-1, 1001024, 1000000, 1000000]
+    options = [arg for pc in watch for arg in ('--trace-pc', str(pc))]
+    traced = subprocess.run([VM,'--control','--stack','2000000','-d',*options,str(image)],
+                            capture_output=True,text=True,check=True,timeout=30)
+    assert traced.stdout == result.stdout
+    records = [dict(item.split('=') for item in line.split()) for line in traced.stderr.splitlines()]
+    assert records[0]['fetched']=='1' and records[0]['pc']=='1000000'
+    indices = [int(row['fetched']) for row in records]
+    assert indices == sorted(set(indices))
+    assert all(int(row['pc']) in watch for row in records)
+    for bad in (['--trace-pc','-1'], ['--trace-pc',str(3**27)],
+                ['--trace-pc','1x'], ['--trace-pc','0','-t']):
+        reject = subprocess.run([VM,*bad,str(image)],capture_output=True,timeout=10)
+        assert reject.returncode == 1, bad
 print(f'test_native_control: {len(probes)} native control value comparisons, rejected-ASID/flags state preservation, 0 failures')

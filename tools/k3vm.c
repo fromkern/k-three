@@ -84,6 +84,49 @@ static void dump_memory(const k3_vm *vm)
     }
 }
 
+/* Optional sparse trace for long supervisor runs. Store pc + 1 so that
+ * address zero and the last T27 address are both observable. */
+#define TRACE_SLOTS 1024
+static k3_addr trace_pcs[TRACE_SLOTS];
+
+static bool match_pc(k3_addr pc, bool insert)
+{
+    size_t i = (size_t)(pc % TRACE_SLOTS);
+    for (size_t n = 0; n < TRACE_SLOTS; ++n) {
+        if (trace_pcs[i] == pc + 1) return true;
+        if (!trace_pcs[i]) {
+            if (insert) trace_pcs[i] = pc + 1;
+            return insert;
+        }
+        i = (i + 1) % TRACE_SLOTS;
+    }
+    return false;
+}
+
+static void trace_selected_pc(void *user, const k3_vm *vm)
+{
+    (void)user;
+    /* The fetch can be redirected by an IRQ after the pre-step PC check.
+     * on_step sees the actual fetched PC and the post-instruction context. */
+    k3_addr pc = k3_vm_last_pc(vm);
+    if (match_pc(pc, false)) {
+        fprintf(stderr, "fetched=%llu pc=%llu next=%llu after_asid=%u after_mode=%s",
+                (unsigned long long)k3_vm_instruction_count(vm), (unsigned long long)pc,
+                (unsigned long long)k3_vm_pc(vm), vm->asid,
+                vm->mode == K3_MODE_USER ? "user" : "kernel");
+        if (vm->trap_context_valid) {
+            fprintf(stderr, " reason=%s code=%d saved_pc=%llu",
+                    reason_name(vm->trap_reason), (int)vm->trap_code,
+                    (unsigned long long)vm->saved_pc);
+            if (vm->trap_reason == K3_TRAP_MEMORY)
+                fprintf(stderr, " fault_address=%llu access=%u cause=%d",
+                        (unsigned long long)vm->fault.address, vm->fault.access,
+                        (int)vm->fault.cause);
+        }
+        fputc('\n', stderr);
+    }
+}
+
 static void trace_instruction(const k3_vm *vm)
 {
     k3_addr pc = k3_vm_pc(vm);
@@ -141,8 +184,9 @@ static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace,
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t] [-d] [-m] [-q] [--no-io] [--control] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
+            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io] [--control] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
+            "      --trace-pc N report fetches at address N (repeat for up to 1024 addresses)\n"
             "  -d, --dump       print registers after the program stops\n"
             "  -m, --memory     print non-zero memory after the program stops\n"
             "  -q, --quiet      do not print the status line\n"
@@ -155,6 +199,7 @@ static void usage(const char *prog)
 int main(int argc, char **argv)
 {
     bool trace = false;
+    bool sparse_trace = false;
     bool dump_regs = false;
     bool dump_mem = false;
     bool quiet = false;
@@ -173,6 +218,16 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-t") == 0 || strcmp(argv[i], "--trace") == 0) {
             trace = true;
+        } else if (strcmp(argv[i], "--trace-pc") == 0 && i + 1 < argc) {
+            char *end;
+            const char *arg = argv[++i];
+            unsigned long long pc = strtoull(arg, &end, 10);
+            if (*arg < '0' || *arg > '9' || *end || pc > K3_ADDRESS_MAX ||
+                !match_pc(pc, true)) {
+                fprintf(stderr, "%s: invalid or excessive trace address '%s'\n", argv[0], arg);
+                return 1;
+            }
+            sparse_trace = true;
         } else if (strcmp(argv[i], "-d") == 0 ||
                    strcmp(argv[i], "--dump") == 0) {
             dump_regs = true;
@@ -225,7 +280,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (path == NULL) {
+    if (path == NULL || (sparse_trace && trace)) {
         usage(argv[0]);
         return 1;
     }
@@ -255,7 +310,7 @@ int main(int argc, char **argv)
     }
     k3_vm_callbacks callbacks = {
         .user = NULL,
-        .on_step = NULL,
+        .on_step = sparse_trace ? trace_selected_pc : NULL,
         .on_stop = NULL,
         .on_syscall = enable_io ? k3_host_syscall : NULL,
         .on_mmio_read = enable_io ? k3_io_mmio_read : NULL,
