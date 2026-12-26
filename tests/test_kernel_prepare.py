@@ -1402,6 +1402,13 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    platform_source=(source/'drivers/base/platform.c').read_text()
+    platform_ops=''.join(body(platform_source,sig) for sig in ('struct resource *platform_get_resource(',
+        'struct resource *platform_get_mem_or_io(', 'static void setup_pdev_dma_masks('))
+    fixture=(ROOT/'tests/linux/k3-platform.c').read_text().replace('/* upstream platform device helpers */',platform_ops)
+    (source/'arch/k3/lib/k3-platform.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-platform')
+    extra.append(('k3-platform',[start,out/'arch/k3/lib/k3-platform.o',*native],2000000))
     bm_source=(source/'lib/bitmap-str.c').read_text()
     bm_text=bm_source[bm_source.index('struct region {'):bm_source.index('EXPORT_SYMBOL(bitmap_parselist);')]
     bm_text+=body(bm_source,'int bitmap_parse(const char *start,')
@@ -2060,6 +2067,14 @@ halt
              {'fn_software_node_notify','fn_software_node_notify_remove','fn_software_node_fwnode'}),
             ('lib','bitmap-str',{'fn_bitmap_zero','fn_bitmap_set','fn___set_bit','fn_hex_to_bin','fn_k3_size_add_checked'},
              {'fn_bitmap_parselist','fn_bitmap_parse','fn_bitmap_print_to_pagebuf','fn_bitmap_parselist_user'}),
+            ('drivers/base','cpu',{'fn_bitmap_print_to_pagebuf','fn_subsys_system_register','fn_device_register'},
+             {'fn_cpu_dev_init','fn_get_cpu_device','fn_cpu_device_create','fn_register_cpu'}),
+            ('drivers/base','cacheinfo',{'fn___cpuhp_setup_state','fn_cpu_device_create','fn_get_cpu_device'},
+             {'fn_get_cpu_cacheinfo','fn_fetch_cache_info','fn_detect_cache_attributes'}),
+            ('drivers/base','platform',{'fn_k3_task_flags_copy','fn_irq_get_irq_data','fn_devm_ioremap_resource','fn_bus_register'},
+             {'fn_platform_bus_init','fn_platform_get_resource','fn_platform_device_add_resources'}),
+            ('lib','devres',{'fn_ioremap','fn_iounmap','fn___devm_request_region','fn___devm_release_region','fn_devres_add'},
+             {'fn_devm_ioremap_resource','fn_devm_ioremap_resource_wc','fn_devm_iounmap'}),
             ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},

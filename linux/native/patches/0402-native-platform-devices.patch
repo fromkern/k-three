@@ -1,0 +1,469 @@
+--- a/drivers/base/cpu.c
++++ b/drivers/base/cpu.c
+@@ -4,4 +4,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+@@ -15,5 +18,7 @@
+ #include <linux/slab.h>
+ #include <linux/percpu.h>
++#ifdef CONFIG_ACPI
+ #include <linux/acpi.h>
++#endif
+ #include <linux/of.h>
+ #include <linux/cpufeature.h>
+@@ -29,7 +34,9 @@
+ static int cpu_subsys_match(struct device *dev, const struct device_driver *drv)
+ {
++#ifdef CONFIG_ACPI
+ 	/* ACPI style match is the only one that may succeed. */
+ 	if (acpi_driver_match_device(dev, drv))
+ 		return 1;
++#endif
+ 
+ 	return 0;
+@@ -558,12 +565,8 @@
+ }
+ #endif /* CONFIG_HOTPLUG_CPU */
+-#endif /* CONFIG_GENERIC_CPU_DEVICES */
+ 
+ static void __init cpu_dev_register_generic(void)
+ {
+ 	int i, ret;
+-
+-	if (!IS_ENABLED(CONFIG_GENERIC_CPU_DEVICES))
+-		return;
+ 
+ 	for_each_present_cpu(i) {
+@@ -573,4 +576,5 @@
+ 	}
+ }
++#endif /* CONFIG_GENERIC_CPU_DEVICES */
+ 
+ #ifdef CONFIG_GENERIC_CPU_VULNERABILITIES
+@@ -674,5 +678,7 @@
+ 		panic("Failed to register CPU subsystem");
+ 
++#ifdef CONFIG_GENERIC_CPU_DEVICES
+ 	cpu_dev_register_generic();
++#endif
+ 	cpu_register_vulnerabilities();
+ }
+--- a/drivers/base/cacheinfo.c
++++ b/drivers/base/cacheinfo.c
+@@ -8,6 +8,13 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
++#ifdef CONFIG_ACPI
+ #include <linux/acpi.h>
++#endif
++#ifdef CONFIG_OF
+ #include <linux/bitfield.h>
++#endif
+ #include <linux/bitops.h>
+ #include <linux/cacheinfo.h>
+@@ -380,6 +387,8 @@
+ 	if (of_have_populated_dt())
+ 		ret = cache_setup_of_node(cpu);
++#ifdef CONFIG_ACPI
+ 	else if (!acpi_disabled)
+ 		ret = cache_setup_acpi(cpu);
++#endif
+ 
+ 	/*
+@@ -528,7 +537,10 @@
+ {
+ 	struct cpu_cacheinfo *this_cpu_ci = get_cpu_cacheinfo(cpu);
++#ifdef CONFIG_ACPI
+ 	unsigned int levels = 0, split_levels = 0;
++#endif
+ 	int ret;
+ 
++#ifdef CONFIG_ACPI
+ 	if (acpi_disabled) {
+ 		ret = init_of_cache_level(cpu);
+@@ -546,4 +558,7 @@
+ 		}
+ 	}
++#else
++	ret = init_of_cache_level(cpu);
++#endif
+ 
+ 	if (ret || !cache_leaves(cpu)) {
+@@ -670,5 +685,9 @@
+ 	struct cacheinfo *this_leaf = dev_get_drvdata(dev);
+ 
++#ifdef __K3_NATIVE_T27__
++	return sysfs_emit(buf, "%uK\n", this_leaf->size / 1024);
++#else
+ 	return sysfs_emit(buf, "%uK\n", this_leaf->size >> 10);
++#endif
+ }
+ 
+--- a/include/linux/platform_device.h
++++ b/include/linux/platform_device.h
+@@ -26,7 +26,11 @@
+ 	bool		id_auto;
+ 	struct device	dev;
+-	u64		platform_dma_mask;
++	dma_limit_t		platform_dma_mask;
+ 	struct device_dma_parameters dma_parms;
++#ifdef __K3_NATIVE_T27__
++	unsigned int	num_resources;
++#else
+ 	u32		num_resources;
++#endif
+ 	struct resource	*resource;
+ 
+@@ -125,5 +129,5 @@
+ 		const void *data;
+ 		size_t size_data;
+-		u64 dma_mask;
++		dma_limit_t dma_mask;
+ 
+ 		const struct property_entry *properties;
+--- a/drivers/base/platform.c
++++ b/drivers/base/platform.c
+@@ -10,4 +10,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/string.h>
+ #include <linux/platform_device.h>
+@@ -25,5 +28,7 @@
+ #include <linux/pm_domain.h>
+ #include <linux/idr.h>
++#ifdef CONFIG_ACPI
+ #include <linux/acpi.h>
++#endif
+ #include <linux/clk/clk-conf.h>
+ #include <linux/limits.h>
+@@ -31,5 +36,7 @@
+ #include <linux/kmemleak.h>
+ #include <linux/types.h>
++#ifdef CONFIG_IOMMU_API
+ #include <linux/iommu.h>
++#endif
+ #include <linux/dma-map-ops.h>
+ 
+@@ -56,5 +63,9 @@
+ 				       unsigned int type, unsigned int num)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int i;
++#else
+ 	u32 i;
++#endif
+ 
+ 	for (i = 0; i < dev->num_resources; i++) {
+@@ -71,5 +82,9 @@
+ 					unsigned int num)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int i;
++#else
+ 	u32 i;
++#endif
+ 
+ 	for (i = 0; i < dev->num_resources; i++) {
+@@ -189,4 +204,5 @@
+ 
+ 	r = platform_get_resource(dev, IORESOURCE_IRQ, num);
++#ifdef CONFIG_ACPI
+ 	if (is_acpi_device_node(fwnode)) {
+ 		if (r && r->flags & IORESOURCE_DISABLED) {
+@@ -196,4 +212,5 @@
+ 		}
+ 	}
++#endif
+ 
+ 	/*
+@@ -203,5 +220,9 @@
+ 	 * settings.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (r && k3_resource_select(&r->flags, IORESOURCE_BITS)) {
++#else
+ 	if (r && r->flags & IORESOURCE_BITS) {
++#endif
+ 		struct irq_data *irqd;
+ 
+@@ -209,5 +230,9 @@
+ 		if (!irqd)
+ 			goto out_not_found;
++#ifdef __K3_NATIVE_T27__
++		irqd_set_trigger_type(irqd, k3_resource_select(&r->flags, IORESOURCE_BITS));
++#else
+ 		irqd_set_trigger_type(irqd, r->flags & IORESOURCE_BITS);
++#endif
+ 	}
+ 
+@@ -217,4 +242,5 @@
+ 	}
+ 
++#ifdef CONFIG_ACPI
+ 	/*
+ 	 * For the index 0 interrupt, allow falling back to GpioInt
+@@ -230,4 +256,5 @@
+ 			goto out;
+ 	}
++#endif
+ 
+ #endif
+@@ -296,4 +323,5 @@
+ };
+ 
++#ifdef CONFIG_ACPI
+ static void platform_disable_acpi_irq(struct platform_device *pdev, int index)
+ {
+@@ -304,4 +332,5 @@
+ 		irqresource_disabled(r, 0);
+ }
++#endif
+ 
+ static void devm_platform_get_irqs_affinity_release(struct device *dev,
+@@ -314,6 +343,8 @@
+ 		irq_dispose_mapping(ptr->irq[i]);
+ 
++#ifdef CONFIG_ACPI
+ 		if (is_acpi_device_node(dev_fwnode(dev)))
+ 			platform_disable_acpi_irq(to_platform_device(dev), i);
++#endif
+ 	}
+ }
+@@ -422,5 +453,9 @@
+ 					      const char *name)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int i;
++#else
+ 	u32 i;
++#endif
+ 
+ 	for (i = 0; i < dev->num_resources; i++) {
+@@ -533,7 +568,15 @@
+ 
+ 	if (!pdev->dev.coherent_dma_mask)
++#ifdef __K3_NATIVE_T27__
++		pdev->dev.coherent_dma_mask = 4294967295UL /* default 32-bit device aperture */;
++#else
+ 		pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
++#endif
+ 	if (!pdev->dev.dma_mask) {
++#ifdef __K3_NATIVE_T27__
++		pdev->platform_dma_mask = 4294967295UL /* default 32-bit device aperture */;
++#else
+ 		pdev->platform_dma_mask = DMA_BIT_MASK(32);
++#endif
+ 		pdev->dev.dma_mask = &pdev->platform_dma_mask;
+ 	}
+@@ -657,5 +700,9 @@
+ {
+ 	struct device *dev = &pdev->dev;
++#ifdef __K3_NATIVE_T27__
++	unsigned int i;
++#else
+ 	u32 i;
++#endif
+ 	int ret;
+ 
+@@ -745,5 +792,9 @@
+ void platform_device_del(struct platform_device *pdev)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int i;
++#else
+ 	u32 i;
++#endif
+ 
+ 	if (!IS_ERR_OR_NULL(pdev)) {
+@@ -844,5 +895,7 @@
+ 	if (ret) {
+ err:
++#ifdef CONFIG_ACPI
+ 		ACPI_COMPANION_SET(&pdev->dev, NULL);
++#endif
+ 		platform_device_put(pdev);
+ 		return ERR_PTR(ret);
+@@ -1250,7 +1303,9 @@
+ 		return len;
+ 
++#ifdef CONFIG_ACPI
+ 	len = acpi_device_modalias(dev, buf, PAGE_SIZE - 1);
+ 	if (len != -ENODEV)
+ 		return len;
++#endif
+ 
+ 	return sysfs_emit(buf, "platform:%s\n", pdev->name);
+@@ -1318,7 +1373,9 @@
+ 		return 1;
+ 
++#ifdef CONFIG_ACPI
+ 	/* Then try ACPI style match */
+ 	if (acpi_driver_match_device(dev, drv))
+ 		return 1;
++#endif
+ 
+ 	/* Then try to match against the id table */
+@@ -1340,7 +1397,9 @@
+ 		return rc;
+ 
++#ifdef CONFIG_ACPI
+ 	rc = acpi_device_uevent_modalias(dev, env);
+ 	if (rc != -ENODEV)
+ 		return rc;
++#endif
+ 
+ 	add_uevent_var(env, "MODALIAS=%s%s", PLATFORM_MODULE_PREFIX,
+@@ -1369,13 +1428,17 @@
+ 		return ret;
+ 
++#ifdef CONFIG_PM
+ 	ret = dev_pm_domain_attach(_dev, PD_FLAG_ATTACH_POWER_ON |
+ 					 PD_FLAG_DETACH_POWER_OFF);
+ 	if (ret)
+ 		goto out;
++#endif
+ 
+ 	if (drv->probe)
+ 		ret = drv->probe(dev);
+ 
++#ifdef CONFIG_PM
+ out:
++#endif
+ 	if (drv->prevent_deferred_probe && ret == -EPROBE_DEFER) {
+ 		dev_warn(_dev, "probe deferral not supported\n");
+@@ -1412,24 +1475,32 @@
+ 	struct device_driver *drv = READ_ONCE(dev->driver);
+ 	struct fwnode_handle *fwnode = dev_fwnode(dev);
++#ifdef CONFIG_ACPI
+ 	enum dev_dma_attr attr;
++#endif
+ 	int ret = 0;
+ 
+ 	if (is_of_node(fwnode)) {
+ 		ret = of_dma_configure(dev, to_of_node(fwnode), true);
+-	} else if (is_acpi_device_node(fwnode)) {
++	}
++#ifdef CONFIG_ACPI
++	else if (is_acpi_device_node(fwnode)) {
+ 		attr = acpi_get_dma_attr(to_acpi_device_node(fwnode));
+ 		ret = acpi_dma_configure(dev, attr);
+ 	}
++#endif
+ 	/* @dev->driver may not be valid when we're called from the IOMMU layer */
+ 	if (ret || !drv || to_platform_driver(drv)->driver_managed_dma)
+ 		return ret;
+ 
++#ifdef CONFIG_IOMMU_API
+ 	ret = iommu_device_use_default_domain(dev);
+ 	if (ret)
+ 		arch_teardown_dma_ops(dev);
++#endif
+ 
+ 	return ret;
+ }
+ 
++#ifdef CONFIG_IOMMU_API
+ static void platform_dma_cleanup(struct device *dev)
+ {
+@@ -1439,4 +1510,5 @@
+ 		iommu_device_unuse_default_domain(dev);
+ }
++#endif
+ 
+ static const struct dev_pm_ops platform_dev_pm_ops = {
+@@ -1455,5 +1527,7 @@
+ 	.shutdown	= platform_shutdown,
+ 	.dma_configure	= platform_dma_configure,
++#ifdef CONFIG_IOMMU_API
+ 	.dma_cleanup	= platform_dma_cleanup,
++#endif
+ 	.pm		= &platform_dev_pm_ops,
+ };
+--- a/lib/devres.c
++++ b/lib/devres.c
+@@ -1,3 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/bug.h>
+ #include <linux/device.h>
+@@ -7,5 +10,7 @@
+ #include <linux/io.h>
+ #include <linux/ioport.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_OF)
+ #include <linux/of_address.h>
++#endif
+ #include <linux/types.h>
+ 
+@@ -39,4 +44,15 @@
+ 
+ 	switch (type) {
++#ifdef __K3_NATIVE_T27__
++	/* K3 MMIO stores are synchronous and uncached. WC requests use
++	 * the generic conservative fallback to ordinary device mappings.
++	 */
++	case DEVM_IOREMAP:
++	case DEVM_IOREMAP_UC:
++	case DEVM_IOREMAP_WC:
++	case DEVM_IOREMAP_NP:
++		addr = ioremap(offset, size);
++		break;
++#else
+ 	case DEVM_IOREMAP:
+ 		addr = ioremap(offset, size);
+@@ -51,4 +67,5 @@
+ 		addr = ioremap_np(offset, size);
+ 		break;
++#endif
+ 	}
+ 
+@@ -137,5 +154,10 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (type == DEVM_IOREMAP &&
++	    k3_resource_select(&res->flags, IORESOURCE_MEM_NONPOSTED))
++#else
+ 	if (type == DEVM_IOREMAP && res->flags & IORESOURCE_MEM_NONPOSTED)
++#endif
+ 		type = DEVM_IOREMAP_NP;
+ 
+@@ -242,4 +264,8 @@
+ 			    resource_size_t *size)
+ {
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_OF)
++	/* Same failure as of_address_to_resource without a device tree. */
++	return IOMEM_ERR_PTR(-EINVAL);
++#else
+ 	struct resource res;
+ 
+@@ -249,4 +275,5 @@
+ 		*size = resource_size(&res);
+ 	return devm_ioremap_resource(dev, &res);
++#endif
+ }
+ EXPORT_SYMBOL(devm_of_iomap);
+--- a/arch/k3/Kconfig
++++ b/arch/k3/Kconfig
+@@ -3,4 +3,9 @@
+ # arch/k3/Kconfig - K-Three Balanced Ternary Linux Architecture Configuration
+ #
++
++# The supervisor exposes memory-mapped devices only. The I/O port
++# resource root is empty, including port zero.
++config NO_IOPORT_MAP
++	def_bool y
+ 
+ config K3
