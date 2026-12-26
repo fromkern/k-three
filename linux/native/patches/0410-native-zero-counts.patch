@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/clz_ctz.c
++++ b/lib/clz_ctz.c
+@@ -14,30 +14,84 @@
+ #include <linux/export.h>
+ #include <linux/kernel.h>
+
++#ifdef __K3_NATIVE_T27__
++/* Compiler arithmetic counts natural base-three digits, including two.
++ * Logical Linux flag scans accept only zero and one. SI is one native
++ * word, DI is two radix-3^27 limbs, unrelated to the u64 wire record.
++ */
++static int k3_count_zero_digits(unsigned long value, int trailing)
++{
++	int count = 0;
++
++	if (trailing) {
++		if (!value)
++			__builtin_trap();
++		while (!(value % 3UL)) {
++			value /= 3UL;
++			count++;
++		}
++		return count;
++	}
++	while (value) {
++		value /= 3UL;
++		count++;
++	}
++	return 27 - count;
++}
++#endif
++
+ int __weak __ctzsi2(int val);
+ int __weak __attribute_const__ __ctzsi2(int val)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_count_zero_digits(val, 1);
++#else
+ 	return __ffs(val);
++#endif
+ }
+ EXPORT_SYMBOL(__ctzsi2);
+
+ int __weak __clzsi2(int val);
+ int __weak __attribute_const__ __clzsi2(int val)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_count_zero_digits(val, 0);
++#else
+ 	return 32 - fls(val);
++#endif
+ }
+ EXPORT_SYMBOL(__clzsi2);
+
++#ifdef __K3_NATIVE_T27__
++int __weak __clzdi2(__k3_u54 val);
++int __weak __attribute_const__ __clzdi2(__k3_u54 val)
++{
++	if (val.high)
++		return k3_count_zero_digits(val.high, 0);
++	return 27 + k3_count_zero_digits(val.low, 0);
++}
++#else
+ int __weak __clzdi2(u64 val);
+ int __weak __attribute_const__ __clzdi2(u64 val)
+ {
+ 	return 64 - fls64(val);
+ }
++#endif
+ EXPORT_SYMBOL(__clzdi2);
+
++#ifdef __K3_NATIVE_T27__
++int __weak __ctzdi2(__k3_u54 val);
++int __weak __attribute_const__ __ctzdi2(__k3_u54 val)
++{
++	if (val.low)
++		return k3_count_zero_digits(val.low, 1);
++	return 27 + k3_count_zero_digits(val.high, 1);
++}
++#else
+ int __weak __ctzdi2(u64 val);
+ int __weak __attribute_const__ __ctzdi2(u64 val)
+ {
+ 	return __ffs64(val);
+ }
++#endif
+ EXPORT_SYMBOL(__ctzdi2);
+--- a/lib/memweight.c
++++ b/lib/memweight.c
+@@ -11,6 +11,26 @@
+ size_t memweight(const void *ptr, size_t bytes)
+ {
+ 	size_t ret = 0;
++#ifdef __K3_NATIVE_T27__
++	const int *cells = ptr;
++
++	/* Hamming weight of raw storage counts nonzero balanced trits.
++	 * A word of -1 has one nonzero trit. A natural conversion here
++	 * would turn it into 27 digits of two. */
++	if (bytes > -1UL / 27)
++		__builtin_trap();
++	while (bytes) {
++		int value = *cells++;
++
++		while (value) {
++			int high = value >> 1;
++
++			ret += value != (high << 1);
++			value = high;
++		}
++		bytes--;
++	}
++#else
+ 	size_t longs;
+ 	const unsigned char *bitmap = ptr;
+
+@@ -34,6 +54,7 @@
+ 	for (; bytes > 0; bytes--, bitmap++)
+ 		ret += hweight8(*bitmap);
+
++#endif
+ 	return ret;
+ }
+ EXPORT_SYMBOL(memweight);

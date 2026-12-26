@@ -2138,6 +2138,8 @@ halt
             ('lib/math','lcm',{'fn_gcd'},{'fn_lcm','fn_lcm_not_zero'}),
             ('lib/math','div64',{'fn_k3_u54_div_word','fn_k3_u54_muldiv'},
              {'fn_k3_iter_div_u54_rem','fn_k3_u54_muldiv_sat'}),
+            ('lib','memweight',set(),{'fn_memweight'}),
+            ('lib','clz_ctz',set(),{'fn___ctzsi2','fn___clzsi2','fn___ctzdi2','fn___clzdi2'}),
             ('lib','iomem_copy',{'fn_k3_ioread_word','fn_k3_iowrite_word'},
              {'fn_memset_io','fn_memcpy_toio','fn_memcpy_fromio'}),
             ('lib','iomap_copy',{'fn_k3_wire_get','fn_k3_wire_put','fn_readl','fn_writel'},

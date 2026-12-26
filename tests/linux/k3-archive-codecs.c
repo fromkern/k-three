@@ -46,6 +46,39 @@ static int check_bulk_io(void)
     return 0;
 }
 
+int __clzsi2(int value);
+int __ctzsi2(int value);
+int __clzdi2(__k3_u54 value);
+int __ctzdi2(__k3_u54 value);
+
+static int check_counts(void)
+{
+    int cells[] = { -1, 0, 2, -2, 3812798742493L, -3812798742493L };
+    __k3_u54 wide = { 0, 0 };
+    if (__clzsi2(0) != 27 || __clzdi2(wide) != 54 || memweight(NULL, 0))
+        return 14;
+    if (memweight(cells, 6) != 59 || memweight(cells, 1) != 1)
+        return 15;
+    for (int i = 0; i < 27; i++) {
+        unsigned int digit = 2U << i;
+        if (__clzsi2((int)digit) != 26-i || __ctzsi2((int)digit) != i)
+            return 16;
+        wide.high = 0;
+        wide.low = digit;
+        if (__clzdi2(wide) != 53-i || __ctzdi2(wide) != i)
+            return 17;
+        wide.low = 0;
+        wide.high = digit;
+        if (__clzdi2(wide) != 26-i || __ctzdi2(wide) != 27+i)
+            return 18;
+    }
+    wide.high = -1U;
+    wide.low = 27;
+    if (__clzdi2(wide) || __ctzdi2(wide) != 3)
+        return 19;
+    return 0;
+}
+
 int main(void);
 int main(void)
 {
@@ -95,5 +128,8 @@ int main(void)
             return 8;
     }
     int error = check_bulk_io();
+    if (error)
+        return error;
+    error = check_counts();
     return error ? error : 42;
 }

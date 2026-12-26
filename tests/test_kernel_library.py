@@ -27,7 +27,8 @@ def main():
     units = [out/unit for unit in audit['objects']]
     if not all(p.resolve().is_relative_to(out) and p.suffix == '.o' for p in units):
         raise ValueError('unexpected Kbuild object path')
-    if not {'lib/base64.o', 'lib/earlycpio.o', 'lib/iomap_copy.o', 'lib/iomem_copy.o'} <= set(audit['objects']):
+    if not {'lib/base64.o', 'lib/earlycpio.o', 'lib/iomap_copy.o', 'lib/iomem_copy.o',
+            'lib/clz_ctz.o', 'lib/memweight.o'} <= set(audit['objects']):
         raise ValueError('missing upstream library providers')
     fixture = source/'arch/k3/lib/k3-archive-codecs.c'
     if not fixture.resolve().is_relative_to(source) or fixture.is_symlink():
