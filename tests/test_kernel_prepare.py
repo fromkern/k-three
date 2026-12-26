@@ -1401,6 +1401,18 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    xatree=(source/'lib/xarray.c').read_text()
+    walk=body(xatree,'static inline unsigned int xa_lock_type(')
+    walk+=xatree[xatree.index('static inline bool xa_track_free('):xatree.index('static inline void node_mark_all(')]
+    walk+=xatree[xatree.index('static unsigned int get_offset('):xatree.index('EXPORT_SYMBOL_GPL(xas_load);')]
+    walk+=''.join(body(xatree,signature) for signature in (
+        'static unsigned long max_index(', 'bool xas_get_mark(', 'void xas_set_mark(',
+        'void xas_clear_mark(', 'void xas_pause(', 'void *__xas_prev(', 'void *__xas_next(',
+        'void *xas_find(', 'void *xas_find_marked('))
+    fixture=(ROOT/'tests/linux/k3-xarray-tree.c').read_text().replace('/* upstream xarray walk */',walk)
+    (source/'arch/k3/lib/k3-xarray-tree.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-xarray-tree')
+    extra.append(('k3-xarray-tree',[start,out/'arch/k3/lib/k3-xarray-tree.o',*native],2000000))
     xattr=(source/'fs/xattr.c').read_text()
     decode_args=body(xattr,'static int k3_xattr_decode(')
     fixture=(ROOT/'tests/linux/k3-xattr.c').read_text().replace('/* upstream xattr decoder */',decode_args)
@@ -1917,6 +1929,8 @@ halt
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},
              {'fn_sys_setxattrat','fn_sys_getxattrat','fn___vfs_getxattr','fn_simple_xattrs_init','fn_simple_xattr_set'}),
+            ('lib','xarray',{'fn_bitmap_empty','fn_find_next_bit','fn_k3_flags_word_clear','fn_radix_tree_node_rcu_free','g_radix_tree_node_cachep'},
+             {'fn_xas_find','fn_xas_load','fn_xas_find_marked','fn___xas_next','fn___xas_prev','fn_xas_store','fn___xa_alloc_cyclic'}),
             ('fs','attr',{'fn_send_sig','fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_flags_word_clear','fn_simple_setattr'},
              {'fn_notify_change','fn_inode_newsize_ok','fn_setattr_prepare','fn_setattr_copy','fn_setattr_should_drop_sgid'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},

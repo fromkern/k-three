@@ -1,0 +1,278 @@
+--- a/include/linux/xarray.h
++++ b/include/linux/xarray.h
+@@ -278,4 +278,12 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Allocation IDs are bounded numeric selectors. Index walks still cover
++ * every unsigned T27 value, including the upper half of the address space. */
++typedef unsigned int xa_id_t;
++#else
++typedef u32 xa_id_t;
++#endif
++
+ /**
+  * struct xa_limit - Represents a range of IDs.
+@@ -291,13 +299,20 @@
+  */
+ struct xa_limit {
+-	u32 max;
+-	u32 min;
++	xa_id_t max;
++	xa_id_t min;
+ };
+ 
+ #define XA_LIMIT(_min, _max) (struct xa_limit) { .min = _min, .max = _max }
+ 
++#ifdef __K3_NATIVE_T27__
++#define XA_ID_MAX 4294967295U
++#define xa_limit_32b	XA_LIMIT(0, XA_ID_MAX)
++#define xa_limit_31b	XA_LIMIT(0, 2147483647U)
++#define xa_limit_16b	XA_LIMIT(0, 65535U)
++#else
+ #define xa_limit_32b	XA_LIMIT(0, UINT_MAX)
+ #define xa_limit_31b	XA_LIMIT(0, INT_MAX)
+ #define xa_limit_16b	XA_LIMIT(0, USHRT_MAX)
++#endif
+ 
+ typedef unsigned __bitwise xa_mark_t;
+@@ -626,8 +641,8 @@
+ int __must_check __xa_insert(struct xarray *, unsigned long index,
+ 		void *entry, gfp_t);
+-int __must_check __xa_alloc(struct xarray *, u32 *id, void *entry,
++int __must_check __xa_alloc(struct xarray *, xa_id_t *id, void *entry,
+ 		struct xa_limit, gfp_t);
+-int __must_check __xa_alloc_cyclic(struct xarray *, u32 *id, void *entry,
+-		struct xa_limit, u32 *next, gfp_t);
++int __must_check __xa_alloc_cyclic(struct xarray *, xa_id_t *id, void *entry,
++		struct xa_limit, xa_id_t *next, gfp_t);
+ void __xa_set_mark(struct xarray *, unsigned long index, xa_mark_t);
+ void __xa_clear_mark(struct xarray *, unsigned long index, xa_mark_t);
+@@ -929,5 +944,5 @@
+  * -EBUSY if there are no free entries in @limit.
+  */
+-static inline __must_check int xa_alloc(struct xarray *xa, u32 *id,
++static inline __must_check int xa_alloc(struct xarray *xa, xa_id_t *id,
+ 		void *entry, struct xa_limit limit, gfp_t gfp)
+ {
+@@ -962,5 +977,5 @@
+  * -EBUSY if there are no free entries in @limit.
+  */
+-static inline int __must_check xa_alloc_bh(struct xarray *xa, u32 *id,
++static inline int __must_check xa_alloc_bh(struct xarray *xa, xa_id_t *id,
+ 		void *entry, struct xa_limit limit, gfp_t gfp)
+ {
+@@ -995,5 +1010,5 @@
+  * -EBUSY if there are no free entries in @limit.
+  */
+-static inline int __must_check xa_alloc_irq(struct xarray *xa, u32 *id,
++static inline int __must_check xa_alloc_irq(struct xarray *xa, xa_id_t *id,
+ 		void *entry, struct xa_limit limit, gfp_t gfp)
+ {
+@@ -1034,6 +1049,6 @@
+  * allocated or -EBUSY if there are no free entries in @limit.
+  */
+-static inline int xa_alloc_cyclic(struct xarray *xa, u32 *id, void *entry,
+-		struct xa_limit limit, u32 *next, gfp_t gfp)
++static inline int xa_alloc_cyclic(struct xarray *xa, xa_id_t *id, void *entry,
++		struct xa_limit limit, xa_id_t *next, gfp_t gfp)
+ {
+ 	int err;
+@@ -1073,6 +1088,6 @@
+  * allocated or -EBUSY if there are no free entries in @limit.
+  */
+-static inline int xa_alloc_cyclic_bh(struct xarray *xa, u32 *id, void *entry,
+-		struct xa_limit limit, u32 *next, gfp_t gfp)
++static inline int xa_alloc_cyclic_bh(struct xarray *xa, xa_id_t *id, void *entry,
++		struct xa_limit limit, xa_id_t *next, gfp_t gfp)
+ {
+ 	int err;
+@@ -1112,6 +1127,6 @@
+  * allocated or -EBUSY if there are no free entries in @limit.
+  */
+-static inline int xa_alloc_cyclic_irq(struct xarray *xa, u32 *id, void *entry,
+-		struct xa_limit limit, u32 *next, gfp_t gfp)
++static inline int xa_alloc_cyclic_irq(struct xarray *xa, xa_id_t *id, void *entry,
++		struct xa_limit limit, xa_id_t *next, gfp_t gfp)
+ {
+ 	int err;
+--- a/lib/xarray.c
++++ b/lib/xarray.c
+@@ -11,4 +11,10 @@
+ #include <linux/list.h>
+ #include <linux/slab.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++#ifdef CONFIG_XARRAY_MULTI
++#error T27 XArray multi-index splitting requires native order handling
++#endif
++#endif
+ #include <linux/xarray.h>
+ 
+@@ -33,5 +39,9 @@
+ static inline unsigned int xa_lock_type(const struct xarray *xa)
+ {
++#ifdef __K3_NATIVE_T27__
++	return xa->xa_flags & (XA_FLAGS_LOCK_IRQ | XA_FLAGS_LOCK_BH);
++#else
+ 	return (__force unsigned int)xa->xa_flags & 3;
++#endif
+ }
+ 
+@@ -75,5 +85,9 @@
+ {
+ 	if (xa->xa_flags & XA_FLAGS_MARK(mark))
++#ifdef __K3_NATIVE_T27__
++		xa->xa_flags = k3_flags_word_clear(xa->xa_flags, XA_FLAGS_MARK(mark));
++#else
+ 		xa->xa_flags &= ~(XA_FLAGS_MARK(mark));
++#endif
+ }
+ 
+@@ -145,5 +159,9 @@
+ static unsigned int get_offset(unsigned long index, struct xa_node *node)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (index >> node->shift) % XA_CHUNK_SIZE;
++#else
+ 	return (index >> node->shift) & XA_CHUNK_MASK;
++#endif
+ }
+ 
+@@ -157,5 +175,12 @@
+ {
+ 	unsigned int shift = xas->xa_node->shift;
++#ifdef __K3_NATIVE_T27__
++	/* Drop this slot and all less significant trits. Offset 27
++	 * carries into the parent and wraps only at the root. */
++	unsigned long slot = xas->xa_index >> shift;
++	xas->xa_index = (slot - slot % XA_CHUNK_SIZE) << shift;
++#else
+ 	xas->xa_index &= ~XA_CHUNK_MASK << shift;
++#endif
+ 	xas->xa_index += offset << shift;
+ }
+@@ -435,5 +460,11 @@
+ 	if (!xa_is_node(entry))
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	if (xa_to_node(entry)->shift >= 27 - XA_CHUNK_SHIFT)
++		return ULONG_MAX;
+ 	return (XA_CHUNK_SIZE << xa_to_node(entry)->shift) - 1;
++#else
++	return (XA_CHUNK_SIZE << xa_to_node(entry)->shift) - 1;
++#endif
+ }
+ 
+@@ -716,7 +747,17 @@
+ 	unsigned char sibs = xas->xa_sibs;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long span = (sibs + 1UL) << shift;
++
++	xas->xa_index = index - index % span + span - 1;
++#else
+ 	xas->xa_index |= ((sibs + 1UL) << shift) - 1;
++#endif
+ 	if (xas_is_node(xas) && xas->xa_node->shift == xas->xa_shift)
++#ifdef __K3_NATIVE_T27__
++		xas->xa_offset += sibs;
++#else
+ 		xas->xa_offset |= sibs;
++#endif
+ 	xas->xa_shift = 0;
+ 	xas->xa_sibs = 0;
+@@ -726,5 +767,9 @@
+ 		if (xas_error(xas))
+ 			goto restore;
++#ifdef __K3_NATIVE_T27__
++		if (xas->xa_index <= index - index % XA_CHUNK_SIZE + XA_CHUNK_MASK)
++#else
+ 		if (xas->xa_index <= (index | XA_CHUNK_MASK))
++#endif
+ 			goto success;
+ 		xas->xa_index -= XA_CHUNK_SIZE;
+@@ -1290,5 +1335,9 @@
+ 				break;
+ 		}
++#ifdef __K3_NATIVE_T27__
++		xas->xa_index -= xas->xa_index % (1UL << node->shift);
++#else
+ 		xas->xa_index &= ~0UL << node->shift;
++#endif
+ 		xas->xa_index += (offset - xas->xa_offset) << node->shift;
+ 		if (xas->xa_index == 0)
+@@ -1321,5 +1370,9 @@
+ 		xas->xa_offset--;
+ 
++#ifdef __K3_NATIVE_T27__
++	while (xas->xa_offset == (unsigned char)-1) {
++#else
+ 	while (xas->xa_offset == 255) {
++#endif
+ 		xas->xa_offset = xas->xa_node->offset - 1;
+ 		xas->xa_node = xa_parent(xas->xa, xas->xa_node);
+@@ -1412,5 +1465,9 @@
+ 	} else if (xas->xa_offset != get_offset(xas->xa_index, xas->xa_node)) {
+ 		if (!xas->xa_node->shift)
++#ifdef __K3_NATIVE_T27__
++			xas->xa_offset = (xas->xa_index - 1) % XA_CHUNK_SIZE + 1;
++#else
+ 			xas->xa_offset = ((xas->xa_index - 1) & XA_CHUNK_MASK) + 1;
++#endif
+ 		else
+ 			xas->xa_offset = get_offset(xas->xa_index, xas->xa_node);
+@@ -1988,9 +2045,13 @@
+  * -EBUSY if there are no free entries in @limit.
+  */
+-int __xa_alloc(struct xarray *xa, u32 *id, void *entry,
++int __xa_alloc(struct xarray *xa, xa_id_t *id, void *entry,
+ 		struct xa_limit limit, gfp_t gfp)
+ {
+ 	XA_STATE(xas, xa, 0);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (limit.min > XA_ID_MAX || limit.max > XA_ID_MAX)
++		return -EINVAL;
++#endif
+ 	if (WARN_ON_ONCE(xa_is_advanced(entry)))
+ 		return -EINVAL;
+@@ -2040,14 +2101,24 @@
+  * allocated or -EBUSY if there are no free entries in @limit.
+  */
+-int __xa_alloc_cyclic(struct xarray *xa, u32 *id, void *entry,
+-		struct xa_limit limit, u32 *next, gfp_t gfp)
+-{
+-	u32 min = limit.min;
++int __xa_alloc_cyclic(struct xarray *xa, xa_id_t *id, void *entry,
++		struct xa_limit limit, xa_id_t *next, gfp_t gfp)
++{
++	xa_id_t min = limit.min;
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (*next > XA_ID_MAX)
++		return -EINVAL;
+ 	limit.min = max(min, *next);
++#else
++	limit.min = max(min, *next);
++#endif
+ 	ret = __xa_alloc(xa, id, entry, limit, gfp);
+ 	if ((xa->xa_flags & XA_FLAGS_ALLOC_WRAPPED) && ret == 0) {
++#ifdef __K3_NATIVE_T27__
++		xa->xa_flags = k3_flags_word_clear(xa->xa_flags, XA_FLAGS_ALLOC_WRAPPED);
++#else
+ 		xa->xa_flags &= ~XA_FLAGS_ALLOC_WRAPPED;
++#endif
+ 		ret = 1;
+ 	}
+@@ -2061,5 +2132,9 @@
+ 
+ 	if (ret >= 0) {
++#ifdef __K3_NATIVE_T27__
++		*next = *id == XA_ID_MAX ? 0 : *id + 1;
++#else
+ 		*next = *id + 1;
++#endif
+ 		if (*next == 0)
+ 			xa->xa_flags |= XA_FLAGS_ALLOC_WRAPPED;
