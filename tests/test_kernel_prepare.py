@@ -1125,6 +1125,9 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    user_entry=work/'user-entry.o'
+    run([asm,'-r',ROOT/'tests/linux/k3-user-entry.s','-o',user_entry],'user-entry')
+    extra.append(('k3-user-entry',[user_entry,out/'arch/k3/kernel/entry.o'],2000000))
     pcpu_source=(source/'mm/percpu.c').read_text()
     slot_shift=next(line for line in pcpu_source.splitlines() if line.startswith('#define PCPU_SLOT_BASE_SHIFT'))
     slot_start=pcpu_source.index('static int __pcpu_size_to_slot(int size)')
