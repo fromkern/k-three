@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/math64.h
++++ b/include/linux/math64.h
+@@ -4,6 +4,15 @@
+ 
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_math64_port.h>
++/* Native counterparts of the out-of-line div64 helpers. The quotient of
++ * iter_div is a natural word (modulo 3^27), the remainder is exact. The
++ * product is evaluated before division and a result beyond 54 trits
++ * saturates to 3^54-1. Zero divisors trap. Output may alias any input.
++ */
++unsigned long k3_iter_div_u54_rem(const __k3_u54 *n, unsigned long d,
++				  __k3_u54 *rem);
++void k3_u54_muldiv_sat(const __k3_u54 *a, const __k3_u54 *b,
++		      const __k3_u54 *d, __k3_u54 *out);
+ #else
+ 
+ #include <linux/types.h>
+--- a/lib/math/div64.c
++++ b/lib/math/div64.c
+@@ -25,6 +25,42 @@
+ #include <linux/minmax.h>
+ #include <linux/log2.h>
+ 
++#ifdef __K3_NATIVE_T27__
++unsigned long k3_iter_div_u54_rem(const __k3_u54 *n, unsigned long d,
++				  __k3_u54 *rem)
++{
++	__k3_u54 q = *n;
++	unsigned long quotient = 0;
++
++	/* Preserve the cheap small-quotient case without making a large
++	 * dividend require one iteration per unit of the quotient.
++	 */
++	if (!d)
++		__builtin_trap();
++	while (!q.high && q.low >= d && quotient < 3) {
++		q.low -= d;
++		quotient++;
++	}
++	if (!q.high && q.low < d) {
++		*rem = q;
++		return quotient;
++	}
++	rem->low = k3_u54_div_word(&q, d);
++	rem->high = 0;
++	return quotient + q.low;
++}
++EXPORT_SYMBOL(k3_iter_div_u54_rem);
++
++void k3_u54_muldiv_sat(const __k3_u54 *a, const __k3_u54 *b,
++		      const __k3_u54 *d, __k3_u54 *out)
++{
++	if (!k3_u54_muldiv(a, b, d, out)) {
++		out->low = -1UL;
++		out->high = -1UL;
++	}
++}
++EXPORT_SYMBOL(k3_u54_muldiv_sat);
++#else
+ /* Not needed on 64bit architectures */
+ #if BITS_PER_LONG == 32
+ 
+@@ -268,3 +304,4 @@
+ }
+ EXPORT_SYMBOL(mul_u64_u64_div_u64);
+ #endif
++#endif /* __K3_NATIVE_T27__ */

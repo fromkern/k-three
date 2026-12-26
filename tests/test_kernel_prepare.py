@@ -1102,6 +1102,10 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
+    (source/'arch/k3/lib/k3-libmath.c').write_bytes((ROOT/'tests/linux/k3-libmath.c').read_bytes())
+    build_unit('arch/k3/lib','k3-libmath')
+    extra.append(('k3-libmath',[start,out/'arch/k3/lib/k3-libmath.o',out/'lib/math/gcd.o',
+                               out/'lib/math/lcm.o',out/'lib/math/div64.o',*native],2000000))
     cs=(source/'kernel/time/clocksource.c').read_text()
     jiff=(source/'kernel/time/jiffies.c').read_text()
     i=cs.index('clock_cycle_t clocks_calc_max_nsecs(')
@@ -2105,6 +2109,10 @@ halt
              {'fn_sg_alloc_table','fn_sg_free_table','fn_sg_nents_for_len','fn_extract_iter_to_sg'}),
             ('fs','remap_range',{'fn_k3_s54_combine','fn_k3_s54_compare','fn_k3_wire_get','fn_k3_wire_put'},
              {'fn_vfs_clone_file_range','fn_vfs_dedupe_file_range','fn_vfs_dedupe_file_range_one'}),
+            ('lib/math','gcd',set(),{'fn_gcd'}),
+            ('lib/math','lcm',{'fn_gcd'},{'fn_lcm','fn_lcm_not_zero'}),
+            ('lib/math','div64',{'fn_k3_u54_div_word','fn_k3_u54_muldiv'},
+             {'fn_k3_iter_div_u54_rem','fn_k3_u54_muldiv_sat'}),
             ('lib','uuid',{'fn_hex_to_bin','fn_k3_get_random_octets','g__ctype'},
              {'fn_uuid_is_valid','fn_guid_parse','fn_uuid_parse','fn_generate_random_uuid','fn_generate_random_guid'}),
             ('drivers/base','property',{'fn_k3_wire_get','fn_k3_size_mul_checked'},
