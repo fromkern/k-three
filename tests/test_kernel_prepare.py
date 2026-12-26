@@ -1381,6 +1381,9 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    (source/'arch/k3/lib/k3-stacktrace.c').write_bytes((ROOT/'tests/linux/k3-stacktrace.c').read_bytes())
+    build_unit('arch/k3/lib','k3-stacktrace')
+    extra.append(('k3-stacktrace',[start,out/'arch/k3/lib/k3-stacktrace.o',*native],2000000))
     directory=(source/'fs/readdir.c').read_text()
     code=directory[directory.index('#define unsafe_copy_dirent_name'):directory.index('int iterate_dir(')]
     code+=body(directory,'static int verify_dirent_name(')
@@ -1794,6 +1797,8 @@ halt
              {'fn_anon_inode_getattr','fn_anon_inode_getfd','fn_anon_inode_getfile_fmode'}),
             ('fs','pipe',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_copy_page_from_iter'},
              {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
+            ('arch/k3/kernel','stacktrace',{'fn_current_thread_info','fn__printk','g__stext','g__etext','g__sinittext','g__einittext'},
+             {'fn_show_stack'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},
              {'fn_iterate_dir','fn_sys_getdents','fn_sys_getdents64','fn_wrap_directory_iterator'}),
             ('fs','d_path',{'fn_copy_from_kernel_nofault','fn_vsnprintf','g_mount_lock','g_rename_lock'},

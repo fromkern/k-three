@@ -6,5 +6,5 @@
 extra-y := vmlinux.lds
 
 obj-y := head.o entry.o jiffies.o setup.o process.o sched.o traps.o irq.o signal.o \
-         sys_k3.o time.o ptrace.o switch.o resume.o clone.o
+         sys_k3.o time.o ptrace.o switch.o resume.o clone.o stacktrace.o
 obj-$(CONFIG_MODULES) += k3_ksyms.o
