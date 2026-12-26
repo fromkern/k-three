@@ -983,6 +983,8 @@ int k3_verify_mm_inherit(void)
     boot=build_unit('arch/k3/kernel','sched')
     requires(boot,{'fn_start_kernel','fn_k3_boot_bind_task','g_init_task','g_init_thread_info','g_init_stack'})
     build_unit('arch/k3/kernel','process')
+    machine=build_unit('arch/k3/kernel','machine')
+    requires(machine,{'fn_arch_local_irq_disable','fn_k3_iowrite_word','fn_do_kernel_restart','fn_do_kernel_power_off'})
     ring=build_unit('kernel/printk','printk_ringbuffer')
     if not {'fn_prb_reserve','fn_prb_commit','fn_prb_read_valid'}.issubset(
             {s['name'] for s in ring['symbols'] if s['global']}):
@@ -1402,6 +1404,31 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    # Exercise the real controller leaf independently of reboot notifier lists.
+    # The reset vector at zero is a single HALT. Normal entry is at cell one.
+    machine_source=(source/'arch/k3/kernel/machine.c').read_text()
+    machine_leaf=machine_source[:machine_source.index('void machine_restart(')]
+    machine_leaf+=body(machine_source,'void machine_halt(')
+    machine_leaf+='void reset_test(void) { k3_machine_control(K3_SYS_RESET); }\n'
+    (source/'arch/k3/lib/k3-power.c').write_text(machine_leaf)
+    build_unit('arch/k3/lib','k3-power')
+    for operation in ('machine_halt','reset_test'):
+        vector=work/(operation+'.s')
+        vector.write_text(f'.global _start\n.extern fn_{operation}\nhalt\n_start: li r7,#2000000\ncall fn_{operation}\ntrap #-1\n')
+        power=work/(operation+'.k3b')
+        run([asm,'-r',vector,'-o',vector.with_suffix('.o')],operation+'-asm')
+        run([sys.executable,ROOT/'tools/k3ld.py','--assembler',asm,vector.with_suffix('.o'),
+             out/'arch/k3/lib/k3-power.o',out/'arch/k3/lib/mmio.o',out/'arch/k3/lib/irqflags.o',
+             out/'arch/k3/lib/native/control.o',out/'arch/k3/lib/native/atomic.o','-o',power],operation+'-link')
+        result=run([vm,'--control','--stack','2000000','-s','100000','-t','-d',power],operation+'-trace')
+        trace=result.stderr.splitlines()
+        if 'status=halted' not in result.stdout or not trace[0].startswith('pc=0001 '):
+            raise ValueError(operation+' controller entry did not halt')
+        if operation=='reset_test':
+            if 'r7 = 0\n' not in result.stdout or not trace[-1].startswith('pc=0000  HALT') or 'STORE' not in trace[-2]:
+                raise ValueError('reset did not clear the stack and transfer to cell zero')
+        elif 'STORE' not in trace[-1] or 'r7 = 0\n' in result.stdout:
+            raise ValueError('halt did not stop at the controller store')
     (source/'arch/k3/lib/k3-exec-state.c').write_bytes((ROOT/'tests/linux/k3-exec-state.c').read_bytes())
     build_unit('arch/k3/lib','k3-exec-state')
     extra.append(('k3-exec-state',[start,out/'arch/k3/lib/k3-exec-state.o',out/'arch/k3/kernel/process.o',*native],2000000))
