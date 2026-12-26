@@ -3,12 +3,15 @@
 """Audit production Kbuild inputs without linking test providers into Linux."""
 import argparse
 from collections import defaultdict
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from k3_boot_inputs import PROVIDER_STAGES
 sys.path.insert(0, str(ROOT / 'tools'))
 from k3ld import active_sets, kernel_layout, initial_stack, link, read_object
 
@@ -57,15 +60,32 @@ TARGETS = [
 ]
 
 
-def audit(work, build, large_image=False):
-    out = work / 'out'
-    report = json.loads((work / 'kernel-report.json').read_text())
+def selected_objects(out):
     targets = TARGETS.copy()
     config = set((out / '.config').read_text().splitlines())
     if 'CONFIG_MODULES=y' in config:
         targets.append('arch/k3/kernel/k3_ksyms.o')
     if 'CONFIG_BLK_DEV_INITRD=y' not in config:
         targets.append('init/noinitramfs.o')
+    # Include primitives even if their earlier standalone probe failed.
+    # Kbuild must refresh their headers and command lines before the audit.
+    for _, directory, objects in PROVIDER_STAGES:
+        for name in objects:
+            target = directory + '/' + name
+            if target not in targets:
+                targets.append(target)
+    return targets
+
+
+def audit(work, build, large_image=False):
+    out = work / 'out'
+    report = json.loads((work / 'kernel-report.json').read_text())
+    targets = selected_objects(out)
+    for stage in report['kernel_objects']:
+        for item in stage['objects']:
+            path = Path(item['path']).relative_to(out).as_posix()
+            if path not in targets:
+                raise ValueError('unexpected object in kernel report: '+path)
     # Use the same native toolchain and build rules as the real vmlinux job.
     if build:
         job = next(s for s in report['upstream_targets'] if s['stage'] == 'vmlinux')
@@ -82,11 +102,7 @@ def audit(work, build, large_image=False):
                                     timeout=300, check=False).returncode
     else:
         status = None
-    for stage in report['kernel_objects']:
-        for item in stage['objects']:
-            path = Path(item['path']).relative_to(out).as_posix()
-            if path not in targets:
-                targets.append(path)
+    digests = {}
     inputs = {}
     missing = []
     sections = defaultdict(int)
@@ -97,6 +113,8 @@ def audit(work, build, large_image=False):
         if not path.is_file():
             missing.append(target)
             continue
+        with path.open('rb') as stream:
+            digests[target] = hashlib.file_digest(stream, 'sha256').hexdigest()
         obj = read_object(path)
         inputs[target] = obj
         for section in obj.get('sections', []):
@@ -134,7 +152,7 @@ def audit(work, build, large_image=False):
             raise ValueError('incomplete input accounting')
         footprint['by_object'] = dict(zip(inputs, rows))
     summary = dict(scope='selected upstream boot dependencies', kbuild_exit=status,
-                   objects=list(inputs), missing_objects=missing, section_cells=sections,
+                   objects=list(inputs), object_sha256=digests, missing_objects=missing, section_cells=sections,
                    unresolved=unresolved, duplicate_strong=conflicts, exports=exports,
                    link_error=error, layout=layout, pre_relocation_footprint=footprint)
     path = work / ('boot-link.json' if build else 'boot-link-inspect.json')
@@ -149,5 +167,12 @@ if __name__ == '__main__':
     parser.add_argument('--workdir', type=Path, required=True)
     parser.add_argument('--large-image', action='store_true', help='measure the enlarged final image for a 128 MiB VM')
     parser.add_argument('--build', action='store_true', help='request production objects through make -k')
+    parser.add_argument('--list-targets', action='store_true',
+                        help='print the complete ordered Kbuild object list without building')
     args = parser.parse_args()
+    if args.list_targets:
+        if args.build:
+            parser.error('--list-targets and --build are mutually exclusive')
+        print(*selected_objects(args.workdir.resolve()/'out'), sep='\n')
+        sys.exit(0)
     sys.exit(audit(args.workdir.resolve(), args.build, args.large_image))

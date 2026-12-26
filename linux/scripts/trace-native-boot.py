@@ -43,7 +43,8 @@ def require(condition, message):
 
 
 def link_image(work, dest):
-    audit = json.loads((work/'boot-link.json').read_text())
+    raw_audit = (work/'boot-link.json').read_bytes()
+    audit = json.loads(raw_audit)
     require(audit['kbuild_exit'] == 0 and not any(audit[field] for field in
             ('missing_objects', 'unresolved', 'duplicate_strong', 'link_error')) and audit['layout'],
             'run a successful audit-native-link.py --build --large-image first')
@@ -55,12 +56,18 @@ def link_image(work, dest):
     paths = [work/'out'/unit for unit in units]
     require(all(p.resolve().is_relative_to(work/'out') and p.suffix == '.o' for p in paths),
             'input outside the Kbuild object tree')
+    require(set(audit['object_sha256']) == set(units), 'incomplete input digests')
+    for unit, path in zip(units, paths):
+        with path.open('rb') as stream:
+            require(hashlib.file_digest(stream, 'sha256').hexdigest() == audit['object_sha256'][unit],
+                    'object changed since the Kbuild audit: '+unit)
     image = dest/'selected.k3b'
     symbols = dest/'selected.map.json'
     subprocess.run([sys.executable, ROOT/'tools/k3ld.py', '--entry', 'start', '--base', str(3**13),
                     '--large-image', '--map', symbols, *paths, '-o', image], check=True)
     layout = json.loads(symbols.read_text())
     require(layout == audit['layout'], 'link layout changed since the Kbuild audit')
+    (dest/'audit.json').write_bytes(raw_audit)
     names = layout['exports'].copy()
     require(layout['base'] == layout['entry'] == names['start'] == names['g__stext'],
             'kernel reset address mismatch')
