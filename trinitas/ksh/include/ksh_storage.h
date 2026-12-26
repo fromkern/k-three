@@ -7,6 +7,12 @@
 #define KSH_CONSOLE_INPUT 2187
 extern struct ksh_environment shell_env;
 extern struct ksh_plan shell_plan;
+struct ksh_console {
+    struct tr_io raw;
+    int after_cr;
+    int interrupted;
+};
+extern struct ksh_console terminal;
 extern struct ku_platform shell_platform;
 extern struct ku_workspace shell_workspace;
 extern char shell_values[KSH_ENV][KU_APP_TEXT];

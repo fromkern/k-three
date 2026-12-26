@@ -10,8 +10,6 @@ start:
     push r3
     call fn_tr_linux_start
     ; The exit syscall must never return. Fail closed on a broken ABI.
-    trap #-1
-    jmp start_failed
 start_failed:
     trap #-1
     jmp start_failed

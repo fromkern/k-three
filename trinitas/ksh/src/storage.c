@@ -4,6 +4,7 @@
  * in the page-aligned, non-executable tail of the linked image. */
 struct ksh_environment shell_env;
 struct ksh_plan shell_plan;
+struct ksh_console terminal;
 struct ku_platform shell_platform;
 struct ku_workspace shell_workspace;
 char shell_values[KSH_ENV][KU_APP_TEXT];

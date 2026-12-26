@@ -6,7 +6,48 @@
 static int emit(long fd, const char *text)
 {
     long n = tr_strlen(text);
-    return tr_write_all(&shell_platform.io, fd, text, n) == n ? 0 : -1;
+    return tr_write_all(&terminal.raw, fd, text, n) == n ? 0 : -1;
+}
+
+/* Keep CRLF state across the boundary between the prompt and an applet.
+ * File data must never pass through terminal character conversion. */
+static long read_key(char *c)
+{
+    for (;;) {
+        long n = tr_read(&terminal.raw, 0, c, 1);
+        if (n != 1) return n;
+        if (terminal.after_cr && *c == '\n') {
+            terminal.after_cr = 0;
+            continue;
+        }
+        terminal.after_cr = *c == '\r';
+        if (terminal.after_cr) *c = '\n';
+        return 1;
+    }
+}
+
+static long applet_read(void *context, long fd, char *buf, long count)
+{
+    (void)context;
+    long n;
+    if (terminal.interrupted) return -1;
+    if (fd || !count) return tr_read(&terminal.raw, fd, buf, count);
+    n = read_key(buf);
+    if (n != 1) return n;
+    if (*buf == 4) return 0;
+    if (*buf == 3) {
+        terminal.interrupted = 1;
+        emit(2, "^C\n");
+        return -1;
+    }
+    return 1;
+}
+
+static long applet_write(void *context, long fd, const char *buf, long count)
+{
+    (void)context;
+    if (terminal.interrupted) return -1;
+    return tr_write(&terminal.raw, fd, buf, count);
 }
 
 static int assign(const char *pair)
@@ -26,7 +67,10 @@ static int assign(const char *pair)
 int ksh_console_init(const struct tr_runtime *runtime)
 {
     int i;
-    if (tr_native_io(&shell_platform.io) || ksh_env_init(&shell_env)) return -1;
+    if (tr_native_io(&terminal.raw) || ksh_env_init(&shell_env)) return -1;
+    shell_platform.io.context = 0;
+    shell_platform.io.read = applet_read;
+    shell_platform.io.write = applet_write;
     shell_platform.open_input = tr_open_input;
     shell_platform.close_input = tr_close_input;
     shell_platform.file_context = 0;
@@ -62,7 +106,9 @@ static int applet(struct ksh_command *cmd)
         tr_strcpy_checked(envp[i] + n + 1, KU_APP_TEXT - n - 1, v->value);
     }
     envp[i] = 0;
-    return ku_app(cmd->argc, argv, envp, &shell_platform, &shell_workspace);
+    terminal.interrupted = 0;
+    int status = ku_app(cmd->argc, argv, envp, &shell_platform, &shell_workspace);
+    return terminal.interrupted ? 130 : status;
 }
 
 static int run_command(struct ksh_command *cmd)
@@ -122,19 +168,19 @@ static void execute(int length)
             return;
         }
     }
-    for (i = 0; i < shell_plan.count; i++)
+    for (i = 0; i < shell_plan.count; i++) {
         shell_env.status = run_command(&shell_plan.commands[i]);
+        if (shell_env.status == 130) break;
+    }
 }
 
 int ksh_console_run(void)
 {
-    int n = 0, overflow = 0, after_cr = 0;
+    int n = 0, overflow = 0;
     for (;;) {
         char c;
-        if (tr_read(&shell_platform.io, 0, &c, 1) != 1) return 1;
-        if (after_cr && c == '\n') { after_cr = 0; continue; }
-        after_cr = c == '\r';
-        if (c == '\n' || c == '\r' || c == 3 || c == 4) {
+        if (read_key(&c) != 1) return 1;
+        if (c == '\n' || c == 3 || c == 4) {
             if (emit(1, "\n")) return 1;
             if (c == 3 || c == 4) shell_env.status = 130;
             else if (overflow) {
@@ -153,7 +199,7 @@ int ksh_console_run(void)
             if (n == KSH_CONSOLE_INPUT) overflow = 1;
             else {
                 shell_line[n++] = c;
-                if (tr_write_all(&shell_platform.io, 1, &c, 1) != 1) return 1;
+                if (tr_write_all(&terminal.raw, 1, &c, 1) != 1) return 1;
             }
         }
     }

@@ -6,6 +6,7 @@
 
 static long kinit_console(struct tr_runtime *runtime, void *context)
 {
+    (void)context;
     struct ki_boot boot;
     int action = ki_boot_init_console(&boot);
     while (action > 0) {

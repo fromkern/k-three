@@ -5,11 +5,13 @@
 /* A Linux pointer occupies one register, including above the signed cut. */
 static long read_cells(void *context, long fd, char *buffer, long count)
 {
+    (void)context;
     return tr_syscall(__NR_read, fd, (long)buffer, count);
 }
 
 static long write_cells(void *context, long fd, const char *buffer, long count)
 {
+    (void)context;
     return tr_syscall(__NR_write, fd, (long)buffer, count);
 }
 
@@ -29,10 +31,12 @@ long tr_getpid(void)
 
 long tr_open_input(void *context, const char *path)
 {
+    (void)context;
     return tr_syscall(__NR_open, (long)path, 0, 0);
 }
 
 int tr_close_input(void *context, long descriptor)
 {
+    (void)context;
     return tr_syscall(__NR_close, descriptor, 0, 0);
 }
