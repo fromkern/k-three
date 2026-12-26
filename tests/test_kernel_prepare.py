@@ -1402,6 +1402,30 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    mount_source=(source/'fs/namespace.c').read_text()
+    mount_ops='static __k3_u54 event;\n'
+    mount_ops+=''.join(body(mount_source,sig) for sig in (
+        'static __k3_u54 k3_mnt_event(', 'static bool k3_mnt_time_expires(',
+        'static int flags_to_propagation_type(', 'static unsigned int k3_path_mount_flags(',
+        'static bool k3_mount_at_valid(', 'static bool k3_mount_attr_valid(',
+        'static unsigned long k3_mount_atime(', 'static unsigned int attr_flags_to_mnt_flags(unsigned int'))
+    mount_ops+=body(mount_source,'struct k3_mount_options {').rstrip()+';\n'
+    mount_ops+=body(mount_source,'static int k3_decode_mount_attr(')
+    fixture=(ROOT/'tests/linux/k3-mount-options.c').read_text().replace('/* upstream mount option and timestamp helpers */',mount_ops)
+    (source/'arch/k3/lib/k3-mount-options.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-mount-options')
+    extra.append(('k3-mount-options',[start,out/'arch/k3/lib/k3-mount-options.o',*native],2000000))
+    mount_source=(source/'fs/namespace.c').read_text()
+    mount_wire=next(line for line in mount_source.splitlines() if line.startswith('#define MNT_UNIQUE_ID_OFFSET') and 'ULL' not in line)+'\n'
+    mount_wire+=mount_source[mount_source.index('#ifdef __K3_NATIVE_T27__\n#include <asm/k3_libfs.h>\n\n/* Numeric fields'):mount_source.index('static struct vfsmount *lookup_mnt_in_ns(')]
+    mount_wire+=mount_source[mount_source.index('struct kstatmount {'):mount_source.index('static mnt_selector_t mnt_to_attr_flags(')]
+    mount_wire+=''.join(body(mount_source,sig) for sig in ('static mnt_selector_t mnt_to_propagation_flags(',
+                        'static void statmount_sb_basic(',
+                        'static void statmount_mnt_ns_id('))
+    fixture=(ROOT/'tests/linux/k3-mount-wire.c').read_text().replace('/* upstream statmount and listmount wire helpers */',mount_wire)
+    (source/'arch/k3/lib/k3-mount-wire.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-mount-wire')
+    extra.append(('k3-mount-wire',[start,out/'arch/k3/lib/k3-mount-wire.o',*native],2000000))
     dump_text=(source/'lib/hexdump.c').read_text()
     formatter=''.join(body(dump_text,sig) for sig in ('int hex2bin(', 'char *bin2hex(', 'int hex_dump_to_buffer('))
     formatter+=body((source/'lib/seq_buf.c').read_text(),'static bool seq_buf_can_fit(')
@@ -1978,6 +2002,8 @@ halt
              {'fn_vfs_utimes','fn_do_utimes','fn_sys_utimensat'}),
             ('fs','stack',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_inode_set_ctime_to_ts'},
              {'fn_fsstack_copy_inode_size','fn_fsstack_copy_attr_all'}),
+            ('fs','namespace',{'fn_k3_task_flags_test','fn_k3_wire_get','fn_k3_wire_put','fn_k3_s54_compare','fn_propagate_mnt'},
+             {'fn_put_mnt_ns','fn_copy_mnt_ns','fn_mnt_init','fn_sys_statmount','fn_sys_listmount','g_init_mnt_ns'}),
             ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},

@@ -1,0 +1,2000 @@
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -15,4 +15,7 @@
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_super.h>
++#include <asm/k3_clone.h>
++#include <asm/k3_libfs.h>
++#include <asm/k3_open.h>
+ #endif
+ #include <linux/user_namespace.h>
+@@ -79,11 +82,29 @@
+ __setup("initramfs_options=", initramfs_options_setup);
+ 
++#ifdef __K3_NATIVE_T27__
++static __k3_u54 event;
++
++/* Serialized by the mount writer. Unlike a published mount ID this
++ * change cookie is allowed to wrap at the native counter modulus. */
++static __k3_u54 k3_mnt_event(void)
++{
++	if (++event.low == 0)
++		event.high++;
++	return event;
++}
++#else
+ static u64 event;
++#endif
+ static DEFINE_XARRAY_FLAGS(mnt_id_xa, XA_FLAGS_ALLOC);
+ static DEFINE_IDA(mnt_group_ida);
+ 
+ /* Don't allow confusion with old 32bit mount ID */
++#ifdef __K3_NATIVE_T27__
++#define MNT_UNIQUE_ID_OFFSET 2147483648UL
++static __k3_u54 mnt_id_ctr = { MNT_UNIQUE_ID_OFFSET, 0 };
++#else
+ #define MNT_UNIQUE_ID_OFFSET (1ULL << 31)
+ static u64 mnt_id_ctr = MNT_UNIQUE_ID_OFFSET;
++#endif
+ 
+ static struct hlist_head *mount_hashtable __ro_after_init;
+@@ -175,5 +196,9 @@
+  * still the same we know the search actually failed.
+  */
++#ifdef __K3_NATIVE_T27__
++static struct mnt_namespace *lookup_mnt_ns(k3_ns_id_t mnt_ns_id)
++#else
+ static struct mnt_namespace *lookup_mnt_ns(u64 mnt_ns_id)
++#endif
+ {
+ 	struct mnt_namespace *mnt_ns;
+@@ -209,5 +234,9 @@
+ 	tmp += ((unsigned long)dentry / L1_CACHE_BYTES);
+ 	tmp = tmp + (tmp >> m_hash_shift);
++#ifdef __K3_NATIVE_T27__
++	return &mount_hashtable[tmp % (m_hash_mask + 1UL)];
++#else
+ 	return &mount_hashtable[tmp & m_hash_mask];
++#endif
+ }
+ 
+@@ -216,5 +245,9 @@
+ 	unsigned long tmp = ((unsigned long)dentry / L1_CACHE_BYTES);
+ 	tmp = tmp + (tmp >> mp_hash_shift);
++#ifdef __K3_NATIVE_T27__
++	return &mountpoint_hashtable[tmp % (mp_hash_mask + 1UL)];
++#else
+ 	return &mountpoint_hashtable[tmp & mp_hash_mask];
++#endif
+ }
+ 
+@@ -223,8 +256,22 @@
+ 	int res;
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 next;
++
++	xa_lock(&mnt_id_xa);
++	res = -EOVERFLOW;
++	if (k3_mnt_next(mnt_id_ctr, &next)) {
++		res = __xa_alloc(&mnt_id_xa, &mnt->mnt_id, mnt, xa_limit_31b, GFP_KERNEL);
++		if (!res) {
++			mnt_id_ctr = next;
++			mnt->mnt_id_unique = next;
++		}
++	}
++#else
+ 	xa_lock(&mnt_id_xa);
+ 	res = __xa_alloc(&mnt_id_xa, &mnt->mnt_id, mnt, xa_limit_31b, GFP_KERNEL);
+ 	if (!res)
+ 		mnt->mnt_id_unique = ++mnt_id_ctr;
++#endif
+ 	xa_unlock(&mnt_id_xa);
+ 	return res;
+@@ -536,5 +583,9 @@
+ int mnt_get_write_access_file(struct file *file)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, FMODE_WRITER)) {
++#else
+ 	if (file->f_mode & FMODE_WRITER) {
++#endif
+ 		/*
+ 		 * Superblock may have become readonly while there are still
+@@ -602,5 +653,9 @@
+ void mnt_put_write_access_file(struct file *file)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_fmode_has(&file->f_mode, FMODE_WRITER)))
++#else
+ 	if (!(file->f_mode & FMODE_WRITER))
++#endif
+ 		mnt_put_write_access(file->f_path.mnt);
+ }
+@@ -951,5 +1006,9 @@
+ 		struct dentry *dentry = mp->m_dentry;
+ 		spin_lock(&dentry->d_lock);
++#ifdef __K3_NATIVE_T27__
++		dentry->d_flags = k3_flags_word_clear(dentry->d_flags, DCACHE_MOUNTED);
++#else
+ 		dentry->d_flags &= ~DCACHE_MOUNTED;
++#endif
+ 		spin_unlock(&dentry->d_lock);
+ 		dput_to_list(dentry, list);
+@@ -977,5 +1036,9 @@
+ static inline bool check_anonymous_mnt(struct mount *mnt)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_ns_id_t seq;
++#else
+ 	u64 seq;
++#endif
+ 
+ 	if (!is_anon_ns(mnt->mnt_ns))
+@@ -983,5 +1046,10 @@
+ 
+ 	seq = mnt->mnt_ns->seq_origin;
++#ifdef __K3_NATIVE_T27__
++	return (!seq.low && !seq.high) ||
++		!k3_namespace_order(seq, current->nsproxy->mnt_ns->ns.ns_id);
++#else
+ 	return !seq || (seq == current->nsproxy->mnt_ns->ns.ns_id);
++#endif
+ }
+ 
+@@ -992,5 +1060,9 @@
+ {
+ 	if (ns) {
++#ifdef __K3_NATIVE_T27__
++		ns->event = k3_mnt_event();
++#else
+ 		ns->event = ++event;
++#endif
+ 		wake_up_interruptible(&ns->poll);
+ 	}
+@@ -1002,5 +1074,9 @@
+ static void __touch_mnt_namespace(struct mnt_namespace *ns)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (ns && k3_mnt_cmp(ns->event, event)) {
++#else
+ 	if (ns && ns->event != event) {
++#endif
+ 		ns->event = event;
+ 		wake_up_interruptible(&ns->poll);
+@@ -1112,5 +1188,9 @@
+ 	while (*link) {
+ 		parent = *link;
++#ifdef __K3_NATIVE_T27__
++		if (k3_mnt_cmp(mnt->mnt_id_unique, node_to_mount(parent)->mnt_id_unique) < 0) {
++#else
+ 		if (mnt->mnt_id_unique < node_to_mount(parent)->mnt_id_unique) {
++#endif
+ 			link = &parent->rb_left;
+ 			mnt_last_node = false;
+@@ -1277,6 +1357,11 @@
+ 		return ERR_PTR(-ENOMEM);
+ 
++#ifdef __K3_NATIVE_T27__
++	mnt->mnt.mnt_flags = k3_flags_word_clear(READ_ONCE(old->mnt.mnt_flags),
++						 MNT_INTERNAL_FLAGS);
++#else
+ 	mnt->mnt.mnt_flags = READ_ONCE(old->mnt.mnt_flags) &
+ 			     ~MNT_INTERNAL_FLAGS;
++#endif
+ 	mnt->mnt_t_flags = old->mnt_t_flags & T_UNBINDABLE;
+ 
+@@ -1405,5 +1490,9 @@
+ 	if (likely(!(mnt->mnt.mnt_flags & MNT_INTERNAL))) {
+ 		struct task_struct *task = current;
++#ifdef __K3_NATIVE_T27__
++		if (likely(!k3_task_flags_test(&task->flags, &PF_KTHREAD))) {
++#else
+ 		if (likely(!(task->flags & PF_KTHREAD))) {
++#endif
+ 			init_task_work(&mnt->mnt_rcu, __cleanup_mnt);
+ 			if (!task_work_add(task, &mnt->mnt_rcu, TWA_RESUME))
+@@ -1513,5 +1602,9 @@
+  * smallest id afer the specified one.
+  */
++#ifdef __K3_NATIVE_T27__
++static struct mount *mnt_find_id_at(struct mnt_namespace *ns, __k3_u54 mnt_id)
++#else
+ static struct mount *mnt_find_id_at(struct mnt_namespace *ns, u64 mnt_id)
++#endif
+ {
+ 	struct rb_node *node = ns->mounts.rb_node;
+@@ -1521,7 +1614,15 @@
+ 		struct mount *m = node_to_mount(node);
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_mnt_cmp(mnt_id, m->mnt_id_unique) <= 0) {
++#else
+ 		if (mnt_id <= m->mnt_id_unique) {
++#endif
+ 			ret = node_to_mount(node);
++#ifdef __K3_NATIVE_T27__
++			if (k3_mnt_cmp(mnt_id, m->mnt_id_unique) == 0)
++#else
+ 			if (mnt_id == m->mnt_id_unique)
++#endif
+ 				break;
+ 			node = node->rb_left;
+@@ -1537,5 +1638,9 @@
+  * greater id before the specified one.
+  */
++#ifdef __K3_NATIVE_T27__
++static struct mount *mnt_find_id_at_reverse(struct mnt_namespace *ns, __k3_u54 mnt_id)
++#else
+ static struct mount *mnt_find_id_at_reverse(struct mnt_namespace *ns, u64 mnt_id)
++#endif
+ {
+ 	struct rb_node *node = ns->mounts.rb_node;
+@@ -1545,7 +1650,15 @@
+ 		struct mount *m = node_to_mount(node);
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_mnt_cmp(mnt_id, m->mnt_id_unique) >= 0) {
++#else
+ 		if (mnt_id >= m->mnt_id_unique) {
++#endif
+ 			ret = node_to_mount(node);
++#ifdef __K3_NATIVE_T27__
++			if (k3_mnt_cmp(mnt_id, m->mnt_id_unique) == 0)
++#else
+ 			if (mnt_id == m->mnt_id_unique)
++#endif
+ 				break;
+ 			node = node->rb_right;
+@@ -1763,6 +1876,11 @@
+ enum umount_tree_flags {
+ 	UMOUNT_SYNC = 1,
++#ifdef __K3_NATIVE_T27__
++	UMOUNT_PROPAGATE = 1U << 1,
++	UMOUNT_CONNECTED = 1U << 2,
++#else
+ 	UMOUNT_PROPAGATE = 2,
+ 	UMOUNT_CONNECTED = 4,
++#endif
+ };
+ 
+@@ -1911,7 +2029,15 @@
+ 	 *  (2) the usage count == 1 [parent vfsmount] + 1 [sys_umount]
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MNT_EXPIRE)) {
++#else
+ 	if (flags & MNT_EXPIRE) {
++#endif
+ 		if (&mnt->mnt == current->fs->root.mnt ||
++#ifdef __K3_NATIVE_T27__
++		    flags % 4)
++#else
+ 		    flags & (MNT_FORCE | MNT_DETACH))
++#endif
+ 			return -EINVAL;
+ 
+@@ -1941,5 +2067,9 @@
+ 	 */
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MNT_FORCE) && sb->s_op->umount_begin) {
++#else
+ 	if (flags & MNT_FORCE && sb->s_op->umount_begin) {
++#endif
+ 		sb->s_op->umount_begin(sb);
+ 	}
+@@ -1954,5 +2084,9 @@
+ 	 * call reboot(9). Then init(8) could umount root and exec /reboot.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (&mnt->mnt == current->fs->root.mnt && !(k3_abi_has(flags, MNT_DETACH))) {
++#else
+ 	if (&mnt->mnt == current->fs->root.mnt && !(flags & MNT_DETACH)) {
++#endif
+ 		/*
+ 		 * Special case for "unmounting" root ...
+@@ -1978,6 +2112,14 @@
+ 		goto out;
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_mnt_event();
++#else
+ 	event++;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MNT_DETACH)) {
++#else
+ 	if (flags & MNT_DETACH) {
++#endif
+ 		umount_tree(mnt, UMOUNT_PROPAGATE);
+ 		retval = 0;
+@@ -2023,5 +2165,9 @@
+ 	/* the name goes first, what covered it goes second */
+ 	d_drop(dentry);
++#ifdef __K3_NATIVE_T27__
++	k3_mnt_event();
++#else
+ 	event++;
++#endif
+ 	while (mp.node.next) {
+ 		mnt = hlist_entry(mp.node.next, struct mount, mnt_mp_list);
+@@ -2065,5 +2211,9 @@
+ 	if (mnt->mnt.mnt_flags & MNT_LOCKED) /* Check optimistically */
+ 		return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MNT_FORCE) && !ns_capable(sb->s_user_ns, CAP_SYS_ADMIN))
++#else
+ 	if (flags & MNT_FORCE && !ns_capable(sb->s_user_ns, CAP_SYS_ADMIN))
++#endif
+ 		return -EPERM;
+ 	return 0;
+@@ -2093,8 +2243,16 @@
+ 
+ 	// basic validity checks done first
++#ifdef __K3_NATIVE_T27__
++	if ((unsigned int)flags > 15)
++#else
+ 	if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (!(k3_abi_has(flags, UMOUNT_NOFOLLOW)))
++#else
+ 	if (!(flags & UMOUNT_NOFOLLOW))
++#endif
+ 		lookup_flags |= LOOKUP_FOLLOW;
+ 	ret = user_path_at(AT_FDCWD, name, lookup_flags, &path);
+@@ -2190,5 +2348,10 @@
+ 		return false;
+ 
++#ifdef __K3_NATIVE_T27__
++	return k3_namespace_order(current->nsproxy->mnt_ns->ns.ns_id,
++				  mnt_ns->ns.ns_id) >= 0;
++#else
+ 	return current->nsproxy->mnt_ns->ns.ns_id >= mnt_ns->ns.ns_id;
++#endif
+ }
+ 
+@@ -2896,4 +3059,11 @@
+ static int flags_to_propagation_type(int ms_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int type = k3_abi_drop(k3_abi_drop(ms_flags, MS_REC), MS_SILENT);
++
++	if (type != MS_SHARED && type != MS_PRIVATE &&
++	    type != MS_SLAVE && type != MS_UNBINDABLE)
++		return 0;
++#else
+ 	int type = ms_flags & ~(MS_REC | MS_SILENT);
+ 
+@@ -2904,4 +3074,5 @@
+ 	if (!is_power_of_2(type))
+ 		return 0;
++#endif
+ 	return type;
+ }
+@@ -2914,5 +3085,9 @@
+ 	struct mount *m;
+ 	struct mount *mnt = real_mount(path->mnt);
++#ifdef __K3_NATIVE_T27__
++	int recurse = k3_abi_has(ms_flags, MS_REC);
++#else
+ 	int recurse = ms_flags & MS_REC;
++#endif
+ 	int type;
+ 	int err;
+@@ -3132,7 +3307,25 @@
+ 		dissolve_on_fput(path->mnt);
+ 	else
++#ifdef __K3_NATIVE_T27__
++		file->f_mode = k3_fmode_join(file->f_mode, FMODE_NEED_UNMOUNT);
++#else
+ 		file->f_mode |= FMODE_NEED_UNMOUNT;
++#endif
+ 	return file;
+ }
++
++#ifdef __K3_NATIVE_T27__
++static bool k3_mount_at_valid(unsigned int flags, bool tree)
++{
++	if (tree) {
++		flags = k3_abi_drop(flags, OPEN_TREE_CLONE);
++		flags = k3_abi_drop(flags, OPEN_TREE_CLOEXEC);
++	}
++	flags = k3_abi_drop(flags, AT_EMPTY_PATH);
++	flags = k3_abi_drop(flags, AT_NO_AUTOMOUNT);
++	flags = k3_abi_drop(flags, AT_RECURSIVE);
++	return !k3_abi_drop(flags, AT_SYMLINK_NOFOLLOW);
++}
++#endif
+ 
+ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned int flags)
+@@ -3141,21 +3334,53 @@
+ 	struct path path __free(path_put) = {};
+ 	int lookup_flags = LOOKUP_AUTOMOUNT | LOOKUP_FOLLOW;
++#ifdef __K3_NATIVE_T27__
++	bool detached = k3_abi_has(flags, OPEN_TREE_CLONE);
++#else
+ 	bool detached = flags & OPEN_TREE_CLONE;
++#endif
+ 
+ 	BUILD_BUG_ON(OPEN_TREE_CLOEXEC != O_CLOEXEC);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_mount_at_valid(flags, true))
++#else
+ 	if (flags & ~(AT_EMPTY_PATH | AT_NO_AUTOMOUNT | AT_RECURSIVE |
+ 		      AT_SYMLINK_NOFOLLOW | OPEN_TREE_CLONE |
+ 		      OPEN_TREE_CLOEXEC))
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_RECURSIVE) && !detached)
++#else
+ 	if ((flags & (AT_RECURSIVE | OPEN_TREE_CLONE)) == AT_RECURSIVE)
++#endif
+ 		return ERR_PTR(-EINVAL);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_NO_AUTOMOUNT))
++#else
+ 	if (flags & AT_NO_AUTOMOUNT)
++#endif
++#ifdef __K3_NATIVE_T27__
++		lookup_flags = k3_flags_word_clear(lookup_flags, LOOKUP_AUTOMOUNT);
++#else
+ 		lookup_flags &= ~LOOKUP_AUTOMOUNT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_SYMLINK_NOFOLLOW))
++#else
+ 	if (flags & AT_SYMLINK_NOFOLLOW)
++#endif
++#ifdef __K3_NATIVE_T27__
++		lookup_flags = k3_flags_word_clear(lookup_flags, LOOKUP_FOLLOW);
++#else
+ 		lookup_flags &= ~LOOKUP_FOLLOW;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_EMPTY_PATH))
++#else
+ 	if (flags & AT_EMPTY_PATH)
++#endif
+ 		lookup_flags |= LOOKUP_EMPTY;
+ 
+@@ -3168,5 +3393,9 @@
+ 
+ 	if (detached)
++#ifdef __K3_NATIVE_T27__
++		return open_detached_copy(&path, k3_abi_has(flags, AT_RECURSIVE));
++#else
+ 		return open_detached_copy(&path, flags & AT_RECURSIVE);
++#endif
+ 
+ 	return dentry_open(&path, O_PATH, current_cred());
+@@ -3182,5 +3411,9 @@
+ 		return PTR_ERR(file);
+ 
++#ifdef __K3_NATIVE_T27__
++	fd = get_unused_fd_flags(k3_abi_has(flags, O_CLOEXEC) ? O_CLOEXEC : 0);
++#else
+ 	fd = get_unused_fd_flags(flags & O_CLOEXEC);
++#endif
+ 	if (fd < 0)
+ 		return fd;
+@@ -3233,5 +3466,9 @@
+ 		return mnt_make_readonly(mnt);
+ 
++#ifdef __K3_NATIVE_T27__
++	mnt->mnt.mnt_flags = k3_flags_word_clear(mnt->mnt.mnt_flags, MNT_READONLY);
++#else
+ 	mnt->mnt.mnt_flags &= ~MNT_READONLY;
++#endif
+ 	return 0;
+ }
+@@ -3239,9 +3476,24 @@
+ static void set_mount_attributes(struct mount *mnt, unsigned int mnt_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	mnt_flags |= k3_flags_word_clear(mnt->mnt.mnt_flags, MNT_USER_SETTABLE_MASK);
++#else
+ 	mnt_flags |= mnt->mnt.mnt_flags & ~MNT_USER_SETTABLE_MASK;
++#endif
+ 	mnt->mnt.mnt_flags = mnt_flags;
+ 	touch_mnt_namespace(mnt->mnt_ns);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static bool k3_mnt_time_expires(time64_t now, const time64_t *limit)
++{
++	const time64_t span = { TIME_UPTIME_SEC_MAX, 0 };
++	time64_t horizon;
++
++	return !k3_s54_combine(&now, &span, false, 0, &horizon) ||
++		k3_s54_compare(&horizon, limit) > 0;
++}
++#endif
++
+ static void mnt_warn_timestamp_expiry(const struct path *mountpoint,
+ 				      struct vfsmount *mnt)
+@@ -3251,5 +3503,9 @@
+ 	if (!__mnt_is_readonly(mnt) &&
+ 	   (!(sb->s_iflags & SB_I_TS_EXPIRY_WARNED)) &&
++#ifdef __K3_NATIVE_T27__
++	   k3_mnt_time_expires(ktime_get_real_seconds(), &sb->s_time_max)) {
++#else
+ 	   (ktime_get_real_seconds() + TIME_UPTIME_SEC_MAX > sb->s_time_max)) {
++#endif
+ 		char *buf, *mntpath;
+ 
+@@ -3262,4 +3518,11 @@
+ 			mntpath = "(unknown)";
+ 
++#ifdef __K3_NATIVE_T27__
++		pr_warn("%s filesystem being %s at %s supports timestamps until %ptTd (T54 seconds high=%ld low=%ld)\n",
++			sb->s_type->name,
++			is_mounted(mnt) ? "remounted" : "mounted",
++			mntpath, &sb->s_time_max,
++			sb->s_time_max.high, sb->s_time_max.low);
++#else
+ 		pr_warn("%s filesystem being %s at %s supports timestamps until %ptTd (0x%llx)\n",
+ 			sb->s_type->name,
+@@ -3267,4 +3530,5 @@
+ 			mntpath, &sb->s_time_max,
+ 			(unsigned long long)sb->s_time_max);
++#endif
+ 
+ 		sb->s_iflags |= SB_I_TS_EXPIRY_WARNED;
+@@ -3336,5 +3600,9 @@
+ 	fc = fs_context_for_reconfigure(path->dentry, sb_flags, K3_SB_REMOUNT);
+ #else
++#ifdef __K3_NATIVE_T27__
++	fc = fs_context_for_reconfigure(path->dentry, sb_flags, K3_SB_REMOUNT);
++#else
+ 	fc = fs_context_for_reconfigure(path->dentry, sb_flags, MS_RMT_MASK);
++#endif
+ #endif
+ 	if (IS_ERR(fc))
+@@ -3695,5 +3963,9 @@
+ 		return PTR_ERR(parent);
+ 
++#ifdef __K3_NATIVE_T27__
++	mnt_flags = k3_flags_word_clear(mnt_flags, MNT_INTERNAL_FLAGS);
++#else
+ 	mnt_flags &= ~MNT_INTERNAL_FLAGS;
++#endif
+ 
+ 	if (unlikely(!check_mnt(parent))) {
+@@ -4056,4 +4328,32 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Numeric mount(2) options must not alias private superblock trits. */
++static unsigned int k3_path_mount_flags(unsigned long flags, unsigned int current_flags)
++{
++	unsigned int result = 0;
++
++	if (k3_abi_has(flags, MS_RDONLY))
++		result |= MNT_READONLY;
++	if (k3_abi_has(flags, MS_NODEV))
++		result |= MNT_NODEV;
++	if (k3_abi_has(flags, MS_NOSUID))
++		result |= MNT_NOSUID;
++	if (k3_abi_has(flags, MS_NOEXEC))
++		result |= MNT_NOEXEC;
++	if (k3_abi_has(flags, MS_NOSYMFOLLOW))
++		result |= MNT_NOSYMFOLLOW;
++	if (k3_abi_has(flags, MS_REMOUNT) && !k3_abi_has(flags, MS_NOATIME) &&
++	    !k3_abi_has(flags, MS_NODIRATIME) && !k3_abi_has(flags, MS_RELATIME) &&
++	    !k3_abi_has(flags, MS_STRICTATIME))
++		return result | (current_flags & MNT_ATIME_MASK);
++	if (k3_abi_has(flags, MS_NODIRATIME))
++		result |= MNT_NODIRATIME;
++	if (!k3_abi_has(flags, MS_STRICTATIME))
++		result |= k3_abi_has(flags, MS_NOATIME) ? MNT_NOATIME : MNT_RELATIME;
++	return result;
++}
++#endif
++
+ /*
+  * Flags is a 32-bit value that allows up to 31 non-fs dependent flags to
+@@ -4077,6 +4377,11 @@
+ 
+ 	/* Discard magic */
++#ifdef __K3_NATIVE_T27__
++	if (flags / 65536 % 65536 == MS_MGC_VAL / 65536)
++		flags -= MS_MGC_VAL;
++#else
+ 	if ((flags & MS_MGC_MSK) == MS_MGC_VAL)
+ 		flags &= ~MS_MGC_MSK;
++#endif
+ 
+ 	/* Basic sanity checks */
+@@ -4084,5 +4389,9 @@
+ 		((char *)data_page)[PAGE_SIZE - 1] = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MS_NOUSER))
++#else
+ 	if (flags & MS_NOUSER)
++#endif
+ 		return -EINVAL;
+ 
+@@ -4092,7 +4401,14 @@
+ 	if (!may_mount())
+ 		return -EPERM;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MS_MANDLOCK))
++#else
+ 	if (flags & SB_MANDLOCK)
++#endif
+ 		warn_mandlock();
+ 
++#ifdef __K3_NATIVE_T27__
++	mnt_flags = k3_path_mount_flags(flags, path->mnt->mnt_flags);
++#else
+ 	/* Default to relatime unless overriden */
+ 	if (!(flags & MS_NOATIME))
+@@ -4124,4 +4440,5 @@
+ 		mnt_flags |= path->mnt->mnt_flags & MNT_ATIME_MASK;
+ 	}
++#endif
+ 
+ #ifdef __K3_NATIVE_T27__
+@@ -4138,4 +4455,17 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MS_REMOUNT) && k3_abi_has(flags, MS_BIND))
++		return do_reconfigure_mnt(path, mnt_flags);
++	if (k3_abi_has(flags, MS_REMOUNT))
++		return do_remount(path, sb_flags, mnt_flags, data_page);
++	if (k3_abi_has(flags, MS_BIND))
++		return do_loopback(path, dev_name, k3_abi_has(flags, MS_REC));
++	if (k3_abi_has(flags, MS_SHARED) || k3_abi_has(flags, MS_PRIVATE) ||
++	    k3_abi_has(flags, MS_SLAVE) || k3_abi_has(flags, MS_UNBINDABLE))
++		return do_change_type(path, flags);
++	if (k3_abi_has(flags, MS_MOVE))
++		return do_move_mount_old(path, dev_name);
++#else
+ 	if ((flags & (MS_REMOUNT | MS_BIND)) == (MS_REMOUNT | MS_BIND))
+ 		return do_reconfigure_mnt(path, mnt_flags);
+@@ -4148,4 +4478,5 @@
+ 	if (flags & MS_MOVE)
+ 		return do_move_mount_old(path, dev_name);
++#endif
+ 
+ 	return do_new_mount(path, type_page, sb_flags, mnt_flags, dev_name,
+@@ -4234,5 +4565,9 @@
+ 	BUG_ON(!ns);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (likely(!k3_clone_requested(&flags, K3_CLONE_NEWNS))) {
++#else
+ 	if (likely(!(flags & CLONE_NEWNS))) {
++#endif
+ 		get_mnt_ns(ns);
+ 		return ns;
+@@ -4373,4 +4708,41 @@
+ 	(MS_UNBINDABLE | MS_PRIVATE | MS_SLAVE | MS_SHARED)
+ 
++#ifdef __K3_NATIVE_T27__
++/* In the numeric mount_attr format, bits 0..7 are mount options
++ * (including the three-bit atime field), and 20 and 21 select the
++ * mapping and symlink controls. */
++static bool k3_mount_attr_valid(unsigned long flags, bool idmap)
++{
++	flags = k3_abi_drop(flags, MOUNT_ATTR_NOSYMFOLLOW);
++	if (idmap)
++		flags = k3_abi_drop(flags, MOUNT_ATTR_IDMAP);
++	return flags < 256;
++}
++
++static unsigned long k3_mount_atime(unsigned long flags)
++{
++	return flags / 16 % 8 * 16;
++}
++
++static unsigned int attr_flags_to_mnt_flags(unsigned int attr_flags)
++{
++	unsigned int mnt_flags = 0;
++
++	if (k3_abi_has(attr_flags, MOUNT_ATTR_RDONLY))
++		mnt_flags |= MNT_READONLY;
++	if (k3_abi_has(attr_flags, MOUNT_ATTR_NOSUID))
++		mnt_flags |= MNT_NOSUID;
++	if (k3_abi_has(attr_flags, MOUNT_ATTR_NODEV))
++		mnt_flags |= MNT_NODEV;
++	if (k3_abi_has(attr_flags, MOUNT_ATTR_NOEXEC))
++		mnt_flags |= MNT_NOEXEC;
++	if (k3_abi_has(attr_flags, MOUNT_ATTR_NODIRATIME))
++		mnt_flags |= MNT_NODIRATIME;
++	if (k3_abi_has(attr_flags, MOUNT_ATTR_NOSYMFOLLOW))
++		mnt_flags |= MNT_NOSYMFOLLOW;
++
++	return mnt_flags;
++}
++#else
+ static unsigned int attr_flags_to_mnt_flags(u64 attr_flags)
+ {
+@@ -4392,4 +4764,5 @@
+ 	return mnt_flags;
+ }
++#endif
+ 
+ /*
+@@ -4411,13 +4784,25 @@
+ 		return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags > FSMOUNT_CLOEXEC)
++#else
+ 	if ((flags & ~(FSMOUNT_CLOEXEC)) != 0)
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (!k3_mount_attr_valid(attr_flags, false))
++#else
+ 	if (attr_flags & ~FSMOUNT_VALID_FLAGS)
++#endif
+ 		return -EINVAL;
+ 
+ 	mnt_flags = attr_flags_to_mnt_flags(attr_flags);
+ 
++#ifdef __K3_NATIVE_T27__
++	switch (k3_mount_atime(attr_flags)) {
++#else
+ 	switch (attr_flags & MOUNT_ATTR__ATIME) {
++#endif
+ 	case MOUNT_ATTR_STRICTATIME:
+ 		break;
+@@ -4503,7 +4888,15 @@
+ 		goto err_path;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	file->f_mode = k3_fmode_join(file->f_mode, FMODE_NEED_UNMOUNT);
++#else
+ 	file->f_mode |= FMODE_NEED_UNMOUNT;
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	ret = get_unused_fd_flags((k3_abi_has(flags, FSMOUNT_CLOEXEC)) ? O_CLOEXEC : 0);
++#else
+ 	ret = get_unused_fd_flags((flags & FSMOUNT_CLOEXEC) ? O_CLOEXEC : 0);
++#endif
+ 	if (ret >= 0)
+ 		fd_install(ret, file);
+@@ -4558,4 +4951,10 @@
+ 		return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* The source and destination each have three selectors. */
++	if (flags > MOVE_MOUNT__MASK || flags / 8 % 2 || flags / 128 % 2 ||
++	    (k3_abi_has(flags, MOVE_MOUNT_SET_GROUP) &&
++	     k3_abi_has(flags, MOVE_MOUNT_BENEATH)))
++#else
+ 	if (flags & ~MOVE_MOUNT__MASK)
+ 		return -EINVAL;
+@@ -4563,11 +4962,24 @@
+ 	if ((flags & (MOVE_MOUNT_BENEATH | MOVE_MOUNT_SET_GROUP)) ==
+ 	    (MOVE_MOUNT_BENEATH | MOVE_MOUNT_SET_GROUP))
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MOVE_MOUNT_SET_GROUP))	mflags |= MNT_TREE_PROPAGATION;
++#else
+ 	if (flags & MOVE_MOUNT_SET_GROUP)	mflags |= MNT_TREE_PROPAGATION;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MOVE_MOUNT_BENEATH))		mflags |= MNT_TREE_BENEATH;
++#else
+ 	if (flags & MOVE_MOUNT_BENEATH)		mflags |= MNT_TREE_BENEATH;
++#endif
+ 
+ 	uflags = 0;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MOVE_MOUNT_T_EMPTY_PATH))
++#else
+ 	if (flags & MOVE_MOUNT_T_EMPTY_PATH)
++#endif
+ 		uflags = AT_EMPTY_PATH;
+ 
+@@ -4585,7 +4997,15 @@
+ 	} else {
+ 		lflags = 0;
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(flags, MOVE_MOUNT_T_SYMLINKS))
++#else
+ 		if (flags & MOVE_MOUNT_T_SYMLINKS)
++#endif
+ 			lflags |= LOOKUP_FOLLOW;
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(flags, MOVE_MOUNT_T_AUTOMOUNTS))
++#else
+ 		if (flags & MOVE_MOUNT_T_AUTOMOUNTS)
++#endif
+ 			lflags |= LOOKUP_AUTOMOUNT;
+ 		ret = filename_lookup(to_dfd, to_name, lflags, &to_path, NULL);
+@@ -4595,5 +5015,9 @@
+ 
+ 	uflags = 0;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MOVE_MOUNT_F_EMPTY_PATH))
++#else
+ 	if (flags & MOVE_MOUNT_F_EMPTY_PATH)
++#endif
+ 		uflags = AT_EMPTY_PATH;
+ 
+@@ -4611,7 +5035,15 @@
+ 
+ 	lflags = 0;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MOVE_MOUNT_F_SYMLINKS))
++#else
+ 	if (flags & MOVE_MOUNT_F_SYMLINKS)
++#endif
+ 		lflags |= LOOKUP_FOLLOW;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, MOVE_MOUNT_F_AUTOMOUNTS))
++#else
+ 	if (flags & MOVE_MOUNT_F_AUTOMOUNTS)
++#endif
+ 		lflags |= LOOKUP_AUTOMOUNT;
+ 	ret = filename_lookup(from_dfd, from_name, lflags, &from_path, NULL);
+@@ -4737,5 +5169,9 @@
+ 	if (root_mnt->mnt.mnt_flags & MNT_LOCKED) {
+ 		new_mnt->mnt.mnt_flags |= MNT_LOCKED;
++#ifdef __K3_NATIVE_T27__
++		root_mnt->mnt.mnt_flags = k3_flags_word_clear(root_mnt->mnt.mnt_flags, MNT_LOCKED);
++#else
+ 		root_mnt->mnt.mnt_flags &= ~MNT_LOCKED;
++#endif
+ 	}
+ 	/* mount new_root on / */
+@@ -4759,5 +5195,9 @@
+ 
+ 	/*  flags to clear */
++#ifdef __K3_NATIVE_T27__
++	flags = k3_flags_word_clear(flags, kattr->attr_clr);
++#else
+ 	flags &= ~kattr->attr_clr;
++#endif
+ 	/* flags to raise */
+ 	flags |= kattr->attr_set;
+@@ -4960,5 +5400,39 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++struct k3_mount_options {
++	unsigned int attr_set, attr_clr, propagation;
++	__u64 userns_fd;
++};
++
++static int k3_decode_mount_attr(const struct mount_attr *wire,
++				struct k3_mount_options *options)
++{
++	unsigned long set, clear, propagation;
++	int any;
++
++	if (!k3_open_get(&wire->attr_set, &set) ||
++	    !k3_open_get(&wire->attr_clr, &clear) ||
++	    !k3_open_get(&wire->propagation, &propagation) ||
++	    !k3_wire_any(wire->userns_fd.octets, 8, 0, 64, &any))
++		return -EINVAL;
++	if (!k3_mount_attr_valid(set, true) || !k3_mount_attr_valid(clear, true))
++		return -EINVAL;
++	if (propagation && propagation != MS_SHARED && propagation != MS_PRIVATE &&
++	    propagation != MS_SLAVE && propagation != MS_UNBINDABLE)
++		return -EINVAL;
++	options->attr_set = set;
++	options->attr_clr = clear;
++	options->propagation = propagation;
++	options->userns_fd = wire->userns_fd;
++	return 0;
++}
++#endif
++
++#ifdef __K3_NATIVE_T27__
++static int build_mount_idmapped(const struct k3_mount_options *attr, size_t usize,
++#else
+ static int build_mount_idmapped(const struct mount_attr *attr, size_t usize,
++#endif
+ 				struct mount_kattr *kattr)
+ {
+@@ -4966,8 +5440,19 @@
+ 	struct user_namespace *mnt_userns;
+ 
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 userns_fd;
++
++	if (!k3_abi_has(attr->attr_set, MOUNT_ATTR_IDMAP) &&
++	    !k3_abi_has(attr->attr_clr, MOUNT_ATTR_IDMAP))
++#else
+ 	if (!((attr->attr_set | attr->attr_clr) & MOUNT_ATTR_IDMAP))
++#endif
+ 		return 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(attr->attr_clr, MOUNT_ATTR_IDMAP)) {
++#else
+ 	if (attr->attr_clr & MOUNT_ATTR_IDMAP) {
++#endif
+ 		/*
+ 		 * We can only remove an idmapping if it's never been
+@@ -4981,5 +5466,9 @@
+ 		 * nop_mnt_idmap.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		if (!k3_abi_has(attr->attr_set, MOUNT_ATTR_IDMAP)) {
++#else
+ 		if (!(attr->attr_set & MOUNT_ATTR_IDMAP)) {
++#endif
+ 			kattr->mnt_idmap = &nop_mnt_idmap;
+ 			return 0;
+@@ -4987,8 +5476,15 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_fs_unpack(attr->userns_fd, &userns_fd) ||
++	    userns_fd.high || userns_fd.low > INT_MAX)
++		return -EINVAL;
++	CLASS(fd, f)(userns_fd.low);
++#else
+ 	if (attr->userns_fd > INT_MAX)
+ 		return -EINVAL;
+ 
+ 	CLASS(fd, f)(attr->userns_fd);
++#endif
+ 	if (fd_empty(f))
+ 		return -EBADF;
+@@ -5021,7 +5517,14 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++static int build_mount_kattr(const struct k3_mount_options *attr, size_t usize,
++#else
+ static int build_mount_kattr(const struct mount_attr *attr, size_t usize,
++#endif
+ 			     struct mount_kattr *kattr)
+ {
++#ifdef __K3_NATIVE_T27__
++	kattr->propagation = attr->propagation;
++#else
+ 	if (attr->propagation & ~MOUNT_SETATTR_PROPAGATION_FLAGS)
+ 		return -EINVAL;
+@@ -5032,4 +5535,5 @@
+ 	if ((attr->attr_set | attr->attr_clr) & ~MOUNT_SETATTR_VALID_FLAGS)
+ 		return -EINVAL;
++#endif
+ 
+ 	kattr->attr_set = attr_flags_to_mnt_flags(attr->attr_set);
+@@ -5045,6 +5549,14 @@
+ 	 * MOUNT_ATTR__ATIME isn't set in @attr_clr.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_mount_atime(attr->attr_clr)) {
++#else
+ 	if (attr->attr_clr & MOUNT_ATTR__ATIME) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		if ((k3_mount_atime(attr->attr_clr)) != MOUNT_ATTR__ATIME)
++#else
+ 		if ((attr->attr_clr & MOUNT_ATTR__ATIME) != MOUNT_ATTR__ATIME)
++#endif
+ 			return -EINVAL;
+ 
+@@ -5054,5 +5566,9 @@
+ 		 */
+ 		kattr->attr_clr |= MNT_RELATIME | MNT_NOATIME;
++#ifdef __K3_NATIVE_T27__
++		switch (k3_mount_atime(attr->attr_set)) {
++#else
+ 		switch (attr->attr_set & MOUNT_ATTR__ATIME) {
++#endif
+ 		case MOUNT_ATTR_RELATIME:
+ 			kattr->attr_set |= MNT_RELATIME;
+@@ -5067,5 +5583,9 @@
+ 		}
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		if (k3_mount_atime(attr->attr_set))
++#else
+ 		if (attr->attr_set & MOUNT_ATTR__ATIME)
++#endif
+ 			return -EINVAL;
+ 	}
+@@ -5105,4 +5625,12 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	struct k3_mount_options options;
++
++	ret = k3_decode_mount_attr(&attr, &options);
++	if (ret || (!options.attr_set && !options.attr_clr && !options.propagation))
++		return ret;
++	ret = build_mount_kattr(&options, usize, kattr);
++#else
+ 	/* Don't bother walking through the mounts if this is a nop. */
+ 	if (attr.attr_set == 0 &&
+@@ -5112,4 +5640,5 @@
+ 
+ 	ret = build_mount_kattr(&attr, usize, kattr);
++#endif
+ 	if (ret < 0)
+ 		return ret;
+@@ -5127,15 +5656,39 @@
+ 	unsigned int lookup_flags = LOOKUP_AUTOMOUNT | LOOKUP_FOLLOW;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_mount_at_valid(flags, false))
++#else
+ 	if (flags & ~(AT_EMPTY_PATH |
+ 		      AT_RECURSIVE |
+ 		      AT_SYMLINK_NOFOLLOW |
+ 		      AT_NO_AUTOMOUNT))
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_NO_AUTOMOUNT))
++#else
+ 	if (flags & AT_NO_AUTOMOUNT)
++#endif
++#ifdef __K3_NATIVE_T27__
++		lookup_flags = k3_flags_word_clear(lookup_flags, LOOKUP_AUTOMOUNT);
++#else
+ 		lookup_flags &= ~LOOKUP_AUTOMOUNT;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_SYMLINK_NOFOLLOW))
++#else
+ 	if (flags & AT_SYMLINK_NOFOLLOW)
++#endif
++#ifdef __K3_NATIVE_T27__
++		lookup_flags = k3_flags_word_clear(lookup_flags, LOOKUP_FOLLOW);
++#else
+ 		lookup_flags &= ~LOOKUP_FOLLOW;
++#endif
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_EMPTY_PATH))
++#else
+ 	if (flags & AT_EMPTY_PATH)
++#endif
+ 		lookup_flags |= LOOKUP_EMPTY;
+ 
+@@ -5144,5 +5697,9 @@
+ 	};
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_RECURSIVE))
++#else
+ 	if (flags & AT_RECURSIVE)
++#endif
+ 		kattr.kflags |= MOUNT_KATTR_RECURSE;
+ 
+@@ -5164,5 +5721,9 @@
+ 		size_t, usize)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct file *file __free(fput) = NULL;
++#else
+ 	struct file __free(fput) *file = NULL;
++#endif
+ 	int fd;
+ 
+@@ -5178,7 +5739,15 @@
+ 		struct mount_kattr kattr = {};
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(flags, OPEN_TREE_CLONE))
++#else
+ 		if (flags & OPEN_TREE_CLONE)
++#endif
+ 			kattr.kflags = MOUNT_KATTR_IDMAP_REPLACE;
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(flags, AT_RECURSIVE))
++#else
+ 		if (flags & AT_RECURSIVE)
++#endif
+ 			kattr.kflags |= MOUNT_KATTR_RECURSE;
+ 
+@@ -5192,5 +5761,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	fd = get_unused_fd_flags(k3_abi_has(flags, O_CLOEXEC) ? O_CLOEXEC : 0);
++#else
+ 	fd = get_unused_fd_flags(flags & O_CLOEXEC);
++#endif
+ 	if (fd < 0)
+ 		return fd;
+@@ -5209,9 +5782,133 @@
+ }
+ 
+-static struct vfsmount *lookup_mnt_in_ns(u64 id, struct mnt_namespace *ns)
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_libfs.h>
++
++/* Numeric fields in the request and reply occupy one cell per octet.
++ * Keep IDs in two natural limbs and selectors in one trit each while
++ * operating on the namespace. The list cursor shares the mask field.
++ */
++_Static_assert(sizeof(struct statmount) == 512, "statmount wire size");
++_Static_assert(sizeof(struct mnt_id_req) == MNT_ID_REQ_SIZE_VER1, "mnt_id_req wire size");
++
++typedef __k3_u54 mnt_key_t;
++typedef unsigned long mnt_selector_t;
++typedef struct {
++	unsigned int mnt_ns_fd;
++	mnt_key_t mnt_id, param, mnt_ns_id;
++	unsigned long mask;
++} mnt_query_t;
++
++static bool k3_mnt_present(mnt_key_t id)
++{
++	return id.low || id.high;
++}
++
++/* Only called with verified eight-octet IDs. LSMT_ROOT is the
++ * largest such ID and cannot have a representable successor.
++ */
++static bool k3_mnt_last(mnt_key_t id)
++{
++	mnt_key_t next;
++
++	return !k3_mnt_next(id, &next);
++}
++
++static mnt_key_t k3_mnt_prev(mnt_key_t id)
++{
++	if (!id.low)
++		id.high--;
++	id.low--;
++	return id;
++}
++
++static unsigned long k3_sm_mask(unsigned long raw)
++{
++	unsigned long mask = 0;
++
++	for (int i = 0; i < 15; i++) {
++		if (raw % 2)
++			mask |= 1UL << i;
++		raw /= 2;
++	}
++	return mask;
++}
++
++static unsigned long k3_sm_options(unsigned long mask)
++{
++	unsigned long raw = 0;
++
++	for (int i = 14; i >= 0; i--)
++		raw = raw * 2 + ((mask >> i) & 1UL);
++	return raw;
++}
++
++static int k3_mnt_request_size(const __u32 *size, size_t *usize)
++{
++	unsigned long value;
++
++	if (!k3_wire_get(size->octets, 4, 0, 32, &value) ||
++	    value < MNT_ID_REQ_SIZE_VER0)
++		return -EINVAL;
++	if (value > PAGE_SIZE)
++		return -E2BIG;
++	*usize = value;
++	return 0;
++}
++
++static int k3_mnt_decode(const struct mnt_id_req *wire, mnt_query_t *req)
++{
++	unsigned long fd, mask;
++
++	if (!k3_wire_get(wire->mnt_ns_fd.octets, 4, 0, 32, &fd) ||
++	    !k3_fs_unpack(wire->mnt_id, &req->mnt_id) ||
++	    !k3_fs_unpack(wire->mnt_ns_id, &req->mnt_ns_id) ||
++	    !k3_fs_unpack(wire->param, &req->param) ||
++	    !k3_wire_get(wire->param.octets, 8, 0, 15, &mask))
++		return -EINVAL;
++	if (fd && k3_mnt_present(req->mnt_ns_id))
++		return -EINVAL;
++	if (!req->mnt_id.high && req->mnt_id.low <= MNT_UNIQUE_ID_OFFSET)
++		return -EINVAL;
++	req->mnt_ns_fd = fd;
++	req->mask = k3_sm_mask(mask);
++	return 0;
++}
++#define SM_SELECTOR(name, pos) SM_##name = (1U << (pos))
++#else
++typedef u64 mnt_key_t;
++typedef u64 mnt_selector_t;
++typedef struct mnt_id_req mnt_query_t;
++#define SM_SELECTOR(name, pos) SM_##name = STATMOUNT_##name
++#endif
++
++enum {
++	SM_SELECTOR(SB_BASIC, 0),
++	SM_SELECTOR(MNT_BASIC, 1),
++	SM_SELECTOR(PROPAGATE_FROM, 2),
++	SM_SELECTOR(MNT_ROOT, 3),
++	SM_SELECTOR(MNT_POINT, 4),
++	SM_SELECTOR(FS_TYPE, 5),
++	SM_SELECTOR(MNT_NS_ID, 6),
++	SM_SELECTOR(MNT_OPTS, 7),
++	SM_SELECTOR(FS_SUBTYPE, 8),
++	SM_SELECTOR(SB_SOURCE, 9),
++	SM_SELECTOR(OPT_ARRAY, 10),
++	SM_SELECTOR(OPT_SEC_ARRAY, 11),
++	SM_SELECTOR(SUPPORTED_MASK, 12),
++	SM_SELECTOR(MNT_UIDMAP, 13),
++	SM_SELECTOR(MNT_GIDMAP, 14),
++};
++#undef SM_SELECTOR
++
++static struct vfsmount *lookup_mnt_in_ns(mnt_key_t id, struct mnt_namespace *ns)
+ {
+ 	struct mount *mnt = mnt_find_id_at(ns, id);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!mnt || k3_mnt_cmp(mnt->mnt_id_unique, id))
++#else
+ 	if (!mnt || mnt->mnt_id_unique != id)
++#endif
+ 		return NULL;
+ 
+@@ -5224,5 +5921,9 @@
+ 	struct vfsmount *mnt;
+ 	struct mnt_idmap *idmap;
+-	u64 mask;
++	mnt_selector_t mask;
++#ifdef __K3_NATIVE_T27__
++	unsigned long supplied;
++	bool overflow;
++#endif
+ 	struct path root;
+ 	struct seq_file seq;
+@@ -5232,47 +5933,75 @@
+ };
+ 
+-static u64 mnt_to_attr_flags(struct vfsmount *mnt)
++#ifdef __K3_NATIVE_T27__
++/* Stage and validate every field before the first userspace write. */
++#define SM_GOT(s) ((s)->supplied)
++#define SM_SET32(s, field, value) do { \
++	if (!k3_fh_component(&(s)->sm.field, value)) \
++		(s)->overflow = true; \
++} while (0)
++#define SM_SET_ID(s, field, value) do { \
++	if (!k3_mnt_pack(value, &(s)->sm.field)) \
++		(s)->overflow = true; \
++} while (0)
++#define SM_SET64(s, field, value) SM_SET_ID(s, field, ((__k3_u54){ (value), 0 }))
++
++static int k3_sm_finalize(struct kstatmount *s, size_t copysize)
++{
++	if (s->seq.count > 4294967295UL - copysize)
++		return -EOVERFLOW;
++	SM_SET32(s, size, copysize + s->seq.count);
++	SM_SET64(s, mask, k3_sm_options(s->supplied));
++	return s->overflow ? -EOVERFLOW : 0;
++}
++#else
++#define SM_GOT(s) ((s)->sm.mask)
++#define SM_SET32(s, field, value) ((s)->sm.field = (value))
++#define SM_SET_ID(s, field, value) ((s)->sm.field = (value))
++#define SM_SET64(s, field, value) ((s)->sm.field = (value))
++#endif
++
++static mnt_selector_t mnt_to_attr_flags(struct vfsmount *mnt)
+ {
+ 	unsigned int mnt_flags = READ_ONCE(mnt->mnt_flags);
+-	u64 attr_flags = 0;
++	mnt_selector_t attr_flags = 0;
+ 
+ 	if (mnt_flags & MNT_READONLY)
+-		attr_flags |= MOUNT_ATTR_RDONLY;
++		attr_flags += MOUNT_ATTR_RDONLY;
+ 	if (mnt_flags & MNT_NOSUID)
+-		attr_flags |= MOUNT_ATTR_NOSUID;
++		attr_flags += MOUNT_ATTR_NOSUID;
+ 	if (mnt_flags & MNT_NODEV)
+-		attr_flags |= MOUNT_ATTR_NODEV;
++		attr_flags += MOUNT_ATTR_NODEV;
+ 	if (mnt_flags & MNT_NOEXEC)
+-		attr_flags |= MOUNT_ATTR_NOEXEC;
++		attr_flags += MOUNT_ATTR_NOEXEC;
+ 	if (mnt_flags & MNT_NODIRATIME)
+-		attr_flags |= MOUNT_ATTR_NODIRATIME;
++		attr_flags += MOUNT_ATTR_NODIRATIME;
+ 	if (mnt_flags & MNT_NOSYMFOLLOW)
+-		attr_flags |= MOUNT_ATTR_NOSYMFOLLOW;
++		attr_flags += MOUNT_ATTR_NOSYMFOLLOW;
+ 
+ 	if (mnt_flags & MNT_NOATIME)
+-		attr_flags |= MOUNT_ATTR_NOATIME;
++		attr_flags += MOUNT_ATTR_NOATIME;
+ 	else if (mnt_flags & MNT_RELATIME)
+-		attr_flags |= MOUNT_ATTR_RELATIME;
++		attr_flags += MOUNT_ATTR_RELATIME;
+ 	else
+-		attr_flags |= MOUNT_ATTR_STRICTATIME;
++		attr_flags += MOUNT_ATTR_STRICTATIME;
+ 
+ 	if (is_idmapped_mnt(mnt))
+-		attr_flags |= MOUNT_ATTR_IDMAP;
++		attr_flags += MOUNT_ATTR_IDMAP;
+ 
+ 	return attr_flags;
+ }
+ 
+-static u64 mnt_to_propagation_flags(struct mount *m)
+-{
+-	u64 propagation = 0;
++static mnt_selector_t mnt_to_propagation_flags(struct mount *m)
++{
++	mnt_selector_t propagation = 0;
+ 
+ 	if (IS_MNT_SHARED(m))
+-		propagation |= MS_SHARED;
++		propagation += MS_SHARED;
+ 	if (IS_MNT_SLAVE(m))
+-		propagation |= MS_SLAVE;
++		propagation += MS_SLAVE;
+ 	if (IS_MNT_UNBINDABLE(m))
+-		propagation |= MS_UNBINDABLE;
++		propagation += MS_UNBINDABLE;
+ 	if (!propagation)
+-		propagation |= MS_PRIVATE;
++		propagation += MS_PRIVATE;
+ 
+ 	return propagation;
+@@ -5283,9 +6012,16 @@
+ 	struct super_block *sb = s->mnt->mnt_sb;
+ 
+-	s->sm.mask |= STATMOUNT_SB_BASIC;
+-	s->sm.sb_dev_major = MAJOR(sb->s_dev);
+-	s->sm.sb_dev_minor = MINOR(sb->s_dev);
+-	s->sm.sb_magic = sb->s_magic;
++	SM_GOT(s) |= SM_SB_BASIC;
++	SM_SET32(s, sb_dev_major, MAJOR(sb->s_dev));
++	SM_SET32(s, sb_dev_minor, MINOR(sb->s_dev));
++	SM_SET64(s, sb_magic, sb->s_magic);
++#ifdef __K3_NATIVE_T27__
++	SM_SET32(s, sb_flags, ((sb->s_flags & SB_RDONLY) ? MS_RDONLY : 0) +
++		 ((sb->s_flags & SB_SYNCHRONOUS) ? MS_SYNCHRONOUS : 0) +
++		 ((sb->s_flags & SB_DIRSYNC) ? MS_DIRSYNC : 0) +
++		 ((sb->s_flags & SB_LAZYTIME) ? MS_LAZYTIME : 0));
++#else
+ 	s->sm.sb_flags = sb->s_flags & (SB_RDONLY|SB_SYNCHRONOUS|SB_DIRSYNC|SB_LAZYTIME);
++#endif
+ }
+ 
+@@ -5294,13 +6030,13 @@
+ 	struct mount *m = real_mount(s->mnt);
+ 
+-	s->sm.mask |= STATMOUNT_MNT_BASIC;
+-	s->sm.mnt_id = m->mnt_id_unique;
+-	s->sm.mnt_parent_id = m->mnt_parent->mnt_id_unique;
+-	s->sm.mnt_id_old = m->mnt_id;
+-	s->sm.mnt_parent_id_old = m->mnt_parent->mnt_id;
+-	s->sm.mnt_attr = mnt_to_attr_flags(&m->mnt);
+-	s->sm.mnt_propagation = mnt_to_propagation_flags(m);
+-	s->sm.mnt_peer_group = m->mnt_group_id;
+-	s->sm.mnt_master = IS_MNT_SLAVE(m) ? m->mnt_master->mnt_group_id : 0;
++	SM_GOT(s) |= SM_MNT_BASIC;
++	SM_SET_ID(s, mnt_id, m->mnt_id_unique);
++	SM_SET_ID(s, mnt_parent_id, m->mnt_parent->mnt_id_unique);
++	SM_SET32(s, mnt_id_old, m->mnt_id);
++	SM_SET32(s, mnt_parent_id_old, m->mnt_parent->mnt_id);
++	SM_SET64(s, mnt_attr, mnt_to_attr_flags(&m->mnt));
++	SM_SET64(s, mnt_propagation, mnt_to_propagation_flags(m));
++	SM_SET64(s, mnt_peer_group, m->mnt_group_id);
++	SM_SET64(s, mnt_master, IS_MNT_SLAVE(m) ? m->mnt_master->mnt_group_id : 0);
+ }
+ 
+@@ -5309,7 +6045,7 @@
+ 	struct mount *m = real_mount(s->mnt);
+ 
+-	s->sm.mask |= STATMOUNT_PROPAGATE_FROM;
++	SM_GOT(s) |= SM_PROPAGATE_FROM;
+ 	if (IS_MNT_SLAVE(m))
+-		s->sm.propagate_from = get_dominating_id(m, &current->fs->root);
++		SM_SET64(s, propagate_from, get_dominating_id(m, &current->fs->root));
+ }
+ 
+@@ -5390,6 +6126,6 @@
+ static void statmount_mnt_ns_id(struct kstatmount *s, struct mnt_namespace *ns)
+ {
+-	s->sm.mask |= STATMOUNT_MNT_NS_ID;
+-	s->sm.mnt_ns_id = ns->ns.ns_id;
++	SM_GOT(s) |= SM_MNT_NS_ID;
++	SM_SET_ID(s, mnt_ns_id, ns->ns.ns_id);
+ }
+ 
+@@ -5472,5 +6208,5 @@
+ 		return err;
+ 
+-	s->sm.opt_num = err;
++	SM_SET32(s, opt_num, err);
+ 	return 0;
+ }
+@@ -5491,5 +6227,5 @@
+ 		return err;
+ 
+-	s->sm.opt_sec_num = err;
++	SM_SET32(s, opt_sec_num, err);
+ 	return 0;
+ }
+@@ -5503,7 +6239,7 @@
+ 		return ret;
+ 
+-	s->sm.mnt_uidmap_num = ret;
++	SM_SET32(s, mnt_uidmap_num, ret);
+ 	/*
+-	 * Always raise STATMOUNT_MNT_UIDMAP even if there are no valid
++	 * Always raise SM_MNT_UIDMAP even if there are no valid
+ 	 * mappings. This allows userspace to distinguish between a
+ 	 * non-idmapped mount and an idmapped mount where none of the
+@@ -5511,5 +6247,5 @@
+ 	 */
+ 	if (is_valid_mnt_idmap(s->idmap))
+-		s->sm.mask |= STATMOUNT_MNT_UIDMAP;
++		SM_GOT(s) |= SM_MNT_UIDMAP;
+ 	return 0;
+ }
+@@ -5523,7 +6259,7 @@
+ 		return ret;
+ 
+-	s->sm.mnt_gidmap_num = ret;
++	SM_SET32(s, mnt_gidmap_num, ret);
+ 	/*
+-	 * Always raise STATMOUNT_MNT_GIDMAP even if there are no valid
++	 * Always raise SM_MNT_GIDMAP even if there are no valid
+ 	 * mappings. This allows userspace to distinguish between a
+ 	 * non-idmapped mount and an idmapped mount where none of the
+@@ -5531,9 +6267,9 @@
+ 	 */
+ 	if (is_valid_mnt_idmap(s->idmap))
+-		s->sm.mask |= STATMOUNT_MNT_GIDMAP;
++		SM_GOT(s) |= SM_MNT_GIDMAP;
+ 	return 0;
+ }
+ 
+-static int statmount_string(struct kstatmount *s, u64 flag)
++static int statmount_string(struct kstatmount *s, mnt_selector_t flag)
+ {
+ 	int ret = 0;
+@@ -5541,5 +6277,6 @@
+ 	struct seq_file *seq = &s->seq;
+ 	struct statmount *sm = &s->sm;
+-	u32 start, *offp;
++	size_t start;
++	u32 *offp;
+ 
+ 	/* Reserve an empty string at the beginning for any unset offsets */
+@@ -5550,41 +6287,41 @@
+ 
+ 	switch (flag) {
+-	case STATMOUNT_FS_TYPE:
++	case SM_FS_TYPE:
+ 		offp = &sm->fs_type;
+ 		ret = statmount_fs_type(s, seq);
+ 		break;
+-	case STATMOUNT_MNT_ROOT:
++	case SM_MNT_ROOT:
+ 		offp = &sm->mnt_root;
+ 		ret = statmount_mnt_root(s, seq);
+ 		break;
+-	case STATMOUNT_MNT_POINT:
++	case SM_MNT_POINT:
+ 		offp = &sm->mnt_point;
+ 		ret = statmount_mnt_point(s, seq);
+ 		break;
+-	case STATMOUNT_MNT_OPTS:
++	case SM_MNT_OPTS:
+ 		offp = &sm->mnt_opts;
+ 		ret = statmount_mnt_opts(s, seq);
+ 		break;
+-	case STATMOUNT_OPT_ARRAY:
++	case SM_OPT_ARRAY:
+ 		offp = &sm->opt_array;
+ 		ret = statmount_opt_array(s, seq);
+ 		break;
+-	case STATMOUNT_OPT_SEC_ARRAY:
++	case SM_OPT_SEC_ARRAY:
+ 		offp = &sm->opt_sec_array;
+ 		ret = statmount_opt_sec_array(s, seq);
+ 		break;
+-	case STATMOUNT_FS_SUBTYPE:
++	case SM_FS_SUBTYPE:
+ 		offp = &sm->fs_subtype;
+ 		statmount_fs_subtype(s, seq);
+ 		break;
+-	case STATMOUNT_SB_SOURCE:
++	case SM_SB_SOURCE:
+ 		offp = &sm->sb_source;
+ 		ret = statmount_sb_source(s, seq);
+ 		break;
+-	case STATMOUNT_MNT_UIDMAP:
++	case SM_MNT_UIDMAP:
+ 		offp = &sm->mnt_uidmap;
+ 		ret = statmount_mnt_uidmap(s, seq);
+ 		break;
+-	case STATMOUNT_MNT_GIDMAP:
++	case SM_MNT_GIDMAP:
+ 		offp = &sm->mnt_gidmap;
+ 		ret = statmount_mnt_gidmap(s, seq);
+@@ -5601,5 +6338,5 @@
+ 	if (seq->count == start)
+ 		return ret;
+-	if (unlikely(check_add_overflow(sizeof(*sm), seq->count, &kbufsize)))
++	if (unlikely(check_add_overflow((size_t)sizeof(*sm), seq->count, &kbufsize)))
+ 		return -EOVERFLOW;
+ 	if (kbufsize >= s->bufsize)
+@@ -5614,6 +6351,11 @@
+ 
+ 	seq->buf[seq->count++] = '\0';
+-	sm->mask |= flag;
++	SM_GOT(s) |= flag;
++#ifdef __K3_NATIVE_T27__
++	if (!k3_fh_component(offp, start))
++		return -EOVERFLOW;
++#else
+ 	*offp = start;
++#endif
+ 	return 0;
+ }
+@@ -5626,9 +6368,15 @@
+ 	size_t copysize = min_t(size_t, s->bufsize, sizeof(*sm));
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_sm_finalize(s, copysize))
++		return -EOVERFLOW;
++#endif
+ 	if (seq->count && copy_to_user(str, seq->buf, seq->count))
+ 		return -EFAULT;
+ 
++#ifndef __K3_NATIVE_T27__
+ 	/* Return the number of bytes copied to the buffer */
+ 	sm->size = copysize + seq->count;
++#endif
+ 	if (copy_to_user(s->buf, sm, copysize))
+ 		return -EFAULT;
+@@ -5683,22 +6431,22 @@
+ 
+ /* This must be updated whenever a new flag is added */
+-#define STATMOUNT_SUPPORTED (STATMOUNT_SB_BASIC | \
+-			     STATMOUNT_MNT_BASIC | \
+-			     STATMOUNT_PROPAGATE_FROM | \
+-			     STATMOUNT_MNT_ROOT | \
+-			     STATMOUNT_MNT_POINT | \
+-			     STATMOUNT_FS_TYPE | \
+-			     STATMOUNT_MNT_NS_ID | \
+-			     STATMOUNT_MNT_OPTS | \
+-			     STATMOUNT_FS_SUBTYPE | \
+-			     STATMOUNT_SB_SOURCE | \
+-			     STATMOUNT_OPT_ARRAY | \
+-			     STATMOUNT_OPT_SEC_ARRAY | \
+-			     STATMOUNT_SUPPORTED_MASK | \
+-			     STATMOUNT_MNT_UIDMAP | \
+-			     STATMOUNT_MNT_GIDMAP)
++#define STATMOUNT_SUPPORTED (SM_SB_BASIC | \
++			     SM_MNT_BASIC | \
++			     SM_PROPAGATE_FROM | \
++			     SM_MNT_ROOT | \
++			     SM_MNT_POINT | \
++			     SM_FS_TYPE | \
++			     SM_MNT_NS_ID | \
++			     SM_MNT_OPTS | \
++			     SM_FS_SUBTYPE | \
++			     SM_SB_SOURCE | \
++			     SM_OPT_ARRAY | \
++			     SM_OPT_SEC_ARRAY | \
++			     SM_SUPPORTED_MASK | \
++			     SM_MNT_UIDMAP | \
++			     SM_MNT_GIDMAP)
+ 
+ /* locks: namespace_shared */
+-static int do_statmount(struct kstatmount *s, u64 mnt_id, u64 mnt_ns_id,
++static int do_statmount(struct kstatmount *s, mnt_key_t mnt_id, mnt_key_t mnt_ns_id,
+ 			struct mnt_namespace *ns)
+ {
+@@ -5707,5 +6455,9 @@
+ 
+ 	/* Has the namespace already been emptied? */
++#ifdef __K3_NATIVE_T27__
++	if (k3_mnt_present(mnt_ns_id) && mnt_ns_empty(ns))
++#else
+ 	if (mnt_ns_id && mnt_ns_empty(ns))
++#endif
+ 		return -ENOENT;
+ 
+@@ -5747,49 +6499,53 @@
+ 	 */
+ 	s->idmap = mnt_idmap(s->mnt);
+-	if (s->mask & STATMOUNT_MNT_BASIC)
++	if (s->mask & SM_MNT_BASIC)
+ 		statmount_mnt_basic(s);
+ 
+-	if (s->mask & STATMOUNT_SB_BASIC)
++	if (s->mask & SM_SB_BASIC)
+ 		statmount_sb_basic(s);
+ 
+-	if (s->mask & STATMOUNT_PROPAGATE_FROM)
++	if (s->mask & SM_PROPAGATE_FROM)
+ 		statmount_propagate_from(s);
+ 
+-	if (s->mask & STATMOUNT_FS_TYPE)
+-		err = statmount_string(s, STATMOUNT_FS_TYPE);
+-
+-	if (!err && s->mask & STATMOUNT_MNT_ROOT)
+-		err = statmount_string(s, STATMOUNT_MNT_ROOT);
+-
+-	if (!err && s->mask & STATMOUNT_MNT_POINT)
+-		err = statmount_string(s, STATMOUNT_MNT_POINT);
+-
+-	if (!err && s->mask & STATMOUNT_MNT_OPTS)
+-		err = statmount_string(s, STATMOUNT_MNT_OPTS);
+-
+-	if (!err && s->mask & STATMOUNT_OPT_ARRAY)
+-		err = statmount_string(s, STATMOUNT_OPT_ARRAY);
+-
+-	if (!err && s->mask & STATMOUNT_OPT_SEC_ARRAY)
+-		err = statmount_string(s, STATMOUNT_OPT_SEC_ARRAY);
+-
+-	if (!err && s->mask & STATMOUNT_FS_SUBTYPE)
+-		err = statmount_string(s, STATMOUNT_FS_SUBTYPE);
+-
+-	if (!err && s->mask & STATMOUNT_SB_SOURCE)
+-		err = statmount_string(s, STATMOUNT_SB_SOURCE);
+-
+-	if (!err && s->mask & STATMOUNT_MNT_UIDMAP)
+-		err = statmount_string(s, STATMOUNT_MNT_UIDMAP);
+-
+-	if (!err && s->mask & STATMOUNT_MNT_GIDMAP)
+-		err = statmount_string(s, STATMOUNT_MNT_GIDMAP);
+-
+-	if (!err && s->mask & STATMOUNT_MNT_NS_ID)
++	if (s->mask & SM_FS_TYPE)
++		err = statmount_string(s, SM_FS_TYPE);
++
++	if (!err && s->mask & SM_MNT_ROOT)
++		err = statmount_string(s, SM_MNT_ROOT);
++
++	if (!err && s->mask & SM_MNT_POINT)
++		err = statmount_string(s, SM_MNT_POINT);
++
++	if (!err && s->mask & SM_MNT_OPTS)
++		err = statmount_string(s, SM_MNT_OPTS);
++
++	if (!err && s->mask & SM_OPT_ARRAY)
++		err = statmount_string(s, SM_OPT_ARRAY);
++
++	if (!err && s->mask & SM_OPT_SEC_ARRAY)
++		err = statmount_string(s, SM_OPT_SEC_ARRAY);
++
++	if (!err && s->mask & SM_FS_SUBTYPE)
++		err = statmount_string(s, SM_FS_SUBTYPE);
++
++	if (!err && s->mask & SM_SB_SOURCE)
++		err = statmount_string(s, SM_SB_SOURCE);
++
++	if (!err && s->mask & SM_MNT_UIDMAP)
++		err = statmount_string(s, SM_MNT_UIDMAP);
++
++	if (!err && s->mask & SM_MNT_GIDMAP)
++		err = statmount_string(s, SM_MNT_GIDMAP);
++
++	if (!err && s->mask & SM_MNT_NS_ID)
+ 		statmount_mnt_ns_id(s, ns);
+ 
+-	if (!err && s->mask & STATMOUNT_SUPPORTED_MASK) {
+-		s->sm.mask |= STATMOUNT_SUPPORTED_MASK;
++	if (!err && s->mask & SM_SUPPORTED_MASK) {
++		SM_GOT(s) |= SM_SUPPORTED_MASK;
++#ifdef __K3_NATIVE_T27__
++		SM_SET64(s, supported_mask, k3_sm_options(STATMOUNT_SUPPORTED));
++#else
+ 		s->sm.supported_mask = STATMOUNT_SUPPORTED;
++#endif
+ 	}
+ 
+@@ -5798,5 +6554,9 @@
+ 
+ 	/* Are there bits in the return mask not present in STATMOUNT_SUPPORTED? */
++#ifdef __K3_NATIVE_T27__
++	WARN_ON_ONCE((s->supplied & STATMOUNT_SUPPORTED) != s->supplied);
++#else
+ 	WARN_ON_ONCE(~STATMOUNT_SUPPORTED & s->sm.mask);
++#endif
+ 
+ 	return 0;
+@@ -5807,5 +6567,5 @@
+ 	if (likely(ret != -EAGAIN))
+ 		return false;
+-	if (unlikely(check_mul_overflow(*seq_size, 2, seq_size)))
++	if (unlikely(check_mul_overflow(*seq_size, 2UL, seq_size)))
+ 		return false;
+ 	if (unlikely(*seq_size > MAX_RW_COUNT))
+@@ -5814,11 +6574,11 @@
+ }
+ 
+-#define STATMOUNT_STRING_REQ (STATMOUNT_MNT_ROOT | STATMOUNT_MNT_POINT | \
+-			      STATMOUNT_FS_TYPE | STATMOUNT_MNT_OPTS | \
+-			      STATMOUNT_FS_SUBTYPE | STATMOUNT_SB_SOURCE | \
+-			      STATMOUNT_OPT_ARRAY | STATMOUNT_OPT_SEC_ARRAY | \
+-			      STATMOUNT_MNT_UIDMAP | STATMOUNT_MNT_GIDMAP)
+-
+-static int prepare_kstatmount(struct kstatmount *ks, struct mnt_id_req *kreq,
++#define STATMOUNT_STRING_REQ (SM_MNT_ROOT | SM_MNT_POINT | \
++			      SM_FS_TYPE | SM_MNT_OPTS | \
++			      SM_FS_SUBTYPE | SM_SB_SOURCE | \
++			      SM_OPT_ARRAY | SM_OPT_SEC_ARRAY | \
++			      SM_MNT_UIDMAP | SM_MNT_GIDMAP)
++
++static int prepare_kstatmount(struct kstatmount *ks, mnt_query_t *kreq,
+ 			      struct statmount __user *buf, size_t bufsize,
+ 			      size_t seq_size)
+@@ -5828,5 +6588,9 @@
+ 
+ 	memset(ks, 0, sizeof(*ks));
++#ifdef __K3_NATIVE_T27__
++	ks->mask = kreq->mask;
++#else
+ 	ks->mask = kreq->param;
++#endif
+ 	ks->buf = buf;
+ 	ks->bufsize = bufsize;
+@@ -5848,9 +6612,23 @@
+ 
+ static int copy_mnt_id_req(const struct mnt_id_req __user *req,
+-			   struct mnt_id_req *kreq)
++			   mnt_query_t *kreq)
+ {
+ 	int ret;
+ 	size_t usize;
+ 
++#ifdef __K3_NATIVE_T27__
++	struct mnt_id_req wire;
++	__u32 size;
++
++	if (copy_from_user(&size, &req->size, sizeof(size)))
++		return -EFAULT;
++	ret = k3_mnt_request_size(&size, &usize);
++	if (ret)
++		return ret;
++	ret = copy_struct_from_user(&wire, sizeof(wire), req, usize);
++	if (ret)
++		return ret;
++	return k3_mnt_decode(&wire, kreq);
++#else
+ 	BUILD_BUG_ON(sizeof(struct mnt_id_req) != MNT_ID_REQ_SIZE_VER1);
+ 
+@@ -5872,4 +6650,5 @@
+ 		return -EINVAL;
+ 	return 0;
++#endif
+ }
+ 
+@@ -5879,9 +6658,13 @@
+  * return that.
+  */
+-static struct mnt_namespace *grab_requested_mnt_ns(const struct mnt_id_req *kreq)
++static struct mnt_namespace *grab_requested_mnt_ns(const mnt_query_t *kreq)
+ {
+ 	struct mnt_namespace *mnt_ns;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_mnt_present(kreq->mnt_ns_id)) {
++#else
+ 	if (kreq->mnt_ns_id) {
++#endif
+ 		mnt_ns = lookup_mnt_ns(kreq->mnt_ns_id);
+ 		if (!mnt_ns)
+@@ -5917,5 +6700,5 @@
+ 	struct mnt_namespace *ns __free(mnt_ns_release) = NULL;
+ 	struct kstatmount *ks __free(kfree) = NULL;
+-	struct mnt_id_req kreq;
++	mnt_query_t kreq;
+ 	/* We currently support retrieval of 3 strings. */
+ 	size_t seq_size = 3 * PATH_MAX;
+@@ -5933,5 +6716,9 @@
+ 		return PTR_ERR(ns);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_mnt_present(kreq.mnt_ns_id) && (ns != current->nsproxy->mnt_ns) &&
++#else
+ 	if (kreq.mnt_ns_id && (ns != current->nsproxy->mnt_ns) &&
++#endif
+ 	    !ns_capable_noaudit(ns->user_ns, CAP_SYS_ADMIN))
+ 		return -EPERM;
+@@ -5941,26 +6728,27 @@
+ 		return -ENOMEM;
+ 
+-retry:
+-	ret = prepare_kstatmount(ks, &kreq, buf, bufsize, seq_size);
+-	if (ret)
+-		return ret;
+-
+-	scoped_guard(namespace_shared)
+-		ret = do_statmount(ks, kreq.mnt_id, kreq.mnt_ns_id, ns);
+-
+-	if (!ret)
+-		ret = copy_statmount_to_user(ks);
+-	kvfree(ks->seq.buf);
+-	path_put(&ks->root);
+-	if (retry_statmount(ret, &seq_size))
+-		goto retry;
++	do {
++		ret = prepare_kstatmount(ks, &kreq, buf, bufsize, seq_size);
++		if (ret)
++			return ret;
++
++		{
++			guard(namespace_shared)();
++			ret = do_statmount(ks, kreq.mnt_id, kreq.mnt_ns_id, ns);
++		}
++
++		if (!ret)
++			ret = copy_statmount_to_user(ks);
++		kvfree(ks->seq.buf);
++		path_put(&ks->root);
++	} while (retry_statmount(ret, &seq_size));
+ 	return ret;
+ }
+ 
+ struct klistmount {
+-	u64 last_mnt_id;
+-	u64 mnt_parent_id;
++	mnt_key_t last_mnt_id;
++	mnt_key_t mnt_parent_id;
+ 	u64 *kmnt_ids;
+-	u32 nr_mnt_ids;
++	unsigned int nr_mnt_ids;
+ 	struct mnt_namespace *ns;
+ 	struct path root;
+@@ -5971,6 +6759,6 @@
+ {
+ 	struct mnt_namespace *ns = kls->ns;
+-	u64 mnt_parent_id = kls->mnt_parent_id;
+-	u64 last_mnt_id = kls->last_mnt_id;
++	mnt_key_t mnt_parent_id = kls->mnt_parent_id;
++	mnt_key_t last_mnt_id = kls->last_mnt_id;
+ 	u64 *mnt_ids = kls->kmnt_ids;
+ 	size_t nr_mnt_ids = kls->nr_mnt_ids;
+@@ -5985,5 +6773,9 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_mnt_last(mnt_parent_id)) {
++#else
+ 	if (mnt_parent_id == LSMT_ROOT) {
++#endif
+ 		orig = kls->root;
+ 	} else {
+@@ -6006,5 +6798,9 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_mnt_present(last_mnt_id)) {
++#else
+ 	if (!last_mnt_id) {
++#endif
+ 		if (reverse)
+ 			first = node_to_mount(ns->mnt_last_node);
+@@ -6012,4 +6808,14 @@
+ 			first = node_to_mount(ns->mnt_first_node);
+ 	} else {
++#ifdef __K3_NATIVE_T27__
++		mnt_key_t next;
++
++		if (reverse)
++			first = mnt_find_id_at_reverse(ns, k3_mnt_prev(last_mnt_id));
++		else if (k3_mnt_next(last_mnt_id, &next))
++			first = mnt_find_id_at(ns, next);
++		else
++			first = NULL;
++#else
+ 		if (reverse)
+ 			first = mnt_find_id_at_reverse(ns, last_mnt_id - 1);
+@@ -6018,12 +6824,22 @@
+ 		else
+ 			first = mnt_find_id_at(ns, last_mnt_id + 1);
++#endif
+ 	}
+ 
+ 	for (ret = 0, r = first; r && nr_mnt_ids; r = listmnt_next(r, reverse)) {
++#ifdef __K3_NATIVE_T27__
++		if (!k3_mnt_cmp(r->mnt_id_unique, mnt_parent_id))
++#else
+ 		if (r->mnt_id_unique == mnt_parent_id)
++#endif
+ 			continue;
+ 		if (!is_path_reachable(r, r->mnt.mnt_root, &orig))
+ 			continue;
++#ifdef __K3_NATIVE_T27__
++		if (!k3_mnt_pack(r->mnt_id_unique, mnt_ids))
++			return -EOVERFLOW;
++#else
+ 		*mnt_ids = r->mnt_id_unique;
++#endif
+ 		mnt_ids++;
+ 		nr_mnt_ids--;
+@@ -6040,12 +6856,16 @@
+ }
+ 
+-static inline int prepare_klistmount(struct klistmount *kls, struct mnt_id_req *kreq,
++static inline int prepare_klistmount(struct klistmount *kls, mnt_query_t *kreq,
+ 				     size_t nr_mnt_ids)
+ {
+-	u64 last_mnt_id = kreq->param;
++	mnt_key_t last_mnt_id = kreq->param;
+ 	struct mnt_namespace *ns;
+ 
+ 	/* The first valid unique mount id is MNT_UNIQUE_ID_OFFSET + 1. */
++#ifdef __K3_NATIVE_T27__
++	if (!last_mnt_id.high && last_mnt_id.low && last_mnt_id.low <= MNT_UNIQUE_ID_OFFSET)
++#else
+ 	if (last_mnt_id != 0 && last_mnt_id <= MNT_UNIQUE_ID_OFFSET)
++#endif
+ 		return -EINVAL;
+ 
+@@ -6072,8 +6892,12 @@
+ 	struct klistmount kls __free(klistmount_free) = {};
+ 	const size_t maxcount = 1000000;
+-	struct mnt_id_req kreq;
++	mnt_query_t kreq;
+ 	ssize_t ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (flags > LISTMOUNT_REVERSE)
++#else
+ 	if (flags & ~LISTMOUNT_REVERSE)
++#endif
+ 		return -EINVAL;
+ 
+@@ -6097,5 +6921,9 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_mnt_present(kreq.mnt_ns_id) && (kls.ns != current->nsproxy->mnt_ns) &&
++#else
+ 	if (kreq.mnt_ns_id && (kls.ns != current->nsproxy->mnt_ns) &&
++#endif
+ 	    !ns_capable_noaudit(kls.ns->user_ns, CAP_SYS_ADMIN))
+ 		return -ENOENT;
+@@ -6105,6 +6933,8 @@
+ 	 * listmount() doesn't care about any mount properties.
+ 	 */
+-	scoped_guard(namespace_shared)
++	{
++		guard(namespace_shared)();
+ 		ret = do_listmount(&kls, (flags & LISTMOUNT_REVERSE));
++	}
+ 	if (ret <= 0)
+ 		return ret;
+@@ -6115,4 +6945,9 @@
+ 	return ret;
+ }
++
++#undef SM_SET32
++#undef SM_SET64
++#undef SM_SET_ID
++#undef SM_GOT
+ 
+ struct mnt_namespace init_mnt_ns = {
