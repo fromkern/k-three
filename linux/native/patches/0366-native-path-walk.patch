@@ -1,0 +1,905 @@
+--- a/include/linux/stringhash.h
++++ b/include/linux/stringhash.h
+@@ -53,5 +53,9 @@
+ static inline unsigned int end_name_hash(unsigned long hash)
+ {
++#ifdef __K3_NATIVE_T27__
++	return hash_long(hash, 27);
++#else
+ 	return hash_long(hash, 32);
++#endif
+ }
+ 
+@@ -66,4 +70,15 @@
+ extern unsigned int __pure full_name_hash(const void *salt, const char *, unsigned int);
+ 
++#ifdef __K3_NATIVE_T27__
++/* Match the two independent T27 fields in struct qstr. */
++struct k3_hashlen {
++	unsigned int hash;
++	unsigned int len;
++};
++#define hashlen_hash(pair) ((pair).hash)
++#define hashlen_len(pair) ((pair).len)
++#define hashlen_create(h, n) ((struct k3_hashlen){ (h), (n) })
++extern struct k3_hashlen __pure hashlen_string(const void *salt, const char *name);
++#else
+ /*
+  * A hash_len is a u64 with the hash of a string in the low
+@@ -76,4 +91,5 @@
+ /* Return the "hash_len" (hash and length) of a null-terminated string */
+ extern u64 __pure hashlen_string(const void *salt, const char *name);
++#endif
+ 
+ #endif	/* __LINUX_STRINGHASH_H */
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -678,4 +678,30 @@
+ 
+ #ifndef K3_NAMEI_ACCESS
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++
++static inline umode_t k3_namei_mode(umode_t mode, umode_t mask_perms, umode_t type)
++{
++	/* mode_t is the UAPI octal value, including the set-ID and sticky bits. */
++	umode_t allowed = K3_MODE_TYPE(type);
++
++	for (unsigned int bit = 1; bit <= S_ISUID; bit *= 2)
++		if (k3_abi_has(mask_perms, bit) && k3_abi_has(mode, bit))
++			allowed += bit;
++	return allowed;
++}
++
++static inline bool k3_rename_flags(unsigned int flags, unsigned int *result)
++{
++	/* Convert the published three-bit selector at syscall entry.
++	 * All subsequent VFS users, including ->rename, use BIT trits. */
++	if (flags > 7)
++		return false;
++	*result = (flags % 2 ? RENAME_NOREPLACE : 0) |
++		(flags / 2 % 2 ? RENAME_EXCHANGE : 0) |
++		(flags / 4 ? RENAME_WHITEOUT : 0);
++	return true;
++}
++#endif
+ #define EMBEDDED_LEVELS 2
+ struct nameidata {
+@@ -705,6 +731,11 @@
+ 
+ #define ND_ROOT_PRESET 1
++#ifdef __K3_NATIVE_T27__
++#define ND_ROOT_GRABBED BIT(1)
++#define ND_JUMPED BIT(2)
++#else
+ #define ND_ROOT_GRABBED 2
+ #define ND_JUMPED 4
++#endif
+ 
+ static void __set_nameidata(struct nameidata *p, int dfd, struct filename *name)
+@@ -789,5 +820,9 @@
+ static void leave_rcu(struct nameidata *nd)
+ {
++#ifdef __K3_NATIVE_T27__
++	nd->flags = k3_flags_word_clear(nd->flags, LOOKUP_RCU);
++#else
+ 	nd->flags &= ~LOOKUP_RCU;
++#endif
+ 	nd->seq = nd->next_seq = 0;
+ 	rcu_read_unlock();
+@@ -804,5 +839,9 @@
+ 		if (nd->state & ND_ROOT_GRABBED) {
+ 			path_put(&nd->root);
++#ifdef __K3_NATIVE_T27__
++			nd->state = k3_flags_word_clear(nd->state, ND_ROOT_GRABBED);
++#else
+ 			nd->state &= ~ND_ROOT_GRABBED;
++#endif
+ 		}
+ 	} else {
+@@ -1004,5 +1043,9 @@
+ 			if (!(nd->flags & LOOKUP_IS_SCOPED))
+ 				nd->root.mnt = NULL;
++#ifdef __K3_NATIVE_T27__
++		nd->flags = k3_flags_word_clear(nd->flags, LOOKUP_CACHED);
++#else
+ 		nd->flags &= ~LOOKUP_CACHED;
++#endif
+ 		if (!try_to_unlazy(nd))
+ 			return -ECHILD;
+@@ -1230,5 +1273,9 @@
+ 
+ 	/* Allowed if parent directory not sticky and world-writable. */
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(nd->dir_mode, S_ISVTX) || !k3_abi_has(nd->dir_mode, S_IWOTH))
++#else
+ 	if ((nd->dir_mode & (S_ISVTX|S_IWOTH)) != (S_ISVTX|S_IWOTH))
++#endif
+ 		return 0;
+ 
+@@ -1268,9 +1315,17 @@
+ 
+ 	/* Setuid files should not get pinned to the filesystem. */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(mode, S_ISUID))
++#else
+ 	if (mode & S_ISUID)
++#endif
+ 		return false;
+ 
+ 	/* Executable setgid files should not get pinned to the filesystem. */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(mode, S_ISGID) && k3_abi_has(mode, S_IXGRP))
++#else
+ 	if ((mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP))
++#endif
+ 		return false;
+ 
+@@ -1357,5 +1412,9 @@
+ 	vfsuid_t dir_vfsuid = nd->dir_vfsuid, i_vfsuid;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (likely(!k3_abi_has(dir_mode, S_ISVTX)))
++#else
+ 	if (likely(!(dir_mode & S_ISVTX)))
++#endif
+ 		return 0;
+ 
+@@ -1374,10 +1433,18 @@
+ 		return 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (likely(k3_abi_has(dir_mode, S_IWOTH))) {
++#else
+ 	if (likely(dir_mode & 0002)) {
++#endif
+ 		audit_log_path_denied(AUDIT_ANOM_CREAT, "sticky_create");
+ 		return -EACCES;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(dir_mode, S_IWGRP)) {
++#else
+ 	if (dir_mode & 0020) {
++#endif
+ 		if (sysctl_protected_fifos >= 2 && S_ISFIFO(inode->i_mode)) {
+ 			audit_log_path_denied(AUDIT_ANOM_CREAT,
+@@ -1900,5 +1967,9 @@
+ 
+ static inline int may_lookup(struct mnt_idmap *idmap,
++#ifdef __K3_NATIVE_T27__
++			     struct nameidata *nd)
++#else
+ 			     struct nameidata *restrict nd)
++#endif
+ {
+ 	int err, mask;
+@@ -1949,5 +2020,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++enum {WALK_TRAILING = BIT(0), WALK_MORE = BIT(1), WALK_NOFOLLOW = BIT(2)};
++#else
+ enum {WALK_TRAILING = 1, WALK_MORE = 2, WALK_NOFOLLOW = 4};
++#endif
+ 
+ static const char *pick_link(struct nameidata *nd, struct path *link,
+@@ -2224,4 +2299,7 @@
+  *   efficient population count instruction or similar.
+  */
++#if defined(__K3_NATIVE_T27__) && defined(CONFIG_DCACHE_WORD_ACCESS)
++#error K3 pathname cells require the character-at-a-time hash
++#endif
+ #ifdef CONFIG_DCACHE_WORD_ACCESS
+ 
+@@ -2334,5 +2412,9 @@
+ 
+ /* Return the "hash_len" (hash and length) of a null-terminated string */
++#ifdef __K3_NATIVE_T27__
++struct k3_hashlen hashlen_string(const void *salt, const char *name)
++#else
+ u64 hashlen_string(const void *salt, const char *name)
++#endif
+ {
+ 	unsigned long a = 0, x = 0, y = (unsigned long)salt;
+@@ -2432,5 +2514,9 @@
+ 
+ /* Return the "hash_len" (hash and length) of a null-terminated string */
++#ifdef __K3_NATIVE_T27__
++struct k3_hashlen hashlen_string(const void *salt, const char *name)
++#else
+ u64 hashlen_string(const void *salt, const char *name)
++#endif
+ {
+ 	unsigned long hash = init_name_hash(salt);
+@@ -2451,12 +2537,22 @@
+  * one character.
+  */
++#ifdef __K3_NATIVE_T27__
++#define LAST_WORD_IS_DOT LAST_DOT
++#define LAST_WORD_IS_DOTDOT LAST_DOTDOT
++#endif
+ static inline const char *hash_name(struct nameidata *nd, const char *name, unsigned long *lastword)
+ {
+ 	unsigned long hash = init_name_hash(nd->path.dentry);
++#ifdef __K3_NATIVE_T27__
++	unsigned long len = 0, c;
++#else
+ 	unsigned long len = 0, c, last = 0;
++#endif
+ 
+ 	c = (unsigned char)*name;
+ 	do {
++#ifndef __K3_NATIVE_T27__
+ 		last = (last << 8) + c;
++#endif
+ 		len++;
+ 		hash = partial_name_hash(c, hash);
+@@ -2464,8 +2560,20 @@
+ 	} while (c && c != '/');
+ 
++#ifdef __K3_NATIVE_T27__
++	/* One pathname cell need not fit an octet. Check the complete
++	 * component before classifying "." and "..". */
++	*lastword = 0;
++	if (name[0] == '.') {
++		if (len == 1)
++			*lastword = LAST_WORD_IS_DOT;
++		else if (len == 2 && name[1] == '.')
++			*lastword = LAST_WORD_IS_DOTDOT;
++	}
++#else
+ 	// This is reliable for DOT or DOTDOT, since the component
+ 	// cannot contain NUL characters - top bits being zero means
+ 	// we cannot have had any other pathnames.
+ 	*lastword = last;
++#endif
+ 	nd->last.hash = end_name_hash(hash);
+ 	nd->last.len = len;
+@@ -2518,5 +2626,5 @@
+ 			return err;
+ 
+-		nd->last.name = name;
++		nd->last.name = (const unsigned char *)name;
+ 		name = hash_name(nd, name, &lastword);
+ 
+@@ -2533,5 +2641,9 @@
+ 		default:
+ 			nd->last_type = LAST_NORM;
++#ifdef __K3_NATIVE_T27__
++			nd->state = k3_flags_word_clear(nd->state, ND_JUMPED);
++#else
+ 			nd->state &= ~ND_JUMPED;
++#endif
+ 
+ 			struct dentry *parent = nd->path.dentry;
+@@ -2558,5 +2670,9 @@
+ 				nd->dir_vfsuid = i_uid_into_vfsuid(idmap, nd->inode);
+ 				nd->dir_mode = nd->inode->i_mode;
++#ifdef __K3_NATIVE_T27__
++				nd->flags = k3_flags_word_clear(nd->flags, LOOKUP_PARENT);
++#else
+ 				nd->flags &= ~LOOKUP_PARENT;
++#endif
+ 				return 0;
+ 			}
+@@ -2597,5 +2713,9 @@
+ 
+ 	if (!*s)
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, LOOKUP_RCU);
++#else
+ 		flags &= ~LOOKUP_RCU;
++#endif
+ 	if (flags & LOOKUP_RCU)
+ 		rcu_read_lock();
+@@ -2727,5 +2847,9 @@
+ 	if (!err && unlikely(nd->flags & LOOKUP_MOUNTPOINT)) {
+ 		err = handle_lookup_down(nd);
++#ifdef __K3_NATIVE_T27__
++		nd->state = k3_flags_word_clear(nd->state, ND_JUMPED); // no d_weak_revalidate(), please...
++#else
+ 		nd->state &= ~ND_JUMPED; // no d_weak_revalidate(), please...
++#endif
+ 	}
+ 	if (!err)
+@@ -2833,4 +2957,20 @@
+ 	inode_lock_nested(parent_path.dentry->d_inode, I_MUTEX_PARENT);
+ 	d = lookup_one_qstr_excl(&last, parent_path.dentry, 0);
++#ifdef __K3_NATIVE_T27__
++	/* Keep path_put cleanup live across both error paths. */
++	if (IS_ERR(d) || error) {
++		if (!IS_ERR(d)) {
++			dput(d);
++			d = ERR_PTR(error);
++		}
++		inode_unlock(parent_path.dentry->d_inode);
++		if (!error)
++			mnt_drop_write(parent_path.mnt);
++		return d;
++	}
++	path->dentry = no_free_ptr(parent_path.dentry);
++	path->mnt = no_free_ptr(parent_path.mnt);
++	return d;
++#else
+ 	if (IS_ERR(d))
+ 		goto unlock;
+@@ -2849,4 +2989,5 @@
+ 		mnt_drop_write(parent_path.mnt);
+ 	return d;
++#endif
+ }
+ 
+@@ -2962,6 +3103,10 @@
+ static int lookup_noperm_common(struct qstr *qname, struct dentry *base)
+ {
+-	const char *name = qname->name;
++	const char *name = (const char *)qname->name;
++#ifdef __K3_NATIVE_T27__
++	unsigned int len = qname->len;
++#else
+ 	u32 len = qname->len;
++#endif
+ 
+ 	qname->hash = full_name_hash(base, name, len);
+@@ -3502,8 +3647,12 @@
+ 	 * file to be created before we call into the filesystem.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	return k3_namei_mode(mode, mask_perms, type);
++#else
+ 	mode &= (mask_perms & ~S_IFMT);
+ 	mode |= (type & S_IFMT);
+ 
+ 	return mode;
++#endif
+ }
+ 
+@@ -3556,6 +3705,10 @@
+ 		return error;
+ 
++#ifdef __K3_NATIVE_T27__
++	mode = mode % 4096U + S_IFREG;
++#else
+ 	mode &= S_IALLUGO;
+ 	mode |= S_IFREG;
++#endif
+ 	error = security_inode_create(dir, dentry, mode);
+ 	if (error)
+@@ -3584,5 +3737,9 @@
+ 		return -ENOENT;
+ 
++#ifdef __K3_NATIVE_T27__
++	switch (K3_MODE_TYPE(inode->i_mode)) {
++#else
+ 	switch (inode->i_mode & S_IFMT) {
++#endif
+ 	case S_IFLNK:
+ 		return -ELOOP;
+@@ -3602,5 +3759,9 @@
+ 		if (acc_mode & MAY_EXEC)
+ 			return -EACCES;
++#ifdef __K3_NATIVE_T27__
++		flag = k3_abi_drop(flag, O_TRUNC);
++#else
+ 		flag &= ~O_TRUNC;
++#endif
+ 		break;
+ 	case S_IFREG:
+@@ -3620,12 +3781,24 @@
+ 	 */
+ 	if (IS_APPEND(inode)) {
++#ifdef __K3_NATIVE_T27__
++		if (flag % 4 != O_RDONLY && !k3_abi_has(flag, O_APPEND))
++#else
+ 		if  ((flag & O_ACCMODE) != O_RDONLY && !(flag & O_APPEND))
++#endif
+ 			return -EPERM;
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(flag, O_TRUNC))
++#else
+ 		if (flag & O_TRUNC)
++#endif
+ 			return -EPERM;
+ 	}
+ 
+ 	/* O_NOATIME can only be set by the owner or superuser */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flag, O_NOATIME) && !inode_owner_or_capable(idmap, inode))
++#else
+ 	if (flag & O_NOATIME && !inode_owner_or_capable(idmap, inode))
++#endif
+ 		return -EPERM;
+ 
+@@ -3643,5 +3816,9 @@
+ 	error = security_file_truncate(filp);
+ 	if (!error) {
++#ifdef __K3_NATIVE_T27__
++		error = do_truncate(idmap, path->dentry, (loff_t){ 0, 0 },
++#else
+ 		error = do_truncate(idmap, path->dentry, 0,
++#endif
+ 				    ATTR_MTIME|ATTR_CTIME|ATTR_OPEN,
+ 				    filp);
+@@ -3653,5 +3830,9 @@
+ static inline int open_to_namei_flags(int flag)
+ {
++#ifdef __K3_NATIVE_T27__
++	if ((flag % 4) == 3)
++#else
+ 	if ((flag & O_ACCMODE) == 3)
++#endif
+ 		flag--;
+ 	return flag;
+@@ -3699,5 +3880,9 @@
+ 
+ 	if (nd->flags & LOOKUP_DIRECTORY)
++#ifdef __K3_NATIVE_T27__
++		open_flag = k3_abi_enable(open_flag, O_DIRECTORY);
++#else
+ 		open_flag |= O_DIRECTORY;
++#endif
+ 
+ 	file->__f_path.dentry = DENTRY_NOT_SET;
+@@ -3707,5 +3892,9 @@
+ 	d_lookup_done(dentry);
+ 	if (!error) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_fmode_has(&file->f_mode, FMODE_OPENED)) {
++#else
+ 		if (file->f_mode & FMODE_OPENED) {
++#endif
+ 			if (unlikely(dentry != file->f_path.dentry)) {
+ 				dput(dentry);
+@@ -3761,5 +3950,9 @@
+ 		return ERR_PTR(-ENOENT);
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_fmode_replace(&file->f_mode, FMODE_CREATED, (fmode_t){ });
++#else
+ 	file->f_mode &= ~FMODE_CREATED;
++#endif
+ 	dentry = d_lookup(dir, &nd->last);
+ 	for (;;) {
+@@ -3786,5 +3979,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(open_flag, O_CREAT))
++#else
+ 	if (open_flag & O_CREAT)
++#endif
+ 		audit_inode(nd->name, dir, AUDIT_INODE_PARENT);
+ 
+@@ -3799,9 +3996,25 @@
+ 	 */
+ 	if (unlikely(!got_write))
++#ifdef __K3_NATIVE_T27__
++		open_flag = k3_abi_drop(open_flag, O_TRUNC);
++#else
+ 		open_flag &= ~O_TRUNC;
++#endif
+ 	idmap = mnt_idmap(nd->path.mnt);
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(open_flag, O_CREAT)) {
++#else
+ 	if (open_flag & O_CREAT) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(open_flag, O_EXCL))
++#else
+ 		if (open_flag & O_EXCL)
++#endif
++#ifdef __K3_NATIVE_T27__
++			open_flag = k3_abi_drop(open_flag, O_TRUNC);
++#else
+ 			open_flag &= ~O_TRUNC;
++#endif
+ 		mode = vfs_prepare_mode(idmap, dir->d_inode, mode, mode, mode);
+ 		if (likely(got_write))
+@@ -3812,5 +4025,9 @@
+ 	}
+ 	if (create_error)
++#ifdef __K3_NATIVE_T27__
++		open_flag = k3_abi_drop(open_flag, O_CREAT);
++#else
+ 		open_flag &= ~O_CREAT;
++#endif
+ 	if (dir_inode->i_op->atomic_open) {
+ 		dentry = atomic_open(nd, dentry, file, open_flag, mode);
+@@ -3835,6 +4052,14 @@
+ 
+ 	/* Negative dentry, just create the file */
++#ifdef __K3_NATIVE_T27__
++	if (!dentry->d_inode && (k3_abi_has(open_flag, O_CREAT))) {
++#else
+ 	if (!dentry->d_inode && (open_flag & O_CREAT)) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		k3_fmode_replace(&file->f_mode, (fmode_t){ }, FMODE_CREATED);
++#else
+ 		file->f_mode |= FMODE_CREATED;
++#endif
+ 		audit_inode_child(dir_inode, dentry, AUDIT_TYPE_CHILD_CREATE);
+ 		if (!dir_inode->i_op->create) {
+@@ -3844,5 +4069,9 @@
+ 
+ 		error = dir_inode->i_op->create(idmap, dir_inode, dentry,
++#ifdef __K3_NATIVE_T27__
++						mode, k3_abi_has(open_flag, O_EXCL));
++#else
+ 						mode, open_flag & O_EXCL);
++#endif
+ 		if (error)
+ 			goto out_dput;
+@@ -3868,10 +4097,18 @@
+ 	struct dentry *dentry;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(open_flag, O_CREAT)) {
++#else
+ 	if (open_flag & O_CREAT) {
++#endif
+ 		if (trailing_slashes(nd))
+ 			return ERR_PTR(-EISDIR);
+ 
+ 		/* Don't bother on an O_EXCL create */
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(open_flag, O_EXCL))
++#else
+ 		if (open_flag & O_EXCL)
++#endif
+ 			return NULL;
+ 	}
+@@ -3884,5 +4121,9 @@
+ 		return dentry;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(open_flag, O_CREAT)) {
++#else
+ 	if (open_flag & O_CREAT) {
++#endif
+ 		if (d_is_negative(dentry)) {
+ 			if (!(nd->flags & LOOKUP_RCU))
+@@ -3919,5 +4160,9 @@
+ 		goto finish_lookup;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(open_flag, O_CREAT)) {
++#else
+ 	if (!(open_flag & O_CREAT)) {
++#endif
+ 		if (WARN_ON_ONCE(nd->flags & LOOKUP_RCU))
+ 			return ERR_PTR(-ECHILD);
+@@ -3929,5 +4174,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(open_flag, O_CREAT) || k3_abi_has(open_flag, O_TRUNC) || open_flag % 4) {
++#else
+ 	if (open_flag & (O_CREAT | O_TRUNC | O_WRONLY | O_RDWR)) {
++#endif
+ 		got_write = !mnt_want_write(nd->path.mnt);
+ 		/*
+@@ -3937,5 +4186,9 @@
+ 		 */
+ 	}
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(open_flag, O_CREAT))
++#else
+ 	if (open_flag & O_CREAT)
++#endif
+ 		inode_lock(dir->d_inode);
+ 	else
+@@ -3943,10 +4196,22 @@
+ 	dentry = lookup_open(nd, file, op, got_write);
+ 	if (!IS_ERR(dentry)) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_fmode_has(&file->f_mode, FMODE_CREATED))
++#else
+ 		if (file->f_mode & FMODE_CREATED)
++#endif
+ 			fsnotify_create(dir->d_inode, dentry);
++#ifdef __K3_NATIVE_T27__
++		if (k3_fmode_has(&file->f_mode, FMODE_OPENED))
++#else
+ 		if (file->f_mode & FMODE_OPENED)
++#endif
+ 			fsnotify_open(file);
+ 	}
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(open_flag, O_CREAT))
++#else
+ 	if (open_flag & O_CREAT)
++#endif
+ 		inode_unlock(dir->d_inode);
+ 	else
+@@ -3959,5 +4224,9 @@
+ 		return ERR_CAST(dentry);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, k3_fmode_join(FMODE_OPENED, FMODE_CREATED))) {
++#else
+ 	if (file->f_mode & (FMODE_OPENED | FMODE_CREATED)) {
++#endif
+ 		dput(nd->path.dentry);
+ 		nd->path.dentry = dentry;
+@@ -3970,5 +4239,9 @@
+ 	res = step_into(nd, WALK_TRAILING, dentry);
+ 	if (unlikely(res))
++#ifdef __K3_NATIVE_T27__
++		nd->flags = k3_flags_word_clear(nd->flags, (LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL));
++#else
+ 		nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
++#endif
+ 	return res;
+ }
+@@ -3986,14 +4259,30 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_fmode_has(&file->f_mode, k3_fmode_join(FMODE_OPENED, FMODE_CREATED))) {
++#else
+ 	if (!(file->f_mode & (FMODE_OPENED | FMODE_CREATED))) {
++#endif
+ 		error = complete_walk(nd);
+ 		if (error)
+ 			return error;
+ 	}
++#ifdef __K3_NATIVE_T27__
++	if (!k3_fmode_has(&file->f_mode, FMODE_CREATED))
++#else
+ 	if (!(file->f_mode & FMODE_CREATED))
++#endif
+ 		audit_inode(nd->name, nd->path.dentry, 0);
+ 	idmap = mnt_idmap(nd->path.mnt);
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(open_flag, O_CREAT)) {
++#else
+ 	if (open_flag & O_CREAT) {
++#endif
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(open_flag, O_EXCL) && !k3_fmode_has(&file->f_mode, FMODE_CREATED))
++#else
+ 		if ((open_flag & O_EXCL) && !(file->f_mode & FMODE_CREATED))
++#endif
+ 			return -EEXIST;
+ 		if (d_is_dir(nd->path.dentry))
+@@ -4009,9 +4298,21 @@
+ 	do_truncate = false;
+ 	acc_mode = op->acc_mode;
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, FMODE_CREATED)) {
++#else
+ 	if (file->f_mode & FMODE_CREATED) {
++#endif
+ 		/* Don't check for write permission, don't truncate */
++#ifdef __K3_NATIVE_T27__
++		open_flag = k3_abi_drop(open_flag, O_TRUNC);
++#else
+ 		open_flag &= ~O_TRUNC;
++#endif
+ 		acc_mode = 0;
++#ifdef __K3_NATIVE_T27__
++	} else if (d_is_reg(nd->path.dentry) && k3_abi_has(open_flag, O_TRUNC)) {
++#else
+ 	} else if (d_is_reg(nd->path.dentry) && open_flag & O_TRUNC) {
++#endif
+ 		error = mnt_want_write(nd->path.mnt);
+ 		if (error)
+@@ -4020,5 +4321,9 @@
+ 	}
+ 	error = may_open(idmap, &nd->path, acc_mode, open_flag);
++#ifdef __K3_NATIVE_T27__
++	if (!error && !k3_fmode_has(&file->f_mode, FMODE_OPENED))
++#else
+ 	if (!error && !(file->f_mode & FMODE_OPENED))
++#endif
+ 		error = vfs_open(&nd->path, file);
+ 	if (!error)
+@@ -4078,5 +4383,9 @@
+ 	error = dir->i_op->tmpfile(idmap, dir, file, mode);
+ 	dput(child);
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, FMODE_OPENED))
++#else
+ 	if (file->f_mode & FMODE_OPENED)
++#endif
+ 		fsnotify_open(file);
+ 	if (error)
+@@ -4087,5 +4396,9 @@
+ 		return error;
+ 	inode = file_inode(file);
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(open_flag, O_EXCL)) {
++#else
+ 	if (!(open_flag & O_EXCL)) {
++#endif
+ 		spin_lock(&inode->i_lock);
+ 		inode->i_state |= I_LINKABLE;
+@@ -4174,7 +4487,15 @@
+ 		return file;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_abi_has(file->f_flags, __O_TMPFILE))) {
++#else
+ 	if (unlikely(file->f_flags & __O_TMPFILE)) {
++#endif
+ 		error = do_tmpfile(nd, flags, op, file);
++#ifdef __K3_NATIVE_T27__
++	} else if (unlikely(k3_abi_has(file->f_flags, O_PATH))) {
++#else
+ 	} else if (unlikely(file->f_flags & O_PATH)) {
++#endif
+ 		error = do_o_path(nd, flags, file);
+ 	} else {
+@@ -4188,5 +4509,9 @@
+ 	}
+ 	if (likely(!error)) {
++#ifdef __K3_NATIVE_T27__
++		if (likely(k3_fmode_has(&file->f_mode, FMODE_OPENED)))
++#else
+ 		if (likely(file->f_mode & FMODE_OPENED))
++#endif
+ 			return file;
+ 		WARN_ON(1);
+@@ -4275,5 +4600,9 @@
+ 	 */
+ 	if (last.name[last.len] && !want_dir)
++#ifdef __K3_NATIVE_T27__
++		create_flags = k3_flags_word_clear(create_flags, LOOKUP_CREATE);
++#else
+ 		create_flags &= ~LOOKUP_CREATE;
++#endif
+ 	inode_lock_nested(path->dentry->d_inode, I_MUTEX_PARENT);
+ 	dentry = lookup_one_qstr_excl(&last, path->dentry,
+@@ -4319,5 +4648,9 @@
+ EXPORT_SYMBOL(end_creating_path);
+ 
++#ifdef __K3_NATIVE_T27__
++struct dentry *start_creating_user_path(
++#else
+ inline struct dentry *start_creating_user_path(
++#endif
+ 	int dfd, const char __user *pathname,
+ 	struct path *path, unsigned int lookup_flags)
+@@ -4381,5 +4714,9 @@
+ static int may_mknod(umode_t mode)
+ {
++#ifdef __K3_NATIVE_T27__
++	switch (K3_MODE_TYPE(mode)) {
++#else
+ 	switch (mode & S_IFMT) {
++#endif
+ 	case S_IFREG:
+ 	case S_IFCHR:
+@@ -4420,5 +4757,9 @@
+ 
+ 	idmap = mnt_idmap(path.mnt);
++#ifdef __K3_NATIVE_T27__
++	switch (K3_MODE_TYPE(mode)) {
++#else
+ 	switch (mode & S_IFMT) {
++#endif
+ 		case 0: case S_IFREG:
+ 			error = vfs_create(idmap, path.dentry->d_inode,
+@@ -4494,5 +4835,9 @@
+ 		goto err;
+ 
++#ifdef __K3_NATIVE_T27__
++	mode = vfs_prepare_mode(idmap, dir, mode, S_IRWXUGO + S_ISVTX, 0);
++#else
+ 	mode = vfs_prepare_mode(idmap, dir, mode, S_IRWXUGO | S_ISVTX, 0);
++#endif
+ 	error = security_inode_mkdir(dir, dentry, mode);
+ 	if (error)
+@@ -4823,8 +5168,16 @@
+ SYSCALL_DEFINE3(unlinkat, int, dfd, const char __user *, pathname, int, flag)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (flag && flag != AT_REMOVEDIR)
++#else
+ 	if ((flag & ~AT_REMOVEDIR) != 0)
++#endif
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flag, AT_REMOVEDIR))
++#else
+ 	if (flag & AT_REMOVEDIR)
++#endif
+ 		return do_rmdir(dfd, getname(pathname));
+ 	return do_unlinkat(dfd, getname(pathname));
+@@ -4996,5 +5349,9 @@
+ 	if (!error && (inode->i_state & I_LINKABLE)) {
+ 		spin_lock(&inode->i_lock);
++#ifdef __K3_NATIVE_T27__
++		inode->i_state = k3_flags_word_clear(inode->i_state, I_LINKABLE);
++#else
+ 		inode->i_state &= ~I_LINKABLE;
++#endif
+ 		spin_unlock(&inode->i_lock);
+ 	}
+@@ -5025,5 +5382,9 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_drop(k3_abi_drop(flags, AT_SYMLINK_FOLLOW), AT_EMPTY_PATH)) {
++#else
+ 	if ((flags & ~(AT_SYMLINK_FOLLOW | AT_EMPTY_PATH)) != 0) {
++#endif
+ 		error = -EINVAL;
+ 		goto out_putnames;
+@@ -5035,8 +5396,16 @@
+ 	 * a hardlink using the passed file descriptor.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_EMPTY_PATH))
++#else
+ 	if (flags & AT_EMPTY_PATH)
++#endif
+ 		how |= LOOKUP_LINKAT_EMPTY;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_SYMLINK_FOLLOW))
++#else
+ 	if (flags & AT_SYMLINK_FOLLOW)
++#endif
+ 		how |= LOOKUP_FOLLOW;
+ retry:
+@@ -5320,5 +5689,9 @@
+ 	int error = -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_flags_word_clear(flags, RENAME_NOREPLACE | RENAME_EXCHANGE | RENAME_WHITEOUT))
++#else
+ 	if (flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE | RENAME_WHITEOUT))
++#endif
+ 		goto put_names;
+ 
+@@ -5448,4 +5821,8 @@
+ 		int, newdfd, const char __user *, newname, unsigned int, flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_rename_flags(flags, &flags))
++		return -EINVAL;
++#endif
+ 	return do_renameat2(olddfd, getname(oldname), newdfd, getname(newname),
+ 				flags);
+@@ -5594,6 +5971,16 @@
+ 	char *kaddr = __page_get_link(dentry, inode, callback);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!IS_ERR(kaddr)) {
++		loff_t size = i_size_read(inode);
++
++		/* Clamp the T54 size before narrowing to a page offset. */
++		nd_terminate_link(kaddr, size.high || size.low < 0 ?
++				  PAGE_SIZE - 1 : (size_t)size.low, PAGE_SIZE - 1);
++	}
++#else
+ 	if (!IS_ERR(kaddr))
+ 		nd_terminate_link(kaddr, inode->i_size, PAGE_SIZE - 1);
++#endif
+ 	return kaddr;
+ }
+@@ -5648,5 +6035,9 @@
+ 	if (nofs)
+ 		flags = memalloc_nofs_save();
++#ifdef __K3_NATIVE_T27__
++	err = aops->write_begin(NULL, mapping, (loff_t){ 0, 0 }, len-1, &folio, &fsdata);
++#else
+ 	err = aops->write_begin(NULL, mapping, 0, len-1, &folio, &fsdata);
++#endif
+ 	if (nofs)
+ 		memalloc_nofs_restore(flags);
+@@ -5656,5 +6047,9 @@
+ 	memcpy(folio_address(folio), symname, len - 1);
+ 
++#ifdef __K3_NATIVE_T27__
++	err = aops->write_end(NULL, mapping, (loff_t){ 0, 0 }, len - 1, len - 1,
++#else
+ 	err = aops->write_end(NULL, mapping, 0, len - 1, len - 1,
++#endif
+ 						folio, fsdata);
+ 	if (err < 0)

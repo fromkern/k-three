@@ -1366,6 +1366,23 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    walk_text=(source/'fs/namei.c').read_text()
+    defs=walk_text[walk_text.index('#define EMBEDDED_LEVELS'):walk_text.index('#define ND_ROOT_PRESET')]
+    defs+=body(walk_text,'static inline umode_t k3_namei_mode(')+body(walk_text,'static inline bool k3_rename_flags(')
+    pos=walk_text.index('/* Return the hash of a string of known length */',walk_text.index('!CONFIG_DCACHE_WORD_ACCESS:'))
+    defs+=walk_text[pos:walk_text.index('static inline const char *hash_name(',pos)]
+    defs+=body(walk_text[pos:],'static inline const char *hash_name(')
+    hashes=[]
+    for cells in (b'.',b'..',b'...',b'a..',b'..hidden',[302,11822,46]):
+        h=3812798742494
+        for c in cells:
+            h=(h+c*81+c//81)*11 % 3**27
+        hashes.append(str(h*2912719054739 % 3**27)+'UL')
+    fixture=(ROOT/'tests/linux/k3-namei-walk.c').read_text().replace('/* real nameidata and pathname helpers */',defs)
+    fixture=fixture.replace('/* native hash oracle */',','.join(hashes))
+    (source/'arch/k3/lib/k3-namei-walk.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-namei-walk')
+    extra.append(('k3-namei-walk',[start,out/'arch/k3/lib/k3-namei-walk.o',*native],2000000))
     cap_source=(source/'security/commoncap.c').read_text()
     headers=body(cap_source,'static bool is_v2header(')+body(cap_source,'static bool is_v3header(')
     fixture=(ROOT/'tests/linux/k3-file-caps.c').read_text().replace('/* upstream capability header checks */',headers)
@@ -1691,6 +1708,8 @@ halt
              {'fn_anon_inode_getattr','fn_anon_inode_getfd','fn_anon_inode_getfile_fmode'}),
             ('fs','pipe',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_copy_page_from_iter'},
              {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
+            ('fs','namei',{'fn___d_lookup_rcu','fn_hash_long','fn_k3_task_flags_set','fn_path_put'},
+             {'fn_full_name_hash','fn_hashlen_string','fn_filename_lookup','fn_vfs_rename','fn_kern_path'}),
             ('fs','namei_access',{'fn_dput','fn_mntput','fn_make_vfsuid','fn_vfsgid_in_group_p'},
              {'fn_path_get','fn_path_put','fn_getname_kernel','fn_putname','fn_inode_permission'}),
             ('fs','nsfs',{'fn_kern_mount','fn_ns_tree_lookup_rcu','fn_k3_flags_word_clear',
