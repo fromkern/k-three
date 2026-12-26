@@ -42,7 +42,7 @@ struct tr_io { void *context; tr_reader read; tr_writer write; };
 long tr_read(const struct tr_io *io, long descriptor, char *buffer, long count);
 long tr_write(const struct tr_io *io, long descriptor, const char *buffer, long count);
 long tr_write_all(const struct tr_io *io, long descriptor, const char *buffer, long count);
-/* Explicit unavailable transport until real native Linux syscall ABI is frozen. */
+/* Linux binds read/write traps. Standalone fixtures report -TR_ENOSYS. */
 int tr_native_io(struct tr_io *io);
 /* Caller supplies verified argc/argv/envp from its platform startup contract. */
 struct tr_startup { int argc; char **argv; char **envp; };

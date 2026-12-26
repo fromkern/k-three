@@ -8,6 +8,7 @@ int ki_boot_init(struct ki_boot *b)
     b->failed_action = KI_BOOT_NONE;
     b->argument = 0;
     b->filesystem = 0;
+    b->console_only = 0;
     b->pid_verified = 0;
     b->services_started = 0;
     b->shutdown = 0;
@@ -16,6 +17,12 @@ int ki_boot_init(struct ki_boot *b)
     b->last_reaped = 0;
     b->last_child_status = 0;
     return b->action;
+}
+int ki_boot_init_console(struct ki_boot *b)
+{
+    int action = ki_boot_init(b);
+    if (action == KI_BOOT_GETPID) b->console_only = 1;
+    return action;
 }
 int ki_boot_next(const struct ki_boot *b)
 {
@@ -47,7 +54,7 @@ int ki_boot_ack(struct ki_boot *b, int action, long result, long detail)
             return KI_BOOT_NONE;
         }
         b->pid_verified = 1;
-        b->action = KI_BOOT_OPEN_CONSOLE;
+        b->action = b->console_only ? KI_BOOT_ENVIRONMENT : KI_BOOT_OPEN_CONSOLE;
     } else if (action == KI_BOOT_OPEN_CONSOLE) {
         b->console_fd = result;
         b->argument = 0;
@@ -80,7 +87,10 @@ int ki_boot_ack(struct ki_boot *b, int action, long result, long detail)
         } else if (action == KI_BOOT_CHDIR_ROOT) {
             b->action = KI_BOOT_ENVIRONMENT;
         } else if (action == KI_BOOT_ENVIRONMENT) {
-            b->action = KI_BOOT_MKDIR;
+            b->action = b->console_only ? KI_BOOT_CONSOLE_SHELL : KI_BOOT_MKDIR;
+        } else if (action == KI_BOOT_CONSOLE_SHELL) {
+            b->state = KI_BOOT_RUNNING;
+            b->action = KI_BOOT_NONE;
         } else if (action == KI_BOOT_VERIFY_DIRECTORY) {
             b->action = KI_BOOT_MOUNT;
         } else if (action == KI_BOOT_VERIFY_MOUNT) {

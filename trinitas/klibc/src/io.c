@@ -32,6 +32,7 @@ long tr_write_all(const struct tr_io *io, long descriptor, const char *buffer, l
     }
     return position;
 }
+#ifndef TRINITAS_LINUX
 int tr_native_io(struct tr_io *io)
 {
     if (!io) return -TR_EINVAL;
@@ -40,6 +41,7 @@ int tr_native_io(struct tr_io *io)
     io->write = 0;
     return -TR_ENOSYS;
 }
+#endif
 int tr_startup_validate(const struct tr_startup *s, int argument_limit, int environment_limit)
 {
     int i;

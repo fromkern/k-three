@@ -21,5 +21,16 @@ int main(void)
     if (ki_boot_ack(&boot, KI_BOOT_POWEROFF, 0, 0) != KI_BOOT_NONE) return -12;
     if (boot.state != KI_BOOT_DEGRADED || boot.last_error != KI_BOOT_RETURNED) return -13;
     if (ki_boot_retry(&boot) != KI_BOOT_POWEROFF) return -14;
+    if (ki_boot_init_console(&boot) != KI_BOOT_GETPID) return -15;
+    if (ki_boot_ack(&boot, KI_BOOT_GETPID, 2, 0) != KI_BOOT_NONE ||
+        boot.state != KI_BOOT_REFUSED) return -16;
+    if (ki_boot_init_console(&boot) != KI_BOOT_GETPID) return -17;
+    if (ki_boot_ack(&boot, KI_BOOT_GETPID, 1, 0) != KI_BOOT_ENVIRONMENT) return -18;
+    if (ki_boot_ack(&boot, KI_BOOT_ENVIRONMENT, 0, 0) != KI_BOOT_CONSOLE_SHELL) return -19;
+    if (ki_boot_ack(&boot, KI_BOOT_CONSOLE_SHELL, -5, 0) != KI_BOOT_NONE ||
+        boot.state != KI_BOOT_DEGRADED || boot.last_error != -5) return -20;
+    if (ki_boot_retry(&boot) != KI_BOOT_CONSOLE_SHELL) return -21;
+    if (ki_boot_ack(&boot, KI_BOOT_CONSOLE_SHELL, 0, 0) != KI_BOOT_NONE ||
+        boot.state != KI_BOOT_RUNNING || boot.services_started) return -22;
     return 42;
 }

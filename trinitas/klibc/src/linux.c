@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+#include "trklibc.h"
+#include "trlinux.h"
+
+/* A Linux pointer occupies one register, including above the signed cut. */
+static long read_cells(void *context, long fd, char *buffer, long count)
+{
+    return tr_syscall(__NR_read, fd, (long)buffer, count);
+}
+
+static long write_cells(void *context, long fd, const char *buffer, long count)
+{
+    return tr_syscall(__NR_write, fd, (long)buffer, count);
+}
+
+int tr_native_io(struct tr_io *io)
+{
+    if (!io) return -TR_EINVAL;
+    io->context = 0;
+    io->read = read_cells;
+    io->write = write_cells;
+    return 0;
+}
+
+long tr_getpid(void)
+{
+    return tr_syscall(__NR_getpid, 0, 0, 0);
+}
+
+long tr_open_input(void *context, const char *path)
+{
+    return tr_syscall(__NR_open, (long)path, 0, 0);
+}
+
+int tr_close_input(void *context, long descriptor)
+{
+    return tr_syscall(__NR_close, descriptor, 0, 0);
+}

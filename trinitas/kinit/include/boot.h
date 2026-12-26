@@ -25,6 +25,7 @@
 #define KI_BOOT_SYNC 14
 #define KI_BOOT_REBOOT 15
 #define KI_BOOT_POWEROFF 16
+#define KI_BOOT_CONSOLE_SHELL 17
 #define KI_BOOT_INVALID -1
 #define KI_BOOT_NOT_PID1 -2
 #define KI_BOOT_RETURNED -3
@@ -37,6 +38,7 @@ struct ki_boot {
     int failed_action;
     int argument;
     int filesystem;
+    int console_only;
     int pid_verified;
     int services_started;
     int shutdown;
@@ -46,6 +48,9 @@ struct ki_boot {
     long last_child_status;
 };
 int ki_boot_init(struct ki_boot *boot);
+/* Minimal ramfs profile. Linux has already installed fds 0..2 and root cwd.
+ * Require a real PID 1, environment setup and shell startup on that console. */
+int ki_boot_init_console(struct ki_boot *boot);
 /* Pending action remains stable until a matching acknowledgement. */
 int ki_boot_next(const struct ki_boot *boot);
 /* detail is native child exit/status data only for WAIT_CHILD; no binary Linux

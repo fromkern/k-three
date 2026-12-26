@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: EUPL-1.2
-.PHONY: all host test debug native check rootfs initramfs clean
+.PHONY: all host test debug native check linux-init rootfs initramfs clean
 all: host
 host:
 	python3 tools/build_host.py
@@ -13,6 +13,8 @@ debug:
 native:
 	python3 tools/build_native.py
 	$(MAKE) -C kinit native
+linux-init:
+	python3 tools/build_linux.py
 rootfs:
 	python3 tools/rootfs.py
 initramfs: rootfs
