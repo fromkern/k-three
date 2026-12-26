@@ -1,0 +1,255 @@
+--- a/include/linux/flex_proportions.h
++++ b/include/linux/flex_proportions.h
+@@ -56,7 +56,13 @@
+ void __fprop_add_percpu_max(struct fprop_global *p,
+ 		struct fprop_local_percpu *pl, int max_frac, long nr);
++#ifdef __K3_NATIVE_T27__
++void fprop_fraction_percpu(struct fprop_global *p,
++	struct fprop_local_percpu *pl, __k3_u54 *numerator,
++	__k3_u54 *denominator);
++#else
+ void fprop_fraction_percpu(struct fprop_global *p,
+ 	struct fprop_local_percpu *pl, unsigned long *numerator,
+ 	unsigned long *denominator);
++#endif
+ 
+ static inline
+--- a/mm/page-writeback.c
++++ b/mm/page-writeback.c
+@@ -989,5 +989,9 @@
+ 	u64 wb_max_thresh;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 numerator, denominator, share;
++#else
+ 	unsigned long numerator, denominator;
++#endif
+ 	unsigned long wb_min_ratio, wb_max_ratio;
+ 
+@@ -1001,5 +1005,8 @@
+ 	wb_thresh = k3_wb_scale(threshold, 100 * BDI_RATIO_SCALE - bdi_min_ratio,
+ 				100 * BDI_RATIO_SCALE, 0);
+-	wb_thresh = k3_wb_scale(wb_thresh, numerator, denominator, 0);
++	if (!k3_u54_muldiv(&(__k3_u54){ wb_thresh, 0 }, &numerator,
++			   &denominator, &share) || share.high)
++		__builtin_trap();
++	wb_thresh = share.low;
+ #else
+ 	wb_thresh = div_u64(threshold * (100 * BDI_RATIO_SCALE - bdi_min_ratio),
+--- a/lib/flex_proportions.c
++++ b/lib/flex_proportions.c
+@@ -36,4 +36,34 @@
+ #include <linux/flex_proportions.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_math54.h>
++
++/* The upstream decay law halves the history at each period. A T27
++ * shift would divide by three. Divide in chunks that fit one limb.
++ */
++static __k3_s54 k3_fprop_age(__k3_s54 count, unsigned int periods)
++{
++	__k3_u54 value;
++	unsigned long divisor = 1;
++
++	if (k3_s54_magnitude(&count, &value))
++		__builtin_trap();
++	/* 2^85 exceeds the largest positive signed T54 count. */
++	if (periods >= 85)
++		return (__k3_s54){ };
++	while (periods >= 40) {
++		k3_u54_div_word(&value, 1099511627776UL);
++		periods -= 40;
++	}
++	if (periods) {
++		while (periods--)
++			divisor *= 2;
++		k3_u54_div_word(&value, divisor);
++	}
++	k3_s54_from_magnitude(&value, false, &count);
++	return count;
++}
++#endif
++
+ int fprop_global_init(struct fprop_global *p, gfp_t gfp)
+ {
+@@ -42,5 +72,9 @@
+ 	p->period = 0;
+ 	/* Use 1 to avoid dealing with periods with 0 events... */
++#ifdef __K3_NATIVE_T27__
++	err = percpu_counter_init(&p->events, (__k3_s54){ 1, 0 }, gfp);
++#else
+ 	err = percpu_counter_init(&p->events, 1, gfp);
++#endif
+ 	if (err)
+ 		return err;
+@@ -64,5 +98,10 @@
+ bool fprop_new_period(struct fprop_global *p, int periods)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 events = percpu_counter_sum(&p->events);
++	__k3_s54 delta, aged;
++#else
+ 	s64 events = percpu_counter_sum(&p->events);
++#endif
+ 	unsigned long flags;
+ 
+@@ -70,12 +109,26 @@
+ 	 * Don't do anything if there are no events.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (periods < 0)
++		__builtin_trap();
++	if (k3_s54_compare(&events, &(__k3_s54){ 1, 0 }) <= 0)
++#else
+ 	if (events <= 1)
++#endif
+ 		return false;
+ 	local_irq_save(flags);
+ 	write_seqcount_begin(&p->sequence);
++#ifdef __K3_NATIVE_T27__
++	aged = k3_fprop_age(events, periods);
++	/* Preserve concurrent additions between the sum and IRQ exclusion. */
++	if (!k3_s54_combine(&aged, &events, true, 0, &delta))
++		__builtin_trap();
++	percpu_counter_add(&p->events, delta);
++#else
+ 	if (periods < 64)
+ 		events -= events >> periods;
+ 	/* Use addition to avoid losing events happening between sum and set */
+ 	percpu_counter_add(&p->events, -events);
++#endif
+ 	p->period += periods;
+ 	write_seqcount_end(&p->sequence);
+@@ -94,5 +147,9 @@
+ 	int err;
+ 
++#ifdef __K3_NATIVE_T27__
++	err = percpu_counter_init(&pl->events, (__k3_s54){ 0, 0 }, gfp);
++#else
+ 	err = percpu_counter_init(&pl->events, 0, gfp);
++#endif
+ 	if (err)
+ 		return err;
+@@ -117,4 +174,14 @@
+ 		return;
+ 	raw_spin_lock_irqsave(&pl->lock, flags);
++#ifdef __K3_NATIVE_T27__
++	/* Sample again under the UP lock. Unsigned distance also covers
++	 * a period transition across the natural T27 counter wrap.
++	 */
++	period = p->period;
++	if (pl->period != period)
++		percpu_counter_set(&pl->events,
++			k3_fprop_age(percpu_counter_read(&pl->events),
++				     period - pl->period));
++#else
+ 	/* Someone updated pl->period while we were spinning? */
+ 	if (pl->period >= period) {
+@@ -133,4 +200,5 @@
+ 	} else
+ 		percpu_counter_set(&pl->events, 0);
++#endif
+ 	pl->period = period;
+ 	raw_spin_unlock_irqrestore(&pl->lock, flags);
+@@ -142,14 +210,26 @@
+ {
+ 	fprop_reflect_period_percpu(p, pl);
++#ifdef __K3_NATIVE_T27__
++	percpu_counter_add(&pl->events, (__k3_s54){ nr, 0 });
++	percpu_counter_add(&p->events, (__k3_s54){ nr, 0 });
++#else
+ 	percpu_counter_add_batch(&pl->events, nr, PROP_BATCH);
+ 	percpu_counter_add(&p->events, nr);
++#endif
+ }
+ 
+ void fprop_fraction_percpu(struct fprop_global *p,
+ 			   struct fprop_local_percpu *pl,
++#ifdef __K3_NATIVE_T27__
++			   __k3_u54 *numerator, __k3_u54 *denominator)
++{
++	unsigned int seq;
++	__k3_s54 num, den;
++#else
+ 			   unsigned long *numerator, unsigned long *denominator)
+ {
+ 	unsigned int seq;
+ 	s64 num, den;
++#endif
+ 
+ 	do {
+@@ -164,4 +244,13 @@
+ 	 * counter errors
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_s54_compare(&den, &num) <= 0)
++		den = num;
++	if (!den.low && !den.high)
++		den.low = 1;
++	if (k3_s54_magnitude(&num, numerator) ||
++	    k3_s54_magnitude(&den, denominator))
++		__builtin_trap();
++#else
+ 	if (den <= num) {
+ 		if (num)
+@@ -172,5 +261,34 @@
+ 	*denominator = den;
+ 	*numerator = num;
+-}
++#endif
++}
++
++#ifdef __K3_NATIVE_T27__
++/* Solve (num + n) / (den + n) = cap / base for n, rounding up as
++ * upstream does. Divide den - num first so the scaled product cannot
++ * overflow before division. The remainder product fits 20 trits.
++ */
++static long k3_fprop_cap(__k3_u54 num, __k3_u54 den, unsigned long cap,
++			 long nr)
++{
++	unsigned long gap = FPROP_FRAC_BASE - cap;
++	__k3_u54 others = { den.low - num.low,
++			    den.high - num.high - (den.low < num.low) };
++	__k3_u54 factor = { cap, 0 }, tail, target;
++	unsigned long rem = k3_u54_div_word(&others, gap);
++
++	tail.low = (rem * cap + gap - 1) / gap;
++	tail.high = 0;
++	/* A quotient outside T54 exceeds every signed count plus nr. */
++	if (!k3_u54_muladd_shr(&others, &factor, &tail, 0, &target))
++		return nr;
++	if (target.high < num.high ||
++	    (target.high == num.high && target.low <= num.low))
++		return 0;
++	if (target.high - num.high > (target.low < num.low))
++		return nr;
++	return min_t(unsigned long, target.low - num.low, nr);
++}
++#endif
+ 
+ /*
+@@ -181,5 +299,17 @@
+ 		struct fprop_local_percpu *pl, int max_frac, long nr)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (max_frac < 0 || nr < 0)
++		__builtin_trap();
++#endif
+ 	if (unlikely(max_frac < FPROP_FRAC_BASE)) {
++#ifdef __K3_NATIVE_T27__
++		__k3_u54 numerator, denominator;
++
++		fprop_fraction_percpu(p, pl, &numerator, &denominator);
++		nr = k3_fprop_cap(numerator, denominator, max_frac, nr);
++		if (!nr)
++			return;
++#else
+ 		unsigned long numerator, denominator;
+ 		s64 tmp;
+@@ -197,4 +327,5 @@
+ 					FPROP_FRAC_BASE - max_frac);
+ 		}
++#endif
+ 	}
+ 

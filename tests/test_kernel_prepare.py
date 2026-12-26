@@ -1401,6 +1401,15 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    (source/'arch/k3/lib/k3-fprop.c').write_bytes((ROOT/'tests/linux/k3-fprop.c').read_bytes())
+    proportions=build_unit('lib','flex_proportions')
+    requires(proportions,{'fn_k3_s54_combine','fn_k3_u54_div_word','fn_k3_u54_muladd_shr',
+                          'fn_arch_local_irq_save','fn_arch_local_irq_restore'})
+    if not {'fn_fprop_global_init','fn_fprop_new_period','fn_fprop_fraction_percpu',
+            'fn___fprop_add_percpu_max'} <= {s['name'] for s in proportions['symbols'] if s['global']}:
+        raise ValueError('missing native writeback proportion providers')
+    build_unit('arch/k3/lib','k3-fprop')
+    extra.append(('k3-fprop',[start,out/'arch/k3/lib/k3-fprop.o',out/'lib/flex_proportions.o',*native],2000000))
     sync_text=(source/'fs/sync.c').read_text()
     sync_bounds=sync_text[sync_text.index('#define K3_SYNC_ALL'):sync_text.index('static int k3_sync_window(')]
     sync_bounds+=body(sync_text,'static int k3_sync_window(')
@@ -2298,7 +2307,7 @@ halt
             raise ValueError('missing readahead providers')
         wb=build_unit('mm','page-writeback')
         requires(wb,{'fn_k3_u54_muldiv','fn_k3_u54_muladd_shr','fn_k3_u54_div_word',
-                     'fn_k3_task_flags_test','g_bdi_lock'})
+                     'fn_k3_task_flags_test','g_bdi_lock','fn_fprop_fraction_percpu','fn___fprop_add_percpu_max'})
         if not {'fn_page_writeback_init','fn_balance_dirty_pages_ratelimited',
                 'fn___folio_end_writeback'} <= {s['name'] for s in wb['symbols'] if s['global']}:
             raise ValueError('missing writeback providers')
