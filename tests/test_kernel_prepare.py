@@ -1402,6 +1402,17 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    sg_text=(source/'lib/scatterlist.c').read_text()
+    sg_ops=''.join(body(sg_text,sig) for sig in (
+        'int sg_nents(', 'int sg_nents_for_len(struct scatterlist *sg, __k3_u54',
+        'void sg_init_table(', 'void __sg_free_table(', 'int __sg_alloc_table(',
+        'void __sg_page_iter_start(', 'static int sg_page_count(',
+        'bool __sg_page_iter_next(', 'static int sg_dma_page_count(',
+        'bool __sg_page_iter_dma_next(', 'static bool sg_miter_get_next_page('))
+    fixture=(ROOT/'tests/linux/k3-scatterlist.c').read_text().replace('/* upstream scatterlist functions */',sg_ops)
+    (source/'arch/k3/lib/k3-scatterlist.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-scatterlist')
+    extra.append(('k3-scatterlist',[start,out/'arch/k3/lib/k3-scatterlist.o',*native],2000000))
     mount_source=(source/'fs/namespace.c').read_text()
     mount_ops='static __k3_u54 event;\n'
     mount_ops+=''.join(body(mount_source,sig) for sig in (
@@ -2004,6 +2015,8 @@ halt
              {'fn_fsstack_copy_inode_size','fn_fsstack_copy_attr_all'}),
             ('fs','namespace',{'fn_k3_task_flags_test','fn_k3_wire_get','fn_k3_wire_put','fn_k3_s54_compare','fn_propagate_mnt'},
              {'fn_put_mnt_ns','fn_copy_mnt_ns','fn_mnt_init','fn_sys_statmount','fn_sys_listmount','g_init_mnt_ns'}),
+            ('lib','scatterlist',{'fn_free_pages','fn_iov_iter_extract_pages','fn_unpin_user_page','fn_k3_s54_combine'},
+             {'fn_sg_alloc_table','fn_sg_free_table','fn_sg_nents_for_len','fn_extract_iter_to_sg'}),
             ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},

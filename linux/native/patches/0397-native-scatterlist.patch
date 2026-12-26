@@ -1,0 +1,197 @@
+--- a/include/linux/scatterlist.h
++++ b/include/linux/scatterlist.h
+@@ -164,4 +164,13 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Split first so offset + length need not fit in a T27 cell. */
++static inline unsigned long k3_sg_pages(unsigned long offset, unsigned long length)
++{
++	return offset / PAGE_SIZE + length / PAGE_SIZE +
++		(offset % PAGE_SIZE + length % PAGE_SIZE + PAGE_SIZE - 1) / PAGE_SIZE;
++}
++#endif
++
+ /**
+  * sg_set_page - Set sg entry to point at given page
+@@ -181,5 +190,9 @@
+ 			       unsigned int len, unsigned int offset)
+ {
++#ifdef __K3_NATIVE_T27__
++	VM_WARN_ON_ONCE(!page_range_contiguous(page, k3_sg_pages(offset, len)));
++#else
+ 	VM_WARN_ON_ONCE(!page_range_contiguous(page, ALIGN(len + offset, PAGE_SIZE) / PAGE_SIZE));
++#endif
+ 	sg_assign_page(sg, page);
+ 	sg->offset = offset;
+@@ -480,5 +493,9 @@
+ 
+ int sg_nents(struct scatterlist *sg);
++#ifdef __K3_NATIVE_T27__
++int sg_nents_for_len(struct scatterlist *sg, __k3_u54 len);
++#else
+ int sg_nents_for_len(struct scatterlist *sg, u64 len);
++#endif
+ struct scatterlist *sg_last(struct scatterlist *s, unsigned int);
+ void sg_init_table(struct scatterlist *, unsigned int);
+--- a/lib/scatterlist.c
++++ b/lib/scatterlist.c
+@@ -13,4 +13,7 @@
+ #include <linux/uio.h>
+ #include <linux/folio_queue.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/iov_iter.h>
++#endif
+ 
+ /**
+@@ -46,4 +49,24 @@
+  *
+  **/
++#ifdef __K3_NATIVE_T27__
++int sg_nents_for_len(struct scatterlist *sg, __k3_u54 len)
++{
++	int nents = 0;
++
++	if (!len.low && !len.high)
++		return 0;
++	for (; sg; sg = sg_next(sg)) {
++		if (nents == INT_MAX)
++			return -EOVERFLOW;
++		nents++;
++		if (!len.high && len.low <= sg->length)
++			return nents;
++		/* Subtract with a borrow in radix 3^27. */
++		len.high -= len.low < sg->length;
++		len.low -= sg->length;
++	}
++	return -EINVAL;
++}
++#else
+ int sg_nents_for_len(struct scatterlist *sg, u64 len)
+ {
+@@ -63,4 +86,5 @@
+ 	return -EINVAL;
+ }
++#endif
+ EXPORT_SYMBOL(sg_nents_for_len);
+ 
+@@ -471,5 +495,9 @@
+ 			last_pg = pfn_to_page(next_pfn - 1);
+ 			while (n_pages && pages_are_mergeable(pages[0], last_pg)) {
++#ifdef __K3_NATIVE_T27__
++				if (sgt_append->prv->length > max_segment - PAGE_SIZE)
++#else
+ 				if (sgt_append->prv->length + PAGE_SIZE > max_segment)
++#endif
+ 					break;
+ 				sgt_append->prv->length += PAGE_SIZE;
+@@ -521,5 +549,9 @@
+ 			return PTR_ERR(s);
+ 		}
++#ifdef __K3_NATIVE_T27__
++		chunk_size = (j - cur_page) * PAGE_SIZE - offset;
++#else
+ 		chunk_size = ((j - cur_page) << PAGE_SHIFT) - offset;
++#endif
+ 		sg_set_page(s, pages[cur_page],
+ 			    min_t(unsigned long, size, chunk_size), offset);
+@@ -723,5 +755,9 @@
+ static int sg_page_count(struct scatterlist *sg)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_sg_pages(sg->offset, sg->length);
++#else
+ 	return PAGE_ALIGN(sg->offset + sg->length) >> PAGE_SHIFT;
++#endif
+ }
+ 
+@@ -747,5 +783,9 @@
+ static int sg_dma_page_count(struct scatterlist *sg)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_sg_pages(sg->offset, sg_dma_len(sg));
++#else
+ 	return PAGE_ALIGN(sg->offset + sg_dma_len(sg)) >> PAGE_SHIFT;
++#endif
+ }
+ 
+@@ -805,4 +845,17 @@
+ 		sg = miter->piter.sg;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (!miter->piter.sg_pgoffset) {
++			miter->piter.sg_pgoffset = sg->offset / PAGE_SIZE;
++			miter->__offset = sg->offset % PAGE_SIZE;
++			miter->__remaining = sg->length;
++		} else {
++			unsigned long pages = miter->piter.sg_pgoffset - sg->offset / PAGE_SIZE;
++			unsigned long first = PAGE_SIZE - sg->offset % PAGE_SIZE;
++
++			miter->__offset = 0;
++			miter->__remaining = sg->length - first - (pages - 1) * PAGE_SIZE;
++		}
++#else
+ 		miter->__offset = miter->piter.sg_pgoffset ? 0 : sg->offset;
+ 		miter->piter.sg_pgoffset += miter->__offset >> PAGE_SHIFT;
+@@ -811,4 +864,5 @@
+ 				     (miter->piter.sg_pgoffset << PAGE_SHIFT) -
+ 				     miter->__offset;
++#endif
+ 		miter->__remaining = min_t(unsigned long, miter->__remaining,
+ 					   PAGE_SIZE - miter->__offset);
+@@ -1218,7 +1272,13 @@
+ 
+ 		kaddr = (unsigned long)kv[i].iov_base + start;
++#ifdef __K3_NATIVE_T27__
++		off = kaddr % PAGE_SIZE;
++		len = min_t(size_t, maxsize, len - start);
++		kaddr -= off;
++#else
+ 		off = kaddr & ~PAGE_MASK;
+ 		len = min_t(size_t, maxsize, len - start);
+ 		kaddr &= PAGE_MASK;
++#endif
+ 
+ 		maxsize -= len;
+@@ -1282,5 +1342,9 @@
+ 
+ 		if (offset < fsize) {
++#ifdef __K3_NATIVE_T27__
++			size_t part = min_t(size_t, maxsize - ret, fsize - offset);
++#else
+ 			size_t part = umin(maxsize - ret, fsize - offset);
++#endif
+ 
+ 			sg_set_page(sg, folio_page(folio, 0), part, offset);
+@@ -1326,6 +1390,11 @@
+ 	struct xarray *xa = iter->xarray;
+ 	struct folio *folio;
++#ifdef __K3_NATIVE_T27__
++	loff_t start = k3_iov_position(iter);
++	pgoff_t index = k3_position_index(start, false);
++#else
+ 	loff_t start = iter->xarray_start + iter->iov_offset;
+ 	pgoff_t index = start / PAGE_SIZE;
++#endif
+ 	ssize_t ret = 0;
+ 	size_t offset, len;
+@@ -1342,5 +1411,9 @@
+ 			break;
+ 
++#ifdef __K3_NATIVE_T27__
++		offset = offset_in_folio(folio, (unsigned long)start.low + ret);
++#else
+ 		offset = offset_in_folio(folio, start);
++#endif
+ 		len = min_t(size_t, maxsize, folio_size(folio) - offset);
+ 
+@@ -1415,5 +1488,9 @@
+ 					    extraction_flags);
+ 	default:
++#ifdef __K3_NATIVE_T27__
++		pr_err("%s(%u) unsupported\n", __func__, (unsigned int)iov_iter_type(iter));
++#else
+ 		pr_err("%s(%u) unsupported\n", __func__, iov_iter_type(iter));
++#endif
+ 		WARN_ON_ONCE(1);
+ 		return -EIO;
