@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Link native K3O v1 words/relocations into a version-3 executable image."""
 from pathlib import Path
+from bisect import bisect_right
 import argparse
 import json
 import os
@@ -118,7 +119,7 @@ def initial_stack(obj):
         if section['name']!='.data..init_thread_info':continue
         # Pooled literals move out before the stack is extended in place.
         tail=sections[sections.index(section)+1:]
-        require(all(s['name'] in (LITERALS,*RUNTIME_SETS) for s in tail) and section['size']==4,
+        require(all(s['name'] in (PRIVATE,LITERALS,*RUNTIME_SETS) for s in tail) and section['size']==4,
                 'invalid initial thread layout')
         require(any(s['name']=='g_init_thread_info' and s['global'] and
                     s['offset']==section['offset'] for s in obj['symbols'])
@@ -129,6 +130,7 @@ def initial_stack(obj):
 
 TEXT_SETS=('.cpuidle.text','.softirqentry.text','.sched.text','.noinstr.text')
 
+PRIVATE='.k3.private'
 LITERALS='.k3.literals'
 UWORD='.k3.uword'
 ARITH='.k3.arith'
@@ -159,6 +161,94 @@ def collect_runtime(obj,start,end,pool,interned):
         pool.extend(obj['words'][start:end])
     return interned[key]
 
+class PrivateLayout:
+    """Map input coordinates to individually placed private C functions."""
+    def __init__(self, starts):
+        self.starts=starts
+        self.positions=[]
+
+    def __getitem__(self,offset):
+        index=bisect_right(self.starts,offset)-1
+        return self.positions[index]+offset-self.starts[index]
+
+
+def collect_private(obj,start,end,pool,interned,spans):
+    """Share direct-call bodies only when all rewritten operands agree.
+
+    .k3.private is a compiler contract: fn_ labels delimit whole functions,
+    intra-function branches stay local, and every cross-body edge relocates.
+    Keep address-taken functions distinct, even if their bytes match. Reject
+    folding (not linking) on unknown dependencies such as file-local state.
+    """
+    labels={s['name']:s['offset'] for s in obj['symbols']}
+    functions=sorted((off,name) for name,off in labels.items()
+                     if start<=off<end and name.startswith('fn_'))
+    starts=[off for off,_ in functions]
+    require(starts and starts[0]==start and len(set(starts))==len(starts),
+            'invalid private function boundaries')
+    layout=PrivateLayout(starts)
+    unique=set()
+    edges=[[] for _ in starts]
+    for r in obj['relocations']:
+        site=r['offset']
+        name=r['symbol']
+        kind=r['type']
+        dest=labels.get(name)
+        owner=bisect_right(starts,site)-1 if start<=site<end else None
+        if owner is not None:
+            edges[owner].append(r)
+        if dest is not None and start<=dest<end:
+            target=bisect_right(starts,dest)-1
+            if kind=='REL17' and not r['addend']:
+                continue
+            # Compiler-generated continuation addresses move with the code.
+            # An exposed IP (.Lip), callback or data reference must not alias.
+            if target!=owner or not re.fullmatch(r'\.L[0-9]+',name) or r['addend']:
+                unique.add(target)
+    runtime={name:(a,b,pos) for a,b,name,pos in spans if name in RUNTIME_SETS}
+    weak=set(obj.get('weak',()))
+    for index,(first,label) in enumerate(functions):
+        last=starts[index+1] if index+1<len(starts) else end
+        code=obj['words'][first:last]
+        refs=[]
+        for r in edges[index]:
+            site=r['offset']-first
+            kind=r['type']
+            name=r['symbol']
+            addend=r['addend']
+            dest=labels.get(name)
+            if kind=='BASE27':
+                if not first<=addend<last:
+                    unique.add(index)
+                    break
+                ref=('self',addend-first)
+            elif dest is None:
+                ref=('external',name,name in weak,addend)
+            elif first<=dest<last:
+                ref=('self',dest-first+addend)
+            elif start<=dest<first and kind=='REL17':
+                ref=('private',layout[dest]+addend)
+            else:
+                for section,(a,b,pos) in runtime.items():
+                    if a<=dest<b:
+                        ref=(section,pos+dest-a+addend)
+                        break
+                else:
+                    unique.add(index)
+                    break
+            code[site]=(code[site]+(3**10-1)//2)%(3**10)-(3**10-1)//2 if kind=='REL17' else 0
+            refs.append((site,kind,ref))
+        key=(label,tuple(code),tuple(sorted(refs)))
+        if index in unique or key not in interned:
+            position=len(pool)
+            if index not in unique:
+                interned[key]=position
+            pool.extend(obj['words'][first:last])
+        else:
+            position=interned[key]
+        layout.positions.append(position)
+    return layout
+
 def collect_literals(obj,start,end,pool,interned):
     """Use symbol extents, including embedded zero cells and the terminator."""
     labels=sorted((s['offset'],s['name']) for s in obj['symbols'] if start<=s['offset']<end)
@@ -179,7 +269,7 @@ def collect_literals(obj,start,end,pool,interned):
 def linker_sets():
     # Collected linker sets are a contiguous suffix in each input. Keep
     # original coordinates until final addresses for all sets are known.
-    layouts={LITERALS:(1,None,None),UWORD:(1,None,None),ARITH:(1,None,None),
+    layouts={PRIVATE:(1,None,None),LITERALS:(1,None,None),UWORD:(1,None,None),ARITH:(1,None,None),
              '.cpuidle.text':(1,'g___cpuidle_text_start','g___cpuidle_text_end'),
              '.softirqentry.text':(1,'g___softirqentry_text_start','g___softirqentry_text_end'),
              '.sched.text':(1,'g___sched_text_start','g___sched_text_end'),
@@ -212,7 +302,7 @@ def active_sets(payloads,kernel=False):
     if kernel:
         # Resident code and read-only records precede the reclaimable pages.
         layouts=linker_sets()
-        for name in (*RUNTIME_SETS,*TEXT_SETS):
+        for name in (PRIVATE,*RUNTIME_SETS,*TEXT_SETS):
             if payloads.get(name): yield name,layouts[name]
         yield 'rodata.prefix',(1,'g__etext',None)
         yield '.rodata',(1,'g___start_rodata',None)
@@ -257,6 +347,7 @@ def plan_sections(objects,base,footprint):
     if kernel:
         payloads.update({name:[] for name in LIFETIME_SECTIONS})
     literals={}
+    private={}
     runtimes={name:{} for name in RUNTIME_SETS}
     collected=0
     contributions=[]
@@ -289,6 +380,8 @@ def plan_sections(objects,base,footprint):
                 require(public==[('g_'+name[2:],start)],'invalid scheduler class definition')
             if name in RUNTIME_SETS:
                 position=collect_runtime(obj,start,end,payloads[name],runtimes[name])
+            elif name==PRIVATE:
+                position=collect_private(obj,start,end,payloads[name],private,spans)
             elif name==LITERALS:
                 position=collect_literals(obj,start,end,payloads[name],literals)
             else:
@@ -380,6 +473,9 @@ def plan_sections(objects,base,footprint):
         footprint.update(required_cells=total,capacity_cells=WORDS,
                          input_cells=raw,note_octets=note_cells,padding_cells=padding_cells,stack_growth_cells=stack_cells,
                          pooled_savings_cells=saved,excess_cells=max(0,total-WORDS),
+                         private_cells=len(payloads[PRIVATE]),
+                         private_savings_cells=sum(last-first for _,_,spans,_ in plan
+                             for first,last,name,_ in spans if name==PRIVATE)-len(payloads[PRIVATE]),
                          literal_cells=len(payloads[LITERALS]),distinct_literals=len(literals),
                          runtime_cells=sum(len(payloads[key]) for key in RUNTIME_SETS),
                          distinct_runtimes=sum(len(pool) for pool in runtimes.values()))
@@ -470,6 +566,7 @@ def link(objects,base,entry,*,footprint=None):
             for first,last,section,position in spans:
                 if first<=offset<last or offset==last==len(obj['words']):
                     if section is None:return module_base+position+offset-first
+                    if section==PRIVATE:return origins[section]+position[offset]
                     if section==LITERALS:
                         require(offset in position,'literal reference must use a record symbol and addend')
                         return origins[section]+position[offset]
@@ -493,7 +590,7 @@ def link(objects,base,entry,*,footprint=None):
             require(0<=target<R,'relocated target exceeds architectural namespace')
             site=relocated(relocation['offset'])
             if kind=='REL17' and spans:
-                require(not any(first<=relocation['offset']<last and section not in (None,'.init.text',*TEXT_SETS,*RUNTIME_SETS)
+                require(not any(first<=relocation['offset']<last and section not in (None,'.init.text',PRIVATE,*TEXT_SETS,*RUNTIME_SETS)
                                 for first,last,section,_ in spans),'branch inside linker set')
             index=site-base
             if kind=='REL17':

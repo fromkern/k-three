@@ -13,6 +13,53 @@ from k3ld import link,read_object
 from k3elf import EH,SH
 ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
 class Sections(unittest.TestCase):
+    def test_private_code_pool_observes_identity_and_relocation_targets(self):
+        entry=self.path/'entry.s'
+        entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
+        start=entry.with_suffix('.o')
+        self.run_tool([ASM,'-r',entry,'-o',start])
+        objects=[start]
+        for name,value in [('left',9),('right',12)]:
+            src=self.path/(name+'.c')
+            src.write_text(f"""
+static int state={value};
+static int same(int n) {{return n+1;}}
+static int twice(int n) {{return same(n)+same(n);}}
+static int local(void) {{return state;}}
+static int callback(int n) {{return n-1;}}
+int (*cb_{name})(int)=callback;
+int {name}(void) {{return twice(4)+local();}}
+""")
+            objects.append(src.with_suffix('.o'))
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',objects[-1]])
+        src=self.path/'main.c'
+        src.write_text("""
+int left(void); int right(void);
+extern int (*cb_left)(int); extern int (*cb_right)(int);
+int main(void) {
+ if (cb_left==cb_right || cb_left(4)!=3 || cb_right(5)!=4) return 1;
+ return left()+right()+1;
+}
+""")
+        objects.append(src.with_suffix('.o'))
+        self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',objects[-1]])
+        inputs=[read_object(o) for o in objects]
+        for base in (1000000,3**27//2+1000):
+            info={}
+            words,_,layout=link(inputs,base,'_start',footprint=info)
+            self.assertEqual(len(words),info['required_cells'])
+            self.assertGreater(info['private_savings_cells'],0)
+            a,b=[m['symbols'] for m in layout['modules'][1:3]]
+            for fn in ('fn_same','fn_twice'):
+                self.assertEqual(a[fn],b[fn])
+            for fn in ('fn_local','fn_callback'):
+                self.assertNotEqual(a[fn],b[fn])
+            image=self.path/'private.k3b'
+            self.run_tool([sys.executable,ROOT/'tools/k3ld.py','--assembler',ASM,'--base',base,*objects,'-o',image])
+            run=self.run_tool([VM,'--stack','2000000','-d',image])
+            self.assertIn('r0 = 42\n',run.stdout)
+            self.assertIn('r7 = 2000000\n',run.stdout)
+
     def test_kernel_lifetime_ranges(self):
         entry=self.path/'entry.s'
         entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')

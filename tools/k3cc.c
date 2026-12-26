@@ -179,7 +179,7 @@ typedef struct {
     int arity;
     bool defined;
     bool internal, variadic;
-    bool deferred, reachable;
+    bool deferred, reachable, has_asm;
     int template_id;
     long begin,end;
     int result_type, parameter_types[MAX_ARGS];
@@ -1678,7 +1678,8 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
             native_diagnostic("unused-variable",g_global_line[i],detail);
         }
     }
-    emit_reachable_inlines(out);
+    FILE *private_code=NULL;
+    emit_reachable_inlines(out,&private_code);
     /* Keep the private arithmetic closure together. Its only non-C
      * dependency is the checked address helper below. */
     FILE *uword=g_sections && g_unsigned_ops ? compiler_stage() : NULL;
@@ -1956,6 +1957,10 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
         fprintf(out, "\n");
     }
 
+    if(private_code) {
+        fprintf(out,".section .k3.private\n");
+        compiler_copy_stage(out,private_code);
+    }
     if(g_sections) emit_literal_pool(out);
     if(uword) {
         fprintf(out,".section .k3.uword\n");

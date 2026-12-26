@@ -65,6 +65,7 @@ static void parse_native_asm(FILE *out)
                 type_error("inline section switch conflicts with grouped sections");
         }
     }
+    if(g_inline_caller>=0) g_functions[g_inline_caller].has_asm=true;
     /* Basic assembly can name local functions outside the C call graph. */
     for(int i=0;i+2<g_string_lengths[text];i++)
         if(g_string_values[text][i]=='f' && g_string_values[text][i+1]=='n' &&

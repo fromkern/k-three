@@ -795,7 +795,11 @@ static bool operand_branch(assembler_t *as, int line,
         /* Text sets move independently at link time. A crossing needs one final displacement. */
         for(int i=0;g_object_mode && i<as->nsections;i++) {
             int64_t boundary=as->section_offsets[i];
-            if((pc<boundary)!=(as->labels[id].addr<boundary)) {
+            /* Private C bodies can be placed independently. Preserve every
+             * inter-function edge even within the same input section. */
+            if((pc<boundary)!=(as->labels[id].addr<boundary) ||
+               (!strcmp(as->section_names[i],".k3.private") &&
+                pc>=boundary && !strncmp(in->ops[index],"fn_",3))) {
                 *out=0;
                 return add_relocation(as,line,pc,"REL17",in->ops[index],0);
             }
@@ -1279,7 +1283,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                 strcmp(name,".ref.text") && strcmp(name,".init.text") && strcmp(name,".init.data") && strcmp(name,".data..once") &&
                 !k3_initcall_index(name) && !k3_class_index(name) && strcmp(name,".data..init_thread_info") &&
                 strcmp(name,".init.rodata") && strcmp(name,".init.setup") &&
-                strcmp(name,"__ex_table") && strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".k3.literals") && strcmp(name,".k3.uword") &&
+                strcmp(name,"__ex_table") && strcmp(name,"__param") && strcmp(name,".modinfo") && strcmp(name,".k3.private") && strcmp(name,".k3.literals") && strcmp(name,".k3.uword") &&
                 strcmp(name,".k3.arith") && strcmp(name,".k3.linux.notes") && strcmp(name,".softirqentry.text") && strcmp(name,".cpuidle.text") && strcmp(name,".sched.text") &&
                 strcmp(name,".noinstr.text")) {
                 report(as,lineno,"unsupported native section");continue;

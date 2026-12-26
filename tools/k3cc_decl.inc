@@ -885,7 +885,7 @@ static void rewind_compiler_stage(FILE *file);
  * helper in a header can otherwise import providers even if all callers
  * are unreachable. Keep address-taken definitions, explicit linker sets
  * and native asm targets. All bodies still undergo type checking. */
-static void emit_reachable_inlines(FILE *out)
+static void emit_reachable_inlines(FILE *out,FILE **private_code)
 {
     if(!g_inline_code) return;
     for(size_t i=0;i<g_function_count;i++)
@@ -916,14 +916,32 @@ static void emit_reachable_inlines(FILE *out)
         if(!f->deferred || (!f->reachable && !g_asm_function_refs)) continue;
         if(f->contract.cold && !g_cold_code) g_cold_code=compiler_stage();
         FILE *target=f->contract.cold ? g_cold_code : out;
+        /* Only ordinary private C bodies have compiler-controlled boundaries.
+         * The linker checks address escapes and compares all relocation edges. */
+        if(g_sections && g_link_symbols && f->internal && !f->contract.cold &&
+           !f->has_asm && !g_asm_function_refs && !f->contract.retain) {
+            if(!*private_code) *private_code=compiler_stage();
+            target=*private_code;
+        }
         if(fseek(g_inline_code,f->begin,SEEK_SET)) type_error("cannot seek inline stage");
         long left=f->end-f->begin;
+        int last=0;
         while(left) {
             char buffer[4096];
             size_t size=left>(long)sizeof(buffer) ? sizeof(buffer) : (size_t)left;
             if(fread(buffer,1,size,g_inline_code)!=size || fwrite(buffer,1,size,target)!=size)
                 type_error("cannot copy inline stage");
             left-=(long)size;
+            if(target==*private_code) {
+                while(size && isspace((unsigned char)buffer[size-1])) size--;
+                if(size) last=buffer[size-1];
+            }
+        }
+        /* A join after two non-returning arms can leave a label exactly
+         * at the next function or section. Keep that PC inside this body. */
+        if(last==':') {
+            int label=++g_label_counter;
+            fprintf(target,".L%d:\n    trap #-1\n" K3_LOCAL_JUMP,label,label);
         }
     }
     close_compiler_stage(g_inline_code);
