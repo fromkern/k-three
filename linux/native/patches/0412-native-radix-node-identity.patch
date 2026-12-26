@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/radix-tree.c
++++ b/lib/radix-tree.c
+@@ -74,6 +74,14 @@
+ static inline struct radix_tree_node *entry_to_node(void *ptr)
+ {
+ #ifdef __K3_NATIVE_T27__
++	/* A new allocation is still a raw node locally after publishing
++	 * node_to_entry(child) to its parent. Descent and IDR growth use
++	 * this helper on both forms. Strip the node tag exactly once.
++	 */
++	if ((unsigned long)ptr % K3_XA_ALIGN == 0)
++		return ptr;
++	if (!xa_is_node(ptr))
++		__builtin_trap();
+ 	return xa_to_node(ptr);
+ #else
+ 	return (void *)((unsigned long)ptr & ~RADIX_TREE_INTERNAL_NODE);

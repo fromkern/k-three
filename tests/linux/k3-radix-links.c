@@ -18,7 +18,7 @@ int main(void)
 	void *value = (void *)address;
 	int level;
 
-	if (RADIX_TREE_MAX_PATH != 9 || entry_to_node(node_to_entry(value)) != value ||
+	if (RADIX_TREE_MAX_PATH != 9 || entry_to_node(value) != value || entry_to_node(node_to_entry(value)) != value ||
 	    !radix_tree_deref_retry(RADIX_TREE_RETRY) || radix_tree_exception(value))
 		return 1;
 	tree.xa_flags = ROOT_IS_IDR | __GFP_ZERO;
@@ -35,6 +35,12 @@ int main(void)
 		cursor += (9 - cursor % 9) % 9;
 		node = (void *)cursor;
 		cursor += sizeof(*node);
+		/* Freshly allocated children and published entries converge on
+		 * the same node before looking up IDR_FREE tags. */
+		if (entry_to_node(node) != node ||
+		    entry_to_node(node_to_entry(node)) != node ||
+		    entry_to_node(entry_to_node(node_to_entry(node))) != node)
+			return 7;
 		node->shift = level * 3;
 		node->slots[26] = parent ? node_to_entry(parent) : value;
 		if (!parent)
