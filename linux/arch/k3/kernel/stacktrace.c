@@ -7,7 +7,7 @@
 void show_stack(struct task_struct *task, unsigned long *sp, const char *loglvl)
 {
     struct k3_stack_scan scan;
-    unsigned long marker = 0, offset;
+    unsigned long offset;
     void *stack;
     bool init;
 
@@ -18,14 +18,32 @@ void show_stack(struct task_struct *task, unsigned long *sp, const char *loglvl)
         printk("%sStack unavailable\n", loglvl);
         return;
     }
-    if (!sp)
-        sp = task == current ? &marker : (unsigned long *)READ_ONCE(task->thread.ksp);
-    if (!k3_stack_begin(&scan, stack, sp)) {
-        printk("%sStack pointer outside task stack\n", loglvl);
+    if (sp) {
+        if (!k3_stack_begin(&scan, stack, sp)) {
+            printk("%sStack pointer outside task stack\n", loglvl);
+        } else {
+            printk("%sCall trace (possible return addresses)\n", loglvl);
+            while (k3_stack_next(&scan, &init, &offset))
+                printk("%s ? %s+%lu\n", loglvl, init ? "_sinittext" : "_stext", offset);
+        }
     } else {
-        printk("%sCall trace (possible return addresses)\n", loglvl);
-        while (k3_stack_next(&scan, &init, &offset))
-            printk("%s ? %s+%lu\n", loglvl, init ? "_sinittext" : "_stext", offset);
+        unsigned long pc;
+
+        if (task == current) {
+            pc = (unsigned long)__builtin_return_address(0);
+            sp = __builtin_frame_address(0);
+        } else {
+            pc = READ_ONCE(task->thread.pc);
+            sp = (unsigned long *)READ_ONCE(task->k3_wait_frame);
+        }
+        printk("%sCall trace\n", loglvl);
+        if (k3_text_offset(pc, &init, &offset))
+            printk("%s %s+%lu\n", loglvl, init ? "_sinittext" : "_stext", offset);
+        if (k3_stack_begin(&scan, stack, sp))
+            while (k3_frame_next(&scan, &init, &offset))
+                printk("%s %s+%lu\n", loglvl, init ? "_sinittext" : "_stext", offset);
+        else
+            printk("%sNo saved frame chain\n", loglvl);
     }
     put_task_stack(task);
 }

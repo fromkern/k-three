@@ -10,6 +10,25 @@ static int __init init_scan(void)
     return (unsigned long)_sinittext < (unsigned long)_einittext;
 }
 
+static noinline bool check_inner(unsigned long caller)
+{
+    struct k3_stack_scan scan;
+    unsigned long offset;
+    bool init;
+
+    /* This fixture runs with an initial r7 of 2000000. */
+    if (!k3_stack_begin(&scan, (void *)(2000000UL - THREAD_SIZE),
+                        __builtin_frame_address(0)))
+        return false;
+    return k3_frame_next(&scan, &init, &offset) && !init &&
+           (unsigned long)_stext + offset == caller;
+}
+
+static noinline bool check_outer(void)
+{
+    return check_inner((unsigned long)__builtin_return_address(0));
+}
+
 int main(void)
 {
     struct k3_stack_scan scan;
@@ -40,5 +59,19 @@ int main(void)
         offset != (unsigned long)_etext - (unsigned long)_stext - 1 ||
         scan.pos != THREAD_SIZE || k3_stack_next(&scan, &init, &offset))
         return 5;
+    if (!check_outer())
+        return 6;
+    cells[start] = (unsigned long)(cells + start);
+    cells[start + 1] = (unsigned long)_stext;
+    if (!k3_stack_begin(&scan, cells, cells + start) ||
+        k3_frame_next(&scan, &init, &offset))
+        return 7;
+    cells[start] = (unsigned long)(cells + start + 1);
+    if (k3_frame_next(&scan, &init, &offset))
+        return 8;
+    cells[start] = (unsigned long)(cells + THREAD_SIZE - 1);
+    if (!k3_frame_next(&scan, &init, &offset) || init || offset ||
+        k3_frame_next(&scan, &init, &offset))
+        return 9;
     return 42;
 }
