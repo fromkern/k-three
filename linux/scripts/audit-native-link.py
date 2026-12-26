@@ -41,6 +41,7 @@ TARGETS = [
     'kernel/panic.o', 'lib/sys_info.o', 'lib/is_single_threaded.o', 'lib/bust_spinlocks.o', 'lib/cmdline.o', 'lib/find_bit.o',
     'kernel/printk/printk_safe.o', 'lib/refcount.o', 'lib/dump_stack.o', 'lib/irq_regs.o', 'lib/ctype.o', 'lib/string.o', 'lib/string_helpers.o', 'kernel/up.o', 'kernel/irq_work.o', 'kernel/iomem.o', 'lib/ratelimit.o', 'mm/mempool.o',
     'lib/scatterlist.o',
+    'fs/remap_range.o',
     'drivers/base/core.o', 'drivers/base/syscore.o', 'drivers/base/bus.o',
     'drivers/base/class.o', 'drivers/base/component.o', 'lib/klist.o',
     'drivers/base/devres.o', 'lib/usercopy.o', 'lib/kobject.o', 'lib/kobject_uevent.o',

@@ -1,0 +1,533 @@
+--- a/fs/remap_range.c
++++ b/fs/remap_range.c
+@@ -1,3 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/slab.h>
+ #include <linux/stat.h>
+@@ -12,5 +15,7 @@
+ #include <linux/pagemap.h>
+ #include <linux/splice.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/mount.h>
+ #include <linux/fs.h>
+@@ -21,4 +26,60 @@
+ #include <linux/uaccess.h>
+ #include <asm/unistd.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_vfs_ioctl.h>
++
++static bool k3_remap_negative(loff_t value)
++{
++	return value.high < 0 || (!value.high && value.low < 0);
++}
++
++static bool k3_remap_end(loff_t pos, loff_t len, loff_t *end)
++{
++	return !k3_remap_negative(pos) && !k3_remap_negative(len) &&
++	       k3_s54_combine(&pos, &len, false, 0, end);
++}
++
++/* Positions are nonnegative by this point. Filesystem blocks need not
++ * be powers of three, nor divide a limb or a native page.
++ */
++static unsigned long k3_remap_tail(loff_t value, unsigned long block)
++{
++	__k3_u54 magnitude;
++
++	k3_s54_magnitude(&value, &magnitude);
++	return k3_u54_div_word(&magnitude, block);
++}
++
++static int k3_remap_blocks(loff_t pos_in, loff_t pos_out, loff_t size_in,
++			   loff_t size_out, loff_t *count, unsigned long bs,
++			   bool same_inode, unsigned int flags)
++{
++	loff_t end_in, end_out, distance, tail;
++	unsigned long remainder;
++
++	if (!bs || !k3_remap_end(pos_in, *count, &end_in) ||
++	    !k3_remap_end(pos_out, *count, &end_out))
++		return -EINVAL;
++
++	/* Both starts are block-aligned. Rounding up the EOF tail cannot
++	 * change overlap with another aligned start, so compare against the
++	 * exact distance without overflowing at the upper T54 boundary.
++	 */
++	if (k3_s54_compare(&end_in, &size_in) ||
++	    ((flags & REMAP_FILE_DEDUP) && k3_s54_compare(&end_out, &size_out))) {
++		remainder = k3_remap_tail(*count, bs);
++		tail = k3_buffer_position(remainder);
++		if (!k3_s54_combine(count, &tail, true, 0, count))
++			return -EOVERFLOW;
++	}
++	if (!same_inode)
++		return 0;
++	if (k3_s54_compare(&pos_in, &pos_out) < 0)
++		swap(pos_in, pos_out);
++	if (!k3_s54_combine(&pos_in, &pos_out, true, 0, &distance))
++		return -EOVERFLOW;
++	return k3_s54_compare(&distance, count) < 0 ? -EINVAL : 0;
++}
++#endif
+ 
+ /*
+@@ -35,4 +96,40 @@
+ 	struct inode *inode_in = file_in->f_mapping->host;
+ 	struct inode *inode_out = file_out->f_mapping->host;
++#ifdef __K3_NATIVE_T27__
++	loff_t count = *req_count, end_in, end_out;
++	loff_t size_in, size_out;
++	unsigned long bs = inode_out->i_sb->s_blocksize;
++	int ret;
++
++	if (!bs || !k3_remap_end(pos_in, count, &end_in) ||
++	    !k3_remap_end(pos_out, count, &end_out) ||
++	    k3_remap_tail(pos_in, bs) || k3_remap_tail(pos_out, bs))
++		return -EINVAL;
++
++	size_in = i_size_read(inode_in);
++	size_out = i_size_read(inode_out);
++	if (k3_s54_compare(&pos_in, &size_in) >= 0)
++		return -EINVAL;
++	if ((remap_flags & REMAP_FILE_DEDUP) &&
++	    (k3_s54_compare(&end_in, &size_in) > 0 ||
++	     k3_s54_compare(&pos_out, &size_out) >= 0 ||
++	     k3_s54_compare(&end_out, &size_out) > 0))
++		return -EINVAL;
++
++	if (k3_s54_compare(&end_in, &size_in) > 0 &&
++	    !k3_s54_combine(&size_in, &pos_in, true, 0, &count))
++		return -EOVERFLOW;
++	ret = generic_write_check_limits(file_out, pos_out, &count);
++	if (ret)
++		return ret;
++
++	ret = k3_remap_blocks(pos_in, pos_out, size_in, size_out, &count,
++			      bs, inode_in == inode_out, remap_flags);
++	if (ret)
++		return ret;
++	if (k3_s54_compare(req_count, &count) &&
++	    !(remap_flags & REMAP_FILE_CAN_SHORTEN))
++		return -EINVAL;
++#else
+ 	uint64_t count = *req_count;
+ 	uint64_t bcount;
+@@ -95,4 +192,5 @@
+ 	if (*req_count != count && !(remap_flags & REMAP_FILE_CAN_SHORTEN))
+ 		return -EINVAL;
++#endif
+ 
+ 	*req_count = count;
+@@ -106,4 +204,11 @@
+ 	int ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	fsnotify_count_t count;
++
++	if (!k3_remap_end(pos, len, &tmp))
++		return -EINVAL;
++	k3_s54_magnitude(&len, &count);
++#else
+ 	if (unlikely(pos < 0 || len < 0))
+ 		return -EINVAL;
+@@ -111,4 +216,5 @@
+ 	if (unlikely(check_add_overflow(pos, len, &tmp)))
+ 		return -EINVAL;
++#endif
+ 
+ 	ret = security_file_permission(file, mask);
+@@ -116,5 +222,9 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	return fsnotify_file_area_perm(file, mask, &pos, count);
++#else
+ 	return fsnotify_file_area_perm(file, mask, &pos, len);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(remap_verify_area);
+@@ -137,4 +247,17 @@
+ 				   unsigned int remap_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long block = i_blocksize(inode_in), remainder;
++	loff_t size = i_size_read(inode_out), end, tail, new_len;
++
++	if (!block || !k3_remap_end(pos_out, *len, &end))
++		return -EINVAL;
++	remainder = k3_remap_tail(*len, block);
++	if (!remainder || k3_s54_compare(&end, &size) >= 0)
++		return 0;
++	tail = k3_buffer_position(remainder);
++	if (!k3_s54_combine(len, &tail, true, 0, &new_len))
++		return -EOVERFLOW;
++#else
+ 	u64 blkmask = i_blocksize(inode_in) - 1;
+ 	loff_t new_len = *len;
+@@ -148,4 +271,5 @@
+ 	if (new_len == *len)
+ 		return 0;
++#endif
+ 
+ 	if (remap_flags & REMAP_FILE_CAN_SHORTEN) {
+@@ -160,5 +284,13 @@
+ static struct folio *vfs_dedupe_get_folio(struct file *file, loff_t pos)
+ {
++#ifdef __K3_NATIVE_T27__
++	pgoff_t index = k3_cache_range_index(pos);
++
++	if (index == ULONG_MAX)
++		return ERR_PTR(-EOVERFLOW);
++	return read_mapping_folio(file->f_mapping, index, file);
++#else
+ 	return read_mapping_folio(file->f_mapping, pos >> PAGE_SHIFT, file);
++#endif
+ }
+ 
+@@ -197,11 +329,21 @@
+ 	int error = -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	while (len.low || len.high) {
++#else
+ 	while (len) {
++#endif
+ 		struct folio *src_folio, *dst_folio;
+ 		void *src_addr, *dst_addr;
++#ifdef __K3_NATIVE_T27__
++		size_t left = PAGE_SIZE - k3_remap_tail(srcoff, PAGE_SIZE);
++		size_t right = PAGE_SIZE - k3_remap_tail(dstoff, PAGE_SIZE);
++		size_t cmp_len = k3_read_room((loff_t){}, len, min(left, right));
++#else
+ 		loff_t cmp_len = min(PAGE_SIZE - offset_in_page(srcoff),
+ 				     PAGE_SIZE - offset_in_page(dstoff));
+ 
+ 		cmp_len = min(cmp_len, len);
++#endif
+ 		if (cmp_len <= 0)
+ 			goto out_error;
+@@ -233,8 +375,15 @@
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		src_addr = kmap_local_folio(src_folio,
++				k3_remap_tail(srcoff, folio_size(src_folio)));
++		dst_addr = kmap_local_folio(dst_folio,
++				k3_remap_tail(dstoff, folio_size(dst_folio)));
++#else
+ 		src_addr = kmap_local_folio(src_folio,
+ 					offset_in_folio(src_folio, srcoff));
+ 		dst_addr = kmap_local_folio(dst_folio,
+ 					offset_in_folio(dst_folio, dstoff));
++#endif
+ 
+ 		flush_dcache_folio(src_folio);
+@@ -254,7 +403,13 @@
+ 			break;
+ 
++#ifdef __K3_NATIVE_T27__
++		srcoff = k3_pos_advance(srcoff, cmp_len);
++		dstoff = k3_pos_advance(dstoff, cmp_len);
++		len = k3_pos_advance(len, -(long)cmp_len);
++#else
+ 		srcoff += cmp_len;
+ 		dstoff += cmp_len;
+ 		len -= cmp_len;
++#endif
+ 	}
+ 
+@@ -299,4 +454,15 @@
+ 
+ 	/* Zero length dedupe exits immediately; reflink goes to EOF. */
++#ifdef __K3_NATIVE_T27__
++	if (!len->low && !len->high) {
++		loff_t isize = i_size_read(inode_in);
++
++		if ((remap_flags & REMAP_FILE_DEDUP) || !k3_s54_compare(&pos_in, &isize))
++			return 0;
++		if (k3_s54_compare(&pos_in, &isize) > 0 ||
++		    !k3_s54_combine(&isize, &pos_in, true, 0, len))
++			return -EINVAL;
++	}
++#else
+ 	if (*len == 0) {
+ 		loff_t isize = i_size_read(inode_in);
+@@ -310,9 +476,14 @@
+ 			return 0;
+ 	}
++#endif
+ 
+ 	/* Check that we don't violate system file offset limits. */
+ 	ret = generic_remap_checks(file_in, pos_in, file_out, pos_out, len,
+ 			remap_flags);
++#ifdef __K3_NATIVE_T27__
++	if (ret || (!len->low && !len->high))
++#else
+ 	if (ret || *len == 0)
++#endif
+ 		return ret;
+ 
+@@ -322,11 +493,27 @@
+ 		inode_dio_wait(inode_out);
+ 
++#ifdef __K3_NATIVE_T27__
++	loff_t last_in;
++
++	if (!k3_s54_combine(&pos_in, len, false, -1, &last_in))
++		return -EOVERFLOW;
++	ret = filemap_write_and_wait_range(inode_in->i_mapping, pos_in, last_in);
++#else
+ 	ret = filemap_write_and_wait_range(inode_in->i_mapping,
+ 			pos_in, pos_in + *len - 1);
+-	if (ret)
+-		return ret;
+-
++#endif
++	if (ret)
++		return ret;
++
++#ifdef __K3_NATIVE_T27__
++	loff_t last_out;
++
++	if (!k3_s54_combine(&pos_out, len, false, -1, &last_out))
++		return -EOVERFLOW;
++	ret = filemap_write_and_wait_range(inode_out->i_mapping, pos_out, last_out);
++#else
+ 	ret = filemap_write_and_wait_range(inode_out->i_mapping,
+ 			pos_out, pos_out + *len - 1);
++#endif
+ 	if (ret)
+ 		return ret;
+@@ -341,8 +528,10 @@
+ 			ret = vfs_dedupe_file_range_compare(file_in, pos_in,
+ 					file_out, pos_out, *len, &is_same);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_DAX)
+ 		else if (dax_read_ops)
+ 			ret = dax_dedupe_file_range_compare(inode_in, pos_in,
+ 					inode_out, pos_out, *len, &is_same,
+ 					dax_read_ops);
++#endif
+ 		else
+ 			return -EINVAL;
+@@ -355,5 +544,9 @@
+ 	ret = generic_remap_check_len(inode_in, inode_out, pos_out, len,
+ 			remap_flags);
++#ifdef __K3_NATIVE_T27__
++	if (ret || (!len->low && !len->high))
++#else
+ 	if (ret || *len == 0)
++#endif
+ 		return ret;
+ 
+@@ -383,4 +576,20 @@
+ 
+ 	if (file_inode(file_in)->i_sb != file_inode(file_out)->i_sb)
++#ifdef __K3_NATIVE_T27__
++		return (loff_t){ -EXDEV, 0 };
++
++	int err = generic_file_rw_checks(file_in, file_out);
++	if (err < 0)
++		return (loff_t){ err, 0 };
++
++	if (!file_in->f_op->remap_file_range)
++		return (loff_t){ -EOPNOTSUPP, 0 };
++
++	err = remap_verify_area(file_in, pos_in, len, false);
++	if (!err)
++		err = remap_verify_area(file_out, pos_out, len, true);
++	if (err)
++		return (loff_t){ err, 0 };
++#else
+ 		return -EXDEV;
+ 
+@@ -399,10 +608,16 @@
+ 	if (ret)
+ 		return ret;
++#endif
+ 
+ 	file_start_write(file_out);
+ 	ret = file_in->f_op->remap_file_range(file_in, pos_in,
+ 			file_out, pos_out, len, remap_flags);
++#ifdef __K3_NATIVE_T27__
++	file_end_write(file_out);
++	if (k3_remap_negative(ret))
++#else
+ 	file_end_write(file_out);
+ 	if (ret < 0)
++#endif
+ 		return ret;
+ 
+@@ -421,5 +636,9 @@
+ 	if (capable(CAP_SYS_ADMIN))
+ 		return true;
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&file->f_mode, FMODE_WRITE))
++#else
+ 	if (file->f_mode & FMODE_WRITE)
++#endif
+ 		return true;
+ 	if (vfsuid_eq_kuid(i_uid_into_vfsuid(idmap, inode), current_fsuid()))
+@@ -436,4 +655,32 @@
+ 	loff_t ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	int err;
++
++	WARN_ON_ONCE(k3_flags_word_clear(remap_flags, REMAP_FILE_DEDUP |
++					 REMAP_FILE_CAN_SHORTEN));
++	err = remap_verify_area(src_file, src_pos, len, false);
++	if (!err)
++		err = remap_verify_area(dst_file, dst_pos, len, true);
++	if (!err)
++		err = mnt_want_write_file(dst_file);
++	if (err)
++		return (loff_t){ err, 0 };
++
++	/* Check MAY_WRITE only under the mount write hold. */
++	if (!may_dedupe_file(dst_file))
++		err = -EPERM;
++	else if (file_inode(src_file)->i_sb != file_inode(dst_file)->i_sb)
++		err = -EXDEV;
++	else if (S_ISDIR(file_inode(dst_file)->i_mode))
++		err = -EISDIR;
++	else if (!dst_file->f_op->remap_file_range)
++		err = -EINVAL;
++
++	if (err || (!len.low && !len.high)) {
++		ret = (loff_t){ err, 0 };
++		goto out_drop_write;
++	}
++#else
+ 	WARN_ON_ONCE(remap_flags & ~(REMAP_FILE_DEDUP |
+ 				     REMAP_FILE_CAN_SHORTEN));
+@@ -480,4 +727,5 @@
+ 		goto out_drop_write;
+ 	}
++#endif
+ 
+ 	ret = dst_file->f_op->remap_file_range(src_file, src_pos, dst_file,
+@@ -490,8 +738,85 @@
+ EXPORT_SYMBOL(vfs_dedupe_file_range_one);
+ 
++#ifdef __K3_NATIVE_T27__
++/* The ioctl record uses octets, even though VFS positions and callback
++ * results are native signed T54 values.
++ */
++static int k3_dedupe_request(struct file_dedupe_range *same, unsigned long *count,
++			     loff_t *off, loff_t *len)
++{
++	unsigned long reserved;
++
++	if (!k3_wire_get(same->dest_count.octets, 2, 0, 16, count) ||
++	    !k3_wire_get(same->reserved1.octets, 2, 0, 16, &reserved) || reserved ||
++	    !k3_wire_get(same->reserved2.octets, 4, 0, 32, &reserved) || reserved ||
++	    !k3_ioctl_position(same->src_offset, off) ||
++	    !k3_ioctl_position(same->src_length, len))
++		return -EINVAL;
++	return 0;
++}
++
++static int k3_dedupe_result(struct file_dedupe_range_info *info,
++			    loff_t deduped, loff_t len)
++{
++	__k3_u54 count;
++
++	if (k3_remap_negative(deduped)) {
++		if (deduped.high || deduped.low < -2147483648L)
++			return -EOVERFLOW;
++		return deduped.low == -EBADE ? FILE_DEDUPE_RANGE_DIFFERS : deduped.low;
++	}
++	/* Upstream reports the capped request length on success. */
++	if (k3_s54_magnitude(&len, &count) ||
++	    !k3_statx_u64(&info->bytes_deduped, count))
++		return -EOVERFLOW;
++	return FILE_DEDUPE_RANGE_SAME;
++}
++
++static bool k3_dedupe_status(struct file_dedupe_range_info *info, int status)
++{
++	if (status < -2147483648L || status > 2147483647L)
++		return false;
++	return k3_wire_put(info->status.octets, 4, 0, 32,
++			   status < 0 ? 4294967296L + status : status);
++}
++
++static int k3_dedupe_destination(struct file *file, loff_t off, loff_t len,
++				 struct file_dedupe_range_info *info)
++{
++	loff_t fdnum, pos, deduped;
++	unsigned long reserved;
++
++	if (!k3_time_decode_le64(&info->dest_fd, &fdnum))
++		return -EINVAL;
++	if (fdnum.high || fdnum.low < 0)
++		return -EBADF;
++
++	CLASS(fd, dst_fd)(fdnum.low);
++	if (fd_empty(dst_fd))
++		return -EBADF;
++	if (!k3_wire_get(info->reserved.octets, 4, 0, 32, &reserved) || reserved ||
++	    !k3_ioctl_position(info->dest_offset, &pos))
++		return -EINVAL;
++	deduped = vfs_dedupe_file_range_one(file, off, fd_file(dst_fd), pos,
++					    len, REMAP_FILE_CAN_SHORTEN);
++	return k3_dedupe_result(info, deduped, len);
++}
++#endif
++
+ int vfs_dedupe_file_range(struct file *file, struct file_dedupe_range *same)
+ {
+ 	struct file_dedupe_range_info *info;
+ 	struct inode *src = file_inode(file);
++#ifdef __K3_NATIVE_T27__
++	loff_t off, len, end, size;
++	unsigned long i, count;
++	int ret;
++
++	if (!k3_fmode_has(&file->f_mode, FMODE_READ))
++		return -EINVAL;
++	ret = k3_dedupe_request(same, &count, &off, &len);
++	if (ret)
++		return ret;
++#else
+ 	u64 off;
+ 	u64 len;
+@@ -509,4 +834,5 @@
+ 	off = same->src_offset;
+ 	len = same->src_length;
++#endif
+ 
+ 	if (S_ISDIR(src->i_mode))
+@@ -524,4 +850,21 @@
+ 	ret = 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	size = i_size_read(src);
++	if (!k3_remap_end(off, len, &end) || k3_s54_compare(&end, &size) > 0)
++		return -EINVAL;
++
++	/* Apply the upstream 1 GiB cap only after checking the full range. */
++	len = k3_buffer_position(k3_read_room((loff_t){}, len, 1073741824UL));
++	for (i = 0; i < count; i++) {
++		same->info[i].bytes_deduped = (u64){};
++		same->info[i].status = (s32){};
++	}
++	for (i = 0, info = same->info; i < count; i++, info++) {
++		int status = k3_dedupe_destination(file, off, len, info);
++
++		if (!k3_dedupe_status(info, status))
++			return -EOVERFLOW;
++#else
+ 	if (off + len > i_size_read(src))
+ 		return -EINVAL;
+@@ -560,4 +903,5 @@
+ 
+ next_loop:
++#endif
+ 		if (fatal_signal_pending(current))
+ 			break;

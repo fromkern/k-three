@@ -1402,6 +1402,16 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    remap_source=(source/'fs/remap_range.c').read_text()
+    remap_helpers=''.join(body(remap_source,sig) for sig in (
+        'static bool k3_remap_negative(', 'static bool k3_remap_end(',
+        'static unsigned long k3_remap_tail(', 'static int k3_remap_blocks(',
+        'static int generic_remap_check_len(', 'static int k3_dedupe_request(',
+        'static int k3_dedupe_result(', 'static bool k3_dedupe_status('))
+    fixture=(ROOT/'tests/linux/k3-remap-range.c').read_text().replace('/* upstream remap helpers */',remap_helpers)
+    (source/'arch/k3/lib/k3-remap-range.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-remap-range')
+    extra.append(('k3-remap-range',[start,out/'arch/k3/lib/k3-remap-range.o',*native],2000000))
     sg_text=(source/'lib/scatterlist.c').read_text()
     sg_ops=''.join(body(sg_text,sig) for sig in (
         'int sg_nents(', 'int sg_nents_for_len(struct scatterlist *sg, __k3_u54',
@@ -2017,6 +2027,8 @@ halt
              {'fn_put_mnt_ns','fn_copy_mnt_ns','fn_mnt_init','fn_sys_statmount','fn_sys_listmount','g_init_mnt_ns'}),
             ('lib','scatterlist',{'fn_free_pages','fn_iov_iter_extract_pages','fn_unpin_user_page','fn_k3_s54_combine'},
              {'fn_sg_alloc_table','fn_sg_free_table','fn_sg_nents_for_len','fn_extract_iter_to_sg'}),
+            ('fs','remap_range',{'fn_k3_s54_combine','fn_k3_s54_compare','fn_k3_wire_get','fn_k3_wire_put'},
+             {'fn_vfs_clone_file_range','fn_vfs_dedupe_file_range','fn_vfs_dedupe_file_range_one'}),
             ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},
