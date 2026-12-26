@@ -23,6 +23,22 @@ timer described below. `k3linux` still supplies its own scheduler hook; that is
 not a real 100 Hz hardware timer. The GUI launch register acknowledges a request
 without launching a Wayland GUI.
 
+## UART console
+
+Reading 6000 consumes one input octet or returns the native word -1 when
+no octet is available, including when a pipe is closed. A write flushes
+one octet immediately so a prompt is visible before the next keystroke.
+Linux without CONFIG_TTY can open device 5,1 through the K3 character
+driver. The driver polls the data register with interrupts enabled, yields
+when rescheduling is requested and leaves line editing to userspace.
+
+Use `k3vm --no-syscalls` to keep the UART and other MMIO devices while
+leaving the host TRAP callback unset. For an interactive session,
+`--uart-terminal` also disables host input echo and canonical processing.
+Ctrl-C, Ctrl-D and erase reach the guest. Ctrl-] interrupts the foreground VM
+and restores the original terminal settings. Piped input needs no terminal
+configuration. These options do not make the VM a sandbox.
+
 ## Reference instruction timer
 
 6006 is a nonnegative interval in fetched K3 instructions. Writing it reloads

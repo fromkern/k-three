@@ -257,11 +257,9 @@ static bool standard_peripheral_write(k3_vm *vm, k3_addr address, const bt_word 
     switch (address) {
     case K3_MMIO_UART_DATA: {
         int ch = (int)(val & 0xFF);
-        putchar(ch);
-        if (ch == '\n') {
-            fflush(stdout);
-        }
-        return true;
+        /* A guest might wait for input immediately after a prompt or an
+         * echoed key. Complete the UART transmission before returning. */
+        return putchar(ch) != EOF && fflush(stdout) == 0;
     }
 
     case K3_MMIO_UART_CTRL:

@@ -149,4 +149,7 @@ grep -Fxq 'r2 = 2' "$TMP/process.out"
 grep -Fq 'status=halted' "$TMP/process.out"
 pass=$((pass + 1))
 
+python3 "$ROOT/tests/test_uart.py" "$K3ASM" "$K3VM" "$TMP"
+pass=$((pass + 1))
+
 printf 'test_memory_tools: %d passed, 0 failed\n' "$pass"

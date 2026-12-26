@@ -9,11 +9,16 @@
  *   2  program trapped
  *   3  step limit reached
  *   1  usage, input or load error
+ *   128 + signal  interrupted terminal session
  */
 
+#define _POSIX_C_SOURCE 200809L
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
+#include <unistd.h>
 
 #include "disasm.h"
 #include "image.h"
@@ -155,7 +160,37 @@ static void trace_instruction(const k3_vm *vm)
             vm->asid, vm->mode == K3_MODE_USER ? "user" : "kernel");
 }
 
-static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace,
+static volatile sig_atomic_t terminal_signal;
+
+static void interrupt_terminal(int signum)
+{
+    terminal_signal = signum;
+}
+
+/* Leave output processing alone. Pass input including CR, ^C, ^D and
+ * erase to the guest. Reserve ^] for ending a foreground VM session. */
+static bool start_terminal(struct termios *saved)
+{
+    const int signals[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE };
+    struct sigaction action = { .sa_handler = interrupt_terminal };
+    if (tcgetattr(STDIN_FILENO, saved) || sigemptyset(&action.sa_mask))
+        return false;
+    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i)
+        if (sigaction(signals[i], &action, NULL))
+            return false;
+
+    struct termios tty = *saved;
+    tty.c_iflag &= (tcflag_t)~(ICRNL | INLCR | IGNCR | ISTRIP | IXON | PARMRK);
+    tty.c_lflag &= (tcflag_t)~(ICANON | ECHO | ECHONL | IEXTEN);
+    tty.c_lflag |= ISIG;
+    tty.c_cc[VMIN] = 1;
+    tty.c_cc[VTIME] = 0;
+    tty.c_cc[VINTR] = 29;
+    tty.c_cc[VQUIT] = tty.c_cc[VSUSP] = _POSIX_VDISABLE;
+    return tcsetattr(STDIN_FILENO, TCSANOW, &tty) == 0;
+}
+
+static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace, bool terminal,
                                 uint64_t *executed)
 {
     uint64_t before = k3_vm_instruction_count(vm);
@@ -165,12 +200,12 @@ static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace,
         max_steps = UINT64_MAX; /* 0 means infinite / run until halt or exit */
     }
 
-    if (!trace) {
+    if (!trace && !terminal) {
         return k3_vm_run(vm, max_steps, executed);
     }
 
-    while (steps < max_steps && k3_vm_get_status(vm) == K3_VM_RUNNING) {
-        trace_instruction(vm);
+    while (!terminal_signal && steps < max_steps && k3_vm_get_status(vm) == K3_VM_RUNNING) {
+        if (trace) trace_instruction(vm);
         (void)k3_vm_step(vm);
         ++steps;
     }
@@ -184,13 +219,15 @@ static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace,
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io] [--control] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
+            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
             "      --trace-pc N report fetches at address N (repeat for up to 1024 addresses)\n"
             "  -d, --dump       print registers after the program stops\n"
             "  -m, --memory     print non-zero memory after the program stops\n"
             "  -q, --quiet      do not print the status line\n"
-            "      --no-io      disable host I/O syscalls (treat TRAP as fault)\n"
+            "      --no-io      disable host syscalls and standard peripherals\n"
+            "      --no-syscalls disable host syscalls and keep MMIO devices\n"
+            "      --uart-terminal use unbuffered terminal input, no host syscalls (Ctrl-] stops VM)\n"
             "      --control    enable supervisor MMU/trap control device\n"
             "  -s, --steps N    step limit (default 1000000)\n",
             prog);
@@ -204,6 +241,8 @@ int main(int argc, char **argv)
     bool dump_mem = false;
     bool quiet = false;
     bool enable_io = true;
+    bool enable_syscalls = true;
+    bool terminal = false;
     bool enable_control = false;
     unsigned long long max_steps = 1000000;
     const char *path = NULL;
@@ -250,6 +289,11 @@ int main(int argc, char **argv)
             enable_control = true;
         } else if (strcmp(argv[i], "--no-io") == 0) {
             enable_io = false;
+        } else if (strcmp(argv[i], "--no-syscalls") == 0) {
+            enable_syscalls = false;
+        } else if (strcmp(argv[i], "--uart-terminal") == 0) {
+            terminal = true;
+            enable_syscalls = false;
         } else if (strcmp(argv[i], "-s") == 0 ||
                    strcmp(argv[i], "--steps") == 0) {
             char *end = NULL;
@@ -280,7 +324,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (path == NULL || (sparse_trace && trace)) {
+    if (path == NULL || (sparse_trace && trace) || (terminal && !enable_io)) {
         usage(argv[0]);
         return 1;
     }
@@ -312,7 +356,7 @@ int main(int argc, char **argv)
         .user = NULL,
         .on_step = sparse_trace ? trace_selected_pc : NULL,
         .on_stop = NULL,
-        .on_syscall = enable_io ? k3_host_syscall : NULL,
+        .on_syscall = enable_io && enable_syscalls ? k3_host_syscall : NULL,
         .on_mmio_read = enable_io ? k3_io_mmio_read : NULL,
         .on_mmio_write = enable_io ? k3_io_mmio_write : NULL,
     };
@@ -338,7 +382,19 @@ int main(int argc, char **argv)
         int64_t pointer; k3_address_to_value(stack_address, &pointer);
         bt_word_set_value(&vm.regs[7], pointer);
     }
-    status = run_program(&vm, max_steps, trace, &executed);
+    struct termios saved;
+    terminal = terminal && isatty(STDIN_FILENO);
+    if (terminal && !start_terminal(&saved)) {
+        perror("k3vm: terminal setup");
+        k3_vm_destroy(&vm);
+        return 1;
+    }
+    status = run_program(&vm, max_steps, trace, terminal, &executed);
+    if (terminal && tcsetattr(STDIN_FILENO, TCSANOW, &saved) != 0) {
+        perror("k3vm: terminal restore");
+        k3_vm_destroy(&vm);
+        return 1;
+    }
 
     if (dump_regs) {
         dump_registers(&vm);
@@ -366,7 +422,8 @@ int main(int argc, char **argv)
     }
 
     k3_vm_destroy(&vm);
-    k3_syscall_reset();
+    if (enable_io && enable_syscalls) k3_syscall_reset();
+    if (terminal_signal) return 128 + terminal_signal;
     switch (status) {
     case K3_VM_HALTED:
         return 0;
