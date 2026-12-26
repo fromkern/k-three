@@ -1381,6 +1381,17 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    devcore=(source/'drivers/base/core.c').read_text()
+    link_ops=devcore[devcore.index('#define DL_MARKER_FLAGS'):devcore.index('\n}',devcore.index('#define DL_MARKER_FLAGS'))+2]+'\n'
+    link_ops+=devcore[devcore.index('#define FW_DEVLINK_FLAGS_PERMISSIVE'):devcore.index('static int __init fw_devlink_setup')]
+    link_ops+=body(devcore,'#ifdef __K3_NATIVE_T27__\nstatic inline unsigned long fw_devlink_get_flags(')
+    klist=(source/'lib/klist.c').read_text()
+    link_ops+=''.join(body(klist,sig) for sig in ('static struct klist *knode_klist(',
+        'static bool knode_dead(', 'static void knode_set_klist(', 'int klist_node_attached('))
+    fixture=(ROOT/'tests/linux/k3-device-links.c').read_text().replace('/* upstream device and klist helpers */',link_ops)
+    (source/'arch/k3/lib/k3-device-links.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-device-links')
+    extra.append(('k3-device-links',[start,out/'arch/k3/lib/k3-device-links.o',*native],2000000))
     attr=(source/'fs/attr.c').read_text()
     limit=body(attr,'static bool k3_size_exceeds_rlimit(')
     fixture=(ROOT/'tests/linux/k3-setattr.c').read_text().replace('/* upstream file size limit */',limit)
@@ -1848,6 +1859,19 @@ halt
             ('fs','bad_inode',{'fn___remove_inode_hash','fn_k3_flags_word_clear','fn_simple_inode_init_ts','fn_unlock_new_inode'},
              {'fn_make_bad_inode','fn_is_bad_inode','fn_iget_failed'}),
             ('lib','argv_split',{'fn_kstrndup','fn_kfree','g__ctype'},{'fn_argv_split','fn_argv_free'}),
+            ('lib','klist',{'fn_k3_atomic_try_cmpxchg','fn_schedule','fn_wake_up_process'},
+             {'fn_klist_next','fn_klist_prev','fn_klist_del','fn_klist_node_attached'}),
+            ('drivers/base','syscore',{'fn_mutex_lock','fn_mutex_unlock','fn__printk','g_initcall_debug'},
+             {'fn_register_syscore','fn_unregister_syscore','fn_syscore_shutdown'}),
+            ('drivers/base','bus',{'fn_klist_add_tail','fn_klist_node_attached','fn_device_attach'},
+             {'fn_bus_to_subsys','fn_bus_register','fn_bus_notify','fn_bus_probe_device_deferred'}),
+            ('drivers/base','class',{'fn_klist_next','fn_kobject_get','fn_kobject_put'},
+             {'fn_class_register','fn_class_unregister','fn_class_find_device'}),
+            ('drivers/base','component',{'fn_device_match_name','fn_devres_add','fn__dev_err'},
+             {'fn_component_add','fn_component_del','fn_component_master_add_with_match'}),
+            ('drivers/base','core',{'fn_k3_flags_word_clear','fn_klist_remove','fn_klist_del','fn__printk','fn_vprintk_emit'},
+             {'fn_device_link_add','fn_device_links_driver_bound','fn_device_add','fn_device_del',
+              'fn_device_shutdown','fn_dev_vprintk_emit','fn__dev_err','fn_dev_err_probe'}),
             ('fs','fs_pin',{'fn_schedule','fn_default_wake_function','fn___wake_up_locked'},
              {'fn_pin_insert','fn_pin_remove','fn_pin_kill','fn_mnt_pin_kill','fn_group_pin_kill'}),
             ('fs','attr',{'fn_send_sig','fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_flags_word_clear','fn_simple_setattr'},

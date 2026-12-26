@@ -40,6 +40,8 @@ TARGETS = [
     'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o', 'kernel/printk/nbcon.o',
     'kernel/panic.o', 'lib/cmdline.o', 'lib/find_bit.o',
     'kernel/printk/printk_safe.o', 'lib/refcount.o', 'lib/dump_stack.o', 'lib/irq_regs.o', 'lib/ctype.o', 'lib/string.o', 'lib/string_helpers.o', 'kernel/up.o', 'kernel/irq_work.o', 'kernel/iomem.o', 'lib/ratelimit.o', 'mm/mempool.o',
+    'drivers/base/core.o', 'drivers/base/syscore.o', 'drivers/base/bus.o',
+    'drivers/base/class.o', 'drivers/base/component.o', 'lib/klist.o',
     'drivers/base/devres.o', 'lib/usercopy.o', 'lib/kobject.o', 'lib/kobject_uevent.o',
     'drivers/base/init.o', 'drivers/base/map.o', 'drivers/base/dd.o', 'drivers/char/random.o', 'arch/k3/lib/random_linux.o',
 ]

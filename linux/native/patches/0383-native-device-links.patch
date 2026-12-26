@@ -1,0 +1,361 @@
+--- a/include/linux/klist.h
++++ b/include/linux/klist.h
+@@ -37,4 +37,7 @@
+ struct klist_node {
+ 	void			*n_klist;	/* never access directly */
++#ifdef __K3_NATIVE_T27__
++	bool			n_dead;
++#endif
+ 	struct list_head	n_node;
+ 	struct kref		n_ref;
+--- a/lib/klist.c
++++ b/lib/klist.c
+@@ -39,4 +39,29 @@
+ #include <linux/sched/task.h>
+ 
++#ifdef __K3_NATIVE_T27__
++/* The list lock serializes deletion and the iterator's reference
++ * pins n_klist until final release. No pointer digit is available for tags. */
++static struct klist *knode_klist(struct klist_node *knode)
++{
++	return knode->n_klist;
++}
++
++static bool knode_dead(struct klist_node *knode)
++{
++	return knode->n_dead;
++}
++
++static void knode_set_klist(struct klist_node *knode, struct klist *klist)
++{
++	knode->n_dead = false;
++	knode->n_klist = klist;
++}
++
++static void knode_kill(struct klist_node *knode)
++{
++	WARN_ON(knode_dead(knode));
++	knode->n_dead = true;
++}
++#else
+ /*
+  * Use the lowest bit of n_klist to mark deleted nodes and exclude
+@@ -70,4 +95,5 @@
+ 	*(unsigned long *)&knode->n_klist |= KNODE_DEAD;
+ }
++#endif
+ 
+ /**
+--- a/include/linux/device.h
++++ b/include/linux/device.h
+@@ -690,5 +690,9 @@
+ #endif
+ 	dev_t			devt;	/* dev_t, creates the sysfs "dev" */
++#ifdef __K3_NATIVE_T27__
++	unsigned int			id;	/* device instance */
++#else
+ 	u32			id;	/* device instance */
++#endif
+ 
+ 	spinlock_t		devres_lock;
+@@ -1357,5 +1361,9 @@
+ /* Device links interface. */
+ struct device_link *device_link_add(struct device *consumer,
++#ifdef __K3_NATIVE_T27__
++				    struct device *supplier, unsigned long flags);
++#else
+ 				    struct device *supplier, u32 flags);
++#endif
+ void device_link_del(struct device_link *link);
+ void device_link_remove(void *consumer, struct device *supplier);
+--- a/drivers/base/base.h
++++ b/drivers/base/base.h
+@@ -258,5 +258,9 @@
+ bool device_links_busy(struct device *dev);
+ void device_links_unbind_consumers(struct device *dev);
++#ifdef __K3_NATIVE_T27__
++bool device_link_flag_is_sync_state_only(unsigned long flags);
++#else
+ bool device_link_flag_is_sync_state_only(u32 flags);
++#endif
+ void fw_devlink_drivers_done(void);
+ void fw_devlink_probing_done(void);
+--- a/include/linux/fwnode.h
++++ b/include/linux/fwnode.h
+@@ -76,5 +76,9 @@
+ 	struct fwnode_handle *consumer;
+ 	struct list_head c_hook;
++#ifdef __K3_NATIVE_T27__
++	unsigned long flags;
++#else
+ 	u8 flags;
++#endif
+ };
+ 
+@@ -251,5 +255,9 @@
+ 
+ int fwnode_link_add(struct fwnode_handle *con, struct fwnode_handle *sup,
++#ifdef __K3_NATIVE_T27__
++		    unsigned long flags);
++#else
+ 		    u8 flags);
++#endif
+ void fwnode_links_purge(struct fwnode_handle *fwnode);
+ void fw_devlink_purge_absent_suppliers(struct fwnode_handle *fwnode);
+--- a/drivers/base/core.c
++++ b/drivers/base/core.c
+@@ -9,9 +9,14 @@
+  */
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_ACPI)
+ #include <linux/acpi.h>
++#endif
+ #include <linux/blkdev.h>
+ #include <linux/cleanup.h>
+ #include <linux/cpufreq.h>
+ #include <linux/device.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/delay.h>
++#endif
+ #include <linux/dma-map-ops.h> /* for dma_default_coherent */
+ #include <linux/err.h>
+@@ -22,5 +27,7 @@
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ #include <linux/netdevice.h>
++#endif
+ #include <linux/notifier.h>
+ #include <linux/of.h>
+@@ -67,5 +74,9 @@
+  */
+ static int __fwnode_link_add(struct fwnode_handle *con,
++#ifdef __K3_NATIVE_T27__
++			     struct fwnode_handle *sup, unsigned long flags)
++#else
+ 			     struct fwnode_handle *sup, u8 flags)
++#endif
+ {
+ 	struct fwnode_link *link;
+@@ -96,5 +107,9 @@
+ 
+ int fwnode_link_add(struct fwnode_handle *con, struct fwnode_handle *sup,
++#ifdef __K3_NATIVE_T27__
++		    unsigned long flags)
++#else
+ 		    u8 flags)
++#endif
+ {
+ 	guard(mutex)(&fwnode_link_lock);
+@@ -361,7 +376,15 @@
+ 				 DL_FLAG_CYCLE | \
+ 				 DL_FLAG_MANAGED)
++#ifdef __K3_NATIVE_T27__
++bool device_link_flag_is_sync_state_only(unsigned long flags)
++#else
+ bool device_link_flag_is_sync_state_only(u32 flags)
+-{
++#endif
++{
++#ifdef __K3_NATIVE_T27__
++	return k3_flags_word_clear(flags, DL_MARKER_FLAGS) == DL_FLAG_SYNC_STATE_ONLY;
++#else
+ 	return (flags & ~DL_MARKER_FLAGS) == DL_FLAG_SYNC_STATE_ONLY;
++#endif
+ }
+ 
+@@ -633,5 +656,9 @@
+ static int devlink_add_symlinks(struct device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	char *buf_con = NULL, *buf_sup = NULL;
++#else
+ 	char *buf_con __free(kfree) = NULL, *buf_sup __free(kfree) = NULL;
++#endif
+ 	int ret;
+ 	struct device_link *link = to_devlink(dev);
+@@ -676,4 +703,8 @@
+ 	sysfs_remove_link(&link->link_dev.kobj, "supplier");
+ out:
++#ifdef __K3_NATIVE_T27__
++	kfree(buf_sup);
++	kfree(buf_con);
++#endif
+ 	return ret;
+ }
+@@ -681,5 +712,9 @@
+ static void devlink_remove_symlinks(struct device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	char *buf_con = NULL, *buf_sup = NULL;
++#else
+ 	char *buf_con __free(kfree) = NULL, *buf_sup __free(kfree) = NULL;
++#endif
+ 	struct device_link *link = to_devlink(dev);
+ 	struct device *sup = link->supplier;
+@@ -701,8 +736,16 @@
+ 	sysfs_remove_link(&sup->kobj, buf_con);
+ 
++#ifdef __K3_NATIVE_T27__
++	kfree(buf_sup);
++	kfree(buf_con);
++#endif
+ 	return;
+ 
+ out:
+ 	WARN(1, "Unable to properly free device link symlinks!\n");
++#ifdef __K3_NATIVE_T27__
++	kfree(buf_sup);
++	kfree(buf_con);
++#endif
+ }
+ 
+@@ -799,10 +842,18 @@
+  */
+ struct device_link *device_link_add(struct device *consumer,
++#ifdef __K3_NATIVE_T27__
++				    struct device *supplier, unsigned long flags)
++#else
+ 				    struct device *supplier, u32 flags)
++#endif
+ {
+ 	struct device_link *link;
+ 
+ 	if (!consumer || !supplier || consumer == supplier ||
++#ifdef __K3_NATIVE_T27__
++	    k3_flags_word_clear(flags, DL_ADD_VALID_FLAGS) ||
++#else
+ 	    flags & ~DL_ADD_VALID_FLAGS ||
++#endif
+ 	    (flags & DL_FLAG_STATELESS && flags & DL_MANAGED_LINK_FLAGS) ||
+ 	    (flags & DL_FLAG_AUTOPROBE_CONSUMER &&
+@@ -859,5 +910,9 @@
+ 	 */
+ 	if (flags & DL_FLAG_AUTOREMOVE_SUPPLIER)
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, DL_FLAG_AUTOREMOVE_CONSUMER);
++#else
+ 		flags &= ~DL_FLAG_AUTOREMOVE_CONSUMER;
++#endif
+ 
+ 	list_for_each_entry(link, &supplier->links.consumers, s_node) {
+@@ -867,5 +922,9 @@
+ 		if (device_link_test(link, DL_FLAG_INFERRED) &&
+ 		    !(flags & DL_FLAG_INFERRED))
++#ifdef __K3_NATIVE_T27__
++			link->flags = k3_flags_word_clear(link->flags, DL_FLAG_INFERRED);
++#else
+ 			link->flags &= ~DL_FLAG_INFERRED;
++#endif
+ 
+ 		if (flags & DL_FLAG_PM_RUNTIME) {
+@@ -897,10 +956,19 @@
+ 		if (flags & DL_FLAG_AUTOREMOVE_SUPPLIER) {
+ 			if (device_link_test(link, DL_FLAG_AUTOREMOVE_CONSUMER)) {
++#ifdef __K3_NATIVE_T27__
++				link->flags = k3_flags_word_clear(link->flags, DL_FLAG_AUTOREMOVE_CONSUMER);
++#else
+ 				link->flags &= ~DL_FLAG_AUTOREMOVE_CONSUMER;
++#endif
+ 				link->flags |= DL_FLAG_AUTOREMOVE_SUPPLIER;
+ 			}
+ 		} else if (!(flags & DL_FLAG_AUTOREMOVE_CONSUMER)) {
++#ifdef __K3_NATIVE_T27__
++			link->flags = k3_flags_word_clear(link->flags,
++					DL_FLAG_AUTOREMOVE_CONSUMER | DL_FLAG_AUTOREMOVE_SUPPLIER);
++#else
+ 			link->flags &= ~(DL_FLAG_AUTOREMOVE_CONSUMER |
+ 					 DL_FLAG_AUTOREMOVE_SUPPLIER);
++#endif
+ 		}
+ 		if (!device_link_test(link, DL_FLAG_MANAGED)) {
+@@ -911,5 +979,9 @@
+ 		if (device_link_test(link, DL_FLAG_SYNC_STATE_ONLY) &&
+ 		    !(flags & DL_FLAG_SYNC_STATE_ONLY)) {
++#ifdef __K3_NATIVE_T27__
++			link->flags = k3_flags_word_clear(link->flags, DL_FLAG_SYNC_STATE_ONLY);
++#else
+ 			link->flags &= ~DL_FLAG_SYNC_STATE_ONLY;
++#endif
+ 			goto reorder;
+ 		}
+@@ -1301,5 +1373,9 @@
+ static void device_link_drop_managed(struct device_link *link)
+ {
++#ifdef __K3_NATIVE_T27__
++	link->flags = k3_flags_word_clear(link->flags, DL_FLAG_MANAGED);
++#else
+ 	link->flags &= ~DL_FLAG_MANAGED;
++#endif
+ 	WRITE_ONCE(link->status, DL_STATE_NONE);
+ 	kref_put(&link->kref, __device_link_del);
+@@ -1719,5 +1795,9 @@
+ 					 DL_FLAG_PM_RUNTIME)
+ 
++#ifdef __K3_NATIVE_T27__
++static unsigned long fw_devlink_flags = FW_DEVLINK_FLAGS_RPM;
++#else
+ static u32 fw_devlink_flags = FW_DEVLINK_FLAGS_RPM;
++#endif
+ static int __init fw_devlink_setup(char *arg)
+ {
+@@ -1770,5 +1850,9 @@
+ early_param("fw_devlink.sync_state", fw_devlink_sync_state_setup);
+ 
++#ifdef __K3_NATIVE_T27__
++static inline unsigned long fw_devlink_get_flags(unsigned long fwlink_flags)
++#else
+ static inline u32 fw_devlink_get_flags(u8 fwlink_flags)
++#endif
+ {
+ 	if (fwlink_flags & FWLINK_FLAG_CYCLE)
+@@ -2174,5 +2258,9 @@
+ 	struct device *sup_dev;
+ 	int ret = 0;
++#ifdef __K3_NATIVE_T27__
++	unsigned long flags;
++#else
+ 	u32 flags;
++#endif
+ 
+ 	if (link->flags & FWLINK_FLAG_IGNORE)
+@@ -2441,5 +2529,7 @@
+ static void device_platform_notify(struct device *dev)
+ {
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_ACPI)
+ 	acpi_device_notify(dev);
++#endif
+ 
+ 	software_node_notify(dev);
+@@ -2450,5 +2540,7 @@
+ 	software_node_notify_remove(dev);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_ACPI)
+ 	acpi_device_notify_remove(dev);
++#endif
+ }
+ 
+@@ -4978,4 +5070,5 @@
+ 		snprintf(dev_info->device, sizeof(dev_info->device),
+ 			 "%c%u:%u", c, MAJOR(dev->devt), MINOR(dev->devt));
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
+ 	} else if (strcmp(subsys, "net") == 0) {
+ 		struct net_device *net = to_net_dev(dev);
+@@ -4983,4 +5076,5 @@
+ 		snprintf(dev_info->device, sizeof(dev_info->device),
+ 			 "n%u", net->ifindex);
++#endif
+ 	} else {
+ 		snprintf(dev_info->device, sizeof(dev_info->device),
+@@ -5418,4 +5512,5 @@
+ EXPORT_SYMBOL_GPL(device_match_devt);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_ACPI)
+ int device_match_acpi_dev(struct device *dev, const void *adev)
+ {
+@@ -5429,4 +5524,5 @@
+ }
+ EXPORT_SYMBOL(device_match_acpi_handle);
++#endif
+ 
+ int device_match_any(struct device *dev, const void *unused)
