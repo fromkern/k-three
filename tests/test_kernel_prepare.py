@@ -1980,7 +1980,7 @@ halt
     page_types='k3-page-types'
     (source/'arch/k3/lib/k3-page-types.c').write_text((ROOT/'tests/linux/k3-page-types.c').read_text())
     build_unit('arch/k3/lib',page_types)
-    extra.append((page_types,[start,out/'arch/k3/lib/k3-page-types.o'],2000000))
+    extra.append((page_types,[start,out/'arch/k3/lib/k3-page-types.o',*native],2000000))
     # Execute the patched upstream range walkers and region filters on
     # controlled memblock lists, independently of the boot allocator.
     mem=(source/'mm/memblock.c').read_text()
