@@ -536,6 +536,15 @@ native-string-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debu
 native-boot: $(BUILD)/k3cc $(BUILD)/k3asm
 	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) python3 linux/native/boot/build.py --output $(BUILD)/native-boot
 
+.PHONY: boot-trinitas
+TRINITAS_WORK ?= $(BUILD)/linux-trinitas
+boot-trinitas: $(BUILD)/k3vm
+	@test -f "$(TRINITAS_WORK)/image/selected.k3b" || { \
+		echo 'Build first with linux/scripts/build-trinitas.sh /path/to/linux-6.18.67 "$(TRINITAS_WORK)"' >&2; exit 1; }
+	@echo 'Starting Linux on K3VM. Wait for ksh$$ and press Ctrl-] to stop the VM.'
+	@$(BUILD)/k3vm --control --memory-limit 134217728 --uart-terminal -s 0 \
+		"$(TRINITAS_WORK)/image/selected.k3b" || { status=$$?; test $$status -eq 130 || exit $$status; }
+
 native-boot-test: $(BUILD)/k3cc $(BUILD)/k3asm $(BUILD)/k3vm
 	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_native_boot.py
 

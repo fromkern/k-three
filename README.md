@@ -50,7 +50,7 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 | Forth and K3-OS | Experimental Forth tooling and an assembly monitor with host services |
 | Devices | Simulated UART, instruction timer, IRQs, PRNG, LEDs, RAM disk and text display |
 | Native kernel prerequisites | Tested guest faults/retry, privilege separation, user copies, local atomics and two-task timer preemption |
-| Upstream Linux | Incomplete architecture port; no verified kernel build or boot |
+| Upstream Linux | Linux 6.18.67 UP NOMMU with a native T27 boot image and embedded Trinitas console |
 | RTL and FPGA | Planned; no verified implementation in this repository |
 
 The C subset is not ISO C or GNU C. Its `sizeof` and alignment units are logical
@@ -103,14 +103,20 @@ build/k3dbg build/factorial.k3
 
 ## Kernel development
 
-The goal is to boot real upstream Linux on the native 27-trit architecture and
-T27 ABI, reusing upstream subsystems where possible. Native compiler semantics,
-object/relocation support and architecture interfaces remain substantial blockers.
+See [Trinitas on Linux](Documentation/k3/36-trinitas-linux.md) for the
+build, interactive boot and PTY test. The native T27 linker uses a selected
+set of Linux 6.18.67 Kbuild objects. The full upstream `vmlinux` target
+still has outstanding porting work. This profile runs ksh and kutils
+inside PID 1 on a trusted UART console. Host syscall services are disabled.
 
-`k3linux` is a host simulation. `linux/kernel/vmlinux.s` is a custom assembly
-demo, and many subsystem-named files are placeholders. Firmware console output
-and host tests are not Linux boot evidence. There is no verified native Linux
-userspace, systemd or Arch Linux port.
+Run `make boot-trinitas` from a terminal if you have the image in
+`build/linux-trinitas/image/`. To prepare it from a fresh checkout, run
+`linux/scripts/build-trinitas.sh /path/to/linux-6.18.67 build/linux-trinitas`
+first. At `ksh$ `, try `pid` and `cat /etc/os-release`. Press Ctrl-] to stop K3VM.
+
+`k3linux` is a separate host simulation and `linux/kernel/vmlinux.s` is an
+assembly demo. For isolated firmware and scheduling experiments, use
+the following commands.
 
 ```sh
 make native-boot
@@ -130,9 +136,9 @@ selected architecture and current compiler limitations.
 
 The [native toolchain probe](Documentation/k3/17-native-toolchain.md) also
 compiles actual upstream compiler headers through real Kbuild object rules.
-Native tool registration enables `ARCH=k3 defconfig`; top-level `prepare` remains
-blocked by compiler/ABI gaps. Real upstream mk_elfconfig now consumes native ELF
-transport objects. These stages are not a kernel build or boot.
+Native tool registration enables `ARCH=k3 defconfig` and top-level `prepare`
+in the patched shadow. Upstream mk_elfconfig consumes native ELF transport
+objects. The kernel executes native words from the linked K3B.
 
 An FPGA implementation would emulate ternary operations with binary FPGA
 resources. Native three-state electronics are a separate research goal.
