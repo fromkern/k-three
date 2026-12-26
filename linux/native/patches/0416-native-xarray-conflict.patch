@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/xarray.c
++++ b/lib/xarray.c
+@@ -1638,7 +1638,15 @@
+ 
+ 	for (;;) {
+ 		if (xas->xa_node->shift == xas->xa_shift) {
++#ifdef __K3_NATIVE_T27__
++			/* Sibling groups span 3^n consecutive slots. A balanced
++			 * trit AND with zero keeps negative trits, so masking
++			 * could walk past a single slot and move the insertion.
++			 */
++			if (xas->xa_offset % (xas->xa_sibs + 1U) == xas->xa_sibs)
++#else
+ 			if ((xas->xa_offset & xas->xa_sibs) == xas->xa_sibs)
++#endif
+ 				break;
+ 		} else if (xas->xa_offset == XA_CHUNK_MASK) {
+ 			xas->xa_offset = xas->xa_node->offset;
