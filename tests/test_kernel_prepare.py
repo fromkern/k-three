@@ -1381,6 +1381,14 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    scan_code=body(printf,'static inline int skip_atoi(')
+    scan_code+=body((source/'lib/string_helpers.c').read_text(),'char *skip_spaces(')
+    for sig in ('static bool k3_scan_member(', 'int vsscanf(', 'int sscanf('):
+        scan_code+=body(printf,sig)
+    fixture=(ROOT/'tests/linux/k3-scan.c').read_text().replace('/* upstream scan functions */',scan_code)
+    (source/'arch/k3/lib/k3-scan.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-scan')
+    extra.append(('k3-scan',[start,out/'arch/k3/lib/k3-scan.o',out/'arch/k3/lib/simple.o',out/'lib/ctype.o',*native],2000000))
     walk_text=(source/'fs/namei.c').read_text()
     defs=walk_text[walk_text.index('#define EMBEDDED_LEVELS'):walk_text.index('#define ND_ROOT_PRESET')]
     defs+=body(walk_text,'static inline umode_t k3_namei_mode(')+body(walk_text,'static inline bool k3_rename_flags(')
@@ -1680,9 +1688,10 @@ halt
             ('arch/k3/lib','format',{'fn_k3_format_pointer','fn_k3_is_error_pointer',
                                       'fn_execute_with_initialized_rng','fn_k3_get_random_octets',
                                       'fn_k3_hash_word','fn__printk','fn_PTR_ERR',
+                                      'fn_skip_spaces','fn_k3_simple_strntoll','fn_k3_simple_strntoull',
                                       'fn_warn_slowpath_fmt','g__ctype'},
              {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf',
-              'fn_hash_pointers_finalize','fn_ptr_to_hashval','g_no_hash_pointers','fn_k3_default_pointer'}),
+              'fn_hash_pointers_finalize','fn_ptr_to_hashval','g_no_hash_pointers','fn_k3_default_pointer','fn_vsscanf','fn_sscanf'}),
             ('lib','timerqueue',{'fn_k3_s54_compare','fn_rb_insert_color','fn_rb_erase','fn_rb_next'},
              {'fn_timerqueue_add','fn_timerqueue_del','fn_timerqueue_iterate_next'}),
             ('fs','seq_file',{'fn_k3_s54_combine','fn_k3_s54_compare',

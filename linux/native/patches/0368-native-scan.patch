@@ -1,0 +1,134 @@
+--- a/lib/vsprintf.c
++++ b/lib/vsprintf.c
+@@ -3643,6 +3643,22 @@
+ EXPORT_SYMBOL_GPL(bstr_printf);
+ 
+ #endif /* CONFIG_BINARY_PRINTF */
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(K3_FORMAT_CORE)
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_simple.h>
++
++/* A 256-entry octet bitmap is insufficient for a nine-trit character.
++ * Search the explicit format span without putting 3^9 flags on the stack. */
++static bool k3_scan_member(const char *set, const char *end, char ch)
++{
++	while (set != end)
++		if (*set++ == ch)
++			return true;
++	return false;
++}
++#endif
+ 
+ /**
+  * vsscanf - Unformat a buffer into a list of arguments
+@@ -3656,6 +3672,17 @@
+ 	char *next;
+ 	char digit;
+ 	int num = 0;
++#ifdef __K3_NATIVE_T27__
++	int qualifier;
++	unsigned int base;
++	__k3_s54 wide_s;
++	__k3_u54 wide_u;
++	union {
++		long s;
++		unsigned long u;
++	} val;
++	short field_width;
++#else
+ 	u8 qualifier;
+ 	unsigned int base;
+ 	union {
+@@ -3663,6 +3690,7 @@
+ 		unsigned long long u;
+ 	} val;
+ 	s16 field_width;
++#endif
+ 	bool is_sign;
+ 
+ 	while (*fmt) {
+@@ -3788,6 +3816,27 @@
+ 		case '[':
+ 		{
+ 			char *s = (char *)va_arg(args, char *);
++#ifdef __K3_NATIVE_T27__
++			bool negate = *fmt == '^';
++			const char *set, *end;
++
++			if (field_width == -1)
++				return num;
++			if (negate)
++				fmt++;
++			set = fmt;
++			while (*fmt && *fmt != ']')
++				fmt++;
++			if (!*fmt || fmt == set)
++				return num;
++			end = fmt++;
++			if (!*str || k3_scan_member(set, end, *str) == negate)
++				return num;
++			do {
++				*s++ = *str++;
++			} while (--field_width && *str &&
++				 k3_scan_member(set, end, *str) != negate);
++#else
+ 			DECLARE_BITMAP(set, 256) = {0};
+ 			unsigned int len = 0;
+ 			bool negate = (*fmt == '^');
+@@ -3819,6 +3868,7 @@
+ 
+ 			while (test_bit((u8)*str, set) && field_width--)
+ 				*s++ = *str++;
++#endif
+ 			*s = '\0';
+ 			++num;
+ 		}
+@@ -3868,12 +3918,26 @@
+ 		    || (base == 0 && !isdigit(digit)))
+ 			break;
+ 
++#ifdef __K3_NATIVE_T27__
++		/* The destination for ll is a pointer to a native two-cell
++		 * number. Scalar destinations narrow modulo their trit width. */
++		if (is_sign) {
++			wide_s = k3_simple_strntoll(str, &next, base,
++						    field_width >= 0 ? field_width : INT_MAX);
++			val.s = wide_s.low;
++		} else {
++			wide_u = k3_simple_strntoull(str, &next, base,
++						     field_width >= 0 ? field_width : INT_MAX);
++			val.u = wide_u.low;
++		}
++#else
+ 		if (is_sign)
+ 			val.s = simple_strntoll(str, &next, base,
+ 						field_width >= 0 ? field_width : INT_MAX);
+ 		else
+ 			val.u = simple_strntoull(str, &next, base,
+ 						 field_width >= 0 ? field_width : INT_MAX);
++#endif
+ 
+ 		switch (qualifier) {
+ 		case 'H':	/* that's 'hh' in format */
+@@ -3894,11 +3958,19 @@
+ 			else
+ 				*va_arg(args, unsigned long *) = val.u;
+ 			break;
++#ifdef __K3_NATIVE_T27__
++		case 'L':
++			if (is_sign)
++				*va_arg(args, __k3_s54 *) = wide_s;
++			else
++				*va_arg(args, __k3_u54 *) = wide_u;
++#else
+ 		case 'L':
+ 			if (is_sign)
+ 				*va_arg(args, long long *) = val.s;
+ 			else
+ 				*va_arg(args, unsigned long long *) = val.u;
++#endif
+ 			break;
+ 		case 'z':
+ 			*va_arg(args, size_t *) = val.u;
