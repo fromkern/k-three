@@ -641,6 +641,7 @@ int k3_verify_context(void)
     deactivate_mm(NULL,&parent_mm);
     if(raw_copy_from_user(&received,user,1) || received!=-819)return -44;
     deactivate_mm(NULL,&child_mm);
+    deactivate_mm(NULL,NULL); /* first kernel_execve has no old mm */
     if(access_ok(user,1) || arch_irqs_disabled())return -45;
     k3_mm_bind(&parent_mm.context);
     destroy_context(&child_mm);

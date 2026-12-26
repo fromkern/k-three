@@ -20,7 +20,13 @@ extern struct mm_struct init_mm;
  * Pass the embedded context, never a pointer narrowed to an ASID. */
 #define init_new_context(tsk, mm) ((void)(tsk), k3_mm_create(&(mm)->context))
 #define destroy_context(mm) do { if (!k3_mm_drop(&(mm)->context)) __builtin_trap(); } while (0)
-#define deactivate_mm(tsk, mm) do { (void)(tsk); k3_mm_detach(&(mm)->context); } while (0)
+/* The first exec of a kernel thread calls mm_release with no old mm.
+ * Its borrowed active_mm has no user-copy binding to detach. */
+#define deactivate_mm(tsk, mm) do { \
+    struct mm_struct *k3_old_mm = (mm); \
+    (void)(tsk); \
+    if (k3_old_mm) k3_mm_detach(&k3_old_mm->context); \
+} while (0)
 #define activate_mm(prev, next) do { \
     struct mm_struct *k3_next_mm = (next); \
     (void)(prev); \
