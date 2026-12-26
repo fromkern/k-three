@@ -10,11 +10,16 @@ static void __noreturn k3_ret_from_fork(struct task_struct *prev)
     int result;
 
     schedule_tail(prev);
+    if (!frame->kthread) {
+        frame->user = (struct k3_user_frame){ 0 };
+        current->thread.regs = &frame->user.exception.regs;
+    }
     result = frame->fn(frame->arg);
     if (frame->kthread)
         do_exit(result);
-    /* A successful kernel_init must continue through a real user frame. */
-    panic("K3 user return from kernel entry is unsupported (result %d)", result);
+    if (result || !user_mode(current->thread.regs))
+        panic("K3 kernel entry returned without a user image (result %d)", result);
+    k3_enter_user();
 }
 
 int copy_thread(struct task_struct *task, const struct kernel_clone_args *args)

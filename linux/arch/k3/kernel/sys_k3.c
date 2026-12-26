@@ -9,12 +9,11 @@
 #include <linux/syscalls.h>
 #include <linux/errno.h>
 #include <asm/unistd.h>
-#include <asm/ptrace.h>
+#include <asm/k3_user.h>
 
-long k3_dispatch_linux_syscall(const struct pt_regs *regs);
-
-/* The native syscall number is in r0. Preserve the argument registers
- * for restart and tracing. Entry owns the final r0 writeback. */
+/* TRAP #0 accepts the ordinary T27 C argument registers. The selector
+ * occupies r0 so the third argument is in r4, leaving r3 as the frame
+ * pointer. Entry owns the final r0 writeback. */
 long k3_dispatch_linux_syscall(const struct pt_regs *regs)
 {
     switch (regs->r0) {
@@ -22,10 +21,14 @@ long k3_dispatch_linux_syscall(const struct pt_regs *regs)
     case __NR_exit: return sys_exit(regs->r1);
     case __NR_read:
         return sys_read((unsigned int)regs->r1, (char __user *)regs->r2,
-                        (size_t)regs->r3);
+                        (size_t)regs->r4);
     case __NR_write:
         return sys_write((unsigned int)regs->r1, (const char __user *)regs->r2,
-                         (size_t)regs->r3);
+                         (size_t)regs->r4);
+    case __NR_open:
+        if (regs->r2)
+            return -EINVAL;
+        return sys_open((const char __user *)regs->r1, 0, 0);
     case __NR_close: return sys_close((unsigned int)regs->r1);
     case __NR_getpid: return sys_getpid();
     case __NR_getppid: return sys_getppid();
