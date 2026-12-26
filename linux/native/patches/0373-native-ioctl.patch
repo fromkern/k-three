@@ -1,0 +1,437 @@
+--- a/include/linux/fileattr.h
++++ b/include/linux/fileattr.h
+@@ -41,5 +41,21 @@
+  * or both of these sub-interfaces.
+  */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
++
+ struct file_kattr {
++#ifdef __K3_NATIVE_T27__
++	unsigned int	flags;		/* flags (FS_IOC_GETFLAGS/FS_IOC_SETFLAGS) */
++	/* struct fsxattr: */
++	unsigned int	fsx_xflags;	/* xflags field value (get/set) */
++	unsigned int	fsx_extsize;	/* extsize field value (get/set)*/
++	unsigned int	fsx_nextents;	/* nextents field value (get)	*/
++	unsigned int	fsx_projid;	/* project identifier (get/set) */
++	unsigned int	fsx_cowextsize;	/* CoW extsize field value (get/set)*/
++	/* selectors: */
++	bool	flags_valid;
++	bool	fsx_valid;
++#else
+ 	u32	flags;		/* flags (FS_IOC_GETFLAGS/FS_IOC_SETFLAGS) */
+ 	/* struct fsxattr: */
+@@ -52,10 +68,16 @@
+ 	bool	flags_valid:1;
+ 	bool	fsx_valid:1;
++#endif
+ };
+ 
+ int copy_fsxattr_to_user(const struct file_kattr *fa, struct fsxattr __user *ufa);
+ 
++#ifdef __K3_NATIVE_T27__
++void fileattr_fill_xflags(struct file_kattr *fa, unsigned int xflags);
++void fileattr_fill_flags(struct file_kattr *fa, unsigned int flags);
++#else
+ void fileattr_fill_xflags(struct file_kattr *fa, u32 xflags);
+ void fileattr_fill_flags(struct file_kattr *fa, u32 flags);
++#endif
+ 
+ /**
+@@ -68,7 +90,22 @@
+ static inline bool fileattr_has_fsx(const struct file_kattr *fa)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int extra;
++
++	if (!fa->fsx_valid)
++		return false;
++	extra = k3_abi_drop(fa->fsx_xflags, FS_XFLAG_SYNC);
++	extra = k3_abi_drop(extra, FS_XFLAG_IMMUTABLE);
++	extra = k3_abi_drop(extra, FS_XFLAG_APPEND);
++	extra = k3_abi_drop(extra, FS_XFLAG_NODUMP);
++	extra = k3_abi_drop(extra, FS_XFLAG_NOATIME);
++	extra = k3_abi_drop(extra, FS_XFLAG_DAX);
++	extra = k3_abi_drop(extra, FS_XFLAG_PROJINHERIT);
++	return extra || fa->fsx_extsize || fa->fsx_projid || fa->fsx_cowextsize;
++#else
+ 	return fa->fsx_valid &&
+ 		((fa->fsx_xflags & ~FS_XFLAG_COMMON) || fa->fsx_extsize != 0 ||
+ 		 fa->fsx_projid != 0 ||	fa->fsx_cowextsize != 0);
++#endif
+ }
+ 
+--- a/fs/ioctl.c
++++ b/fs/ioctl.c
+@@ -6,8 +6,13 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/syscalls.h>
+ #include <linux/mm.h>
+ #include <linux/capability.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/file.h>
+ #include <linux/fs.h>
+@@ -21,5 +26,7 @@
+ #include <linux/fiemap.h>
+ #include <linux/mount.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_ENCRYPTION)
+ #include <linux/fscrypt.h>
++#endif
+ #include <linux/fileattr.h>
+ 
+@@ -27,4 +34,7 @@
+ 
+ #include <asm/ioctls.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_vfs_ioctl.h>
++#endif
+ 
+ /* So that the fiemap access checks can't overflow on 32 bit machines. */
+@@ -73,8 +83,16 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	block = (sector_t){ ur_block, 0 };
++#else
+ 	block = ur_block;
++#endif
+ 	error = bmap(inode, &block);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (block.high || block.low > INT_MAX) {
++#else
+ 	if (block > INT_MAX) {
++#endif
+ 		error = -ERANGE;
+ 		pr_warn_ratelimited("[%s/%d] FS: %s File: %pD4 would truncate fibmap result\n",
+@@ -86,5 +104,9 @@
+ 		ur_block = 0;
+ 	else
++#ifdef __K3_NATIVE_T27__
++		ur_block = block.low;
++#else
+ 		ur_block = block;
++#endif
+ 
+ 	if (put_user(ur_block, p))
+@@ -115,8 +137,18 @@
+ 	struct fiemap_extent __user *dest = fieinfo->fi_extents_start;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long state;
++
++	if (!k3_wire_get(flags.octets, 4, 0, 32, &state))
++		return -EINVAL;
++#endif
+ 	/* only count the extents */
+ 	if (fieinfo->fi_extents_max == 0) {
+ 		fieinfo->fi_extents_mapped++;
++#ifdef __K3_NATIVE_T27__
++		return k3_abi_has(state, FIEMAP_EXTENT_LAST);
++#else
+ 		return (flags & FIEMAP_EXTENT_LAST) ? 1 : 0;
++#endif
+ 	}
+ 
+@@ -124,4 +156,11 @@
+ 		return 1;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_ioctl_octets(&logical, sizeof(logical)) ||
++	    !k3_ioctl_octets(&phys, sizeof(phys)) ||
++	    !k3_ioctl_octets(&len, sizeof(len)) ||
++	    !k3_wire_put(flags.octets, 4, 0, 32, k3_extent_flags(state)))
++		return -EINVAL;
++#else
+ #define SET_UNKNOWN_FLAGS	(FIEMAP_EXTENT_DELALLOC)
+ #define SET_NO_UNMOUNTED_IO_FLAGS	(FIEMAP_EXTENT_DATA_ENCRYPTED)
+@@ -134,4 +173,5 @@
+ 	if (flags & SET_NOT_ALIGNED_FLAGS)
+ 		flags |= FIEMAP_EXTENT_NOT_ALIGNED;
++#endif
+ 
+ 	memset(&extent, 0, sizeof(extent));
+@@ -148,5 +188,9 @@
+ 	if (fieinfo->fi_extents_mapped == fieinfo->fi_extents_max)
+ 		return 1;
++#ifdef __K3_NATIVE_T27__
++	return k3_abi_has(state, FIEMAP_EXTENT_LAST);
++#else
+ 	return (flags & FIEMAP_EXTENT_LAST) ? 1 : 0;
++#endif
+ }
+ EXPORT_SYMBOL(fiemap_fill_next_extent);
+@@ -168,4 +212,16 @@
+ 		u64 start, u64 *len, u32 supported_flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long supported;
++	unsigned int incompat_flags;
++	int ret;
++
++	if (!k3_wire_get(supported_flags.octets, 4, 0, 32, &supported))
++		return -EINVAL;
++	ret = k3_fiemap_range(inode->i_sb->s_maxbytes, start, len);
++	if (ret)
++		return ret;
++	incompat_flags = k3_fiemap_rejected(fieinfo->fi_flags, supported);
++#else
+ 	u64 maxbytes = inode->i_sb->s_maxbytes;
+ 	u32 incompat_flags;
+@@ -186,4 +242,5 @@
+ 	supported_flags &= FIEMAP_FLAGS_COMPAT;
+ 	incompat_flags = fieinfo->fi_flags & ~supported_flags;
++#endif
+ 	if (incompat_flags) {
+ 		fieinfo->fi_flags = incompat_flags;
+@@ -191,5 +248,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(fieinfo->fi_flags, FIEMAP_FLAG_SYNC))
++#else
+ 	if (fieinfo->fi_flags & FIEMAP_FLAG_SYNC)
++#endif
+ 		ret = filemap_write_and_wait(inode->i_mapping);
+ 	return ret;
+@@ -210,4 +271,15 @@
+ 		return -EFAULT;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long flags, max;
++
++	if (!k3_ioctl_octets(&fiemap, sizeof(fiemap)) ||
++	    !k3_wire_get(fiemap.fm_extent_count.octets, 4, 0, 32, &max) ||
++	    !k3_wire_get(fiemap.fm_flags.octets, 4, 0, 32, &flags) ||
++	    max > FIEMAP_MAX_EXTENTS)
++		return -EINVAL;
++	fieinfo.fi_flags = flags;
++	fieinfo.fi_extents_max = max;
++#else
+ 	if (fiemap.fm_extent_count > FIEMAP_MAX_EXTENTS)
+ 		return -EINVAL;
+@@ -215,4 +287,5 @@
+ 	fieinfo.fi_flags = fiemap.fm_flags;
+ 	fieinfo.fi_extents_max = fiemap.fm_extent_count;
++#endif
+ 	fieinfo.fi_extents_start = ufiemap->fm_extents;
+ 
+@@ -220,6 +293,12 @@
+ 			fiemap.fm_length);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_wire_put(fiemap.fm_flags.octets, 4, 0, 32, fieinfo.fi_flags) ||
++	    !k3_wire_put(fiemap.fm_mapped_extents.octets, 4, 0, 32, fieinfo.fi_extents_mapped))
++		return -EOVERFLOW;
++#else
+ 	fiemap.fm_flags = fieinfo.fi_flags;
+ 	fiemap.fm_mapped_extents = fieinfo.fi_extents_mapped;
++#endif
+ 	if (copy_to_user(ufiemap, &fiemap, sizeof(fiemap)))
+ 		error = -EFAULT;
+@@ -229,5 +308,9 @@
+ 
+ static int ioctl_file_clone(struct file *dst_file, unsigned long srcfd,
++#ifdef __K3_NATIVE_T27__
++			    loff_t off, loff_t olen, loff_t destoff)
++#else
+ 			    u64 off, u64 olen, u64 destoff)
++#endif
+ {
+ 	CLASS(fd, src_file)(srcfd);
+@@ -239,7 +322,13 @@
+ 	cloned = vfs_clone_file_range(fd_file(src_file), off, dst_file, destoff,
+ 				      olen, 0);
++#ifdef __K3_NATIVE_T27__
++	if (cloned.high < 0 || (!cloned.high && cloned.low < 0))
++		ret = cloned.high ? -EOVERFLOW : cloned.low;
++	else if ((olen.low || olen.high) && k3_s54_compare(&cloned, &olen))
++#else
+ 	if (cloned < 0)
+ 		ret = cloned;
+ 	else if (olen && cloned != olen)
++#endif
+ 		ret = -EINVAL;
+ 	else
+@@ -255,6 +344,19 @@
+ 	if (copy_from_user(&args, argp, sizeof(args)))
+ 		return -EFAULT;
++#ifdef __K3_NATIVE_T27__
++	loff_t srcfd, offset, length, destination;
++
++	if (!k3_time_decode_le64(&args.src_fd, &srcfd) ||
++	    !k3_ioctl_position(args.src_offset, &offset) ||
++	    !k3_ioctl_position(args.src_length, &length) ||
++	    !k3_ioctl_position(args.dest_offset, &destination))
++		return -EINVAL;
++	if (srcfd.high || srcfd.low < 0)
++		return -EBADF;
++	return ioctl_file_clone(file, srcfd.low, offset, length, destination);
++#else
+ 	return ioctl_file_clone(file, args.src_fd, args.src_offset,
+ 				args.src_length, args.dest_offset);
++#endif
+ }
+ 
+@@ -274,4 +376,28 @@
+ 		return -EFAULT;
+ 
++#ifdef __K3_NATIVE_T27__
++	loff_t start, len;
++	unsigned long whence;
++
++	if (!k3_wire_get(sr.l_whence.octets, 2, 0, 16, &whence) ||
++	    !k3_time_decode_le64(&sr.l_start, &start) ||
++	    !k3_time_decode_le64(&sr.l_len, &len))
++		return -EINVAL;
++	if (whence == SEEK_CUR || whence == SEEK_END) {
++		loff_t base;
++
++		if (whence == SEEK_CUR)
++			base = filp->f_pos;
++		else
++			base = i_size_read(inode);
++
++		if (!k3_s54_combine(&start, &base, false, 0, &start))
++			return -EOVERFLOW;
++	} else if (whence != SEEK_SET) {
++		return -EINVAL;
++	}
++	return vfs_fallocate(filp, k3_abi_enable(mode, FALLOC_FL_KEEP_SIZE),
++			     start, len);
++#else
+ 	switch (sr.l_whence) {
+ 	case SEEK_SET:
+@@ -289,4 +415,5 @@
+ 	return vfs_fallocate(filp, mode | FALLOC_FL_KEEP_SIZE, sr.l_start,
+ 			sr.l_len);
++#endif
+ }
+ 
+@@ -353,8 +480,13 @@
+ #endif
+ 	spin_lock(&filp->f_lock);
++#ifdef __K3_NATIVE_T27__
++	filp->f_flags = on ? k3_abi_enable(filp->f_flags, flag) :
++			     k3_abi_drop(filp->f_flags, flag);
++#else
+ 	if (on)
+ 		filp->f_flags |= flag;
+ 	else
+ 		filp->f_flags &= ~flag;
++#endif
+ 	spin_unlock(&filp->f_lock);
+ 	return error;
+@@ -373,5 +505,9 @@
+ 
+ 	/* Did FASYNC state change ? */
++#ifdef __K3_NATIVE_T27__
++	if (!!flag != k3_abi_has(filp->f_flags, FASYNC)) {
++#else
+ 	if ((flag ^ filp->f_flags) & FASYNC) {
++#endif
+ 		if (filp->f_op->fasync)
+ 			/* fasync() adjusts filp->f_flags */
+@@ -421,10 +557,30 @@
+ 	u16 count;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long destinations;
++
++	if (copy_from_user(&count, &argp->dest_count, sizeof(count))) {
++#else
+ 	if (get_user(count, &argp->dest_count)) {
++#endif
+ 		ret = -EFAULT;
+ 		goto out;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_wire_get(count.octets, 2, 0, 16, &destinations)) {
++		ret = -EINVAL;
++		goto out;
++	}
++	/* The two-octet count bounds the product to 65535 records.
++	 * Enforce the same one-page limit before multiplication. */
++	if (destinations > (PAGE_SIZE - sizeof(*same)) / sizeof(same->info[0])) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	size = sizeof(*same) + destinations * sizeof(same->info[0]);
++#else
+ 	size = struct_size(same, info, count);
++#endif
+ 	if (size > PAGE_SIZE) {
+ 		ret = -ENOMEM;
+@@ -439,5 +595,13 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
+ 	same->dest_count = count;
++	if (!k3_ioctl_octets(same, size)) {
++		ret = -EINVAL;
++		goto out;
++	}
++#else
++	same->dest_count = count;
++#endif
+ 	ret = vfs_dedupe_file_range(file, same);
+ 	if (ret)
+@@ -456,5 +620,14 @@
+ {
+ 	struct super_block *sb = file_inode(file)->i_sb;
++#ifdef __K3_NATIVE_T27__
++	struct fsuuid2 u = { 0 };
++
++	if (sb->s_uuid_len > sizeof(u.uuid) ||
++	    !k3_ioctl_octets(&sb->s_uuid, sb->s_uuid_len))
++		return -EOVERFLOW;
++	u.len.octets[0] = sb->s_uuid_len;
++#else
+ 	struct fsuuid2 u = { .len = sb->s_uuid_len, };
++#endif
+ 
+ 	if (!sb->s_uuid_len)
+@@ -475,5 +648,12 @@
+ 	struct fs_sysfs_path u = {};
+ 
++#ifdef __K3_NATIVE_T27__
++	u.len.octets[0] = scnprintf((char *)u.name, sizeof(u.name), "%s/%s",
++				     sb->s_type->name, sb->s_sysfs_name);
++	if (!k3_ioctl_octets(u.name, u.len.octets[0]))
++		return -EOVERFLOW;
++#else
+ 	u.len = scnprintf(u.name, sizeof(u.name), "%s/%s", sb->s_type->name, sb->s_sysfs_name);
++#endif
+ 
+ 	return copy_to_user(argp, &u, sizeof(u)) ? -EFAULT : 0;
+@@ -539,5 +719,10 @@
+ 
+ 	case FICLONE:
++#ifdef __K3_NATIVE_T27__
++		return ioctl_file_clone(filp, arg, (loff_t){ 0, 0 },
++					(loff_t){ 0, 0 }, (loff_t){ 0, 0 });
++#else
+ 		return ioctl_file_clone(filp, arg, 0, 0, 0);
++#endif
+ 
+ 	case FICLONERANGE:
+@@ -551,5 +736,11 @@
+ 			return vfs_ioctl(filp, cmd, arg);
+ 
++#ifdef __K3_NATIVE_T27__
++		/* FIONREAD returns int, hence the low balanced limb of the
++		 * difference, including negative distances beyond EOF. */
++		return put_user(i_size_read(inode).low - filp->f_pos.low,
++#else
+ 		return put_user(i_size_read(inode) - filp->f_pos,
++#endif
+ 				(int __user *)argp);
+ 

@@ -1381,6 +1381,22 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    ioctl_text=(source/'fs/ioctl.c').read_text()
+    helpers=body(ioctl_text,'static int vfs_ioctl(')+body(ioctl_text,'static int ioctl_fioasync(')
+    fixture=(ROOT/'tests/linux/k3-vfs-ioctl.c').read_text().replace('/* actual VFS ioctl helpers */',helpers)
+    (source/'arch/k3/lib/k3-vfs-ioctl.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-vfs-ioctl')
+    extra.append(('k3-vfs-ioctl',[start,out/'arch/k3/lib/k3-vfs-ioctl.o',*native],2000000))
+    fcntl=(source/'fs/fcntl.c').read_text()
+    fc_code=body(fcntl,'static unsigned int k3_setfl_fields(')
+    fc_code+=body(fcntl,'static unsigned int k3_setfl_merge(')
+    fc_code+=body(fcntl,'#ifdef __K3_NATIVE_T27__\nstatic bool rw_hint_valid(')
+    fc_code+=body(fcntl,'static const __poll_t band_table[').rstrip()+';\n'
+    fc_code+=body(fcntl,'static long k3_sigio_band(')
+    fixture=(ROOT/'tests/linux/k3-fcntl.c').read_text().replace('/* upstream fcntl helpers */',fc_code)
+    (source/'arch/k3/lib/k3-fcntl.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-fcntl')
+    extra.append(('k3-fcntl',[start,out/'arch/k3/lib/k3-fcntl.o',*native],2000000))
     switch=build_unit('arch/k3/kernel','switch')
     build_unit('arch/k3/kernel','resume')
     clone=build_unit('arch/k3/kernel','clone')
@@ -1762,6 +1778,11 @@ halt
             ('fs','pipe',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_copy_page_from_iter'},
              {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
             ('lib','plist',{'fn_warn_slowpath_fmt'},{'fn_plist_add','fn_plist_del','fn_plist_requeue'}),
+            ('fs','fcntl',{'fn_do_send_sig_info','fn_pipe_fcntl','fn_k3_task_flags_test','fn_set_close_on_exec',
+                          'fn_k3_wire_get','fn_k3_wire_put','fn_inode_owner_or_capable'},
+             {'fn_sys_fcntl','fn_sys_fcntl64','fn_send_sigio','fn_fasync_helper','fn_kill_fasync','fn_file_f_owner_release'}),
+            ('fs','ioctl',{'fn_vfs_clone_file_range','fn_vfs_dedupe_file_range','fn_vfs_fallocate','fn_k3_s54_combine'},
+             {'fn_fiemap_fill_next_extent','fn_fiemap_prep','fn_sys_ioctl'}),
             ('fs','fs_types',set(),{'fn_fs_umode_to_dtype','fn_fs_umode_to_ftype','fn_fs_ftype_to_dtype'}),
             ('fs','libfs',{'fn_k3_s54_combine','fn_k3_u54_div_word','fn_get_tree_nodev','fn_generic_fillattr'},
              {'fn_init_pseudo','fn_simple_statfs','fn_alloc_anon_inode','fn_dcache_readdir',

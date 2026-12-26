@@ -1,0 +1,296 @@
+--- a/fs/fcntl.c
++++ b/fs/fcntl.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/syscalls.h>
+ #include <linux/init.h>
+@@ -25,5 +28,7 @@
+ #include <linux/user_namespace.h>
+ #include <linux/memfd.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include <linux/mount.h>
+ #include <linux/rw_hint.h>
+@@ -35,5 +40,27 @@
+ #include "internal.h"
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++
++/* f_flags retains the published numeric selectors. Only the fasync
++ * callback owns FASYNC, so it is intentionally not part of the merge. */
++static unsigned int k3_setfl_fields(unsigned int flags)
++{
++	/* Normalize once before extracting the three bounded numeric
++	 * ranges. O_APPEND and O_NONBLOCK occupy adjacent positions. */
++	int n = flags % (2 * O_NOATIME);
++
++	return n - n % O_NOATIME +
++	       (n % (2 * O_DIRECT) - n % O_DIRECT) +
++	       (n % (2 * O_NONBLOCK) - n % O_APPEND);
++}
++
++static unsigned int k3_setfl_merge(unsigned int old, unsigned int arg)
++{
++	return old - k3_setfl_fields(old) + k3_setfl_fields(arg);
++}
++#else
+ #define SETFL_MASK (O_APPEND | O_NONBLOCK | O_NDELAY | O_DIRECT | O_NOATIME)
++#endif
+ 
+ static int setfl(int fd, struct file * filp, unsigned int arg)
+@@ -46,12 +73,27 @@
+ 	 * and the file is open for write.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(arg, O_APPEND) != k3_abi_has(filp->f_flags, O_APPEND) &&
++	    IS_APPEND(inode))
++#else
+ 	if (((arg ^ filp->f_flags) & O_APPEND) && IS_APPEND(inode))
++#endif
+ 		return -EPERM;
+ 
+ 	/* O_NOATIME can only be set by the owner or superuser */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(arg, O_NOATIME) && !k3_abi_has(filp->f_flags, O_NOATIME))
++#else
+ 	if ((arg & O_NOATIME) && !(filp->f_flags & O_NOATIME))
++#endif
+ 		if (!inode_owner_or_capable(file_mnt_idmap(filp), inode))
+ 			return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* O_NDELAY aliases O_NONBLOCK on K3. O_DIRECT selects packet
++	 * mode on FIFOs even when ordinary direct I/O is unavailable. */
++	if (!S_ISFIFO(inode->i_mode) && k3_abi_has(arg, O_DIRECT) &&
++	    !k3_fmode_has(&filp->f_mode, FMODE_CAN_ODIRECT))
++#else
+ 	/* required for strict SunOS emulation */
+ 	if (O_NONBLOCK != O_NDELAY)
+@@ -63,4 +105,5 @@
+ 	    (arg & O_DIRECT) &&
+ 	    !(filp->f_mode & FMODE_CAN_ODIRECT))
++#endif
+ 		return -EINVAL;
+ 
+@@ -73,6 +116,12 @@
+ 	 * ->fasync() is responsible for setting the FASYNC bit.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(arg, FASYNC) != k3_abi_has(filp->f_flags, FASYNC) &&
++	    filp->f_op->fasync) {
++		error = filp->f_op->fasync(fd, filp, k3_abi_has(arg, FASYNC));
++#else
+ 	if (((arg ^ filp->f_flags) & FASYNC) && filp->f_op->fasync) {
+ 		error = filp->f_op->fasync(fd, filp, (arg & FASYNC) != 0);
++#endif
+ 		if (error < 0)
+ 			goto out;
+@@ -81,5 +130,9 @@
+ 	}
+ 	spin_lock(&filp->f_lock);
++#ifdef __K3_NATIVE_T27__
++	filp->f_flags = k3_setfl_merge(filp->f_flags, arg);
++#else
+ 	filp->f_flags = (arg & SETFL_MASK) | (filp->f_flags & ~SETFL_MASK);
++#endif
+ 	filp->f_iocb_flags = iocb_flags(filp);
+ 	spin_unlock(&filp->f_lock);
+@@ -334,5 +387,9 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++static bool rw_hint_valid(unsigned long hint)
++#else
+ static bool rw_hint_valid(u64 hint)
++#endif
+ {
+ 	BUILD_BUG_ON(WRITE_LIFE_NOT_SET != RWH_WRITE_LIFE_NOT_SET);
+@@ -360,5 +417,9 @@
+ 	struct inode *inode = file_inode(file);
+ 	u64 __user *argp = (u64 __user *)arg;
++#ifdef __K3_NATIVE_T27__
++	u64 hint = k3_open_put(READ_ONCE(inode->i_write_hint));
++#else
+ 	u64 hint = READ_ONCE(inode->i_write_hint);
++#endif
+ 
+ 	if (copy_to_user(argp, &hint, sizeof(*argp)))
+@@ -371,5 +432,10 @@
+ 	struct inode *inode = file_inode(file);
+ 	u64 __user *argp = (u64 __user *)arg;
++#ifdef __K3_NATIVE_T27__
++	u64 raw;
++	unsigned long hint;
++#else
+ 	u64 hint;
++#endif
+ 
+ 	/* nothing is ever written to it */
+@@ -379,7 +445,13 @@
+ 		return -EPERM;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (copy_from_user(&raw, argp, sizeof(raw)))
++		return -EFAULT;
++	if (!k3_open_get(&raw, &hint) || !rw_hint_valid(hint))
++#else
+ 	if (copy_from_user(&hint, argp, sizeof(hint)))
+ 		return -EFAULT;
+ 	if (!rw_hint_valid(hint))
++#endif
+ 		return -EINVAL;
+ 
+@@ -418,5 +490,9 @@
+ static long f_created_query(const struct file *filp)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_fmode_has(&filp->f_mode, FMODE_CREATED);
++#else
+ 	return !!(filp->f_mode & FMODE_CREATED);
++#endif
+ }
+ 
+@@ -471,5 +547,9 @@
+ 	case F_SETFD:
+ 		err = 0;
++#ifdef __K3_NATIVE_T27__
++		set_close_on_exec(fd, k3_abi_has(arg, FD_CLOEXEC));
++#else
+ 		set_close_on_exec(fd, argi & FD_CLOEXEC);
++#endif
+ 		break;
+ 	case F_GETFL:
+@@ -479,5 +559,5 @@
+ 		err = setfl(fd, filp, argi);
+ 		break;
+-#if BITS_PER_LONG != 32
++#if !defined(__K3_NATIVE_T27__) && BITS_PER_LONG != 32
+ 	/* 32-bit arches must use fcntl64() */
+ 	case F_OFD_GETLK:
+@@ -490,5 +570,5 @@
+ 			return -EFAULT;
+ 		break;
+-#if BITS_PER_LONG != 32
++#if !defined(__K3_NATIVE_T27__) && BITS_PER_LONG != 32
+ 	/* 32-bit arches must use fcntl64() */
+ 	case F_OFD_SETLK:
+@@ -583,5 +663,9 @@
+ 		return -EBADF;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&fd_file(f)->f_mode, FMODE_PATH))) {
++#else
+ 	if (unlikely(fd_file(f)->f_mode & FMODE_PATH)) {
++#endif
+ 		if (!check_fcntl_cmd(cmd))
+ 			return -EBADF;
+@@ -595,5 +679,6 @@
+ }
+ 
+-#if BITS_PER_LONG == 32
++/* Native off_t is one cell. loff_t and OFD locks need both T54 limbs. */
++#if defined(__K3_NATIVE_T27__) || BITS_PER_LONG == 32
+ SYSCALL_DEFINE3(fcntl64, unsigned int, fd, unsigned int, cmd,
+ 		unsigned long, arg)
+@@ -607,5 +692,9 @@
+ 		return -EBADF;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&fd_file(f)->f_mode, FMODE_PATH))) {
++#else
+ 	if (unlikely(fd_file(f)->f_mode & FMODE_PATH)) {
++#endif
+ 		if (!check_fcntl_cmd(cmd))
+ 			return -EBADF;
+@@ -741,5 +830,9 @@
+ 		return -EBADF;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_fmode_has(&fd_file(f)->f_mode, FMODE_PATH))) {
++#else
+ 	if (unlikely(fd_file(f)->f_mode & FMODE_PATH)) {
++#endif
+ 		if (!check_fcntl_cmd(cmd))
+ 			return -EBADF;
+@@ -826,4 +919,16 @@
+ 	EPOLLHUP | EPOLLERR			/* POLL_HUP */
+ };
++
++#ifdef __K3_NATIVE_T27__
++static long k3_sigio_band(__poll_t events)
++{
++	__u16 field = mangle_poll(events);
++	unsigned long band;
++
++	if (!k3_wire_get(field.octets, 2, 0, 16, &band))
++		__builtin_trap();
++	return band;
++}
++#endif
+ 
+ static inline int sigio_perm(struct task_struct *p,
+@@ -886,7 +991,13 @@
+ 			BUG_ON((reason < POLL_IN) || ((reason - POLL_IN) >= NSIGPOLL));
+ 			if (reason - POLL_IN >= NSIGPOLL)
++#ifdef __K3_NATIVE_T27__
++				si.si_band = -1L;
++			else
++				si.si_band = k3_sigio_band(band_table[reason - POLL_IN]);
++#else
+ 				si.si_band  = ~0L;
+ 			else
+ 				si.si_band = mangle_poll(band_table[reason - POLL_IN]);
++#endif
+ 			si.si_fd    = fd;
+ 			if (!do_send_sig_info(signum, &si, p, type))
+@@ -1006,5 +1117,9 @@
+ 		*fp = fa->fa_next;
+ 		kfree_rcu(fa, fa_rcu);
++#ifdef __K3_NATIVE_T27__
++		filp->f_flags = k3_abi_drop(filp->f_flags, FASYNC);
++#else
+ 		filp->f_flags &= ~FASYNC;
++#endif
+ 		result = 1;
+ 		break;
+@@ -1059,5 +1174,9 @@
+ 	new->fa_next = *fapp;
+ 	rcu_assign_pointer(*fapp, new);
++#ifdef __K3_NATIVE_T27__
++	filp->f_flags = k3_abi_enable(filp->f_flags, FASYNC);
++#else
+ 	filp->f_flags |= FASYNC;
++#endif
+ 
+ out:
+@@ -1160,8 +1279,24 @@
+ 	 * is defined as O_NONBLOCK on some platforms and not on others.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* Verify every adjacent selector instead of counting the bits
++	 * in a ternary OR. Keep the internal __FMODE_EXEC slot disjoint. */
++	_Static_assert(!(O_RDONLY != 0 || O_WRONLY != 1 || O_RDWR != 2 ||
++		     __FMODE_EXEC != 32 || O_CREAT != 2 * __FMODE_EXEC ||
++		     O_EXCL != 2 * O_CREAT || O_NOCTTY != 2 * O_EXCL ||
++		     O_TRUNC != 2 * O_NOCTTY || O_APPEND != 2 * O_TRUNC ||
++		     O_NONBLOCK != 2 * O_APPEND || O_NDELAY != O_NONBLOCK ||
++		     O_DSYNC != 2 * O_NONBLOCK || FASYNC != 2 * O_DSYNC ||
++		     O_DIRECT != 2 * FASYNC || O_LARGEFILE != 2 * O_DIRECT ||
++		     O_DIRECTORY != 2 * O_LARGEFILE || O_NOFOLLOW != 2 * O_DIRECTORY ||
++		     O_NOATIME != 2 * O_NOFOLLOW || O_CLOEXEC != 2 * O_NOATIME ||
++		     __O_SYNC != 2 * O_CLOEXEC || O_PATH != 2 * __O_SYNC ||
++		     __O_TMPFILE != 2 * O_PATH), "K3 open flag allocation");
++#else
+ 	BUILD_BUG_ON(20 - 1 /* for O_RDONLY being 0 */ !=
+ 		HWEIGHT32(
+ 			(VALID_OPEN_FLAGS & ~(O_NONBLOCK | O_NDELAY)) |
+ 			__FMODE_EXEC));
++#endif
+ 
+ 	fasync_cache = kmem_cache_create("fasync_cache",
