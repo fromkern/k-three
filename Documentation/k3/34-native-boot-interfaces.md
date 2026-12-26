@@ -198,9 +198,10 @@ not a trap, syscall number assignment or userspace ABI.
   Guest component tests cover cookie arithmetic and reference-state
   boundaries. Callback dispatch and concurrent reclamation remain untested.
 - The linker places the serialized ELF notes between __start_notes and
-  __stop_notes. The 2,125,764-cell tool limit does not move any MMIO device
-  or establish a kernel load address. Use a final link map before assigning
-  addresses to consumers.
+  __stop_notes. The default image limit is 2,302,911 cells. The explicit
+  `--large-image` option allows a final image of up to 4,782,969 cells
+  with a 128 MiB VM budget. Neither limit changes MMIO addresses or
+  establishes the runtime load address. Use the final relocation map.
 
 ## Runqueues and idle entry (overlays 0276–0279)
 
@@ -230,7 +231,8 @@ not a trap, syscall number assignment or userspace ABI.
   convention and gives userspace no stack inspection interface.
 - Kbuild emits 28-cell stop, deadline, RT, fair and idle class records in the
   boot configuration. The linker orders classes by scheduler priority.
-  There is no verified scheduler startup or task handoff.
+  Isolated supervisor switches have run. Scheduler startup and the first
+  handoff from the boot task remain unverified.
 - A virtual clock is a pair of natural T27 limbs. Its differences use
   signed T54 values. The weighted average rounds toward minus infinity.
   Lag scaling truncates toward zero. The fair parameter reader validates
@@ -267,8 +269,9 @@ not a trap, syscall number assignment or userspace ABI.
   Only the first two of four lanes enter each snapshot. Queue state is
   separate from the event count. No extra entropy is credited for
   encoding cells or for running the mixer.
-- The RNG adapter still depends on the upstream CRNG provider. No
-  userspace randomness, readiness or blocking guarantee is available.
+- The selected kernel inputs include the RNG adapter and upstream CRNG
+  provider. Entropy readiness and blocking behavior have not been verified
+  in a running kernel.
 - Kbuild compiles the upstream RNG provider. The provider exports
   k3_get_random_octets for the native adapter. The adapter owns
   get_random_bytes and the typed draws. ChaCha keeps 16 consecutive
@@ -278,8 +281,8 @@ not a trap, syscall number assignment or userspace ABI.
 - Linux ioctl command numbers retain the direction, size, type and
   number fields of 2, 14, 8 and 8 bits respectively. Size counts T27
   storage cells. RNDGETENTCNT uses one cell and RNDADDENTROPY encodes
-  a two-cell header. This validates command encoding only. The kernel
-  still needs iterator copies and file operations before device use.
+  a two-cell header. The command and iterator tests do not exercise a
+  live random device.
 
 ## Memory and startup contracts (overlays 0297–0313)
 
@@ -399,3 +402,60 @@ They establish no new syscall, libc or userspace startup ABI for Trinitas.
   The single-cell integer formatter and native numeric parsers have
   guest coverage. Wide printf arguments remain unsupported. The full
   pointer formatter and Linux printk console path still need integration.
+
+### Kernel timekeeping
+
+- Kbuild produces upstream timekeeping and NTP objects. The T27 port
+  compiles seqcount readers in arch/k3/lib/time_read.o. The writer owns
+  timekeeper_data. Signed T54 seconds and nanoseconds have two balanced
+  limbs. Clock cycles and unsigned durations have two natural limbs.
+- A tick is measured in nanoseconds scaled by 3^32 internally. The
+  adjtimex frequency unit remains 1/65536 ppm. Native modes and status
+  use 16 Boolean trits. PPS is unsupported. These are internal contracts.
+  No guest syscall, live clock synchronization or RTC has been verified.
+- The linker collects .noinstr.text between __noinstr_text_start and
+  __noinstr_text_end. An isolated two-object VM test checks relocation
+  and cross-section calls at both load addresses.
+
+## Supervisor execution and diagnostics
+
+- The first supervisor frame carries the entry function, argument and
+  kernel-thread selector. User clones, supplied user stacks and TLS need
+  a saved user exception context. The current path returns EOPNOTSUPP
+  for those requests. The UP switch requires masked interrupts, no active
+  hardware trap frame and a valid destination kernel stack. Guest tests
+  switch stacks four times in each direction while checking the previous
+  task, local variables, preemption binding and IRQ state.
+- The unwinder follows increasing r3 frame links and saved r6 return
+  addresses. A raw stack scan reports possible PCs in core or init text.
+  A register dump uses the saved frame. No final kernel PC is known yet.
+- The panic_print parameter keeps its numeric interface. The diagnostic
+  dispatcher decodes eight Boolean trits. Guest tests exercise all 256
+  combinations and the upstream name parser. A kernel panic and printk
+  output on the Linux boot console have yet to be observed.
+
+## File interfaces and storage through overlay 0393
+
+- A native select set holds 27 descriptors per cell. Each position is
+  zero or one. Poll records use one descriptor cell and two octets each
+  for events and revents. Restart deadlines store signed T54 seconds.
+  The splice, tee and vmsplice entry points decode numeric selectors
+  1, 2, 4 and 8 into private trits. File positions remain signed T54.
+  The VM tested partial transfers and buffer release across ring wrap.
+- The statx and extended attribute argument records contain 256 and 16
+  octets respectively, one octet per cell. The xattr decoder accepts
+  pointers through 3^27 - 1, rejects larger values with EFAULT and rejects
+  invalid octets with EINVAL. Pointer decoding alone grants no access.
+  Directory records preserve wide seek cookies across the wire boundary.
+- Single-index XArrays have 27 slots per node and up to nine levels.
+  Index walks cover the full unsigned word. The allocator's named ID
+  limits are 65,535, 2,147,483,647 and 4,294,967,295. Guest tests cover
+  traversal, mark propagation and cursor wrap. Multi-index splitting
+  is unsupported. Device list deletion state lives outside the pointer.
+- Writeback history uses T54 counts and halves once per period. The
+  threshold calculation keeps the full product until division. Sync
+  ranges reject negative positions, negative lengths and signed overflow.
+  Zero length extends to EOF. Guest checks do not establish durable I/O.
+- A boot memory map and reservations still need to reach memblock in
+  setup_arch. Neither the selected input set nor an isolated component
+  execution defines a bootable kernel or a Trinitas launch contract.
