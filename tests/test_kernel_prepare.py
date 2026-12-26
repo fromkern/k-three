@@ -159,6 +159,13 @@ def check_arch_entry(boot,setup,irq):
                      'g_max_low_pfn','g_max_pfn','g_high_memory','fn_setup_initial_init_mm',
                      'fn_free_area_init','g_max_mapnr')
     check_references(setup,'fn_k3_boot_write','.text',False,'fn_writeb')
+    check_references(setup,'fn_free_initmem','.text',True,
+                     'g___init_begin','g___init_end','g__edata','g___bss_start',
+                     'fn_arch_local_irq_save','fn_k3t_translate','fn_k3t_write',
+                     'fn_k3t_command','fn_k3t_translate','fn_arch_local_irq_restore',
+                     'fn_free_initmem_default')
+    check_references(setup,'fn_free_initmem_default','.k3.private',False,
+                     'g___init_begin','g___init_end','fn_free_reserved_area')
     check_references(setup,'g_k3_boot_console','.bss',False)
     check_references(irq,'fn_init_IRQ','.init.text',True,
                      'fn_irq_set_chip','fn___irq_set_handler','fn_k3_install_irq')

@@ -9,6 +9,8 @@
 #include <linux/console.h>
 #include <linux/mm.h>
 #include <linux/memblock.h>
+#include <linux/poison.h>
+#include <asm/irqflags.h>
 #include <asm/sections.h>
 #include <asm/k3_nofault.h>
 #include <asm/setup.h>
@@ -109,6 +111,37 @@ void __init setup_arch(char **cmdline_p)
     register_console(&k3_boot_console);
 
     k3_boot_memory();
+}
+
+/* Run from permanent text after the last async initcall. The direct map
+ * has no writable alias for RX init text. Drop execute permission before
+ * Linux poisons the pages and publishes them to the buddy allocator. */
+void free_initmem(void)
+{
+    unsigned long begin = (unsigned long)__init_begin;
+    unsigned long end = (unsigned long)__init_end;
+    unsigned long addr;
+
+    if (begin < (unsigned long)_edata || end > (unsigned long)__bss_start ||
+        begin > end || begin % PAGE_SIZE || end % PAGE_SIZE)
+        panic("K3: invalid init memory bounds");
+
+    for (addr = begin; addr < end; addr += PAGE_SIZE) {
+        int physical;
+        /* The supervisor's ASID, VA and flags staging registers are shared
+         * with IRQ handlers. Validate identity before and after PROTECT. */
+        unsigned long flags = arch_local_irq_save();
+        int ok = k3t_translate(0, addr, 1, &physical) &&
+                 (unsigned long)physical == addr &&
+                 k3t_write(4, 3) == 0 && k3t_command(3) &&
+                 k3t_translate(0, addr, 3, &physical) &&
+                 (unsigned long)physical == addr;
+        arch_local_irq_restore(flags);
+        if (!ok)
+            panic("K3: cannot reclaim init page at %lu", addr);
+    }
+    if (free_initmem_default(POISON_FREE_INITMEM) != (end - begin) / PAGE_SIZE)
+        panic("K3: incomplete init memory release");
 }
 
 #else
