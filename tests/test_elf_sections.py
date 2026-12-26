@@ -64,6 +64,38 @@ int main(void) {
             self.assertIn('r0 = 42\n',run.stdout)
             self.assertIn('r7 = 2000000\n',run.stdout)
 
+    def test_exported_end_of_init_archive(self):
+        entry=self.path/'entry.s'
+        entry.write_text(""".global _start
+.extern g___init_begin
+.extern g_archive_end
+_start: halt
+.word g___init_begin
+.word g_archive_end
+""")
+        archive=self.path/'archive.s'
+        archive.write_text(""".section .init.rodata
+.global g_archive
+.global g_archive_end
+g_archive:
+.word -3812798742493
+.word 3812798742493
+g_archive_end:
+""")
+        objects=[]
+        for source in (entry,archive):
+            obj=source.with_suffix('.o')
+            self.run_tool([ASM,'-r',source,'-o',obj])
+            objects.append(read_object(obj))
+        for base in (1000000,3**27//2+1000):
+            words,_,layout=link(objects,base,'_start')
+            exports=layout['exports']
+            end=exports['g_archive_end']
+            self.assertEqual(end,layout['modules'][1]['symbols']['g_archive_end'])
+            self.assertEqual(end-exports['g_archive'],2)
+            self.assertEqual(words[2]%3**27,end)
+            self.assertTrue(exports['g___init_begin'] < end <= exports['g___init_end'])
+
     def test_kernel_lifetime_ranges(self):
         entry=self.path/'entry.s'
         entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')

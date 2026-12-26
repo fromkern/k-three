@@ -518,7 +518,11 @@ def link(objects,base,entry,*,footprint=None,large_image=False):
                     weak_exports.discard(name)
                 exports[name]=address
                 for first,last,section,position in spans:
-                    if first<=symbol['offset']<last:
+                    # An exported end label is valid one past the final
+                    # record. Match the local relocation rule below, or a
+                    # second module sees the old, unsplit address instead.
+                    if first<=symbol['offset']<last or symbol['offset']==last==len(obj['words']):
+                        require(section not in (PRIVATE,LITERALS), 'cannot export a pooled storage boundary')
                         offset=position+symbol['offset']-first
                         exports[name]=module_base+offset if section is None else (section,offset)
                         break
