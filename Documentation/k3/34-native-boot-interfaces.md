@@ -12,13 +12,15 @@ the 6561-cell initial stack, `kernel_trap_entry` and `fn_k3_boot_start`.
 The first four stack cells hold thread_info. The C entry disables IRQs,
 checks the stack and binds init_task before calling `fn_start_kernel`.
 The tests check symbol locations and reference order in separate objects.
-A linked address and guest trace are still required to prove entry.
+The [first supervisor trace](35-first-kernel-entry.md) records the linked
+entry and the actual upstream call to `start_kernel()`.
 
 The setup object references a resident console descriptor and write callback
 before `fn_register_console`. The callback calls `fn_writeb` at supervisor
 MMIO cell 6000. Writes are counted, include embedded zeroes and map
-characters above 255 to `?` at the UART boundary. Linux printk output has
-not yet been observed on that path.
+characters above 255 to `?` at the UART boundary. The guest emitted the Linux
+version, bootconsole registration and a command-line allocation panic
+through this path.
 
 On one executor, preempt.o owns `g_irq_stat`. softirq.o imports that cell.
 The saved register pointer `g___irq_regs` has its own provider in
@@ -428,11 +430,11 @@ They establish no new syscall, libc or userspace startup ABI for Trinitas.
   task, local variables, preemption binding and IRQ state.
 - The unwinder follows increasing r3 frame links and saved r6 return
   addresses. A raw stack scan reports possible PCs in core or init text.
-  A register dump uses the saved frame. No final kernel PC is known yet.
+  A register dump uses the saved frame. Symbol addresses are image-specific.
 - The panic_print parameter keeps its numeric interface. The diagnostic
   dispatcher decodes eight Boolean trits. Guest tests exercise all 256
-  combinations and the upstream name parser. A kernel panic and printk
-  output on the Linux boot console have yet to be observed.
+  combinations and the upstream name parser. An early memblock failure also exercised
+  the upstream panic and printk paths on the boot console.
 
 ## File interfaces and storage through overlay 0393
 
