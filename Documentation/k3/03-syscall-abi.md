@@ -34,5 +34,46 @@ Filesystem calls operate with the invoking host user's permissions. Absolute
 paths, traversal, file replacement and deletion are not sandboxed. Descriptor,
 and timer state is global to the host process; bank ownership is now per VM
 and uses the MMU. Do not execute untrusted
-images. Linux-related headers/assembly use a separate syscall numbering scheme;
-they are preliminary and must not be treated as this ABI or a stable Linux ABI.
+images.
+
+## Native Linux entry and syscalls
+
+The experimental T27 Linux port uses a separate ABI. Its supervisor installs
+`kernel_trap_entry` before entering Linux. The VM routes every explicit trap
+to that vector, even if a host callback exists. With `--uart-terminal` the
+VM disables host syscall callbacks altogether.
+
+At first entry, r0 holds argc, r1 points to argv and r2 points to envp.
+Both vectors end in a null pointer. Each string ends in a zero character
+cell. Registers r3 through r6 start at zero. The downward user stack in r7
+starts at the argv vector, so the first push stores below the vectors.
+Pointers, vector slots and character cells each occupy one 27-trit word.
+
+Issue `TRAP #0` with the Linux selector in r0, then arguments in r1, r2 and
+r4 in that order. This keeps r3 available as the C frame pointer. A returning
+call replaces r0 with the result or a negative errno and preserves r1 through
+r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
+
+| Selector | Call | r1 | r2 | r4 |
+|---|---|---|---|---|
+| 1 | exit | status | | |
+| 3 | read | descriptor | buffer | count in cells |
+| 4 | write | descriptor | buffer | count in cells |
+| 5 | open | path | 0 (read only) | ignored |
+| 6 | close | descriptor | | |
+| 20 | getpid | | | |
+
+These are the calls used by the Trinitas console profile. See the
+[native dispatcher](../../linux/arch/k3/kernel/sys_k3.c) for all routed
+selectors. A number in the UAPI header alone does not establish support.
+
+The [vector](../../linux/arch/k3/kernel/entry.S) saves the seven general
+registers on the trusted kernel stack and records the original mode, SP
+and PC in the task's software frame. For a user syscall it redirects
+`ERET` to a supervisor continuation in ASID zero. That releases the single
+hardware trap context before Linux calls into the scheduler or VFS.
+The [return path](../../linux/arch/k3/kernel/user.c) processes pending
+rescheduling and resume work. A private supervisor `TRAP #4` at the
+verified return site supplies an active context for `ERET` to switch to
+the process ASID and user mode. IRQs use the original hardware context
+directly. This path does not yet implement user signal delivery or fork.
