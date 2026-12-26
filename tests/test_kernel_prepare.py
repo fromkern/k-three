@@ -1401,6 +1401,12 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    xattr=(source/'fs/xattr.c').read_text()
+    decode_args=body(xattr,'static int k3_xattr_decode(')
+    fixture=(ROOT/'tests/linux/k3-xattr.c').read_text().replace('/* upstream xattr decoder */',decode_args)
+    (source/'arch/k3/lib/k3-xattr.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-xattr')
+    extra.append(('k3-xattr',[start,out/'arch/k3/lib/k3-xattr.o',*native],2000000))
     (source/'arch/k3/lib/k3-pnode.c').write_bytes((ROOT/'tests/linux/k3-pnode.c').read_bytes())
     build_unit('arch/k3/lib','k3-pnode')
     extra.append(('k3-pnode',[start,out/'arch/k3/lib/k3-pnode.o',*native],2000000))
@@ -1909,6 +1915,8 @@ halt
              {'fn_fsstack_copy_inode_size','fn_fsstack_copy_attr_all'}),
             ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
+            ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},
+             {'fn_sys_setxattrat','fn_sys_getxattrat','fn___vfs_getxattr','fn_simple_xattrs_init','fn_simple_xattr_set'}),
             ('fs','attr',{'fn_send_sig','fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_flags_word_clear','fn_simple_setattr'},
              {'fn_notify_change','fn_inode_newsize_ok','fn_setattr_prepare','fn_setattr_copy','fn_setattr_should_drop_sgid'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},

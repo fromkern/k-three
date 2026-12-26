@@ -1,0 +1,220 @@
+--- a/fs/xattr.c
++++ b/fs/xattr.c
+@@ -14,4 +14,8 @@
+ #include <linux/file.h>
+ #include <linux/xattr.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_libfs.h>
++#include <asm/k3_open.h>
++#endif
+ #include <linux/mount.h>
+ #include <linux/namei.h>
+@@ -69,5 +73,9 @@
+ 		n = strcmp_prefix(*name, xattr_prefix(handler));
+ 		if (n) {
++#ifdef __K3_NATIVE_T27__
++			if (!handler->prefix != !*n) {
++#else
+ 			if (!handler->prefix ^ !*n) {
++#endif
+ 				if (*n)
+ 					continue;
+@@ -230,5 +238,9 @@
+ 
+ 	if (issec)
++#ifdef __K3_NATIVE_T27__
++		inode->i_flags = k3_flags_word_clear(inode->i_flags, S_NOSEC);
++#else
+ 		inode->i_flags &= ~S_NOSEC;
++#endif
+ 	if (inode->i_opflags & IOP_XATTR) {
+ 		error = __vfs_setxattr(idmap, dentry, inode, name, value,
+@@ -606,5 +618,9 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if ((unsigned int)ctx->flags > XATTR_CREATE + XATTR_REPLACE)
++#else
+ 	if (ctx->flags & ~(XATTR_CREATE|XATTR_REPLACE))
++#endif
+ 		return -EINVAL;
+ 
+@@ -693,8 +709,16 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(at_flags, false))
++#else
+ 	if ((at_flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0)
++#endif
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(at_flags, AT_SYMLINK_NOFOLLOW))
++#else
+ 	if (!(at_flags & AT_SYMLINK_NOFOLLOW))
++#endif
+ 		lookup_flags = LOOKUP_FOLLOW;
+ 
+@@ -717,4 +741,26 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* xattr_args v0 is an external 8+4+4 octet record. Decode all fields
++ * before making the address available to the native VFS. */
++static int k3_xattr_decode(const struct xattr_args *args, void __user **value,
++			   size_t *size, unsigned int *flags)
++{
++	__k3_u54 ptr;
++	unsigned long len, options;
++
++	if (!k3_fs_unpack(args->value, &ptr) ||
++	    !k3_wire_get(args->size.octets, 4, 0, 32, &len) ||
++	    !k3_wire_get(args->flags.octets, 4, 0, 32, &options))
++		return -EINVAL;
++	if (ptr.high)
++		return -EFAULT;
++	*value = (void __user *)ptr.low;
++	*size = len;
++	*flags = options;
++	return 0;
++}
++#endif
++
+ SYSCALL_DEFINE6(setxattrat, int, dfd, const char __user *, pathname, unsigned int, at_flags,
+ 		const char __user *, name, const struct xattr_args __user *, uargs,
+@@ -736,7 +782,18 @@
+ 		return error;
+ 
++#ifdef __K3_NATIVE_T27__
++	void __user *value;
++	size_t len;
++	unsigned int options;
++
++	error = k3_xattr_decode(&args, &value, &len, &options);
++	if (error)
++		return error;
++	return path_setxattrat(dfd, pathname, at_flags, name, value, len, options);
++#else
+ 	return path_setxattrat(dfd, pathname, at_flags, name,
+ 			       u64_to_user_ptr(args.value), args.size,
+ 			       args.flags);
++#endif
+ }
+ 
+@@ -832,5 +889,7 @@
+ 	struct xattr_name kname;
+ 	struct kernel_xattr_ctx ctx = {
++#ifndef __K3_NATIVE_T27__
+ 		.value    = value,
++#endif
+ 		.size     = size,
+ 		.kname    = &kname,
+@@ -839,6 +898,13 @@
+ 	struct filename *filename;
+ 	ssize_t error;
+-
++#ifdef __K3_NATIVE_T27__
++	ctx.value = value;
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(at_flags, false))
++#else
+ 	if ((at_flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -855,5 +921,9 @@
+ 	} else {
+ 		int lookup_flags = 0;
++#ifdef __K3_NATIVE_T27__
++		if (!k3_abi_has(at_flags, AT_SYMLINK_NOFOLLOW))
++#else
+ 		if (!(at_flags & AT_SYMLINK_NOFOLLOW))
++#endif
+ 			lookup_flags = LOOKUP_FOLLOW;
+ 		return filename_getxattr(dfd, filename, lookup_flags, &ctx);
+@@ -879,4 +949,16 @@
+ 		return error;
+ 
++#ifdef __K3_NATIVE_T27__
++	void __user *value;
++	size_t len;
++	unsigned int options;
++
++	error = k3_xattr_decode(&args, &value, &len, &options);
++	if (error)
++		return error;
++	if (options)
++		return -EINVAL;
++	return path_getxattrat(dfd, pathname, at_flags, name, value, len);
++#else
+ 	if (args.flags != 0)
+ 		return -EINVAL;
+@@ -884,4 +966,5 @@
+ 	return path_getxattrat(dfd, pathname, at_flags, name,
+ 			       u64_to_user_ptr(args.value), args.size);
++#endif
+ }
+ 
+@@ -974,5 +1057,9 @@
+ 	int lookup_flags;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(at_flags, false))
++#else
+ 	if ((at_flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -985,5 +1072,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	lookup_flags = k3_abi_has(at_flags, AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#else
+ 	lookup_flags = (at_flags & AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#endif
+ 	return filename_listxattr(dfd, filename, lookup_flags, list, size);
+ }
+@@ -1071,5 +1162,9 @@
+ 	int error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(at_flags, false))
++#else
+ 	if ((at_flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0)
++#endif
+ 		return -EINVAL;
+ 
+@@ -1085,5 +1180,9 @@
+ 		return file_removexattr(fd_file(f), &kname);
+ 	}
++#ifdef __K3_NATIVE_T27__
++	lookup_flags = k3_abi_has(at_flags, AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#else
+ 	lookup_flags = (at_flags & AT_SYMLINK_NOFOLLOW) ? 0 : LOOKUP_FOLLOW;
++#endif
+ 	return filename_removexattr(dfd, filename, lookup_flags, &kname);
+ }
+@@ -1384,5 +1483,9 @@
+ 	if (old_xattr) {
+ 		/* Fail if XATTR_CREATE is requested and the xattr exists. */
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(flags, XATTR_CREATE)) {
++#else
+ 		if (flags & XATTR_CREATE) {
++#endif
+ 			err = -EEXIST;
+ 			goto out_unlock;
+@@ -1396,5 +1499,9 @@
+ 	} else {
+ 		/* Fail if XATTR_REPLACE is requested but no xattr is found. */
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(flags, XATTR_REPLACE)) {
++#else
+ 		if (flags & XATTR_REPLACE) {
++#endif
+ 			err = -ENODATA;
+ 			goto out_unlock;
