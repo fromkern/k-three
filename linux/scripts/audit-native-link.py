@@ -43,6 +43,7 @@ TARGETS = [
     'lib/scatterlist.o',
     'fs/remap_range.o',
     'lib/uuid.o',
+    'drivers/base/property.o', 'drivers/base/swnode.o',
     'drivers/base/core.o', 'drivers/base/syscore.o', 'drivers/base/bus.o',
     'drivers/base/class.o', 'drivers/base/component.o', 'lib/klist.o',
     'drivers/base/devres.o', 'lib/usercopy.o', 'lib/kobject.o', 'lib/kobject_uevent.o',

@@ -1402,6 +1402,13 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    sw_source=(source/'drivers/base/swnode.c').read_text()
+    sw_ops=sw_source[sw_source.index('static const struct property_entry *\nproperty_entry_get('):sw_source.index('static int property_entry_read_string_array(')]
+    sw_ops+=body((source/'lib/string.c').read_text(),'int strcmp(const char *cs,')
+    fixture=(ROOT/'tests/linux/k3-fwnode.c').read_text().replace('/* upstream property array reader */',sw_ops)
+    (source/'arch/k3/lib/k3-fwnode.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-fwnode')
+    extra.append(('k3-fwnode',[start,out/'arch/k3/lib/k3-fwnode.o',*native],2000000))
     uuid_source=(source/'lib/uuid.c').read_text()
     uuid_ops=uuid_source[uuid_source.index('const u8 guid_index'):uuid_source.index('/**\n * generate_random_uuid')]
     uuid_ops+=''.join(body(uuid_source,sig) for sig in ('static void k3_uuid_version4(', 'bool uuid_is_valid(',
@@ -2039,6 +2046,10 @@ halt
              {'fn_vfs_clone_file_range','fn_vfs_dedupe_file_range','fn_vfs_dedupe_file_range_one'}),
             ('lib','uuid',{'fn_hex_to_bin','fn_k3_get_random_octets','g__ctype'},
              {'fn_uuid_is_valid','fn_guid_parse','fn_uuid_parse','fn_generate_random_uuid','fn_generate_random_guid'}),
+            ('drivers/base','property',{'fn_k3_wire_get','fn_k3_size_mul_checked'},
+             {'fn___dev_fwnode','fn_fwnode_handle_get','fn_fwnode_get_parent','fn_fwnode_get_next_parent','fn_fwnode_get_next_available_child_node'}),
+            ('drivers/base','swnode',{'fn_k3_wire_get','fn___dev_fwnode','fn_fwnode_handle_get'},
+             {'fn_software_node_notify','fn_software_node_notify_remove','fn_software_node_fwnode'}),
             ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},

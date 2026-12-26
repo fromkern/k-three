@@ -1,0 +1,185 @@
+--- a/include/linux/phy.h
++++ b/include/linux/phy.h
+@@ -10,4 +10,5 @@
+ 
+ #ifndef __PHY_H
++#ifndef __K3_PHY_MODES_ONLY
+ #define __PHY_H
+ 
+@@ -67,4 +68,8 @@
+ #define MDIO_DEVICE_IS_PHY	0x80000000
+ 
++#endif
++
++#ifndef __PHY_MODE_TYPES_H
++#define __PHY_MODE_TYPES_H
+ /**
+  * enum phy_interface_t - Interface Mode definitions
+@@ -156,4 +161,7 @@
+ } phy_interface_t;
+ 
++#endif
++
++#ifndef __K3_PHY_MODES_ONLY
+ /* PHY interface mode bitmap handling */
+ #define DECLARE_PHY_INTERFACE_MASK(name) \
+@@ -200,4 +208,8 @@
+ }
+ 
++#endif
++
++#ifndef __PHY_MODE_NAMES_H
++#define __PHY_MODE_NAMES_H
+ /**
+  * phy_modes - map phy_interface_t enum to device tree binding of phy-mode
+@@ -292,4 +304,7 @@
+ }
+ 
++#endif
++
++#ifndef __K3_PHY_MODES_ONLY
+ /**
+  * rgmii_clock - map link speed to the clock rate
+@@ -2160,3 +2175,4 @@
+ 	phy_module_driver(__phy_drivers, ARRAY_SIZE(__phy_drivers))
+ 
++#endif /* !__K3_PHY_MODES_ONLY */
+ #endif /* __PHY_H */
+--- a/drivers/base/property.c
++++ b/drivers/base/property.c
+@@ -8,4 +8,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/device.h>
+ #include <linux/err.h>
+@@ -14,5 +17,14 @@
+ #include <linux/of.h>
+ #include <linux/property.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_wire.h>
++#endif
++#ifdef __K3_NATIVE_T27__
++#define __K3_PHY_MODES_ONLY
+ #include <linux/phy.h>
++#undef __K3_PHY_MODES_ONLY
++#else
++#include <linux/phy.h>
++#endif
+ #include <linux/slab.h>
+ #include <linux/string.h>
+@@ -1260,5 +1272,9 @@
+ struct fwnode_handle *
+ fwnode_graph_get_endpoint_by_id(const struct fwnode_handle *fwnode,
++#ifdef __K3_NATIVE_T27__
++				u32 port_field, u32 endpoint_field, unsigned long flags)
++#else
+ 				u32 port, u32 endpoint, unsigned long flags)
++#endif
+ {
+ 	struct fwnode_handle *ep, *best_ep = NULL;
+@@ -1267,4 +1283,11 @@
+ 	bool enabled_only = !(flags & FWNODE_GRAPH_DEVICE_DISABLED);
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long port, endpoint;
++
++	if (!k3_wire_get(port_field.octets, 4, 0, 32, &port) ||
++	    !k3_wire_get(endpoint_field.octets, 4, 0, 32, &endpoint))
++		return NULL;
++#endif
+ 	fwnode_graph_for_each_endpoint(fwnode, ep) {
+ 		struct fwnode_endpoint fwnode_ep = { 0 };
+--- a/drivers/base/swnode.c
++++ b/drivers/base/swnode.c
+@@ -7,4 +7,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/container_of.h>
+ #include <linux/device.h>
+@@ -17,4 +20,7 @@
+ #include <linux/list.h>
+ #include <linux/property.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_wire.h>
++#endif
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
+@@ -39,5 +45,9 @@
+ 	struct swnode *parent;
+ 
++#ifdef __K3_NATIVE_T27__
++	bool allocated;
++#else
+ 	unsigned int allocated:1;
++#endif
+ };
+ 
+@@ -178,4 +188,14 @@
+ 	size_t length;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* These are external property widths in octets, not trit powers. */
++	if (elem_size != sizeof(u8) && elem_size != sizeof(u16) &&
++	    elem_size != sizeof(u32) && elem_size != sizeof(u64))
++		return -ENXIO;
++	if (!val)
++		return property_entry_count_elems_of_size(props, name, elem_size);
++	if (nval > ULONG_MAX / elem_size)
++		return -EOVERFLOW;
++#else
+ 	if (!val)
+ 		return property_entry_count_elems_of_size(props, name,
+@@ -184,4 +204,5 @@
+ 	if (!is_power_of_2(elem_size) || elem_size > sizeof(u64))
+ 		return -ENXIO;
++#endif
+ 
+ 	length = nval * elem_size;
+@@ -548,5 +569,13 @@
+ 			return error;
+ 
++#ifdef __K3_NATIVE_T27__
++		unsigned long count;
++
++		if (!k3_wire_get(nargs_prop_val.octets, 4, 0, 32, &count))
++			return -EINVAL;
++		nargs = count;
++#else
+ 		nargs = nargs_prop_val;
++#endif
+ 	}
+ 
+@@ -665,5 +694,16 @@
+ 
+ 	/* Ports have naming style "port@n", we need to select the n */
++#ifdef __K3_NATIVE_T27__
++	unsigned int port;
++
++	ret = kstrtouint(parent_name + strlen("port@"), 10, &port);
++	if (!ret) {
++		if (port > 4294967295UL)
++			return -ERANGE;
++		endpoint->port = port;
++	}
++#else
+ 	ret = kstrtou32(parent_name + strlen("port@"), 10, &endpoint->port);
++#endif
+ 	if (ret)
+ 		return ret;
+@@ -1120,4 +1160,6 @@
+ postcore_initcall(software_node_init);
+ 
++/* Built-in .exit.text and .exitcall.exit are discarded by vmlinux. */
++#if !defined(__K3_NATIVE_T27__) || defined(MODULE)
+ static void __exit software_node_exit(void)
+ {
+@@ -1126,2 +1168,3 @@
+ }
+ __exitcall(software_node_exit);
++#endif
