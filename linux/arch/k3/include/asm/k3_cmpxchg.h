@@ -33,6 +33,9 @@
     __k3_equal; \
 })
 #define cmpxchg_relaxed cmpxchg
+/* On UP the IRQ-serialized operation orders both sides of the exchange. */
+#define try_cmpxchg_acquire try_cmpxchg
+#define try_cmpxchg_release try_cmpxchg
 #define cmpxchg(ptr, expected, desired) ({ \
     __typeof__(*(ptr)) __k3_seen = (expected); \
     try_cmpxchg((ptr), &__k3_seen, (desired)); \

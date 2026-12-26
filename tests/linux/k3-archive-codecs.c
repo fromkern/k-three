@@ -4,6 +4,7 @@
 #include <linux/string.h>
 #include <linux/io.h>
 #include <linux/interrupt.h>
+#include <linux/kprobes.h>
 #include <asm/irq.h>
 
 /* One uncompressed newc entry with a mixed-case hex field, a four-byte
@@ -81,9 +82,63 @@ static int check_counts(void)
     return 0;
 }
 
+/* Cross the natural 3^27 rollover with nine distinct entries. The
+ * allocation includes the flexible array and no padding is assumed. */
+static int check_objpool(void)
+{
+    union {
+        struct objpool_slot slot;
+        unsigned long cells[sizeof(struct objpool_slot) + 9];
+    } storage;
+    struct objpool_slot *slot = &storage.slot;
+    struct objpool_head pool = { 0 };
+    struct kprobe probe = { 0 };
+    unsigned int values[9];
+
+    if (k3_objpool_capacity(0) || k3_objpool_capacity(1) != 1 ||
+        k3_objpool_capacity(3) != 3 || k3_objpool_capacity(4) != 9 ||
+        k3_objpool_capacity(16777216) != 43046721 ||
+        k3_objpool_capacity(16777217))
+        return 50;
+    memset(&storage, 0, sizeof(storage));
+    pool.cpu_slots = &slot;
+    pool.capacity = slot->capacity = k3_objpool_capacity(9);
+    pool.nr_objs = 9;
+    slot->head = slot->tail = slot->last = UINT_MAX - 1;
+    if (__objpool_try_get_slot(&pool, 0))
+        return 51;
+    for (unsigned int i = 0; i < 9; ++i)
+        if (__objpool_try_add_slot(&values[i], &pool, 0))
+            return 52;
+    if (slot->tail != 7 || slot->last != 7 || slot->entries[7] != &values[0] ||
+        slot->entries[0] != &values[2])
+        return 53;
+    for (unsigned int i = 0; i < 9; ++i)
+        if (__objpool_try_get_slot(&pool, 0) != &values[i])
+            return 54;
+    if (slot->head != 7 || __objpool_try_get_slot(&pool, 0))
+        return 55;
+    for (unsigned int i = 0; i < 32; i++) {
+        probe.flags = (i % 2 ? KPROBE_FLAG_GONE : 0) |
+                      (i / 2 % 2 ? KPROBE_FLAG_DISABLED : 0) |
+                      (i / 4 % 2 ? KPROBE_FLAG_OPTIMIZED : 0) |
+                      (i / 8 % 2 ? KPROBE_FLAG_FTRACE : 0) |
+                      (i / 16 ? KPROBE_FLAG_ON_FUNC_ENTRY : 0);
+        if (kprobe_gone(&probe) != (i % 2) ||
+            kprobe_disabled(&probe) != (i % 4 != 0) ||
+            kprobe_optimized(&probe) != (i / 4 % 2) ||
+            kprobe_ftrace(&probe) != (i / 8 % 2))
+            return 56;
+    }
+    return 0;
+}
+
 int main(void);
 int main(void)
 {
+    int pool_error = check_objpool();
+    if (pool_error)
+        return pool_error;
     /* Both requests lack the required shared dev_id. Only the disconnected
      * sentinel may take the earlier -ENOTCONN path. Neither registers an IRQ. */
     if (IRQ_NOTCONNECTED != 2147483648U ||

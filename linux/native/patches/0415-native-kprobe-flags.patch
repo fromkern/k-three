@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/kprobes.h
++++ b/include/linux/kprobes.h
+@@ -90,10 +90,22 @@
+ 	 * Indicates various status flags.
+ 	 * Protected by kprobe_mutex after this kprobe is registered.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	unsigned long flags;
++#else
+ 	u32 flags;
++#endif
+ };
+
+ /* Kprobe status flags */
++#ifdef __K3_NATIVE_T27__
++/* Internal state, one independently testable trit per flag. */
++#define KPROBE_FLAG_GONE		BIT(0)
++#define KPROBE_FLAG_DISABLED		BIT(1)
++#define KPROBE_FLAG_OPTIMIZED		BIT(2)
++#define KPROBE_FLAG_FTRACE		BIT(3)
++#define KPROBE_FLAG_ON_FUNC_ENTRY	BIT(4)
++#else
+ #define KPROBE_FLAG_GONE	1 /* breakpoint has already gone */
+ #define KPROBE_FLAG_DISABLED	2 /* probe is temporarily disabled */
+ #define KPROBE_FLAG_OPTIMIZED	4 /*
+@@ -103,6 +115,7 @@
+ 				   */
+ #define KPROBE_FLAG_FTRACE	8 /* probe is using ftrace */
+ #define KPROBE_FLAG_ON_FUNC_ENTRY	16 /* probe is on the function entry */
++#endif
+
+ /* Has this kprobe gone ? */
+ static inline bool kprobe_gone(struct kprobe *p)

@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/objpool.h
++++ b/include/linux/objpool.h
+@@ -50,13 +50,36 @@
+  * general the ring array is acting like a small sliding window, which is
+  * always moving forward in the loop of [0, 2^32).
+  */
++#ifdef __K3_NATIVE_T27__
++/* A sequence occupies one atomic cell. Its modulus is 3^27, so every
++ * power-of-three capacity divides the sequence space even across wrap.
++ */
++typedef unsigned int objpool_seq_t;
++#else
++typedef uint32_t objpool_seq_t;
++#endif
++
+ struct objpool_slot {
+-	uint32_t            head;
+-	uint32_t            tail;
+-	uint32_t            last;
++	objpool_seq_t       head;
++	objpool_seq_t       tail;
++	objpool_seq_t       last;
++#ifdef __K3_NATIVE_T27__
++	unsigned int        capacity;
++#else
+ 	uint32_t            mask;
++#endif
+ 	void               *entries[];
+ } __packed;
++
++static inline unsigned int objpool_index(const struct objpool_slot *slot,
++					 objpool_seq_t seq)
++{
++#ifdef __K3_NATIVE_T27__
++	return seq % slot->capacity;
++#else
++	return seq & slot->mask;
++#endif
++}
+
+ struct objpool_head;
+
+@@ -95,8 +118,25 @@
+ 	void                   *context;
+ };
+
++#ifdef __K3_NATIVE_T27__
++/* Keep the published numeric limits independent of the shift radix. */
++#define OBJPOOL_NR_OBJECT_MAX	16777216UL
++#define OBJPOOL_OBJECT_SIZE_MAX	65536UL
++
++static inline unsigned int k3_objpool_capacity(unsigned int count)
++{
++	unsigned int capacity = 1;
++
++	if (!count || count > OBJPOOL_NR_OBJECT_MAX)
++		return 0;
++	while (capacity < count)
++		capacity *= 3;
++	return capacity;
++}
++#else
+ #define OBJPOOL_NR_OBJECT_MAX	(1UL << 24) /* maximum numbers of total objects */
+ #define OBJPOOL_OBJECT_SIZE_MAX	(1UL << 16) /* maximum size of an object */
++#endif
+
+ /**
+  * objpool_init() - initialize objpool and pre-allocated objects
+@@ -127,7 +167,7 @@
+ {
+ 	struct objpool_slot *slot = pool->cpu_slots[cpu];
+ 	/* load head snapshot, other cpus may change it */
+-	uint32_t head = smp_load_acquire(&slot->head);
++	objpool_seq_t head = smp_load_acquire(&slot->head);
+
+ 	while (head != READ_ONCE(slot->last)) {
+ 		void *obj;
+@@ -142,7 +182,7 @@
+ 		 * be available objects in slot, which could be ensured
+ 		 * by condition 'last != head && last - head <= nr_objs'
+ 		 * that is equivalent to 'last - head - 1 < nr_objs' as
+-		 * 'last' and 'head' are both unsigned int32
++		 * 'last' and 'head' are both unsigned sequences
+ 		 */
+ 		if (READ_ONCE(slot->last) - head - 1 >= pool->nr_objs) {
+ 			head = READ_ONCE(slot->head);
+@@ -150,7 +190,7 @@
+ 		}
+
+ 		/* obj must be retrieved before moving forward head */
+-		obj = READ_ONCE(slot->entries[head & slot->mask]);
++		obj = READ_ONCE(slot->entries[objpool_index(slot, head)]);
+
+ 		/* move head forward to mark it's consumption */
+ 		if (try_cmpxchg_release(&slot->head, &head, head + 1))
+@@ -191,7 +231,7 @@
+ __objpool_try_add_slot(void *obj, struct objpool_head *pool, int cpu)
+ {
+ 	struct objpool_slot *slot = pool->cpu_slots[cpu];
+-	uint32_t head, tail;
++	objpool_seq_t head, tail;
+
+ 	/* loading tail and head as a local snapshot, tail first */
+ 	tail = READ_ONCE(slot->tail);
+@@ -203,7 +243,7 @@
+ 	} while (!try_cmpxchg_acquire(&slot->tail, &tail, tail + 1));
+
+ 	/* now the tail position is reserved for the given obj */
+-	WRITE_ONCE(slot->entries[tail & slot->mask], obj);
++	WRITE_ONCE(slot->entries[objpool_index(slot, tail)], obj);
+ 	/* update sequence to make this obj available for pop() */
+ 	smp_store_release(&slot->last, tail + 1);
+
+--- a/lib/objpool.c
++++ b/lib/objpool.c
+@@ -25,7 +25,11 @@
+ 	int i;
+
+ 	/* initialize elements of percpu objpool_slot */
++#ifdef __K3_NATIVE_T27__
++	slot->capacity = pool->capacity;
++#else
+ 	slot->mask = pool->capacity - 1;
++#endif
+
+ 	for (i = 0; i < nodes; i++) {
+ 		if (objinit) {
+@@ -33,7 +37,7 @@
+ 			if (rc)
+ 				return rc;
+ 		}
+-		slot->entries[slot->tail & slot->mask] = obj;
++		slot->entries[objpool_index(slot, slot->tail)] = obj;
+ 		obj = obj + pool->obj_size;
+ 		slot->tail++;
+ 		slot->last = slot->tail;
+@@ -130,7 +134,11 @@
+ 	object_size = ALIGN(object_size, sizeof(long));
+
+ 	/* calculate capacity of percpu objpool_slot */
++#ifdef __K3_NATIVE_T27__
++	capacity = k3_objpool_capacity(nr_objs);
++#else
+ 	capacity = roundup_pow_of_two(nr_objs);
++#endif
+ 	if (!capacity)
+ 		return -EINVAL;
+
+@@ -139,7 +147,11 @@
+ 	pool->nr_possible_cpus = num_possible_cpus();
+ 	pool->obj_size = object_size;
+ 	pool->capacity = capacity;
++#ifdef __K3_NATIVE_T27__
++	pool->gfp = k3_flags_word_clear(gfp, __GFP_ZERO);
++#else
+ 	pool->gfp = gfp & ~__GFP_ZERO;
++#endif
+ 	pool->context = context;
+ 	pool->release = release;
+ 	slot_size = nr_cpu_ids * sizeof(struct objpool_slot *);
