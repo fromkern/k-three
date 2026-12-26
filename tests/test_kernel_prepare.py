@@ -1381,6 +1381,18 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    iter_src=(source/'lib/iov_iter.c').read_text()
+    steps=''.join(body(iter_src,sig) for sig in (
+        'size_t copy_to_user_iter(', 'size_t copy_from_user_iter(',
+        'size_t memcpy_to_iter(', 'size_t memcpy_from_iter(',
+        'static unsigned long k3_iov_alignment(',
+        'static unsigned long iov_iter_alignment_iovec(',
+        'static unsigned long iov_iter_alignment_bvec(',
+        'unsigned long iov_iter_alignment('))
+    fixture=(ROOT/'tests/linux/k3-iov-steps.c').read_text().replace('/* upstream iov steps */',steps)
+    (source/'arch/k3/lib/k3-iov-steps.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-iov-steps')
+    extra.append(('k3-iov-steps',[start,out/'arch/k3/lib/k3-iov-steps.o',*native],2000000))
     wb_text=(source/'fs/fs-writeback.c').read_text()
     defs=next(line for line in wb_text.splitlines() if line.startswith('#define MIN_WRITEBACK_PAGES') and 'PAGE_SHIFT' not in line)+'\n'
     begin=wb_text.index('struct wb_writeback_work {')
@@ -1813,6 +1825,9 @@ halt
              {'fn_show_stack','fn_show_regs'}),
             ('fs','fs-writeback',{'fn_do_writepages','fn_filemap_fdatawait_range','fn_k3_flags_word_clear','g_global_wb_domain','g_jiffies'},
              {'fn___mark_inode_dirty','fn_sync_inode_metadata','fn_write_inode_now','fn_sync_inodes_sb','fn_wb_workfn'}),
+            ('lib','iov_iter',{'fn_k3_s54_combine','fn_k3_u54_div_word','fn_raw_copy_to_user','fn_raw_copy_from_user',
+                                'fn_get_user_pages_fast','fn_pin_user_pages_fast','fn_xas_load','fn_vmalloc_to_page'},
+             {'fn__copy_to_iter','fn__copy_from_iter','fn_iov_iter_alignment','fn_iov_iter_extract_pages','fn_import_iovec'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},
              {'fn_iterate_dir','fn_sys_getdents','fn_sys_getdents64','fn_wrap_directory_iterator'}),
             ('fs','d_path',{'fn_copy_from_kernel_nofault','fn_vsnprintf','g_mount_lock','g_rename_lock'},
