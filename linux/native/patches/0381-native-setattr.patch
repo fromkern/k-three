@@ -1,0 +1,194 @@
+--- a/fs/attr.c
++++ b/fs/attr.c
+@@ -7,4 +7,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/export.h>
+ #include <linux/time.h>
+@@ -17,4 +20,8 @@
+ #include <linux/filelock.h>
+ #include <linux/security.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#include <asm/k3_libfs.h>
++#endif
+ 
+ /**
+@@ -36,7 +43,15 @@
+ 	umode_t mode = inode->i_mode;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(mode, S_ISGID))
++#else
+ 	if (!(mode & S_ISGID))
++#endif
+ 		return 0;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(mode, S_IXGRP))
++#else
+ 	if (mode & S_IXGRP)
++#endif
+ 		return ATTR_KILL_SGID;
+ 	if (!in_group_or_capable(idmap, inode, i_gid_into_vfsgid(idmap, inode)))
+@@ -68,5 +83,9 @@
+ 
+ 	/* suid always must be killed */
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_abi_has(mode, S_ISUID)))
++#else
+ 	if (unlikely(mode & S_ISUID))
++#endif
+ 		kill = ATTR_KILL_SUID;
+ 
+@@ -213,5 +232,9 @@
+ 		/* Also check the setgid bit! */
+ 		if (!in_group_or_capable(idmap, inode, vfsgid))
++#ifdef __K3_NATIVE_T27__
++			attr->ia_mode = k3_abi_drop(attr->ia_mode, S_ISGID);
++#else
+ 			attr->ia_mode &= ~S_ISGID;
++#endif
+ 	}
+ 
+@@ -235,4 +258,16 @@
+ }
+ EXPORT_SYMBOL(setattr_prepare);
++
++#ifdef __K3_NATIVE_T27__
++static bool k3_size_exceeds_rlimit(loff_t offset, unsigned long limit)
++{
++	loff_t maximum;
++
++	if (limit == RLIM_INFINITY)
++		return false;
++	maximum = k3_buffer_position(limit);
++	return k3_s54_compare(&offset, &maximum) > 0;
++}
++#endif
+ 
+ /**
+@@ -254,4 +289,15 @@
+ int inode_newsize_ok(const struct inode *inode, loff_t offset)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t zero = { 0 };
++	loff_t old_size = i_size_read(inode);
++
++	if (k3_s54_compare(&offset, &zero) < 0)
++		return -EINVAL;
++	if (k3_s54_compare(&old_size, &offset) < 0) {
++		if (k3_size_exceeds_rlimit(offset, rlimit(RLIMIT_FSIZE)))
++			goto out_sig;
++		if (k3_s54_compare(&offset, &inode->i_sb->s_maxbytes) > 0)
++#else
+ 	if (offset < 0)
+ 		return -EINVAL;
+@@ -263,4 +309,5 @@
+ 			goto out_sig;
+ 		if (offset > inode->i_sb->s_maxbytes)
++#endif
+ 			goto out_big;
+ 	} else {
+@@ -351,5 +398,9 @@
+ 		if (!in_group_or_capable(idmap, inode,
+ 					 i_gid_into_vfsgid(idmap, inode)))
++#ifdef __K3_NATIVE_T27__
++			mode = k3_abi_drop(mode, S_ISGID);
++#else
+ 			mode &= ~S_ISGID;
++#endif
+ 		inode->i_mode = mode;
+ 	}
+@@ -460,5 +511,9 @@
+ 		/* Flag setting protected by i_rwsem */
+ 		if (is_sxid(attr->ia_mode))
++#ifdef __K3_NATIVE_T27__
++			inode->i_flags = k3_flags_word_clear(inode->i_flags, S_NOSEC);
++#else
+ 			inode->i_flags &= ~S_NOSEC;
++#endif
+ 	}
+ 
+@@ -483,5 +538,9 @@
+ 			return error;
+ 		if (error == 0)
++#ifdef __K3_NATIVE_T27__
++			ia_valid = attr->ia_valid = k3_flags_word_clear(attr->ia_valid, ATTR_KILL_PRIV);
++#else
+ 			ia_valid = attr->ia_valid &= ~ATTR_KILL_PRIV;
++#endif
+ 	}
+ 
+@@ -498,19 +557,39 @@
+ 
+ 	if (ia_valid & ATTR_KILL_SUID) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(mode, S_ISUID)) {
++#else
+ 		if (mode & S_ISUID) {
++#endif
+ 			ia_valid = attr->ia_valid |= ATTR_MODE;
++#ifdef __K3_NATIVE_T27__
++			attr->ia_mode = k3_abi_drop(inode->i_mode, S_ISUID);
++#else
+ 			attr->ia_mode = (inode->i_mode & ~S_ISUID);
++#endif
+ 		}
+ 	}
+ 	if (ia_valid & ATTR_KILL_SGID) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(mode, S_ISGID)) {
++#else
+ 		if (mode & S_ISGID) {
++#endif
+ 			if (!(ia_valid & ATTR_MODE)) {
+ 				ia_valid = attr->ia_valid |= ATTR_MODE;
+ 				attr->ia_mode = inode->i_mode;
+ 			}
++#ifdef __K3_NATIVE_T27__
++			attr->ia_mode = k3_abi_drop(attr->ia_mode, S_ISGID);
++#else
+ 			attr->ia_mode &= ~S_ISGID;
++#endif
+ 		}
+ 	}
++#ifdef __K3_NATIVE_T27__
++	if (!k3_flags_word_clear(attr->ia_valid, ATTR_KILL_SUID | ATTR_KILL_SGID))
++#else
+ 	if (!(attr->ia_valid & ~(ATTR_KILL_SUID | ATTR_KILL_SGID)))
++#endif
+ 		return 0;
+ 
+--- a/fs/bad_inode.c
++++ b/fs/bad_inode.c
+@@ -10,4 +10,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/fs.h>
+ #include <linux/export.h>
+@@ -98,5 +101,9 @@
+ static int bad_inode_getattr(struct mnt_idmap *idmap,
+ 			     const struct path *path, struct kstat *stat,
++#ifdef __K3_NATIVE_T27__
++			     unsigned int request_mask, unsigned int query_flags)
++#else
+ 			     u32 request_mask, unsigned int query_flags)
++#endif
+ {
+ 	return -EIO;
+@@ -211,5 +218,9 @@
+ 	simple_inode_init_ts(inode);
+ 	inode->i_op = &bad_inode_ops;	
++#ifdef __K3_NATIVE_T27__
++	inode->i_opflags = k3_flags_word_clear(inode->i_opflags, IOP_XATTR);
++#else
+ 	inode->i_opflags &= ~IOP_XATTR;
++#endif
+ 	inode->i_fop = &bad_file_ops;	
+ }

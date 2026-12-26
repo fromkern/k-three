@@ -1381,6 +1381,12 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    attr=(source/'fs/attr.c').read_text()
+    limit=body(attr,'static bool k3_size_exceeds_rlimit(')
+    fixture=(ROOT/'tests/linux/k3-setattr.c').read_text().replace('/* upstream file size limit */',limit)
+    (source/'arch/k3/lib/k3-setattr.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-setattr')
+    extra.append(('k3-setattr',[start,out/'arch/k3/lib/k3-setattr.o',*native],2000000))
     select_text=(source/'fs/select.c').read_text()
     helpers=next(line for line in select_text.splitlines() if line.startswith('#define MAX_SLACK'))+'\n'
     helpers+=body(select_text,'static unsigned long k3_select_slack(')
@@ -1839,6 +1845,10 @@ halt
             ('fs','select',{'fn_k3_timespec64_sub','fn_k3_wire_get','fn_k3_wire_put','fn_schedule_hrtimeout_range','fn_fdget','fn_fput',
                             'fn__copy_from_user','fn_raw_copy_to_user','fn_get_timespec64','fn_put_timespec64'},
              {'fn_sys_select','fn_sys_pselect6','fn_sys_poll','fn_sys_ppoll','fn_poll_select_set_timeout','fn_select_estimate_accuracy'}),
+            ('fs','bad_inode',{'fn___remove_inode_hash','fn_k3_flags_word_clear','fn_simple_inode_init_ts','fn_unlock_new_inode'},
+             {'fn_make_bad_inode','fn_is_bad_inode','fn_iget_failed'}),
+            ('fs','attr',{'fn_send_sig','fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_flags_word_clear','fn_simple_setattr'},
+             {'fn_notify_change','fn_inode_newsize_ok','fn_setattr_prepare','fn_setattr_copy','fn_setattr_should_drop_sgid'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},
              {'fn_iterate_dir','fn_sys_getdents','fn_sys_getdents64','fn_wrap_directory_iterator'}),
             ('fs','d_path',{'fn_copy_from_kernel_nofault','fn_vsnprintf','g_mount_lock','g_rename_lock'},
