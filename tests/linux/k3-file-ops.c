@@ -15,6 +15,7 @@
 #include <asm/k3_rw_range.h>
 #include <asm/k3_file_limits.h>
 #include <linux/fsnotify.h>
+#include <linux/statfs.h>
 
 int k3_file_ops(void);
 int k3_file_ops(void)
@@ -136,5 +137,25 @@ int k3_file_ops(void)
         k3_file_budget(10240, 5120) != 182 || k3_file_budget(10240, 10241) != 729 ||
         k3_file_budget(ULONG_MAX, ULONG_MAX) != 542877008452UL)
         return 39;
+    /* Eight-octet counts at 3^27 - 1, its successor and the Linux
+     * unknown-files sentinel must remain distinguishable on input. */
+    u64 last = { { 186, 127, 7, 121, 239, 6, 0, 0 } };
+    u64 unknown = { { 255, 255, 255, 255, 255, 255, 255, 255 } };
+    unsigned long total = 0;
+    if (sizeof(struct statfs) != 16 || sizeof(struct statfs64) != 51 ||
+        (ST_NOSUID | ST_RDONLY | ST_NOEXEC) != 31 ||
+        (ST_NOSYMFOLLOW & ST_RELATIME))
+        return 40;
+    if (!k3_statfs_count(&last, false, &total) || total != ULONG_MAX)
+        return 41;
+    last.octets[0]++;
+    total = 17;
+    if (k3_statfs_count(&last, true, &total) || total != 17 ||
+        k3_statfs_count(&unknown, false, &total) || total != 17 ||
+        !k3_statfs_count(&unknown, true, &total) || total != ULONG_MAX)
+        return 42;
+    unknown.octets[7] = 256;
+    if (k3_statfs_count(&unknown, true, &total))
+        return 43;
     return 0;
 }

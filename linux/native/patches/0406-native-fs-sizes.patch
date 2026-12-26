@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/statfs.h
++++ b/include/linux/statfs.h
+@@ -4,5 +4,9 @@
+ 
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++#include <uapi/asm/statfs.h>
++#else
+ #include <asm/statfs.h>
++#endif
+ #include <asm/byteorder.h>
+ 
+@@ -29,4 +33,18 @@
+  * which doesn't make any sense for statfs.
+  */
++#ifdef __K3_NATIVE_T27__
++/* f_flags is a native word. Keep the published flag indices in trits. */
++#define ST_RDONLY       (1U << 0)
++#define ST_NOSUID       (1U << 1)
++#define ST_NODEV        (1U << 2)
++#define ST_NOEXEC       (1U << 3)
++#define ST_SYNCHRONOUS  (1U << 4)
++#define ST_VALID        (1U << 5)
++#define ST_MANDLOCK     (1U << 6)
++#define ST_NOATIME      (1U << 10)
++#define ST_NODIRATIME   (1U << 11)
++#define ST_RELATIME     (1U << 12)
++#define ST_NOSYMFOLLOW  (1U << 13)
++#else
+ #define ST_RDONLY	0x0001	/* mount read-only */
+ #define ST_NOSUID	0x0002	/* ignore suid and sgid bits */
+@@ -43,4 +61,5 @@
+ #define ST_RELATIME	0x1000	/* update atime relative to mtime/ctime */
+ #define ST_NOSYMFOLLOW	0x2000	/* do not follow symlinks */
++#endif
+ 
+ struct dentry;
+@@ -50,4 +69,24 @@
+ #include <asm/k3_wire.h>
+ #include <asm/k3_blake2s.h>
++#include <vdso/limits.h>
++
++/* Linux reports counts as eight octets. Only file counts may carry
++ * the all-ones sentinel. All other values must fit one natural word. */
++static inline bool k3_statfs_count(const u64 *field, bool files, unsigned long *out)
++{
++	unsigned long lo, hi;
++
++	if (!k3_wire_get(field->octets, 8, 0, 32, &lo) ||
++	    !k3_wire_get(field->octets, 8, 32, 32, &hi))
++		return false;
++	if (files && lo == 4294967295UL && hi == 4294967295UL) {
++		*out = ULONG_MAX;
++		return true;
++	}
++	if (hi > (ULONG_MAX - lo) / 4294967296UL)
++		return false;
++	*out = hi * 4294967296UL + lo;
++	return true;
++}
+ 
+ /* Keep Linux's two 32-bit number fields, each in a native T27 cell. */
+--- a/fs/statfs.c
++++ b/fs/statfs.c
+@@ -9,5 +9,7 @@
+ #include <linux/security.h>
+ #include <linux/uaccess.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
+ #include "internal.h"
+ 
+@@ -130,4 +132,13 @@
+ 	else {
+ 		memset(&buf, 0, sizeof(buf));
++#ifdef __K3_NATIVE_T27__
++		if (st->f_bsize < 0 || st->f_frsize < 0 ||
++		    !k3_statfs_count(&st->f_blocks, false, &buf.f_blocks) ||
++		    !k3_statfs_count(&st->f_bfree, false, &buf.f_bfree) ||
++		    !k3_statfs_count(&st->f_bavail, false, &buf.f_bavail) ||
++		    !k3_statfs_count(&st->f_files, true, &buf.f_files) ||
++		    !k3_statfs_count(&st->f_ffree, true, &buf.f_ffree))
++			return -EOVERFLOW;
++#else
+ 		if (sizeof buf.f_blocks == 4) {
+ 			if ((st->f_blocks | st->f_bfree | st->f_bavail |
+@@ -147,6 +158,4 @@
+ 		}
+ 
+-		buf.f_type = st->f_type;
+-		buf.f_bsize = st->f_bsize;
+ 		buf.f_blocks = st->f_blocks;
+ 		buf.f_bfree = st->f_bfree;
+@@ -154,4 +163,7 @@
+ 		buf.f_files = st->f_files;
+ 		buf.f_ffree = st->f_ffree;
++#endif
++		buf.f_type = st->f_type;
++		buf.f_bsize = st->f_bsize;
+ 		buf.f_fsid = st->f_fsid;
+ 		buf.f_namelen = st->f_namelen;
+@@ -253,4 +265,13 @@
+ 
+ 	memset(&tmp,0,sizeof(struct ustat));
++#ifdef __K3_NATIVE_T27__
++	unsigned long free_blocks;
++
++	if (!k3_statfs_count(&sbuf.f_bfree, false, &free_blocks) ||
++	    free_blocks > INT_MAX ||
++	    !k3_statfs_count(&sbuf.f_ffree, true, &tmp.f_tinode))
++		return -EOVERFLOW;
++	tmp.f_tfree = free_blocks;
++#else
+ 	tmp.f_tfree = sbuf.f_bfree;
+ 	if (IS_ENABLED(CONFIG_ARCH_32BIT_USTAT_F_TINODE))
+@@ -258,4 +279,5 @@
+ 	else
+ 		tmp.f_tinode = sbuf.f_ffree;
++#endif
+ 
+ 	return copy_to_user(ubuf, &tmp, sizeof(struct ustat)) ? -EFAULT : 0;
+--- a/fs/kernel_read_file.c
++++ b/fs/kernel_read_file.c
+@@ -37,5 +37,12 @@
+ 			 enum kernel_read_file_id id)
+ {
++#ifdef __K3_NATIVE_T27__
++	loff_t end, pos;
++	size_t i_size;
++	bool at_start = !offset.high && !offset.low;
++#else
+ 	loff_t i_size, pos;
++	bool at_start = offset == 0;
++#endif
+ 	ssize_t copied;
+ 	void *allocated = NULL;
+@@ -43,5 +50,5 @@
+ 	int ret;
+ 
+-	if (offset != 0 && (!*buf || !file_size))
++	if (!at_start && (!*buf || !file_size))
+ 		return -EINVAL;
+ 
+@@ -53,4 +60,18 @@
+ 		return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	/* A positive balanced high limb means at least SSIZE_MAX + 1,
++	 * even when the low limb is negative. Check before narrowing. */
++	end = i_size_read(file_inode(file));
++	if (end.high < 0 || (!end.high && end.low <= 0)) {
++		ret = -EINVAL;
++		goto out;
++	}
++	if (end.high) {
++		ret = -EFBIG;
++		goto out;
++	}
++	i_size = end.low;
++#else
+ 	i_size = i_size_read(file_inode(file));
+ 	if (i_size <= 0) {
+@@ -63,11 +84,12 @@
+ 		goto out;
+ 	}
++#endif
+ 	/* The entire file cannot be read in one buffer. */
+-	if (!file_size && offset == 0 && i_size > buf_size) {
++	if (!file_size && at_start && i_size > buf_size) {
+ 		ret = -EFBIG;
+ 		goto out;
+ 	}
+ 
+-	whole_file = (offset == 0 && i_size <= buf_size);
++	whole_file = (at_start && i_size <= buf_size);
+ 	ret = security_kernel_read_file(file, id, whole_file);
+ 	if (ret)
+@@ -88,6 +110,14 @@
+ 	while (copied < buf_size) {
+ 		ssize_t bytes;
++#ifdef __K3_NATIVE_T27__
++		/* min_t converts the difference to size_t, i.e. modulo 3^27.
++		 * Subtract in that domain to avoid signed overflow for a
++		 * negative offset. kernel_read validates the full T54 pos. */
++		size_t wanted = min_t(size_t, buf_size - copied,
++				      i_size - (size_t)pos.low);
++#else
+ 		size_t wanted = min_t(size_t, buf_size - copied,
+ 					      i_size - pos);
++#endif
+ 
+ 		bytes = kernel_read(file, *buf + copied, wanted, &pos);
+@@ -103,10 +133,14 @@
+ 
+ 	if (whole_file) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_s54_compare(&pos, &end)) {
++#else
+ 		if (pos != i_size) {
++#endif
+ 			ret = -EIO;
+ 			goto out_free;
+ 		}
+ 
+-		ret = security_kernel_post_read_file(file, *buf, i_size, id);
++		ret = security_kernel_post_read_file(file, *buf, pos, id);
+ 	}
+ 
+@@ -178,5 +212,9 @@
+ 	CLASS(fd, f)(fd);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (fd_empty(f) || !k3_fmode_has(&fd_file(f)->f_mode, FMODE_READ))
++#else
+ 	if (fd_empty(f) || !(fd_file(f)->f_mode & FMODE_READ))
++#endif
+ 		return -EBADF;
+ 
