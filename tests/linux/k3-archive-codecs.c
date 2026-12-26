@@ -3,6 +3,8 @@
 #include <linux/earlycpio.h>
 #include <linux/string.h>
 #include <linux/io.h>
+#include <linux/interrupt.h>
+#include <asm/irq.h>
 
 /* One uncompressed newc entry with a mixed-case hex field, a four-byte
  * aligned payload and a final pad octet. Test offsets from the archive
@@ -82,6 +84,14 @@ static int check_counts(void)
 int main(void);
 int main(void)
 {
+    /* Both requests lack the required shared dev_id. Only the disconnected
+     * sentinel may take the earlier -ENOTCONN path. Neither registers an IRQ. */
+    if (IRQ_NOTCONNECTED != 2147483648U ||
+        request_threaded_irq(IRQ_NOTCONNECTED, NULL, NULL, IRQF_SHARED,
+                             "unconnected", NULL) != -ENOTCONN ||
+        request_threaded_irq(K3_IRQ_TIMER, NULL, NULL, IRQF_SHARED,
+                             "timer", NULL) != -EINVAL)
+        return 46;
     char encoded[12];
     u8 input[5] = { { { 255 } }, { { 238 } }, { { 0 } }, { { 1 } }, { { 2 } } };
     u8 output[6];

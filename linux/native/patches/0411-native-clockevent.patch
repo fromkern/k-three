@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/kernel/time.c
++++ b/arch/k3/kernel/time.c
+@@ -5,12 +5,54 @@
+  * Architecture-specific clocksource and timer initialization for K-Three.
+  */
+
+-#include <linux/clocksource.h>
++#include <linux/clockchips.h>
++#include <linux/init.h>
+ #include <linux/interrupt.h>
+ #include <linux/irq.h>
+-#include <linux/sched_clock.h>
++#include <asm/irq.h>
++#include <asm/k3_tick.h>
++
++static int k3_tick_shutdown(struct clock_event_device *dev)
++{
++    return k3_tick_stop();
++}
++
++static int k3_tick_periodic(struct clock_event_device *dev)
++{
++    return k3_tick_start(CONFIG_K3_INSTRUCTIONS_PER_TICK);
++}
++
++static struct clock_event_device k3_event = {
++    .name = "k3-instruction-timer",
++    .rating = 100,
++    .features = CLOCK_EVT_FEAT_PERIODIC,
++    .set_state_shutdown = k3_tick_shutdown,
++    .set_state_periodic = k3_tick_periodic,
++    .irq = K3_IRQ_TIMER,
++};
++
++static irqreturn_t k3_tick_interrupt(int irq, void *context)
++{
++    struct clock_event_device *dev = context;
++
++    if (irq != K3_IRQ_TIMER || dev != &k3_event || !dev->event_handler)
++        return IRQ_NONE;
++    /* The CPU consumed the pending edge on entry. A second ACK here
++     * could discard the next period if it expires during dispatch. */
++    dev->event_handler(dev);
++    return IRQ_HANDLED;
++}
+
+ void __init time_init(void)
+ {
+-    /* Initialize 100 Hz K-Three MMIO hardware timer */
++    int err;
++
++    if (!arch_irqs_disabled() || k3_tick_stop())
++        panic("K3: instruction timer not quiescent at initialization");
++    err = request_irq(K3_IRQ_TIMER, k3_tick_interrupt, IRQF_TIMER,
++                      k3_event.name, &k3_event);
++    if (err)
++        panic("K3: cannot register timer IRQ %u (%d)", K3_IRQ_TIMER, err);
++    k3_event.cpumask = cpumask_of(0);
++    clockevents_register_device(&k3_event);
+ }
+--- a/arch/k3/Kconfig
++++ b/arch/k3/Kconfig
+@@ -103,6 +103,16 @@
+ 	help
+ 	  Memory allocated to userspace tasks.
+
++config K3_INSTRUCTIONS_PER_TICK
++	int "Fetched instructions per periodic timer interrupt"
++	range 1 2147483647
++	default 14348907
++	help
++	  The reference VM advances its timer per fetched instruction.
++	  One interval accounts for one Linux jiffy. The default is 3^15
++	  fetches, including handler instructions. This defines virtual
++	  time and does not measure elapsed host time.
++
+ config K3_HW_MMIO
+ 	bool "Hardware Memory-Mapped I/O support"
+ 	default y
+--- a/include/linux/interrupt.h
++++ b/include/linux/interrupt.h
+@@ -176,7 +176,12 @@
+  * 0x80000000 is guaranteed to be outside the available range of interrupts
+  * and easy to distinguish from other possible incorrect values.
+  */
++#ifdef __K3_NATIVE_T27__
++/* This is an opaque IRQ number. Shifting beyond a native word aliases IRQ 0. */
++#define IRQ_NOTCONNECTED	0x80000000U
++#else
+ #define IRQ_NOTCONNECTED	(1U << 31)
++#endif
+
+ extern int __must_check
+ request_threaded_irq(unsigned int irq, irq_handler_t handler,
