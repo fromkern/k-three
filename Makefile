@@ -408,6 +408,7 @@ $(BUILD)/math_probe_debug: tests/math_probe.c $(BUILD)/ternary_debug.o core/tern
 
 linux-tools-test:
 	python3 tests/test_linux_tools.py
+	python3 tests/test_t27_initramfs.py
 
 u32-runtime-test: $(BUILD)/k3asm $(BUILD)/k3vm
 	K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_u32_runtime.py

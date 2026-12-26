@@ -33,6 +33,20 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def ram_accounting(uart, limit):
+    ram = re.search(rb'^K3 RAM: (\d+) T27 cells, (\d+) pages, VM backing '
+                    rb'(\d+)/(\d+) host bytes$', uart, re.M)
+    linux = re.search(rb'^Memory: (\d+)K/(\d+)K available', uart, re.M)
+    require(ram and linux, 'missing Linux or MMIO RAM accounting')
+    cells, pages, used, budget = map(int, ram.groups())
+    available, total = map(int, linux.groups())
+    require(cells == pages * 729 and 0 < available <= total == cells // 1024,
+            'inconsistent Linux page or storage-cell counts')
+    require(27 * cells <= used <= budget == limit, 'inconsistent VM memory budget')
+    return dict(cells=cells, pages=pages, linux_total_k=total, linux_available_k=available,
+                host_limit=budget, host_used_after_provisioning=used)
+
+
 def watch_points(kernel, init):
     names = {key: kernel['exports'][key] for key in KERNEL}
     names.update({key: init['exports'][key] for key in USER})
@@ -139,6 +153,7 @@ def interact(vm, master, log, timeout, check_stdin):
         (b'false\r', b''),
         (b'echo $?\r', b'1\n'),
         (b'cat /etc/os-release\r', b'NAME="Trinitas"\nID=trinitas\n'),
+        (b'grep -F root /etc/passwd\r', b'root:!:0:0:root:/:/bin/ksh\n'),
         (b'echo editX\x7fed\r', b'edited\n'),
     ]
     if check_stdin:
@@ -198,6 +213,7 @@ def capture(args):
         os.close(slave)
     (dest / 'uart.bin').write_bytes(uart)
     summary = verify_trace(trace, names, executed)
+    summary['ram'] = ram_accounting(uart, args.memory_limit)
     summary.update(instructions=executed, vm_exit=vm.returncode, challenge=token,
                    trace_pcs=names, checked_stdin=args.check_stdin, uart_octets=len(uart))
     for key, path in [('image', args.image), ('map', args.map), ('init_map', args.init_map)]:
