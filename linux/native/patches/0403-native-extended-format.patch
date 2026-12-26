@@ -1,0 +1,720 @@
+--- a/include/linux/socket.h
++++ b/include/linux/socket.h
+@@ -5,5 +5,7 @@
+ 
+ #include <asm/socket.h>			/* arch-dependent defines	*/
++#ifndef __K3_FORMAT_SOCKADDR
+ #include <linux/sockios.h>		/* the SIOCxxx I/O controls	*/
++#endif
+ #include <linux/uio.h>			/* iovec support		*/
+ #include <linux/types.h>		/* pid_t			*/
+@@ -71,6 +73,11 @@
+ 		void __user	*msg_control_user;
+ 	};
++#ifdef __K3_NATIVE_T27__
++	bool		msg_control_is_user;
++	bool		msg_get_inq; /* return INQ after receive */
++#else
+ 	bool		msg_control_is_user : 1;
+ 	bool		msg_get_inq : 1;/* return INQ after receive */
++#endif
+ 	unsigned int	msg_flags;	/* flags on received message */
+ 	__kernel_size_t	msg_controllen;	/* ancillary data buffer length */
+--- a/lib/vsprintf.c
++++ b/lib/vsprintf.c
+@@ -40,5 +40,18 @@
+ #include <linux/uuid.h>
+ #include <linux/of.h>
++#ifdef __K3_NATIVE_T27__
++#include <linux/hex.h>
++#include "k3_dump.h"
++/* Only socket address layouts are needed. The ioctl header imports
++ * a binary bitsperlong.h and would override native bitmap geometry.
++ */
++#define __K3_FORMAT_SOCKADDR
++#include <linux/socket.h>
++#undef __K3_FORMAT_SOCKADDR
++#include <uapi/linux/in.h>
++#include <uapi/linux/in6.h>
++#else
+ #include <net/addrconf.h>
++#endif
+ #ifndef __K3_NATIVE_T27__
+ #include <linux/siphash.h>
+@@ -55,8 +68,12 @@
+ #include <asm/page.h>		/* for PAGE_SIZE */
+ #include <asm/byteorder.h>	/* cpu_to_le16 */
++#ifndef __K3_NATIVE_T27__
+ #include <linux/unaligned.h>
++#endif
+ 
+ #include <linux/string_helpers.h>
++#ifndef __K3_NATIVE_T27__
+ #include "kstrtox.h"
++#endif
+ #else
+ #include <linux/random.h>
+@@ -226,4 +243,5 @@
+ 
+ #ifndef K3_FORMAT_CORE
++#ifndef __K3_NATIVE_T27__
+ /*
+  * Decimal conversion is by far the most typical, and is used for
+@@ -424,4 +442,5 @@
+ #endif
+ 
++#endif
+ /*
+  * Convert passed number to decimal string.
+@@ -687,9 +706,17 @@
+ #ifndef K3_FORMAT_CORE
+ static noinline_for_stack
++#ifdef __K3_NATIVE_T27__
++char *special_hex_number(char *buf, char *end, unsigned long num, int size)
++#else
+ char *special_hex_number(char *buf, char *end, unsigned long long num, int size)
++#endif
+ {
+ 	struct printf_spec spec;
+ 
++#ifdef __K3_NATIVE_T27__
++	spec.field_width = 2 + (size == 1 ? 11 : 2 * size);
++#else
+ 	spec.field_width = 2 + 2 * size;	/* 0x + hex */
++#endif
+ 	spec.flags = SPECIAL | SMALL | ZEROPAD;
+ 	spec.base = 16;
+@@ -868,4 +895,7 @@
+ #ifdef __K3_NATIVE_T27__
+ #define default_pointer k3_default_pointer
++#define ptr_to_id k3_ptr_to_id
++extern char *default_pointer(char *, char *, const void *, struct printf_spec);
++extern char *ptr_to_id(char *, char *, const void *, struct printf_spec);
+ #endif
+ #if !defined(__K3_NATIVE_T27__) || defined(K3_FORMAT_CORE)
+@@ -942,5 +972,9 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++char *ptr_to_id(char *buf, char *end, const void *ptr,
++#else
+ static char *ptr_to_id(char *buf, char *end, const void *ptr,
++#endif
+ 		       struct printf_spec spec)
+ {
+@@ -1076,5 +1110,9 @@
+ 
+ 		p = READ_ONCE(d->d_parent);
++#ifdef __K3_NATIVE_T27__
++		array[i] = (const char *)READ_ONCE(d->d_name.name);
++#else
+ 		array[i] = READ_ONCE(d->d_name.name);
++#endif
+ 		if (p == d) {
+ 			if (i)
+@@ -1142,6 +1180,9 @@
+ #endif
+ 
++/* T27 return addresses are already native instruction addresses. */
++#ifndef __K3_NATIVE_T27__
+ 	if (fmt[1] == 'R')
+ 		ptr = __builtin_extract_return_addr(ptr);
++#endif
+ 	value = (unsigned long)ptr;
+ 
+@@ -1195,5 +1236,9 @@
+ 
+ static noinline_for_stack
++#ifdef __K3_NATIVE_T27__
++char *hex_range(char *buf, char *end, phys_addr_t start_val, phys_addr_t end_val,
++#else
+ char *hex_range(char *buf, char *end, u64 start_val, u64 end_val,
++#endif
+ 		struct printf_spec spec)
+ {
+@@ -1245,6 +1290,11 @@
+ 	/* 32-bit res (sizeof==4): 10 chars in dec, 10 in hex ("0x" + 8)
+ 	 * 64-bit res (sizeof==8): 20 chars in dec, 18 in hex ("0x" + 16) */
++#ifdef __K3_NATIVE_T27__
++#define RSRC_BUF_SIZE		13 /* max decimal or 0x + eleven hex digits */
++#define FLAG_BUF_SIZE		8  /* Linux resource flag positions */
++#else
+ #define RSRC_BUF_SIZE		((2 * sizeof(resource_size_t)) + 4)
+ #define FLAG_BUF_SIZE		(2 * sizeof(res->flags))
++#endif
+ #define DECODED_BUF_SIZE	sizeof("[mem - 64bit pref window disabled]")
+ #define RAW_BUF_SIZE		sizeof("[mem - flags 0x]")
+@@ -1259,4 +1309,69 @@
+ 		return buf;
+ 
++#ifdef __K3_NATIVE_T27__
++	k3_resource_flags_t snapshot;
++	unsigned long low;
++	unsigned long raw = 0;
++	int pos;
++
++	k3_task_flags_copy(&snapshot.bits, &res->flags.bits);
++	low = snapshot.bits.words[0];
++
++	*p++ = '[';
++	if (low & IORESOURCE_IO) {
++		p = string_nocheck(p, pend, "io  ", str_spec);
++		specp = &io_spec;
++	} else if (low & IORESOURCE_MEM) {
++		p = string_nocheck(p, pend, "mem ", str_spec);
++		specp = &mem_spec;
++	} else if (low & IORESOURCE_IRQ) {
++		p = string_nocheck(p, pend, "irq ", str_spec);
++		specp = &default_dec_spec;
++	} else if (low & IORESOURCE_DMA) {
++		p = string_nocheck(p, pend, "dma ", str_spec);
++		specp = &default_dec_spec;
++	} else if (low & IORESOURCE_BUS) {
++		p = string_nocheck(p, pend, "bus ", str_spec);
++		specp = &bus_spec;
++	} else {
++		p = string_nocheck(p, pend, "??? ", str_spec);
++		specp = &mem_spec;
++		decode = 0;
++	}
++	if (decode && k3_resource_any(&snapshot, IORESOURCE_UNSET)) {
++		p = string_nocheck(p, pend, "size ", str_spec);
++		__k3_u54 size = k3_resource_size_wide(res);
++
++		if (size.high) {
++			/* A full span is exactly one beyond ULONG_MAX. */
++			unsigned int last = k3_u54_div_word(&size, specp->base);
++			struct printf_spec leading = *specp;
++
++			leading.field_width--;
++			p = number(p, pend, size.low, leading);
++			*p++ = hex_asc[last];
++		} else {
++			p = number(p, pend, size.low, *specp);
++		}
++	} else {
++		p = hex_range(p, pend, res->start, res->end, *specp);
++	}
++	if (decode) {
++		if (low & IORESOURCE_MEM_64)
++			p = string_nocheck(p, pend, " 64bit", str_spec);
++		if (low & IORESOURCE_PREFETCH)
++			p = string_nocheck(p, pend, " pref", str_spec);
++		if (low & IORESOURCE_WINDOW)
++			p = string_nocheck(p, pend, " window", str_spec);
++		if (k3_resource_any(&snapshot, IORESOURCE_DISABLED))
++			p = string_nocheck(p, pend, " disabled", str_spec);
++	} else {
++		p = string_nocheck(p, pend, " flags ", str_spec);
++		/* Preserve the documented textual bit positions. */
++		for (pos = 31; pos >= 0; pos--)
++			raw = raw * 2 + !!test_bit(pos, snapshot.bits.words);
++		p = number(p, pend, raw, default_flag_spec);
++	}
++#else
+ 	*p++ = '[';
+ 	if (res->flags & IORESOURCE_IO) {
+@@ -1299,4 +1414,5 @@
+ 		p = number(p, pend, res->flags, default_flag_spec);
+ 	}
++#endif
+ 	*p++ = ']';
+ 	*p = '\0';
+@@ -1313,5 +1429,9 @@
+ 
+ 	struct printf_spec range_spec = {
++#ifdef __K3_NATIVE_T27__
++		.field_width = 2 + K3_POINTER_WIDTH,
++#else
+ 		.field_width = 2 + 2 * sizeof(range->start), /* 0x + 2 * 8 */
++#endif
+ 		.flags = SPECIAL | SMALL | ZEROPAD,
+ 		.base = 16,
+@@ -1363,4 +1483,15 @@
+ 		len = min_t(int, spec.field_width, 64);
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned long cells[64];
++	int width = k3_dump_snapshot(cells, (const unsigned long *)addr, len);
++
++	for (i = 0; i < len; ++i) {
++		char digits[K3_CELL_DIGITS];
++		k3_dump_cell(digits, cells[i], width);
++		for (int j = 0; j < width; j++, buf++)
++			if (buf < end)
++				*buf = digits[j];
++#else
+ 	for (i = 0; i < len; ++i) {
+ 		if (buf < end)
+@@ -1370,4 +1501,5 @@
+ 			*buf = hex_asc_lo(addr[i]);
+ 		++buf;
++#endif
+ 
+ 		if (separator && i != len - 1) {
+@@ -1396,10 +1528,27 @@
+ 	spec = (struct printf_spec){ .flags = SMALL | ZEROPAD, .base = 16 };
+ 
++#ifdef __K3_NATIVE_T27__
++	chunksz = nr_bits % CHUNKSZ;
++#else
+ 	chunksz = nr_bits & (CHUNKSZ - 1);
++#endif
+ 	if (chunksz == 0)
+ 		chunksz = CHUNKSZ;
+ 
++#ifdef __K3_NATIVE_T27__
++	i = nr_bits - chunksz;
++#else
+ 	i = ALIGN(nr_bits, CHUNKSZ) - CHUNKSZ;
++#endif
+ 	for (; i >= 0; i -= CHUNKSZ) {
++#ifdef __K3_NATIVE_T27__
++		/* The textual Linux bitmap protocol groups 32 Boolean
++		 * positions per field, independent of native word width. */
++		unsigned long val = 0;
++		int bit;
++
++		for (bit = chunksz; bit > 0; --bit)
++			val = val * 2 + !!test_bit(i + bit - 1, bitmap);
++#else
+ 		u32 chunkmask, val;
+ 		int word, bit;
+@@ -1409,4 +1558,5 @@
+ 		bit = i % BITS_PER_LONG;
+ 		val = (bitmap[word] >> bit) & chunkmask;
++#endif
+ 
+ 		if (!first) {
+@@ -1455,4 +1605,23 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* Wire records occupy one cell per octet. Take a validated snapshot
++ * before rendering to avoid unchecked table indices or decimal overrun. */
++static bool k3_format_octets(void *buf, const void *record, size_t n)
++{
++	unsigned char *dst = buf;
++	const unsigned char *src = record;
++
++	for (size_t i = 0; i < n; ++i) {
++		unsigned long value = src[i];
++
++		if (value > 255)
++			return false;
++		dst[i] = value;
++	}
++	return true;
++}
++#endif
++
+ static noinline_for_stack
+ char *mac_address_string(char *buf, char *end, u8 *addr,
+@@ -1467,4 +1636,11 @@
+ 	if (check_pointer(&buf, end, addr, spec))
+ 		return buf;
++#ifdef __K3_NATIVE_T27__
++	u8 checked[6];
++
++	if (!k3_format_octets(checked, addr, sizeof(checked)))
++		return error_string(buf, end, "(einval)", spec);
++	addr = checked;
++#endif
+ 
+ 	switch (fmt[1]) {
+@@ -1484,7 +1660,15 @@
+ 	for (i = 0; i < 6; i++) {
+ 		if (reversed)
++#ifdef __K3_NATIVE_T27__
++			p = hex_byte_pack(p, addr[5 - i].octets[0]);
++#else
+ 			p = hex_byte_pack(p, addr[5 - i]);
++#endif
+ 		else
++#ifdef __K3_NATIVE_T27__
++			p = hex_byte_pack(p, addr[i].octets[0]);
++#else
+ 			p = hex_byte_pack(p, addr[i]);
++#endif
+ 
+ 		if (fmt[0] == 'M' && i != 5)
+@@ -1506,4 +1690,5 @@
+ 	switch (fmt[2]) {
+ 	case 'h':
++		/* Native T27 u32 records explicitly store least-significant octets first. */
+ #ifdef __BIG_ENDIAN
+ 		index = 0;
+@@ -1526,6 +1711,17 @@
+ 	}
+ 	for (i = 0; i < 4; i++) {
++#ifdef __K3_NATIVE_T27__
++		unsigned long value = k3_hex_octet(addr[index].octets[0]);
++		char temp[3];
++		int digits = 0;
++
++		do {
++			temp[digits++] = '0' + value % 10;
++			value /= 10;
++		} while (value);
++#else
+ 		char temp[4] __aligned(2);	/* hold each IP quad in reverse order */
+ 		int digits = put_dec_trunc8(temp, addr[index]) - temp;
++#endif
+ 		if (leading_zeros) {
+ 			if (digits < 3)
+@@ -1547,5 +1743,9 @@
+ 
+ static noinline_for_stack
++#ifdef __K3_NATIVE_T27__
++char *ip6_compressed_string(char *p, const u8 *addr)
++#else
+ char *ip6_compressed_string(char *p, const char *addr)
++#endif
+ {
+ 	int i, j, range;
+@@ -1553,6 +1753,10 @@
+ 	int longest = 1;
+ 	int colonpos = -1;
++#ifdef __K3_NATIVE_T27__
++	unsigned long hi, lo;
++#else
+ 	u16 word;
+ 	u8 hi, lo;
++#endif
+ 	bool needcolon = false;
+ 	bool useIPv4;
+@@ -1561,5 +1765,16 @@
+ 	memcpy(&in6, addr, sizeof(struct in6_addr));
+ 
++#ifdef __K3_NATIVE_T27__
++	/* Inspect network octets, independent of host word order. */
++	const unsigned char *bytes = (const unsigned char *)in6.s6_addr;
++	bool mapped = bytes[10] == 255 && bytes[11] == 255;
++	for (i = 0; i < 10; i++)
++		if (bytes[i])
++			mapped = false;
++	useIPv4 = mapped || ((bytes[8] == 0 || bytes[8] == 2) &&
++			!bytes[9] && bytes[10] == 0x5e && bytes[11] == 0xfe);
++#else
+ 	useIPv4 = ipv6_addr_v4mapped(&in6) || ipv6_addr_is_isatap(&in6);
++#endif
+ 
+ 	memset(zerolength, 0, sizeof(zerolength));
+@@ -1573,5 +1788,9 @@
+ 	for (i = 0; i < range; i++) {
+ 		for (j = i; j < range; j++) {
++#ifdef __K3_NATIVE_T27__
++			if (bytes[2 * j] || bytes[2 * j + 1])
++#else
+ 			if (in6.s6_addr16[j] != 0)
++#endif
+ 				break;
+ 			zerolength[i]++;
+@@ -1602,7 +1821,12 @@
+ 		}
+ 		/* hex u16 without leading 0s */
++#ifdef __K3_NATIVE_T27__
++		hi = k3_hex_octet(bytes[2 * i]);
++		lo = k3_hex_octet(bytes[2 * i + 1]);
++#else
+ 		word = ntohs(in6.s6_addr16[i]);
+ 		hi = word >> 8;
+ 		lo = word & 0xff;
++#endif
+ 		if (hi) {
+ 			if (hi > 0x0f)
+@@ -1630,11 +1854,20 @@
+ 
+ static noinline_for_stack
++#ifdef __K3_NATIVE_T27__
++char *ip6_string(char *p, const u8 *addr, const char *fmt)
++#else
+ char *ip6_string(char *p, const char *addr, const char *fmt)
++#endif
+ {
+ 	int i;
+ 
+ 	for (i = 0; i < 8; i++) {
++#ifdef __K3_NATIVE_T27__
++		p = hex_byte_pack(p, (addr++)->octets[0]);
++		p = hex_byte_pack(p, (addr++)->octets[0]);
++#else
+ 		p = hex_byte_pack(p, *addr++);
+ 		p = hex_byte_pack(p, *addr++);
++#endif
+ 		if (fmt[0] == 'I' && i != 7)
+ 			*p++ = ':';
+@@ -1650,4 +1883,11 @@
+ {
+ 	char ip6_addr[sizeof("xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:255.255.255.255")];
++#ifdef __K3_NATIVE_T27__
++	u8 checked[16];
++
++	if (!k3_format_octets(checked, addr, sizeof(checked)))
++		return error_string(buf, end, "(einval)", spec);
++	addr = checked;
++#endif
+ 
+ 	if (fmt[0] == 'I' && fmt[2] == 'c')
+@@ -1664,4 +1904,11 @@
+ {
+ 	char ip4_addr[sizeof("255.255.255.255")];
++#ifdef __K3_NATIVE_T27__
++	u8 checked[4];
++
++	if (!k3_format_octets(checked, addr, sizeof(checked)))
++		return error_string(buf, end, "(einval)", spec);
++	addr = checked;
++#endif
+ 
+ 	ip4_string(ip4_addr, addr, fmt);
+@@ -1681,5 +1928,14 @@
+ 	const u8 *addr = (const u8 *) &sa->sin6_addr;
+ 	char fmt6[2] = { fmt[0], '6' };
++#ifdef __K3_NATIVE_T27__
++	unsigned int off = 0;
++	struct sockaddr_in6 checked;
++
++	if (!k3_format_octets(&checked.sin6_addr, &sa->sin6_addr, sizeof(sa->sin6_addr)))
++		return error_string(buf, end, "(einval)", spec);
++	addr = checked.sin6_addr.s6_addr;
++#else
+ 	u8 off = 0;
++#endif
+ 
+ 	fmt++;
+@@ -1716,14 +1972,43 @@
+ 	if (have_p) {
+ 		*p++ = ':';
++#ifdef __K3_NATIVE_T27__
++		if (!k3_format_octets(&checked.sin6_port, &sa->sin6_port, sizeof(sa->sin6_port)))
++			return error_string(buf, end, "(einval)", spec);
++		unsigned int port = k3_hex_octet(checked.sin6_port.octets[0]) * 256 +
++			k3_hex_octet(checked.sin6_port.octets[1]);
++
++		p = number(p, pend, port, default_dec_spec);
++#else
+ 		p = number(p, pend, ntohs(sa->sin6_port), spec);
++#endif
+ 	}
+ 	if (have_f) {
+ 		*p++ = '/';
++#ifdef __K3_NATIVE_T27__
++		if (!k3_format_octets(&checked.sin6_flowinfo, &sa->sin6_flowinfo, sizeof(sa->sin6_flowinfo)))
++			return error_string(buf, end, "(einval)", spec);
++		unsigned long flow = 0;
++
++		for (int j = 0; j < 4; j++)
++			flow = flow * 256 + k3_hex_octet(checked.sin6_flowinfo.octets[j]);
++		p = number(p, pend, flow % 268435456UL, default_dec_spec);
++#else
+ 		p = number(p, pend, ntohl(sa->sin6_flowinfo &
+ 					  IPV6_FLOWINFO_MASK), spec);
++#endif
+ 	}
+ 	if (have_s) {
+ 		*p++ = '%';
++#ifdef __K3_NATIVE_T27__
++		if (!k3_format_octets(&checked.sin6_scope_id, &sa->sin6_scope_id, sizeof(sa->sin6_scope_id)))
++			return error_string(buf, end, "(einval)", spec);
++		unsigned long scope = 0;
++
++		for (int j = 3; j >= 0; j--)
++			scope = scope * 256 + k3_hex_octet(checked.sin6_scope_id.octets[j]);
++		p = number(p, pend, scope, default_dec_spec);
++#else
+ 		p = number(p, pend, sa->sin6_scope_id, spec);
++#endif
+ 	}
+ 	*p = '\0';
+@@ -1741,4 +2026,11 @@
+ 	const u8 *addr = (const u8 *) &sa->sin_addr.s_addr;
+ 	char fmt4[3] = { fmt[0], '4', 0 };
++#ifdef __K3_NATIVE_T27__
++	struct sockaddr_in checked;
++
++	if (!k3_format_octets(&checked.sin_addr, &sa->sin_addr, sizeof(sa->sin_addr)))
++		return error_string(buf, end, "(einval)", spec);
++	addr = (const u8 *)&checked.sin_addr.s_addr;
++#endif
+ 
+ 	fmt++;
+@@ -1760,5 +2052,14 @@
+ 	if (have_p) {
+ 		*p++ = ':';
++#ifdef __K3_NATIVE_T27__
++		if (!k3_format_octets(&checked.sin_port, &sa->sin_port, sizeof(sa->sin_port)))
++			return error_string(buf, end, "(einval)", spec);
++		unsigned int port = k3_hex_octet(checked.sin_port.octets[0]) * 256 +
++			k3_hex_octet(checked.sin_port.octets[1]);
++
++		p = number(p, pend, port, default_dec_spec);
++#else
+ 		p = number(p, pend, ntohs(sa->sin_port), spec);
++#endif
+ 	}
+ 	*p = '\0';
+@@ -1856,5 +2157,9 @@
+ 	 * had the buffer been big enough.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	buf += string_escape_mem((const char *)addr, len, buf, buf < end ? end - buf : 0, flags, NULL);
++#else
+ 	buf += string_escape_mem(addr, len, buf, buf < end ? end - buf : 0, flags, NULL);
++#endif
+ 
+ 	return buf;
+@@ -1892,4 +2197,11 @@
+ 	if (check_pointer(&buf, end, addr, spec))
+ 		return buf;
++#ifdef __K3_NATIVE_T27__
++	u8 checked[16];
++
++	if (!k3_format_octets(checked, addr, sizeof(checked)))
++		return error_string(buf, end, "(einval)", spec);
++	addr = checked;
++#endif
+ 
+ 	switch (*(++fmt)) {
+@@ -1907,7 +2219,15 @@
+ 	for (i = 0; i < 16; i++) {
+ 		if (uc)
++#ifdef __K3_NATIVE_T27__
++			p = hex_byte_pack_upper(p, addr[index[i].octets[0]].octets[0]);
++#else
+ 			p = hex_byte_pack_upper(p, addr[index[i]]);
++#endif
+ 		else
++#ifdef __K3_NATIVE_T27__
++			p = hex_byte_pack(p, addr[index[i].octets[0]].octets[0]);
++#else
+ 			p = hex_byte_pack(p, addr[index[i]]);
++#endif
+ 		switch (i) {
+ 		case 3:
+@@ -1929,4 +2249,22 @@
+ 		  struct printf_spec spec,  const char *fmt)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* netdev_features_t is the fixed-width u64 feature record. */
++	u64 features;
++	char text[2 + 16 + 1] = "0x";
++	char *p = text + 2;
++	int i;
++
++	if (check_pointer(&buf, end, addr, spec))
++		return buf;
++	if (fmt[1] != 'F')
++		return error_string(buf, end, "(%pN?)", spec);
++	if (!k3_format_octets(&features, addr, sizeof(features)))
++		return error_string(buf, end, "(einval)", spec);
++	for (i = 7; i >= 0; --i)
++		p = hex_byte_pack(p, features.octets[i]);
++	*p = 0;
++	return string_nocheck(buf, end, text, default_str_spec);
++#else
+ 	unsigned long long num;
+ 	int size;
+@@ -1945,4 +2283,5 @@
+ 
+ 	return special_hex_number(buf, end, num, size);
++#endif
+ }
+ 
+@@ -1955,5 +2294,10 @@
+ 	unsigned int i;
+ 	bool pixel_fmt = false;
++#ifdef __K3_NATIVE_T27__
++	unsigned long orig = 0;
++	bool swap;
++#else
+ 	u32 orig, val;
++#endif
+ 
+ 	if (fmt[1] != 'c')
+@@ -1962,5 +2306,28 @@
+ 	if (check_pointer(&buf, end, fourcc, spec))
+ 		return buf;
+-
++#ifdef __K3_NATIVE_T27__
++	u32 checked;
++
++	if (!k3_format_octets(&checked, fourcc, sizeof(checked)))
++		return error_string(buf, end, "(einval)", spec);
++	fourcc = &checked;
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	/* T27 u32 records have four least-significant-first octets.
++	 * Treat %p4cb as big-endian input, just like reversed %p4ch. */
++	pixel_fmt = fmt[2] == 'c';
++	if (!pixel_fmt && fmt[2] != 'h' && fmt[2] != 'l' && fmt[2] != 'b')
++		return error_string(buf, end, "(%p4?)", spec);
++	swap = fmt[2] == 'b' || (fmt[2] == 'h' && fmt[3] == 'R');
++	for (i = 0; i < 4; i++)
++		orig = orig * 256 + k3_hex_octet(fourcc->octets[swap ? i : 3 - i]);
++
++	for (i = 0; i < 4; i++) {
++		unsigned char c = fourcc->octets[pixel_fmt || swap ? i : 3 - i];
++
++		if (pixel_fmt && i == 3)
++			c %= 128;
++#else
+ 	orig = get_unaligned(fourcc);
+ 	switch (fmt[2]) {
+@@ -1987,4 +2354,5 @@
+ 	for (i = 0; i < sizeof(u32); i++) {
+ 		unsigned char c = val >> ((3 - i) * 8);
++#endif
+ 
+ 		/* Print non-control ASCII characters as-is, dot otherwise */
+@@ -1994,5 +2362,9 @@
+ 	if (pixel_fmt) {
+ 		*p++ = ' ';
++#ifdef __K3_NATIVE_T27__
++		strcpy(p, orig >= 2147483648UL ? "big-endian" : "little-endian");
++#else
+ 		strcpy(p, orig & BIT(31) ? "big-endian" : "little-endian");
++#endif
+ 		p += strlen(p);
+ 	}
+@@ -2011,5 +2383,9 @@
+ 		  struct printf_spec spec, const char *fmt)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long num;
++#else
+ 	unsigned long long num;
++#endif
+ 	int size;
+ 
+@@ -2390,5 +2766,15 @@
+ 			break;
+ 		case 'p':	/* phandle */
++#ifdef __K3_NATIVE_T27__
++		{
++			unsigned long handle = 0;
++
++			for (int j = 3; j >= 0; j--)
++				handle = handle * 256 + k3_hex_octet(dn->phandle.octets[j]);
++			buf = number(buf, end, handle, default_dec_spec);
++		}
++#else
+ 			buf = number(buf, end, (unsigned int)dn->phandle, default_dec_spec);
++#endif
+ 			break;
+ 		case 'P':	/* path-spec */
+@@ -2676,4 +3062,5 @@
+ #ifdef __K3_NATIVE_T27__
+ #define pointer k3_format_pointer
++extern char *pointer(const char *, char *, char *, void *, struct printf_spec);
+ noinline_for_stack
+ #else
+@@ -2755,5 +3142,7 @@
+ 			return error_string(buf, end, "(%pA?)", spec);
+ 		}
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_RUST)
+ 		return rust_fmt_argument(buf, end, ptr);
++#endif
+ 	case 'x':
+ 		return pointer_string(buf, end, ptr, spec);

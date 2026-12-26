@@ -1515,6 +1515,19 @@ halt
     build_unit('lib','hex_tables')
     build_unit('arch/k3/lib','k3-hex-seq')
     extra.append(('k3-hex-seq',[start,out/'arch/k3/lib/k3-hex-seq.o',out/'lib/hex_tables.o',*native],2000000))
+    extended=numbers+printf_span('static void move_right(', '#ifndef K3_FORMAT_CORE')
+    extended+=printf_span('/* Be careful: error messages', '#ifdef __K3_NATIVE_T27__\n#define default_pointer')
+    extended+=printf_span('static noinline_for_stack\n#ifdef __K3_NATIVE_T27__\nchar *special_hex_number(', '\n#endif\nstatic void move_right(')
+    extended+=printf_span('static const struct printf_spec default_str_spec', 'static const struct printf_spec default_dec02_spec')
+    extended+=printf_span('static noinline_for_stack\n#ifdef __K3_NATIVE_T27__\nchar *hex_range(', 'static noinline_for_stack\nchar *escaped_string(')
+    extended+=printf_span('static noinline_for_stack\nchar *uuid_string(', 'static noinline_for_stack\nchar *date_str(')
+    indices=(source/'lib/uuid.c').read_text()
+    extended+=indices[indices.index('const u8 guid_index'):indices.index('/**',indices.index('const u8 guid_index'))]
+    extended+=body((source/'lib/string.c').read_text(),'char *strcpy(')
+    fixture=(ROOT/'tests/linux/k3-extended-format.c').read_text().replace('/* upstream extended pointer codecs */',extended)
+    (source/'arch/k3/lib/k3-extended-format.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-extended-format')
+    extra.append(('k3-extended-format',[start,out/'arch/k3/lib/k3-extended-format.o',out/'lib/hex_tables.o',out/'lib/ctype.o',*native],2000000))
     (source/'arch/k3/lib/k3-mount-ids.c').write_bytes((ROOT/'tests/linux/k3-mount-ids.c').read_bytes())
     build_unit('arch/k3/lib','k3-mount-ids')
     extra.append(('k3-mount-ids',[start,out/'arch/k3/lib/k3-mount-ids.o',*native],2000000))
@@ -1991,13 +2004,16 @@ halt
         for directory, unit, deps, providers in (
             ('lib','string_helpers',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word','fn_snprintf','fn_hex_to_bin'},
              {'fn_strim','fn_skip_spaces','fn_match_string','fn_sysfs_streq','fn_string_get_size'}),
+            ('lib','vsprintf',{'fn_k3_default_pointer','fn_k3_ptr_to_id','fn_k3_task_flags_copy','fn_test_bit',
+                              'fn_string_escape_mem','fn_time64_to_tm','g_uuid_index'},
+             {'fn_k3_format_pointer','g_kptr_restrict'}),
             ('arch/k3/lib','format',{'fn_k3_format_pointer','fn_k3_is_error_pointer',
                                       'fn_execute_with_initialized_rng','fn_k3_get_random_octets',
                                       'fn_k3_hash_word','fn__printk','fn_PTR_ERR',
                                       'fn_skip_spaces','fn_k3_simple_strntoll','fn_k3_simple_strntoull',
                                       'fn_warn_slowpath_fmt','g__ctype'},
              {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf',
-              'fn_hash_pointers_finalize','fn_ptr_to_hashval','g_no_hash_pointers','fn_k3_default_pointer','fn_vsscanf','fn_sscanf'}),
+              'fn_hash_pointers_finalize','fn_ptr_to_hashval','g_no_hash_pointers','fn_k3_default_pointer','fn_k3_ptr_to_id','fn_vsscanf','fn_sscanf'}),
             ('lib','timerqueue',{'fn_k3_s54_compare','fn_rb_insert_color','fn_rb_erase','fn_rb_next'},
              {'fn_timerqueue_add','fn_timerqueue_del','fn_timerqueue_iterate_next'}),
             ('fs','seq_file',{'fn_k3_s54_combine','fn_k3_s54_compare',
