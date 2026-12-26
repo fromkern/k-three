@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/Kconfig
++++ b/arch/k3/Kconfig
+@@ -74,11 +74,22 @@
+ menu "K-Three Machine Setup"
+
+ config K3_RAM_WORDS
+-	int "Proposed boot RAM words (not implemented by this overlay)"
+-	default 6561
++	int "Supervisor boot RAM words"
++	default 4782969
+ 	help
+-	  Porting configuration only. This does not allocate VM RAM, impose an
+-	  architectural address limit or enumerate installed FPGA memory.
++	  Total word count, including the kernel, in the reference VM's
++	  identity-mapped RAM aperture starting at _stext. Must be a multiple
++	  of 729. The default 3^14 cells require a 128 MiB VM budget. The
++	  kernel checks mappings and physical backing before registering RAM.
++	  This is a boot profile, not a limit on T27 pointer values.
++
++config ARCH_FORCE_MAX_ORDER
++	int
++	default 7
++	help
++	  The reference RAM bank starts at PFN 3^7 and spans 3^8 pages.
++	  Order 7 is the largest naturally aligned ternary buddy block it
++	  can contain. Order 8 would start below RAM or cross its end.
+
+ config K3_KERNEL_WORDS
+ 	int "Kernel reserved memory words"
+--- a/mm/mm_init.c
++++ b/mm/mm_init.c
+@@ -1783,7 +1783,15 @@
+ 	if (page_to_pfn(mem_map) != pgdat->node_start_pfn)
+ 		mem_map -= offset;
+
++#ifdef __K3_NATIVE_T27__
++	/* NOMMU FLATMEM has one bank. mem_map points at its first valid
++	 * PFN. Buddy alignment padding must never make a device or a PFN
++	 * above the bank visible to pfn_valid(), even during memmap_init.
++	 */
++	max_mapnr = pgdat->node_spanned_pages;
++#else
+ 	max_mapnr = end - start;
++#endif
+ }
+ #else
+ static inline void alloc_node_mem_map(struct pglist_data *pgdat) { }

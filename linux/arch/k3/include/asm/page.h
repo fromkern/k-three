@@ -5,6 +5,10 @@
 #include "host/page.h"
 #else
 #define K3_PAGE_TRITS 6
+/* FLATMEM indexes from the first registered RAM page. The reference
+ * VM keeps low devices, the control bank and the image gap outside it. */
+extern unsigned long min_low_pfn;
+#define ARCH_PFN_OFFSET min_low_pfn
 #define K3_PAGE_SIZE 729UL
 #define PAGE_SIZE K3_PAGE_SIZE
 

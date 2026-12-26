@@ -29,6 +29,29 @@ retain the generic raw versus IRQ-protected access rules. The compiled
 IRQ setup references chip assignment and handler selection before vector
 installation. Timer delivery and scheduler startup remain unverified.
 
+## Boot RAM on the reference VM
+
+The 128 MiB VM profile uses a supervisor identity map from `_stext` at
+3^13 through 3^13 + 3^14 cells (exclusive). This covers PFNs 2187 through
+8747. The low MMIO bank, supervisor control and temporary user-copy alias
+are outside FLATMEM. The image through the page containing the last BSS
+cell is reserved. No userspace mapping is implied by these PFN bounds.
+
+Before memblock registration Linux replaces the loader permissions.
+Resident code is supervisor RX. Complete rodata pages are read-only.
+Data and new RAM are supervisor RW. A boundary page containing both
+init code and writable init data can require supervisor RWX. New pages
+are mapped, translated as RAM and backed with a guarded write before
+they enter the allocator. The maximum buddy order is 7, or 2187 pages,
+the largest aligned ternary block that fits this bank. The upper bound
+for `pfn_valid()` excludes descriptor padding.
+
+The guest trace reached `memblock_add`, `__memblock_reserve`,
+`setup_initial_init_mm` and `free_area_init`. Linux later printed the
+kernel command line. These observations establish early allocation.
+They do not establish working userspace, page reclamation or an init
+handoff to Trinitas.
+
 ## Fault recovery
 
 The UP nofault path checks each native cell with the RAM-only MMU command

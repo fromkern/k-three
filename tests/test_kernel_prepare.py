@@ -33,12 +33,14 @@ def allocator_probe(src):
         function('static inline void __free_one_page('),
     ])
 
-def local_call(obj,name):
+def local_call(obj,name,first=0,last=None):
     # Same-section BRNZ is resolved by the assembler. Require a real
     # li r6, resume / brnz r6, target pair with the correct continuation.
     offsets={s['name']:s['offset'] for s in obj['symbols']}
     words=obj['words']
     for r in obj['relocations']:
+        if r['offset'] < first or (last is not None and r['offset'] >= last):
+            continue
         if r['symbol']==name and r['addend']==0:
             return True
         i=r['offset']
@@ -142,6 +144,20 @@ def check_arch_entry(boot,setup,irq):
                      'fn_k3_boot_bind_task','fn_start_kernel')
     check_references(setup,'fn_setup_arch','.init.text',True,
                      'g_k3_boot_console','fn_k3_boot_write','fn_register_console')
+    offsets={s['name']:s['offset'] for s in setup['symbols']}
+    console_call=next(r['offset'] for r in setup['relocations'] if r['symbol']=='fn_register_console')
+    end=next(s['offset']+s['size'] for s in setup['sections'] if s['name']=='.init.text')
+    if not local_call(setup,'fn_k3_boot_memory',console_call+1,end) or not local_call(
+            setup,'fn_k3_protect_image',offsets['fn_k3_boot_memory'],offsets['fn_setup_arch']):
+        raise ValueError('missing supervisor image protection or post-console boot memory call')
+    check_references(setup,'fn_k3_protect_image','.init.text',False,
+                     'fn_k3t_translate','fn_k3t_command')
+    check_references(setup,'fn_k3_boot_memory','.init.text',False,
+                     'g__stext','g___bss_stop','fn_k3_page_align',
+                     'fn_k3t_map','fn_k3t_translate','fn_k3_guarded_store','fn_memblock_add',
+                     'fn___memblock_reserve','fn_memblock_set_current_limit','g_min_low_pfn',
+                     'g_max_low_pfn','g_max_pfn','g_high_memory','fn_setup_initial_init_mm',
+                     'fn_free_area_init','g_max_mapnr')
     check_references(setup,'fn_k3_boot_write','.text',False,'fn_writeb')
     check_references(setup,'g_k3_boot_console','.bss',False)
     check_references(irq,'fn_init_IRQ','.init.text',True,
