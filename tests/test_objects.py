@@ -24,6 +24,27 @@ ld=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ld)
 
 class NativeObjects(unittest.TestCase):
+    def test_large_final_image_requires_explicit_tool_and_vm_budgets(self):
+        # Use existing legal objects. Only the final linked image is larger.
+        target=self.assemble('callee','.global answer\nanswer: li r0,#42\n ret\n')
+        gap=self.assemble('bank',f'.space {3**12}\n')
+        entry=self.assemble('caller','.global _start\n.extern answer\n_start: call answer\n halt\n')
+        objects=[target,*([gap]*5),entry]
+        output=self.path/'kernel.k3b'
+        base=MAX+1000
+        command=['--base',str(base),'-o',output,*objects]
+        self.run_tool([*LINK,*command],False)
+        self.assertFalse(output.exists())
+        self.run_tool([*LINK,'--large-image',*command])
+        self.run_tool([VM,'-s','100',output],False)
+        result=self.run_tool([VM,'--memory-limit',str(128*1024*1024),'-s','100','-d',output])
+        self.assertIn('r0 = 42\n',result.stdout)
+        self.assertIn('status=halted',result.stdout)
+        huge=self.path/'too-large.s'
+        huge.write_text(f'.space {ld.LARGE_WORDS}\nhalt\n')
+        self.run_tool([ASM,'-b','--large-image',huge,'-o',output],False)
+        self.run_tool([ASM,'-r','--large-image',huge,'-o',output],False)
+
     def setUp(self):
         self.temporary=tempfile.TemporaryDirectory(prefix='k3-objects-')
         self.path=Path(self.temporary.name)

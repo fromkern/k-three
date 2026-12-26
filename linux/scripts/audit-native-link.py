@@ -45,7 +45,7 @@ TARGETS = [
 ]
 
 
-def audit(work, build):
+def audit(work, build, large_image=False):
     out = work / 'out'
     report = json.loads((work / 'kernel-report.json').read_text())
     targets = TARGETS.copy()
@@ -111,7 +111,7 @@ def audit(work, build):
     error = None
     footprint = {}
     try:
-        _, _, layout = link(list(inputs.values()), 3**13, 'start', footprint=footprint)
+        _, _, layout = link(list(inputs.values()), 3**13, 'start', footprint=footprint, large_image=large_image)
     except ValueError as exc:
         error = str(exc)
         layout = None
@@ -135,6 +135,7 @@ def audit(work, build):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workdir', type=Path, required=True)
+    parser.add_argument('--large-image', action='store_true', help='measure the enlarged final image for a 128 MiB VM')
     parser.add_argument('--build', action='store_true', help='request production objects through make -k')
     args = parser.parse_args()
-    sys.exit(audit(args.workdir.resolve(), args.build))
+    sys.exit(audit(args.workdir.resolve(), args.build, args.large_image))

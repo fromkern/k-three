@@ -15,6 +15,7 @@ from k3elf_sections import INITCALLS, INITCALL_LEVELS, SCHED_CLASSES, PROPERTIES
 ROOT=Path(__file__).resolve().parents[1]
 R=3**27
 MAX=(R-1)//2
+LARGE_WORDS=3**14 # opt-in final image only
 WORDS=2302911 # 13 * 3**11; bounded tool storage, matching core/image.h
 NAME=re.compile(r'[A-Za-z_.$][A-Za-z0-9_.$]{0,62}\Z',re.ASCII)
 
@@ -333,7 +334,7 @@ def active_sets(payloads,kernel=False):
         if payloads.get(name) or (has_classes and name in SCHED_CLASSES) or (has_initcalls and name in INITCALLS):
             yield name,layout
 
-def plan_sections(objects,base,footprint):
+def plan_sections(objects,base,footprint,capacity=WORDS):
     """Place aligned inputs and shared sets before allocating image storage.
 
     For a diagnostic request keep counting after the first capacity error.
@@ -423,7 +424,7 @@ def plan_sections(objects,base,footprint):
         if stack:
             placed+=THREAD_WORDS-stack['size']
         if footprint is None:
-            require(placed+collected<=WORDS,'linked image exceeds tool word capacity')
+            require(placed+collected<=capacity,'linked image exceeds tool word capacity')
         else:
             # Charge shared records to their first input in link order.
             # This measures layout cost, not savings from removing an input.
@@ -470,19 +471,19 @@ def plan_sections(objects,base,footprint):
         require(sum(row['required_cells'] for row in contributions)==total,
                 'inconsistent per-input accounting')
         footprint['contributions']=contributions
-        footprint.update(required_cells=total,capacity_cells=WORDS,
+        footprint.update(required_cells=total,capacity_cells=capacity,
                          input_cells=raw,note_octets=note_cells,padding_cells=padding_cells,stack_growth_cells=stack_cells,
-                         pooled_savings_cells=saved,excess_cells=max(0,total-WORDS),
+                         pooled_savings_cells=saved,excess_cells=max(0,total-capacity),
                          private_cells=len(payloads[PRIVATE]),
                          private_savings_cells=sum(last-first for _,_,spans,_ in plan
                              for first,last,name,_ in spans if name==PRIVATE)-len(payloads[PRIVATE]),
                          literal_cells=len(payloads[LITERALS]),distinct_literals=len(literals),
                          runtime_cells=sum(len(payloads[key]) for key in RUNTIME_SETS),
                          distinct_runtimes=sum(len(pool) for pool in runtimes.values()))
-    require(total<=WORDS,'linked image exceeds tool word capacity')
+    require(total<=capacity,'linked image exceeds tool word capacity')
     return plan,payloads
 
-def link(objects,base,entry,*,footprint=None):
+def link(objects,base,entry,*,footprint=None,large_image=False):
     # A diagnostic consumer can inspect capacity even if relocation fails.
     # Only return a map or an image after every reference is resolved.
     if footprint is not None: footprint.clear()
@@ -492,7 +493,8 @@ def link(objects,base,entry,*,footprint=None):
     modules=[]
     exports={}
     weak_exports=set()
-    plan,payloads=plan_sections(objects,base,footprint)
+    capacity=LARGE_WORDS if large_image else WORDS
+    plan,payloads=plan_sections(objects,base,footprint,capacity)
     kernel=kernel_layout(objects)
     if kernel:exports['g__stext']=base
     moves=[]
@@ -533,7 +535,7 @@ def link(objects,base,entry,*,footprint=None):
         elif stack:
             low=module_base+stack['offset']
             high=low+THREAD_WORDS
-            require(high<R and high-base<=WORDS,'initial stack exceeds image capacity')
+            require(high<R and high-base<=capacity,'initial stack exceeds image capacity')
             words.extend([0]*(THREAD_WORDS-stack['size']))
             for name,value in [('g_init_stack',low),('g_init_thread_union',low),
                                ('g___start_init_stack',low),('g___end_init_stack',high)]:
@@ -542,7 +544,7 @@ def link(objects,base,entry,*,footprint=None):
     origins={}
     for name,layout in active_sets(payloads,kernel):
         records=payloads[name]
-        require(len(words)+len(records)<=WORDS and base+len(words)+len(records)<R,
+        require(len(words)+len(records)<=capacity and base+len(words)+len(records)<R,
                 'linker set exceeds image capacity')
         origins[name]=base+len(words)
         words.extend(records)
@@ -630,6 +632,7 @@ def main():
     parser.add_argument('--base',type=lambda value:int(value,0),default=0)
     parser.add_argument('--entry',default='_start',help='exported entry symbol')
     parser.add_argument('--map',type=Path)
+    parser.add_argument('--large-image',action='store_true',help='allow up to 3^14 cells in a final image for a 128 MiB VM')
     parser.add_argument('--assembler',default=os.environ.get('K3ASM',str(ROOT/'build/k3asm')))
     args=parser.parse_args()
     try:
@@ -641,12 +644,12 @@ def main():
             require(args.map.resolve() not in inputs and args.map.resolve()!=args.output.resolve(),
                     'link map cannot replace an input or the executable')
             require(not args.map.exists() or args.map.is_file(),'link map must be a regular file')
-        words,entry,metadata=link([read_object(path) for path in args.objects],args.base,args.entry)
+        words,entry,metadata=link([read_object(path) for path in args.objects],args.base,args.entry,large_image=args.large_image)
         with tempfile.TemporaryDirectory(dir=args.output.parent,prefix='.k3ld-') as directory:
             scratch=Path(directory)
             source=scratch/'linked.s'; image=scratch/'linked.k3b'
             write_payload(source,words)
-            result=subprocess.run([args.assembler,'--base',str(args.base),'--entry',str(entry),
+            result=subprocess.run([args.assembler,*(['--large-image'] if args.large_image else []),'--base',str(args.base),'--entry',str(entry),
                                    '-b',str(source),'-o',str(image)],check=False)
             if result.returncode: return result.returncode
             # Prepare the optional map before publishing either output.

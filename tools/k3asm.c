@@ -97,7 +97,8 @@ typedef struct assembler {
     int nsections;
     equ_t equs[K3_MAX_EQUS];
     int nequs;
-    bt_word words[K3_MAX_WORDS];
+    bt_word *words;
+    int64_t word_limit;
     int64_t nwords;
     int errors;
 } assembler_t;
@@ -403,6 +404,7 @@ static bool add_relocation(assembler_t *as, int line, int64_t pc,
 static void destroy_assembler(assembler_t *as)
 {
     free(as->labels); free(as->declarations); free(as->relocations);
+    free(as->words);
 }
 
 static int find_equ(const assembler_t *as, const char *name)
@@ -701,7 +703,7 @@ static int instruction_size(assembler_t *as, const instr_t *in)
     }
     if (strcmp(mnem, ".SPACE") == 0 || strcmp(mnem, ".ZERO") == 0) {
         int64_t count = 0;
-        if (in->nops > 0 && parse_integer(as, in->ops[0], &count) && count >= 0 && count <= K3_MAX_WORDS) {
+        if (in->nops > 0 && parse_integer(as, in->ops[0], &count) && count >= 0 && count <= as->word_limit) {
             return (int)count;
         }
         return 1;
@@ -827,7 +829,7 @@ static void format_trits_list(const bt_word *w, char out[K3_TRITS + 1])
 
 static void emit(assembler_t *as, int line, int64_t addr, const bt_word *w)
 {
-    if (as->nwords >= K3_MAX_WORDS) {
+    if (as->nwords >= as->word_limit) {
         report(as, line, "program too large");
         return;
     }
@@ -1029,7 +1031,7 @@ static void assemble_instruction(assembler_t *as, int line,
             fprintf(g_list_file, "%04" PRId64 ": %14lld  t=[%s]  (literal)\n",
                     as->nwords, (long long)value, trits);
         }
-        if (as->nwords >= K3_MAX_WORDS) {
+        if (as->nwords >= as->word_limit) {
             report(as, line, "program too large");
             return;
         }
@@ -1056,7 +1058,7 @@ static void assemble_instruction(assembler_t *as, int line,
         emit(as, line, pc, &w);
     } else if (strcmp(in->mnem, ".SPACE") == 0 || strcmp(in->mnem, ".ZERO") == 0) {
         if (!need_operands(as, line, in, 1)) return;
-        if (!parse_integer(as, in->ops[0], &imm) || imm < 0 || imm > K3_MAX_WORDS) {
+        if (!parse_integer(as, in->ops[0], &imm) || imm < 0 || imm > as->word_limit) {
             report(as, line, "invalid space count");
             return;
         }
@@ -1388,7 +1390,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             uint64_t padding = ((uint64_t)alignment - (uint64_t)pc % (uint64_t)alignment) % (uint64_t)alignment;
             k3_addr next;
             if (!k3_address_add((k3_addr)pc, (int64_t)padding, &next) ||
-                (uint64_t)(pc - (int64_t)g_load_base) + padding > K3_MAX_WORDS) {
+                (uint64_t)(pc - (int64_t)g_load_base) + padding > (uint64_t)as->word_limit) {
                 report(as, lineno, "alignment exceeds address range or image capacity");
                 continue;
             }
@@ -1412,7 +1414,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
         }
 
         if (!k3_address_range((k3_addr)pc, (uint64_t)size) ||
-            (uint64_t)(pc - (int64_t)g_load_base) + (uint64_t)size > K3_MAX_WORDS) {
+            (uint64_t)(pc - (int64_t)g_load_base) + (uint64_t)size > (uint64_t)as->word_limit) {
             report(as, lineno, "image exceeds address range or assembler output capacity");
             continue;
         }
@@ -1618,13 +1620,14 @@ int main(int argc, char **argv)
     const char *output = NULL;
     const char *listing = NULL;
     bool binary_mode = false;
-    static assembler_t as; /* image buffer exceeds typical host stack limits */
+    bool large_image = false;
+    static assembler_t as;
     int64_t pc = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-o") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+                fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [--large-image] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                         argv[0]);
                 return 1;
             }
@@ -1638,6 +1641,8 @@ int main(int argc, char **argv)
             if (*arg == '-' || end == arg || *end || errno || value > K3_ADDRESS_MAX) return 1;
             if (entry_option) { g_entry = value; g_entry_set = true; }
             else g_load_base = value;
+        } else if (strcmp(argv[i], "--large-image") == 0) {
+            large_image = true;
         } else if (strcmp(argv[i], "-b") == 0 || strcmp(argv[i], "--binary") == 0) {
             binary_mode = true;
         } else if (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--relocatable") == 0) {
@@ -1645,14 +1650,14 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--list") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr,
-                        "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+                        "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [--large-image] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                         argv[0]);
                 return 1;
             }
             listing = argv[++i];
         } else if (strcmp(argv[i], "-h") == 0 ||
                    strcmp(argv[i], "--help") == 0) {
-            printf("usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n", argv[0]);
+            printf("usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [--large-image] [-o out.k3|out.k3b] [-l listing.lst] in.s\n", argv[0]);
             return 0;
         } else if (argv[i][0] == '-') {
             fprintf(stderr, "%s: unknown option '%s'\n", argv[0], argv[i]);
@@ -1662,14 +1667,14 @@ int main(int argc, char **argv)
         } else if (output == NULL) {
             output = argv[i];
         } else {
-            fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+            fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [--large-image] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                     argv[0]);
             return 1;
         }
     }
 
     if (input == NULL) {
-        fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
+        fprintf(stderr, "usage: %s [-r] [--base ADDRESS] [--entry ADDRESS] [-b] [--large-image] [-o out.k3|out.k3b] [-l listing.lst] in.s\n",
                 argv[0]);
         return 1;
     }
@@ -1706,7 +1711,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (large_image && !binary_mode) {
+        fprintf(stderr, "--large-image requires a final binary image\n");
+        return 1;
+    }
     init_assembler(&as, input);
+    as.word_limit = large_image ? K3_LARGE_IMAGE_WORDS : K3_IMAGE_MAX_WORDS;
     as.alignment = 1;
 
     /* Pass 1: collect labels and calculate layout */
@@ -1720,6 +1730,16 @@ int main(int argc, char **argv)
             report(&as, 0, "exported symbol is not defined in this unit");
     }
     if (as.errors) { destroy_assembler(&as); return 1; }
+
+    /* Allocate only the measured payload. Enforce this tighter bound in
+     * pass two as well, even if an included source changes between passes. */
+    as.word_limit = pc - (int64_t)g_load_base;
+    as.words = malloc((size_t)(as.word_limit ? as.word_limit : 1) * sizeof(*as.words));
+    if (!as.words) {
+        fprintf(stderr, "cannot allocate assembler image storage\n");
+        destroy_assembler(&as);
+        return 1;
+    }
 
     /* Pass 2: generate code */
     if (listing != NULL) {

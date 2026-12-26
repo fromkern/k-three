@@ -162,7 +162,7 @@ int main(int argc, char **argv)
     bool enable_control = false;
     unsigned long long max_steps = 1000000;
     const char *path = NULL;
-    static bt_word words[K3_IMAGE_MAX_WORDS]; /* bounded CLI image storage */
+    static bt_word default_image[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
     k3_vm vm;
     uint64_t executed = 0;
@@ -231,10 +231,21 @@ int main(int argc, char **argv)
     }
 
     uint64_t entry_point = 0, load_base = 0;
-    if (!k3_image_read_info(path, words, K3_IMAGE_MAX_WORDS, &count, &load_base, &entry_point)) {
+    /* An explicit, larger VM budget also permits larger final images.
+     * Keep the normal CLI bound even if the input advertises more cells. */
+    bool large = memory_limit >= 128u * 1024u * 1024u;
+    size_t capacity = large ? K3_LARGE_IMAGE_WORDS : K3_IMAGE_MAX_WORDS;
+    bt_word *words = large ? malloc(capacity * sizeof(*words)) : default_image;
+    if (!words) {
+        fprintf(stderr, "%s: cannot allocate image storage\n", path);
+        return 1;
+    }
+    if (!k3_image_read_info(path, words, capacity, &count, &load_base, &entry_point)) {
+        if (large) free(words);
         return 1;
     }
     if (count == 0) {
+        if (large) free(words);
         fprintf(stderr, "%s: no words to load\n", path);
         return 1;
     }
@@ -255,11 +266,13 @@ int main(int argc, char **argv)
         (enable_control && !k3_vm_enable_control(&vm, K3_CONTROL_BASE)) ||
         !k3_vm_load(&vm, words, count, load_base) || entry_point > K3_VM_MAX_ADDRESS ||
         !k3_vm_set_pc(&vm, (k3_addr)entry_point)) {
+        if (large) free(words);
         fprintf(stderr, "%s: failed to load program\n", path);
         k3_vm_destroy(&vm);
         return 1;
     }
 
+    if (large) free(words);
     if (stack_address) {
         k3_addr page = (stack_address - 1) / K3_PAGE_WORDS * K3_PAGE_WORDS;
         k3_addr pa; k3_page_fault fault;

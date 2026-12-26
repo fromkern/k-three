@@ -18,9 +18,11 @@
 
 #define K3B_MAGIC "\x7FK3W"
 #define K3B_VERSION 3
-/* Four banks of 3^12 cells keep a dense CLI image below the default
- * 64 MiB VM frame budget, including page mappings and stack headroom. */
-#define K3_IMAGE_MAX_WORDS 2302911 /* 13 * 3^11 cells, fits the 64 MiB VM frame budget */
+/* Tool storage, independent of the ISA. Objects and default executables
+ * use 13 banks. An explicitly enlarged final image uses up to 27 banks
+ * and needs a VM launched with a matching frame budget. */
+#define K3_IMAGE_MAX_WORDS 2302911 /* 13 * 3^11, default 64 MiB */
+#define K3_LARGE_IMAGE_WORDS 4782969 /* 3^14, 128 MiB */
 
 /* Logical header fields; disk serialization is 40 bytes, little-endian. */
 typedef struct k3b_header {
