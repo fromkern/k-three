@@ -40,7 +40,7 @@
 #include "ternary.h"
 
 #define K3_MAX_LABELS K3_IMAGE_MAX_WORDS /* tool resource bound, not ISA bound */
-#define K3_MAX_EQUS 512
+#define K3_MAX_EQUS K3_MAX_LABELS
 #define K3_MAX_WORDS K3_IMAGE_MAX_WORDS
 #define K3_MAX_OPERANDS 4
 #define K3_MAX_INCLUDE_DEPTH 16
@@ -95,7 +95,8 @@ typedef struct assembler {
     char section_names[K3_SECTION_LIMIT][32];
     int64_t section_offsets[K3_SECTION_LIMIT];
     int nsections;
-    equ_t equs[K3_MAX_EQUS];
+    equ_t *equs;
+    size_t equ_capacity;
     int nequs;
     bt_word *words;
     int64_t word_limit;
@@ -404,7 +405,32 @@ static bool add_relocation(assembler_t *as, int line, int64_t pc,
 static void destroy_assembler(assembler_t *as)
 {
     free(as->labels); free(as->declarations); free(as->relocations);
+    free(as->equs);
     free(as->words);
+}
+
+/* A sectioned C unit can define a frame constant for every function.
+ * Retain all definitions for pass two, or fail before emitting an image. */
+static void add_equ(assembler_t *as, int line, const char *name, int64_t val)
+{
+    if (strlen(name) >= sizeof(as->equs[0].name)) {
+        report(as, line, "constant name too long"); return;
+    }
+    if (as->nequs == K3_MAX_EQUS) { report(as, line, "too many constants"); return; }
+    if ((size_t)as->nequs == as->equ_capacity) {
+        size_t capacity = as->equ_capacity ? as->equ_capacity * 2 : 128;
+        if (capacity > K3_MAX_EQUS) capacity = K3_MAX_EQUS;
+        if (capacity > SIZE_MAX / sizeof(*as->equs)) {
+            report(as, line, "constant allocation size overflow"); return;
+        }
+        equ_t *equs = realloc(as->equs, capacity * sizeof(*equs));
+        if (!equs) { report(as, line, "cannot allocate constants"); return; }
+        as->equs = equs;
+        as->equ_capacity = capacity;
+    }
+    equ_t *entry = &as->equs[as->nequs++];
+    safe_strcpy(entry->name, name, sizeof(entry->name));
+    entry->val = val;
 }
 
 static int find_equ(const assembler_t *as, const char *name)
@@ -1323,14 +1349,8 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
                     continue;
                 }
                 if (numeric) {
-                    if (pass == 1) {
-                        int eq = find_equ(as, in.ops[0]);
-                        if (eq < 0 && as->nequs < K3_MAX_EQUS) {
-                            safe_strcpy(as->equs[as->nequs].name, in.ops[0], sizeof(as->equs[0].name));
-                            as->equs[as->nequs].val = val;
-                            as->nequs++;
-                        }
-                    }
+                    if (pass == 1 && find_equ(as, in.ops[0]) < 0)
+                        add_equ(as, lineno, in.ops[0], val);
                 } else {
                     report(as, lineno, "invalid equ value");
                 }
@@ -1518,11 +1538,7 @@ static bool write_object(const char *path, const assembler_t *as)
 
 static void add_predefined_equ(assembler_t *as, const char *name, int64_t val)
 {
-    if (as->nequs < K3_MAX_EQUS) {
-        safe_strcpy(as->equs[as->nequs].name, name, sizeof(as->equs[0].name));
-        as->equs[as->nequs].val = val;
-        as->nequs++;
-    }
+    add_equ(as, 0, name, val);
 }
 
 static void init_assembler(assembler_t *as, const char *path)

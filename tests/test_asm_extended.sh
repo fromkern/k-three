@@ -249,6 +249,32 @@ else
     if grep -Fq 'alignment exceeds address range' "$TMP/overflow-align.err"; then ok; else bad overflow_alignment "wrong diagnostic"; fi
 fi
 
+# Frame constants in large kernel objects survive every table expansion.
+python3 - "$TMP/many-equ.s" <<'PYTHON'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_text(''.join(
+    f'.equ __frame_{i}, {i+1}\n' for i in range(2049)) +
+    '.set LAST, __frame_2048\n    li r0, LAST\n    li r1, __frame_2006\n'
+    '    sub r0, r0, r1\n    li r1, __frame_0\n    halt\n')
+PYTHON
+"$K3ASM" "$TMP/many-equ.s" -o "$TMP/many-equ.k3b"
+out=$("$K3VM" -d "$TMP/many-equ.k3b")
+if printf '%s\n' "$out" | grep -Fxq 'r0 = 42' &&
+   printf '%s\n' "$out" | grep -Fxq 'r1 = 1'; then
+    ok
+else
+    bad many_equ "constant lost during table growth"
+fi
+printf '.equ %064d, 5\n    halt\n' 0 > "$TMP/long-equ.s"
+if "$K3ASM" "$TMP/long-equ.s" -o "$TMP/long-equ.k3b" 2>"$TMP/long-equ.err"; then
+    bad long_equ "accepted a truncated constant name"
+elif grep -Fq 'constant name too long' "$TMP/long-equ.err"; then
+    ok
+else
+    bad long_equ "wrong diagnostic"
+fi
+
 # Native C integration emits more than 1024 branch labels. Exercise growth,
 # forward resolution and duplicate detection after several reallocations.
 python3 - "$TMP/many-labels.s" <<'PYTHON'
