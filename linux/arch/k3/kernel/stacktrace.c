@@ -29,3 +29,14 @@ void show_stack(struct task_struct *task, unsigned long *sp, const char *loglvl)
     }
     put_task_stack(task);
 }
+
+void show_regs(struct pt_regs *regs)
+{
+    show_regs_print_info(KERN_DEFAULT);
+    /* Trap entry saves r6 down to r0 in this prefix. The hardware PC and
+     * user SP are live control state, not part of the supplied snapshot. */
+    printk(KERN_DEFAULT "r0 %d r1 %d r2 %d r3 %d\n",
+           regs->r0, regs->r1, regs->r2, regs->r3);
+    printk(KERN_DEFAULT "r4 %d r5 %d r6 %d\n",
+           regs->r4, regs->r5, regs->r6);
+}
