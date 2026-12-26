@@ -1381,6 +1381,15 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    directory=(source/'fs/readdir.c').read_text()
+    code=directory[directory.index('#define unsafe_copy_dirent_name'):directory.index('int iterate_dir(')]
+    code+=body(directory,'static int verify_dirent_name(')
+    code+=directory[directory.index('struct linux_dirent {'):directory.index('SYSCALL_DEFINE3(getdents,')]
+    code+=directory[directory.index('struct getdents_callback64 {'):directory.index('SYSCALL_DEFINE3(getdents64,')]
+    fixture=(ROOT/'tests/linux/k3-dirent.c').read_text().replace('/* upstream directory emitters */',code)
+    (source/'arch/k3/lib/k3-dirent.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-dirent')
+    extra.append(('k3-dirent',[start,out/'arch/k3/lib/k3-dirent.o',*native],2000000))
     attr_text=(source/'fs/file_attr.c').read_text()
     helpers=''.join(body(attr_text,sig) for sig in ('#ifdef __K3_NATIVE_T27__\nvoid fileattr_fill_xflags(',
                       '#ifdef __K3_NATIVE_T27__\nvoid fileattr_fill_flags(',
@@ -1785,6 +1794,8 @@ halt
              {'fn_anon_inode_getattr','fn_anon_inode_getfd','fn_anon_inode_getfile_fmode'}),
             ('fs','pipe',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_copy_page_from_iter'},
              {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
+            ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},
+             {'fn_iterate_dir','fn_sys_getdents','fn_sys_getdents64','fn_wrap_directory_iterator'}),
             ('fs','d_path',{'fn_copy_from_kernel_nofault','fn_vsnprintf','g_mount_lock','g_rename_lock'},
              {'fn_d_path','fn___d_path','fn_dynamic_dname','fn_sys_getcwd','fn_dentry_path_raw'}),
             ('lib','idr',{'fn_k3_wire_get','fn_k3_wire_put','fn_idr_get_free','fn_k3_flags_word_clear','fn_xas_store'},

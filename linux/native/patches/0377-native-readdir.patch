@@ -1,0 +1,167 @@
+--- a/fs/readdir.c
++++ b/fs/readdir.c
+@@ -6,4 +6,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/stddef.h>
+ #include <linux/kernel.h>
+@@ -20,5 +23,11 @@
+ #include <linux/syscalls.h>
+ #include <linux/unistd.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_libfs.h>
++#include <asm/k3_open.h>
++#endif
+ #include <linux/uaccess.h>
+ 
+@@ -250,4 +259,16 @@
+ };
+ 
++#ifdef __K3_NATIVE_T27__
++/* Legacy d_off is one native unsigned long. Accept signed one-cell
++ * positions and positive cookies through ULONG_MAX without truncation. */
++static bool k3_dir_cookie(loff_t pos, unsigned long *out)
++{
++	if (pos.high && (pos.high != 1 || pos.low >= 0))
++		return false;
++	*out = (unsigned long)pos.low;
++	return true;
++}
++#endif
++
+ struct getdents_callback {
+ 	struct dir_context ctx;
+@@ -269,6 +290,10 @@
+ 	unsigned int flags = d_type;
+ 
++#ifdef __K3_NATIVE_T27__
++	d_type = k3_dirent_type(d_type, 0);
++#else
+ 	BUILD_BUG_ON(FILLDIR_FLAG_NOINTR & S_DT_MASK);
+ 	d_type &= S_DT_MASK;
++#endif
+ 
+ 	buf->error = verify_dirent_name(name, namlen);
+@@ -278,4 +303,14 @@
+ 	if (reclen > ctx->count)
+ 		return false;
++#ifdef __K3_NATIVE_T27__
++	__k3_u54 number;
++	unsigned long cookie;
++	if (!k3_fs_unpack(ino, &number) || number.high ||
++	    !k3_dir_cookie(offset, &cookie)) {
++		buf->error = -EOVERFLOW;
++		return false;
++	}
++	d_ino = number.low;
++#else
+ 	d_ino = ino;
+ 	if (sizeof(d_ino) < sizeof(ino) && d_ino != ino) {
+@@ -283,6 +318,11 @@
+ 		return false;
+ 	}
++#endif
+ 	prev_reclen = buf->prev_reclen;
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(flags, FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
++#else
+ 	if (!(flags & FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
++#endif
+ 		return false;
+ 	dirent = buf->current_dir;
+@@ -292,6 +332,11 @@
+ 
+ 	/* This might be 'dirent->d_off', but if so it will get overwritten */
++#ifdef __K3_NATIVE_T27__
++	unsafe_put_user(cookie, &prev->d_off, efault_end);
++	unsafe_put_user(d_ino, &dirent->d_ino, efault_end);
++#else
+ 	unsafe_put_user(offset, &prev->d_off, efault_end);
+ 	unsafe_put_user(d_ino, &dirent->d_ino, efault_end);
++#endif
+ 	unsafe_put_user(reclen, &dirent->d_reclen, efault_end);
+ 	unsafe_put_user(d_type, (char __user *) dirent + reclen - 1, efault_end);
+@@ -332,5 +377,12 @@
+ 		lastdirent = (void __user *)buf.current_dir - buf.prev_reclen;
+ 
++#ifdef __K3_NATIVE_T27__
++		unsigned long cookie;
++		if (!k3_dir_cookie(buf.ctx.pos, &cookie))
++			return -EOVERFLOW;
++		if (put_user(cookie, &lastdirent->d_off))
++#else
+ 		if (put_user(buf.ctx.pos, &lastdirent->d_off))
++#endif
+ 			error = -EFAULT;
+ 		else
+@@ -358,6 +410,10 @@
+ 	unsigned int flags = d_type;
+ 
++#ifdef __K3_NATIVE_T27__
++	d_type = k3_dirent_type(d_type, 0);
++#else
+ 	BUILD_BUG_ON(FILLDIR_FLAG_NOINTR & S_DT_MASK);
+ 	d_type &= S_DT_MASK;
++#endif
+ 
+ 	buf->error = verify_dirent_name(name, namlen);
+@@ -368,5 +424,9 @@
+ 		return false;
+ 	prev_reclen = buf->prev_reclen;
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(flags, FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
++#else
+ 	if (!(flags & FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
++#endif
+ 		return false;
+ 	dirent = buf->current_dir;
+@@ -376,6 +436,24 @@
+ 
+ 	/* This might be 'dirent->d_off', but if so it will get overwritten */
++#ifdef __K3_NATIVE_T27__
++	s64 cookie;
++	for (unsigned int i = 0; i < sizeof(ino); i++) {
++		if (ino.octets[i] > 255) {
++			user_write_access_end();
++			buf->error = -EOVERFLOW;
++			return false;
++		}
++	}
++	if (!k3_time_encode_le64(&offset, &cookie)) {
++		user_write_access_end();
++		buf->error = -EOVERFLOW;
++		return false;
++	}
++	unsafe_copy_to_user(&prev->d_off, &cookie, sizeof(cookie), efault_end);
++	unsafe_copy_to_user(&dirent->d_ino, &ino, sizeof(ino), efault_end);
++#else
+ 	unsafe_put_user(offset, &prev->d_off, efault_end);
+ 	unsafe_put_user(ino, &dirent->d_ino, efault_end);
++#endif
+ 	unsafe_put_user(reclen, &dirent->d_reclen, efault_end);
+ 	unsafe_put_user(d_type, &dirent->d_type, efault_end);
+@@ -415,8 +493,18 @@
+ 	if (buf.prev_reclen) {
+ 		struct linux_dirent64 __user * lastdirent;
++#ifdef __K3_NATIVE_T27__
++		s64 d_off;
++		if (!k3_time_encode_le64(&buf.ctx.pos, &d_off))
++			return -EOVERFLOW;
++#else
+ 		typeof(lastdirent->d_off) d_off = buf.ctx.pos;
++#endif
+ 
+ 		lastdirent = (void __user *) buf.current_dir - buf.prev_reclen;
++#ifdef __K3_NATIVE_T27__
++		if (copy_to_user(&lastdirent->d_off, &d_off, sizeof(d_off)))
++#else
+ 		if (put_user(d_off, &lastdirent->d_off))
++#endif
+ 			error = -EFAULT;
+ 		else
