@@ -1605,7 +1605,7 @@ halt
     walk+=''.join(body(xatree,signature) for signature in (
         'static unsigned long max_index(', 'bool xas_get_mark(', 'void xas_set_mark(',
         'void xas_clear_mark(', 'void xas_pause(', 'void *__xas_prev(', 'void *__xas_next(',
-        'void *xas_find(', 'void *xas_find_marked('))
+        'void *xas_find(', 'void *xas_find_marked(', 'void *xas_find_conflict('))
     fixture=(ROOT/'tests/linux/k3-xarray-tree.c').read_text().replace('/* upstream xarray walk */',walk)
     (source/'arch/k3/lib/k3-xarray-tree.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-xarray-tree')

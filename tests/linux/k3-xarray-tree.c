@@ -47,6 +47,27 @@ int main(void)
     left->slots[26] = a;
     right->slots[0] = b;
     left->count = left->nr_values = right->count = right->nr_values = 1;
+
+    /* Page-cache insertion reuses this cursor after an empty search.
+     * A balanced AND with zero used to advance slot 2 to slot 3 and
+     * expose neighboring entries as conflicts at the end of the leaf. */
+    for (unsigned int i = 0; i < XA_CHUNK_SIZE; ++i) {
+        xas_set(&cursor, i);
+        if (xas_find_conflict(&cursor) != left->slots[i] ||
+            cursor.xa_node != left || cursor.xa_offset != i || cursor.xa_index != i)
+            return 14;
+    }
+    if (xas_find_conflict(&cursor) || cursor.xa_offset != 26)
+        return 15;
+    /* The same slot belongs to the nine-slot range but lies beyond the
+     * three-slot range. Exhaustion restores the first slot of each. */
+    XA_STATE_ORDER(three, &tree, 18UL, 1);
+    XA_STATE_ORDER(nine, &tree, 18UL, 2);
+    if (xas_find_conflict(&three) || three.xa_offset != 18 ||
+        xas_find_conflict(&nine) != a || nine.xa_offset != 26 ||
+        xas_find_conflict(&nine) || nine.xa_offset != 18)
+        return 16;
+    xas_set(&cursor, 26);
     if (xas_load(&cursor) != a || cursor.xa_offset != 26)
         return 4;
     if (__xas_next(&cursor) != b || cursor.xa_index != 27 || cursor.xa_offset != 0)
