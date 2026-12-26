@@ -179,7 +179,7 @@ typedef struct {
     int arity;
     bool defined;
     bool internal, variadic;
-    bool deferred, reachable, has_asm;
+    bool deferred, reachable, has_asm, address_taken;
     int template_id;
     long begin,end;
     int result_type, parameter_types[MAX_ARGS];
@@ -203,6 +203,7 @@ static address_use g_address_uses[MAX_TOKENS];
 static size_t g_address_count;
 static void record_address_use(int target)
 {
+    g_functions[target].address_taken=true;
     if(g_inline_caller<0 || !g_sections || !g_link_symbols)
         g_functions[target].reachable=true;
     else {

@@ -44,6 +44,10 @@ int main(void) {
         objects.append(src.with_suffix('.o'))
         self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',src,'-o',objects[-1]])
         inputs=[read_object(o) for o in objects]
+        for unit in inputs[1:3]:
+            text=next(s for s in unit['sections'] if s['name']=='.text')
+            callback=next(s for s in unit['symbols'] if s['name']=='fn_callback')
+            self.assertTrue(text['offset']<=callback['offset']<text['offset']+text['size'])
         for base in (1000000,3**27//2+1000):
             info={}
             words,_,layout=link(inputs,base,'_start',footprint=info)

@@ -46,7 +46,9 @@ static void constant_object_address(int n,int64_t *value,char *reference)
         snprintf(reference,MAX_IDENT+16,"g_%s",g_globals[e->reference]);return;
     }
     if(e->kind==EX_FUNCTION) {
-        g_functions[find_function(e->name)].reachable=true;
+        int target=find_function(e->name);
+        g_functions[target].reachable=true;
+        g_functions[target].address_taken=true;
         snprintf(reference,MAX_IDENT+16,"fn_%s",e->name);
         return;
     }
@@ -919,7 +921,7 @@ static void emit_reachable_inlines(FILE *out,FILE **private_code)
         /* Only ordinary private C bodies have compiler-controlled boundaries.
          * The linker checks address escapes and compares all relocation edges. */
         if(g_sections && g_link_symbols && f->internal && !f->contract.cold &&
-           !f->has_asm && !g_asm_function_refs && !f->contract.retain) {
+           !f->address_taken && !f->has_asm && !g_asm_function_refs && !f->contract.retain) {
             if(!*private_code) *private_code=compiler_stage();
             target=*private_code;
         }
