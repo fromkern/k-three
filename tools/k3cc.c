@@ -376,6 +376,7 @@ typedef struct {
     int type;
     int line;
     int cleanup; /* function index + 1, zero when inactive */
+    size_t cleanup_token;
     bool used,diagnosed,parameter;
 } var_symbol;
 
@@ -1057,6 +1058,7 @@ static int find_global(const char *name)
 typedef struct {
     const char *name;
     int id,marker;
+    size_t cleanup_token;
     bool defined,local,expired,used;
 } jump_target;
 static jump_target g_targets[MAX_TOKENS/2];
@@ -1102,6 +1104,15 @@ static int jump_label(const char *name,bool definition)
         i=add_jump_target(name,false);
     }
     if(g_targets[i].marker!=g_statement_marker) type_error("jump crosses statement expression boundary");
+    /* The innermost live declaration identifies its entire lexical cleanup
+     * chain. Sibling blocks can reuse both a stack slot and a destructor.
+     * Only a jump within the same chain needs no cleanup or initialization. */
+    size_t active=0;
+    for(size_t j=g_local_count;j>0;j--)
+        if(g_locals[j-1].cleanup) { active=g_locals[j-1].cleanup_token;break; }
+    if((g_targets[i].used || g_targets[i].defined) && g_targets[i].cleanup_token!=active)
+        type_error("goto crosses cleanup boundary");
+    g_targets[i].cleanup_token=active;
     if(!definition) g_targets[i].used=true;
     if(definition) {
         if(g_targets[i].defined) type_error("duplicate statement label");
@@ -1115,8 +1126,6 @@ static int jump_label(const char *name,bool definition)
 static void parse_statement_labels(FILE *out)
 {
     while(cur_tok()->type==TOK_IDENT && g_tokens[g_token_pos+1].type==TOK_COLON) {
-        if(has_cleanup(0))
-            type_error("label in active cleanup scope");
         int label=jump_label(cur_tok()->text,true);
         advance_tok();advance_tok();
         fprintf(out,".L%d:\n",label);
@@ -1354,8 +1363,6 @@ static void parse_statement(FILE *out,bool block_item)
     bool falls=true;
     parse_statement_labels(out);
     if(match_tok(TOK_GOTO)) {
-        if(has_cleanup(0))
-            type_error("goto in active cleanup scope");
         token *label=cur_tok();
         expect_tok(TOK_IDENT,"label after goto");
         expect_tok(TOK_SEMI,"';' after goto");

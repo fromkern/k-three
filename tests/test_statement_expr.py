@@ -42,6 +42,29 @@ class StatementExpressions(unittest.TestCase):
         self.assertIn('store r7, [r1]',code)
         self.assertIn('load r7, [r2]',code)
 
+    def test_same_cleanup_chain_goto(self):
+        self.execute('void end(int *p){} int f(void){int i __attribute__((cleanup(end)))=1;goto exit;exit:return i;}'
+                     'int main(void){return f()+41;}')
+        self.execute("""
+            int log;
+            void record(int *p){log=log*10+*p;}
+            int main(void){
+                int n=0;
+                { int a __attribute__((cleanup(record)))=2;
+                  { __label__ again, done;
+                    int b __attribute__((cleanup(record)))=1;
+                    goto again;
+                    done: if(log || n!=4)return 1;
+                    else goto finish;
+                    again: if(++n<4)goto again;
+                    b=n;
+                    goto done;
+                    finish:;
+                  }
+                }
+                return log;
+            }""")
+
     def test_cleanup_reverse_order_and_return_snapshot(self):
         self.execute("""
         int trace;

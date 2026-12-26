@@ -305,6 +305,7 @@ static void parse_declaration(FILE *out,bool allow_cleanup)
             record_call(fn->name,1,&arg,false,name->line);
             local->used=true;
             local->cleanup=cleanup;
+            local->cleanup_token=g_token_pos+1;
         }
     } while(match_tok(TOK_COMMA));
     expect_tok(TOK_SEMI,"';' after variable declaration");
