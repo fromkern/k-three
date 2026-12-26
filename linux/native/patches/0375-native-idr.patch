@@ -1,0 +1,143 @@
+--- a/lib/idr.c
++++ b/lib/idr.c
+@@ -1,3 +1,12 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_wire.h>
++#define K3_IDA_VALUE_BITS K3_XA_VALUE_TRITS
++#else
++#define K3_IDA_VALUE_BITS BITS_PER_XA_VALUE
++#endif
+ #include <linux/bitmap.h>
+ #include <linux/bug.h>
+@@ -31,5 +40,9 @@
+  * @nextid is unchanged.
+  */
++#ifdef __K3_NATIVE_T27__
++static int idr_alloc_native(struct idr *idr, void *ptr, unsigned int *nextid, u32 *wire,
++#else
+ int idr_alloc_u32(struct idr *idr, void *ptr, u32 *nextid,
++#endif
+ 			unsigned long max, gfp_t gfp)
+ {
+@@ -51,4 +64,9 @@
+ 
+ 	*nextid = iter.index + base;
++#ifdef __K3_NATIVE_T27__
++	/* The caller's ID must be visible before publishing ptr. */
++	if (wire && !k3_wire_put(wire->octets, 4, 0, 32, *nextid))
++		__builtin_trap();
++#endif
+ 	/* there is a memory barrier inside radix_tree_iter_replace() */
+ 	radix_tree_iter_replace(&idr->idr_rt, &iter, slot, ptr);
+@@ -57,4 +75,18 @@
+ 	return 0;
+ }
++#ifdef __K3_NATIVE_T27__
++int idr_alloc_u32(struct idr *idr, void *ptr, u32 *nextid,
++		  unsigned long max, gfp_t gfp)
++{
++	unsigned long value;
++	int ret;
++
++	if (!k3_wire_get(nextid->octets, 4, 0, 32, &value))
++		return -EINVAL;
++	unsigned int id = value;
++	ret = idr_alloc_native(idr, ptr, &id, nextid, min(max, 4294967295UL), gfp);
++	return ret;
++}
++#endif
+ EXPORT_SYMBOL_GPL(idr_alloc_u32);
+ 
+@@ -81,5 +113,9 @@
+ int idr_alloc(struct idr *idr, void *ptr, int start, int end, gfp_t gfp)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int id = start;
++#else
+ 	u32 id = start;
++#endif
+ 	int ret;
+ 
+@@ -87,5 +123,9 @@
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	ret = idr_alloc_native(idr, ptr, &id, NULL, end > 0 ? end - 1 : INT_MAX, gfp);
++#else
+ 	ret = idr_alloc_u32(idr, ptr, &id, end > 0 ? end - 1 : INT_MAX, gfp);
++#endif
+ 	if (ret)
+ 		return ret;
+@@ -119,5 +159,9 @@
+ int idr_alloc_cyclic(struct idr *idr, void *ptr, int start, int end, gfp_t gfp)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int id = idr->idr_next;
++#else
+ 	u32 id = idr->idr_next;
++#endif
+ 	int err, max = end > 0 ? end - 1 : INT_MAX;
+ 
+@@ -125,8 +169,16 @@
+ 		id = start;
+ 
++#ifdef __K3_NATIVE_T27__
++	err = idr_alloc_native(idr, ptr, &id, NULL, max, gfp);
++#else
+ 	err = idr_alloc_u32(idr, ptr, &id, max, gfp);
++#endif
+ 	if ((err == -ENOSPC) && (id > start)) {
+ 		id = start;
++#ifdef __K3_NATIVE_T27__
++		err = idr_alloc_native(idr, ptr, &id, NULL, max, gfp);
++#else
+ 		err = idr_alloc_u32(idr, ptr, &id, max, gfp);
++#endif
+ 	}
+ 	if (err)
+@@ -406,9 +458,9 @@
+ 		unsigned long tmp = xa_to_value(bitmap);
+ 
+-		if (bit < BITS_PER_XA_VALUE) {
+-			bit = find_next_zero_bit(&tmp, BITS_PER_XA_VALUE, bit);
++		if (bit < K3_IDA_VALUE_BITS) {
++			bit = find_next_zero_bit(&tmp, K3_IDA_VALUE_BITS, bit);
+ 			if (xas.xa_index * IDA_BITMAP_BITS + bit > max)
+ 				goto nospc;
+-			if (bit < BITS_PER_XA_VALUE) {
++			if (bit < K3_IDA_VALUE_BITS) {
+ 				tmp |= 1UL << bit;
+ 				xas_store(&xas, xa_mk_value(tmp));
+@@ -440,5 +492,5 @@
+ 			xas_clear_mark(&xas, XA_FREE_MARK);
+ 	} else {
+-		if (bit < BITS_PER_XA_VALUE) {
++		if (bit < K3_IDA_VALUE_BITS) {
+ 			bitmap = xa_mk_value(1UL << bit);
+ 		} else {
+@@ -524,5 +576,5 @@
+ 		tmp = xa_to_value(entry);
+ 		addr = &tmp;
+-		size = BITS_PER_XA_VALUE;
++		size = K3_IDA_VALUE_BITS;
+ 	} else {
+ 		addr = ((struct ida_bitmap *)entry)->bitmap;
+@@ -569,9 +621,13 @@
+ 	if (xa_is_value(bitmap)) {
+ 		unsigned long v = xa_to_value(bitmap);
+-		if (bit >= BITS_PER_XA_VALUE)
++		if (bit >= K3_IDA_VALUE_BITS)
+ 			goto err;
+ 		if (!(v & (1UL << bit)))
+ 			goto err;
++#ifdef __K3_NATIVE_T27__
++		v = k3_flags_word_clear(v, 1UL << bit);
++#else
+ 		v &= ~(1UL << bit);
++#endif
+ 		if (!v)
+ 			goto delete;

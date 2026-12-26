@@ -1,0 +1,414 @@
+--- a/include/linux/fileattr.h
++++ b/include/linux/fileattr.h
+@@ -5,4 +5,36 @@
+ 
+ /* Flags shared betwen flags/xflags */
++#ifdef __K3_NATIVE_T27__
++/* The UAPI selectors in each group are disjoint numeric powers of two. */
++#define FS_COMMON_FL \
++	(FS_SYNC_FL + FS_IMMUTABLE_FL + FS_APPEND_FL + \
++	 FS_NODUMP_FL |	FS_NOATIME_FL + FS_DAX_FL + \
++	 FS_PROJINHERIT_FL)
++
++#define FS_XFLAG_COMMON \
++	(FS_XFLAG_SYNC + FS_XFLAG_IMMUTABLE + FS_XFLAG_APPEND + \
++	 FS_XFLAG_NODUMP + FS_XFLAG_NOATIME + FS_XFLAG_DAX + \
++	 FS_XFLAG_PROJINHERIT)
++
++/* Read-only inode flags */
++#define FS_XFLAG_RDONLY_MASK \
++	(FS_XFLAG_PREALLOC + FS_XFLAG_HASATTR)
++
++/* Flags to indicate valid value of fsx_ fields */
++#define FS_XFLAG_VALUES_MASK \
++	(FS_XFLAG_EXTSIZE + FS_XFLAG_COWEXTSIZE)
++
++/* Flags for directories */
++#define FS_XFLAG_DIRONLY_MASK \
++	(FS_XFLAG_RTINHERIT + FS_XFLAG_NOSYMLINKS + FS_XFLAG_EXTSZINHERIT)
++
++/* Misc settable flags */
++#define FS_XFLAG_MISC_MASK \
++	(FS_XFLAG_REALTIME + FS_XFLAG_NODEFRAG + FS_XFLAG_FILESTREAM)
++
++#define FS_XFLAGS_MASK \
++	(FS_XFLAG_COMMON + FS_XFLAG_RDONLY_MASK + FS_XFLAG_VALUES_MASK + \
++	 FS_XFLAG_DIRONLY_MASK + FS_XFLAG_MISC_MASK)
++#else
+ #define FS_COMMON_FL \
+ 	(FS_SYNC_FL | FS_IMMUTABLE_FL | FS_APPEND_FL | \
+@@ -34,4 +66,5 @@
+ 	(FS_XFLAG_COMMON | FS_XFLAG_RDONLY_MASK | FS_XFLAG_VALUES_MASK | \
+ 	 FS_XFLAG_DIRONLY_MASK | FS_XFLAG_MISC_MASK)
++#endif
+ 
+ /*
+--- a/fs/file_attr.c
++++ b/fs/file_attr.c
+@@ -1,6 +1,11 @@
+ // SPDX-License-Identifier: GPL-2.0
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/fs.h>
+ #include <linux/security.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_ENCRYPTION)
+ #include <linux/fscrypt.h>
++#endif
+ #include <linux/fileattr.h>
+ #include <linux/export.h>
+@@ -9,4 +14,7 @@
+ 
+ #include "internal.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_fileattr.h>
++#endif
+ 
+ /**
+@@ -18,9 +26,29 @@
+  * other fields are zeroed.
+  */
++#ifdef __K3_NATIVE_T27__
++void fileattr_fill_xflags(struct file_kattr *fa, unsigned int xflags)
++#else
+ void fileattr_fill_xflags(struct file_kattr *fa, u32 xflags)
++#endif
+ {
+ 	memset(fa, 0, sizeof(*fa));
+ 	fa->fsx_valid = true;
+ 	fa->fsx_xflags = xflags;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(xflags, FS_XFLAG_IMMUTABLE))
++		fa->flags += FS_IMMUTABLE_FL;
++	if (k3_abi_has(xflags, FS_XFLAG_APPEND))
++		fa->flags += FS_APPEND_FL;
++	if (k3_abi_has(xflags, FS_XFLAG_SYNC))
++		fa->flags += FS_SYNC_FL;
++	if (k3_abi_has(xflags, FS_XFLAG_NOATIME))
++		fa->flags += FS_NOATIME_FL;
++	if (k3_abi_has(xflags, FS_XFLAG_NODUMP))
++		fa->flags += FS_NODUMP_FL;
++	if (k3_abi_has(xflags, FS_XFLAG_DAX))
++		fa->flags += FS_DAX_FL;
++	if (k3_abi_has(xflags, FS_XFLAG_PROJINHERIT))
++		fa->flags += FS_PROJINHERIT_FL;
++#else
+ 	if (fa->fsx_xflags & FS_XFLAG_IMMUTABLE)
+ 		fa->flags |= FS_IMMUTABLE_FL;
+@@ -37,4 +65,5 @@
+ 	if (fa->fsx_xflags & FS_XFLAG_PROJINHERIT)
+ 		fa->flags |= FS_PROJINHERIT_FL;
++#endif
+ }
+ EXPORT_SYMBOL(fileattr_fill_xflags);
+@@ -48,9 +77,29 @@
+  * All other fields are zeroed.
+  */
++#ifdef __K3_NATIVE_T27__
++void fileattr_fill_flags(struct file_kattr *fa, unsigned int flags)
++#else
+ void fileattr_fill_flags(struct file_kattr *fa, u32 flags)
++#endif
+ {
+ 	memset(fa, 0, sizeof(*fa));
+ 	fa->flags_valid = true;
+ 	fa->flags = flags;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, FS_SYNC_FL))
++		fa->fsx_xflags += FS_XFLAG_SYNC;
++	if (k3_abi_has(flags, FS_IMMUTABLE_FL))
++		fa->fsx_xflags += FS_XFLAG_IMMUTABLE;
++	if (k3_abi_has(flags, FS_APPEND_FL))
++		fa->fsx_xflags += FS_XFLAG_APPEND;
++	if (k3_abi_has(flags, FS_NODUMP_FL))
++		fa->fsx_xflags += FS_XFLAG_NODUMP;
++	if (k3_abi_has(flags, FS_NOATIME_FL))
++		fa->fsx_xflags += FS_XFLAG_NOATIME;
++	if (k3_abi_has(flags, FS_DAX_FL))
++		fa->fsx_xflags += FS_XFLAG_DAX;
++	if (k3_abi_has(flags, FS_PROJINHERIT_FL))
++		fa->fsx_xflags += FS_XFLAG_PROJINHERIT;
++#else
+ 	if (fa->flags & FS_SYNC_FL)
+ 		fa->fsx_xflags |= FS_XFLAG_SYNC;
+@@ -67,4 +116,5 @@
+ 	if (fa->flags & FS_PROJINHERIT_FL)
+ 		fa->fsx_xflags |= FS_XFLAG_PROJINHERIT;
++#endif
+ }
+ EXPORT_SYMBOL(fileattr_fill_flags);
+@@ -95,7 +145,21 @@
+ EXPORT_SYMBOL(vfs_fileattr_get);
+ 
++#ifdef __K3_NATIVE_T27__
++static int fileattr_to_file_attr(const struct file_kattr *fa,
++#else
+ static void fileattr_to_file_attr(const struct file_kattr *fa,
++#endif
+ 				  struct file_attr *fattr)
+ {
++#ifdef __K3_NATIVE_T27__
++	memset(fattr, 0, sizeof(*fattr));
++	if (!k3_wire_put(fattr->fa_xflags.octets, 8, 0, 32, k3_known_xflags(fa->fsx_xflags)) ||
++	    !k3_attr32_write(&fattr->fa_extsize, fa->fsx_extsize) ||
++	    !k3_attr32_write(&fattr->fa_nextents, fa->fsx_nextents) ||
++	    !k3_attr32_write(&fattr->fa_projid, fa->fsx_projid) ||
++	    !k3_attr32_write(&fattr->fa_cowextsize, fa->fsx_cowextsize))
++		return -EOVERFLOW;
++	return 0;
++#else
+ 	__u32 mask = FS_XFLAGS_MASK;
+ 
+@@ -106,4 +170,5 @@
+ 	fattr->fa_projid = fa->fsx_projid;
+ 	fattr->fa_cowextsize = fa->fsx_cowextsize;
++#endif
+ }
+ 
+@@ -118,4 +183,13 @@
+ {
+ 	struct fsxattr xfa;
++#ifdef __K3_NATIVE_T27__
++	memset(&xfa, 0, sizeof(xfa));
++	if (!k3_attr32_write(&xfa.fsx_xflags, k3_known_xflags(fa->fsx_xflags)) ||
++	    !k3_attr32_write(&xfa.fsx_extsize, fa->fsx_extsize) ||
++	    !k3_attr32_write(&xfa.fsx_nextents, fa->fsx_nextents) ||
++	    !k3_attr32_write(&xfa.fsx_projid, fa->fsx_projid) ||
++	    !k3_attr32_write(&xfa.fsx_cowextsize, fa->fsx_cowextsize))
++		return -EOVERFLOW;
++#else
+ 	__u32 mask = FS_XFLAGS_MASK;
+ 
+@@ -126,4 +200,5 @@
+ 	xfa.fsx_projid = fa->fsx_projid;
+ 	xfa.fsx_cowextsize = fa->fsx_cowextsize;
++#endif
+ 
+ 	if (copy_to_user(ufa, &xfa, sizeof(xfa)))
+@@ -137,4 +212,20 @@
+ 				 struct file_kattr *fa)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned long xflags, high;
++	unsigned int nextents;
++
++	if (!k3_wire_get(fattr->fa_xflags.octets, 8, 0, 32, &xflags) ||
++	    !k3_wire_get(fattr->fa_xflags.octets, 8, 32, 32, &high) ||
++	    high || xflags != k3_known_xflags(xflags))
++		return -EINVAL;
++	fileattr_fill_xflags(fa, k3_writable_xflags(xflags));
++	/* fa_nextents is output only. Validate its octets, then ignore it. */
++	if (!k3_attr32_read(&fattr->fa_extsize, &fa->fsx_extsize) ||
++	    !k3_attr32_read(&fattr->fa_nextents, &nextents) ||
++	    !k3_attr32_read(&fattr->fa_projid, &fa->fsx_projid) ||
++	    !k3_attr32_read(&fattr->fa_cowextsize, &fa->fsx_cowextsize))
++		return -EINVAL;
++#else
+ 	__u64 mask = FS_XFLAGS_MASK;
+ 
+@@ -147,4 +238,5 @@
+ 	fa->fsx_projid = fattr->fa_projid;
+ 	fa->fsx_cowextsize = fattr->fa_cowextsize;
++#endif
+ 
+ 	return 0;
+@@ -155,4 +247,20 @@
+ {
+ 	struct fsxattr xfa;
++#ifdef __K3_NATIVE_T27__
++	unsigned int xflags;
++
++	if (copy_from_user(&xfa, ufa, sizeof(xfa)))
++		return -EFAULT;
++	if (!k3_attr32_read(&xfa.fsx_xflags, &xflags))
++		return -EINVAL;
++	if (xflags != k3_known_xflags(xflags))
++		return -EOPNOTSUPP;
++	fileattr_fill_xflags(fa, k3_writable_xflags(xflags));
++	if (!k3_attr32_read(&xfa.fsx_extsize, &fa->fsx_extsize) ||
++	    !k3_attr32_read(&xfa.fsx_nextents, &fa->fsx_nextents) ||
++	    !k3_attr32_read(&xfa.fsx_projid, &fa->fsx_projid) ||
++	    !k3_attr32_read(&xfa.fsx_cowextsize, &fa->fsx_cowextsize))
++		return -EINVAL;
++#else
+ 	__u32 mask = FS_XFLAGS_MASK;
+ 
+@@ -169,4 +277,5 @@
+ 	fa->fsx_projid = xfa.fsx_projid;
+ 	fa->fsx_cowextsize = xfa.fsx_cowextsize;
++#endif
+ 
+ 	return 0;
+@@ -183,5 +292,7 @@
+ 			      struct file_kattr *fa)
+ {
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_ENCRYPTION)
+ 	int err;
++#endif
+ 
+ 	/*
+@@ -189,11 +300,18 @@
+ 	 * the relevant capability.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_attr_changed(old_ma->flags, fa->flags, FS_APPEND_FL) ||
++	     k3_attr_changed(old_ma->flags, fa->flags, FS_IMMUTABLE_FL)) &&
++#else
+ 	if ((fa->flags ^ old_ma->flags) & (FS_APPEND_FL | FS_IMMUTABLE_FL) &&
++#endif
+ 	    !capable(CAP_LINUX_IMMUTABLE))
+ 		return -EPERM;
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_ENCRYPTION)
+ 	err = fscrypt_prepare_setflags(inode, old_ma->flags, fa->flags);
+ 	if (err)
+ 		return err;
++#endif
+ 
+ 	/*
+@@ -205,6 +323,11 @@
+ 		if (old_ma->fsx_projid != fa->fsx_projid)
+ 			return -EINVAL;
++#ifdef __K3_NATIVE_T27__
++		if (k3_attr_changed(old_ma->fsx_xflags, fa->fsx_xflags,
++				    FS_XFLAG_PROJINHERIT))
++#else
+ 		if ((old_ma->fsx_xflags ^ fa->fsx_xflags) &
+ 				FS_XFLAG_PROJINHERIT)
++#endif
+ 			return -EINVAL;
+ 	} else {
+@@ -214,17 +337,34 @@
+ 		 */
+ 		if (old_ma->fsx_projid != fa->fsx_projid &&
++#ifdef __K3_NATIVE_T27__
++		    (fa->fsx_projid == 4294967295U ||
++		     !projid_valid(make_kprojid(&init_user_ns, fa->fsx_projid))))
++#else
+ 		    !projid_valid(make_kprojid(&init_user_ns, fa->fsx_projid)))
++#endif
+ 			return -EINVAL;
+ 	}
+ 
+ 	/* Check extent size hints. */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(fa->fsx_xflags, FS_XFLAG_EXTSIZE) && !S_ISREG(inode->i_mode))
++#else
+ 	if ((fa->fsx_xflags & FS_XFLAG_EXTSIZE) && !S_ISREG(inode->i_mode))
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(fa->fsx_xflags, FS_XFLAG_EXTSZINHERIT) &&
++#else
+ 	if ((fa->fsx_xflags & FS_XFLAG_EXTSZINHERIT) &&
++#endif
+ 			!S_ISDIR(inode->i_mode))
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(fa->fsx_xflags, FS_XFLAG_COWEXTSIZE) &&
++#else
+ 	if ((fa->fsx_xflags & FS_XFLAG_COWEXTSIZE) &&
++#endif
+ 	    !S_ISREG(inode->i_mode) && !S_ISDIR(inode->i_mode))
+ 		return -EINVAL;
+@@ -234,5 +374,9 @@
+ 	 * directories on filesystems.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(fa->fsx_xflags, FS_XFLAG_DAX) &&
++#else
+ 	if ((fa->fsx_xflags & FS_XFLAG_DAX) &&
++#endif
+ 	    !(S_ISREG(inode->i_mode) || S_ISDIR(inode->i_mode)))
+ 		return -EINVAL;
+@@ -240,7 +384,16 @@
+ 	/* Extent size hints of zero turn off the flags. */
+ 	if (fa->fsx_extsize == 0)
++#ifdef __K3_NATIVE_T27__
++		fa->fsx_xflags = k3_abi_drop(k3_abi_drop(fa->fsx_xflags, FS_XFLAG_EXTSIZE),
++					    FS_XFLAG_EXTSZINHERIT);
++#else
+ 		fa->fsx_xflags &= ~(FS_XFLAG_EXTSIZE | FS_XFLAG_EXTSZINHERIT);
++#endif
+ 	if (fa->fsx_cowextsize == 0)
++#ifdef __K3_NATIVE_T27__
++		fa->fsx_xflags = k3_abi_drop(fa->fsx_xflags, FS_XFLAG_COWEXTSIZE);
++#else
+ 		fa->fsx_xflags &= ~FS_XFLAG_COWEXTSIZE;
++#endif
+ 
+ 	return 0;
+@@ -281,5 +434,9 @@
+ 		/* initialize missing bits from old_ma */
+ 		if (fa->flags_valid) {
++#ifdef __K3_NATIVE_T27__
++			fa->fsx_xflags = k3_attr_merge(fa->fsx_xflags, k3_exclusive_xflags(old_ma.fsx_xflags));
++#else
+ 			fa->fsx_xflags |= old_ma.fsx_xflags & ~FS_XFLAG_COMMON;
++#endif
+ 			fa->fsx_extsize = old_ma.fsx_extsize;
+ 			fa->fsx_nextents = old_ma.fsx_nextents;
+@@ -287,5 +444,9 @@
+ 			fa->fsx_cowextsize = old_ma.fsx_cowextsize;
+ 		} else {
++#ifdef __K3_NATIVE_T27__
++			fa->flags = k3_attr_merge(fa->flags, k3_exclusive_flags(old_ma.flags));
++#else
+ 			fa->flags |= old_ma.flags & ~FS_COMMON_FL;
++#endif
+ 		}
+ 
+@@ -386,8 +547,16 @@
+ 	BUILD_BUG_ON(sizeof(struct file_attr) != FILE_ATTR_SIZE_LATEST);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(at_flags, false))
++#else
+ 	if ((at_flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0)
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(at_flags, AT_SYMLINK_NOFOLLOW))
++#else
+ 	if (!(at_flags & AT_SYMLINK_NOFOLLOW))
++#endif
+ 		lookup_flags |= LOOKUP_FOLLOW;
+ 
+@@ -422,5 +591,11 @@
+ 		return error;
+ 
++#ifdef __K3_NATIVE_T27__
++	error = fileattr_to_file_attr(&fa, &fattr);
++	if (error)
++		return error;
++#else
+ 	fileattr_to_file_attr(&fa, &fattr);
++#endif
+ 	error = copy_struct_to_user(ufattr, usize, &fattr,
+ 				    sizeof(struct file_attr), NULL);
+@@ -443,8 +618,16 @@
+ 	BUILD_BUG_ON(sizeof(struct file_attr) != FILE_ATTR_SIZE_LATEST);
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(at_flags, false))
++#else
+ 	if ((at_flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0)
+-		return -EINVAL;
+-
++#endif
++		return -EINVAL;
++
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(at_flags, AT_SYMLINK_NOFOLLOW))
++#else
+ 	if (!(at_flags & AT_SYMLINK_NOFOLLOW))
++#endif
+ 		lookup_flags |= LOOKUP_FOLLOW;
+ 

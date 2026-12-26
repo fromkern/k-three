@@ -1,0 +1,66 @@
+--- a/fs/d_path.c
++++ b/fs/d_path.c
+@@ -1,3 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/syscalls.h>
+ #include <linux/export.h>
+@@ -96,6 +99,11 @@
+ static bool prepend_name(struct prepend_buffer *p, const struct qstr *name)
+ {
++#ifdef __K3_NATIVE_T27__
++	const char *dname = (const char *)smp_load_acquire(&name->name);
++	unsigned int dlen = READ_ONCE(name->len);
++#else
+ 	const char *dname = smp_load_acquire(&name->name); /* ^^^ */
+ 	u32 dlen = READ_ONCE(name->len);
++#endif
+ 
+ 	return prepend(p, dname, dlen) && prepend_char(p, '/');
+@@ -130,5 +138,8 @@
+ 			return 3;
+ 
++#ifndef __K3_NATIVE_T27__
++		/* T27 has no non-faulting cache prefetch instruction. */
+ 		prefetch(parent);
++#endif
+ 		if (!prepend_name(p, &dentry->d_name))
+ 			break;
+@@ -171,5 +182,5 @@
+ 	read_seqbegin_or_lock(&rename_lock, &seq);
+ 	error = __prepend_path(path->dentry, real_mount(path->mnt), root, &b);
+-	if (!(seq & 1))
++	if (!seqcount_index(seq))
+ 		rcu_read_unlock();
+ 	if (need_seqretry(&rename_lock, seq)) {
+@@ -179,5 +190,5 @@
+ 	done_seqretry(&rename_lock, seq);
+ 
+-	if (!(m_seq & 1))
++	if (!seqcount_index(m_seq))
+ 		rcu_read_unlock();
+ 	if (need_seqretry(&mount_lock, m_seq)) {
+@@ -321,5 +332,5 @@
+ 	/* these dentries are never renamed, so d_lock is not needed */
+ 	prepend(&b, " (deleted)", 11);
+-	prepend(&b, dentry->d_name.name, dentry->d_name.len);
++	prepend(&b, (const char *)dentry->d_name.name, dentry->d_name.len);
+ 	prepend_char(&b, '/');
+ 	return extract_string(&b);
+@@ -343,10 +354,13 @@
+ 		const struct dentry *parent = dentry->d_parent;
+ 
++#ifndef __K3_NATIVE_T27__
++		/* T27 has no non-faulting cache prefetch instruction. */
+ 		prefetch(parent);
++#endif
+ 		if (!prepend_name(&b, &dentry->d_name))
+ 			break;
+ 		dentry = parent;
+ 	}
+-	if (!(seq & 1))
++	if (!seqcount_index(seq))
+ 		rcu_read_unlock();
+ 	if (need_seqretry(&rename_lock, seq)) {
