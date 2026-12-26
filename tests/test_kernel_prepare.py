@@ -1401,6 +1401,14 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    options=(source/'lib/sys_info.c').read_text()
+    option_strings=(source/'lib/string.c').read_text()
+    methods=''.join(body(option_strings,sig) for sig in ('int strcmp(', 'char *strchr(', 'char *strpbrk(', 'char *strsep('))
+    methods+=options[options.index('struct sys_info_name {'):options.index('#ifdef CONFIG_SYSCTL')]
+    fixture=(ROOT/'tests/linux/k3-panic-options.c').read_text().replace('/* upstream panic option parser */',methods)
+    (source/'arch/k3/lib/k3-panic-options.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-panic-options')
+    extra.append(('k3-panic-options',[start,out/'arch/k3/lib/k3-panic-options.o',*native],2000000))
     splice=(source/'fs/splice.c').read_text()
     methods=''.join(body(splice,sig) for sig in ('static bool k3_splice_decode(',
                      'static noinline void pipe_clear_nowait(', 'static int splice_from_pipe_feed('))
@@ -1936,6 +1944,12 @@ halt
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},
              {'fn_sys_setxattrat','fn_sys_getxattrat','fn___vfs_getxattr','fn_simple_xattrs_init','fn_simple_xattr_set'}),
+            ('lib','is_single_threaded',{'fn_k3_task_flags_test','g_k3_pf_masks','fn_k3_atomic_read'},
+             {'fn_current_is_single_threaded'}),
+            ('lib','bust_spinlocks',{'fn_console_unblank','fn_wake_up_klogd','g_oops_in_progress'},
+             {'fn_bust_spinlocks'}),
+            ('lib','sys_info',{'fn___show_mem','fn_show_state_filter','fn_sysrq_timer_list_show','fn_strsep'},
+             {'fn_sys_info','fn_sys_info_parse_param'}),
             ('fs','splice',{'fn_import_iovec','fn_k3_s54_combine','fn_k3_task_flags_clear','fn_rw_verify_area','fn_pipe_double_lock'},
              {'fn_iter_file_splice_write','fn_copy_splice_read','fn_do_splice_direct','fn_splice_file_to_pipe',
               'fn_sys_vmsplice','fn_sys_splice','fn_sys_tee','g_page_cache_pipe_buf_ops'}),

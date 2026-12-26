@@ -38,7 +38,7 @@ TARGETS = [
     'kernel/ucount.o', 'lib/rcuref.o', 'kernel/async.o', 'kernel/smpboot.o', 'mm/vmstat.o', 'kernel/groups.o', 'mm/util.o', 'mm/shmem.o', 'mm/vmscan.o', 'mm/shrinker.o', 'kernel/reboot.o', 'kernel/notifier.o', 'kernel/ksysfs.o', 'kernel/sys_ni.o', 'kernel/params.o', 'kernel/task_work.o', 'kernel/extable.o', 'lib/extable.o', 'lib/bsearch.o', 'lib/sort.o', 'kernel/sys.o', 'lib/strncpy_from_user.o', 'lib/strnlen_user.o', 'kernel/regset.o', 'mm/page-writeback.o', 'mm/backing-dev.o', 'kernel/restart_syscall.o', 'kernel/exit.o', 'kernel/time/sleep_timeout.o', 'kernel/irq/dummychip.o',
     'kernel/irq/irqdesc.o', 'kernel/irq/chip.o', 'kernel/softirq.o',
     'kernel/printk/printk.o', 'kernel/printk/printk_ringbuffer.o', 'kernel/printk/nbcon.o',
-    'kernel/panic.o', 'lib/cmdline.o', 'lib/find_bit.o',
+    'kernel/panic.o', 'lib/sys_info.o', 'lib/is_single_threaded.o', 'lib/bust_spinlocks.o', 'lib/cmdline.o', 'lib/find_bit.o',
     'kernel/printk/printk_safe.o', 'lib/refcount.o', 'lib/dump_stack.o', 'lib/irq_regs.o', 'lib/ctype.o', 'lib/string.o', 'lib/string_helpers.o', 'kernel/up.o', 'kernel/irq_work.o', 'kernel/iomem.o', 'lib/ratelimit.o', 'mm/mempool.o',
     'drivers/base/core.o', 'drivers/base/syscore.o', 'drivers/base/bus.o',
     'drivers/base/class.o', 'drivers/base/component.o', 'lib/klist.o',
