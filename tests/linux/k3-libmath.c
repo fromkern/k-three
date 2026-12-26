@@ -2,6 +2,10 @@
 #include <linux/gcd.h>
 #include <linux/lcm.h>
 #include <linux/math64.h>
+#include <linux/minmax.h>
+#include <linux/log2.h>
+
+/* upstream slot function */
 
 int main(void)
 {
@@ -29,5 +33,12 @@ int main(void)
 	n.low = 101;
 	if (k3_iter_div_u54_rem(&n, 10, &n) != 10 || n.low != 1 || n.high)
 		return 8;
+	/* These size classes are numeric, including the actual free span
+	 * after SLUB's first allocation on the UP reference machine. */
+	if (__pcpu_size_to_slot(0) != 1 || __pcpu_size_to_slot(15) != 1 ||
+	    __pcpu_size_to_slot(16) != 2 || __pcpu_size_to_slot(31) != 2 ||
+	    __pcpu_size_to_slot(32) != 3 || __pcpu_size_to_slot(63) != 3 ||
+	    __pcpu_size_to_slot(64) != 4 || __pcpu_size_to_slot(59040) != 13)
+		return 9;
 	return 42;
 }

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/mm/percpu.c
++++ b/mm/percpu.c
+@@ -246,7 +246,15 @@
+ #endif
+ static int __pcpu_size_to_slot(int size)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Match the allocator's 1-15, 16-31, 32-63, ... size classes. A count
++	 * is a natural number and may have digits of two. Passing it
++	 * through fls() would interpret those as invalid flag trits.
++	 */
++	int highbit = size ? (int)ilog2(size) + 1 : 0;
++#else
+ 	int highbit = fls(size);	/* size is in bytes */
++#endif
+ 	return max(highbit - PCPU_SLOT_BASE_SHIFT + 2, 1);
+ }
+

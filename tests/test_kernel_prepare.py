@@ -1118,7 +1118,13 @@ halt
 """)
     native=[Path(o['path']) for stage in report['kernel_objects'] for o in stage['objects']]
     extra=[]
-    (source/'arch/k3/lib/k3-libmath.c').write_bytes((ROOT/'tests/linux/k3-libmath.c').read_bytes())
+    pcpu_source=(source/'mm/percpu.c').read_text()
+    slot_shift=next(line for line in pcpu_source.splitlines() if line.startswith('#define PCPU_SLOT_BASE_SHIFT'))
+    slot_start=pcpu_source.index('static int __pcpu_size_to_slot(int size)')
+    slot_body=pcpu_source[slot_start:pcpu_source.index('\n}',slot_start)+2]
+    fixture=(ROOT/'tests/linux/k3-libmath.c').read_text().replace(
+        '/* upstream slot function */',slot_shift+'\n'+slot_body)
+    (source/'arch/k3/lib/k3-libmath.c').write_text(fixture)
     build_unit('arch/k3/lib','k3-libmath')
     extra.append(('k3-libmath',[start,out/'arch/k3/lib/k3-libmath.o',out/'lib/math/gcd.o',
                                out/'lib/math/lcm.o',out/'lib/math/div64.o',*native],2000000))
@@ -2348,7 +2354,7 @@ halt
              {'fn___init_rwsem','fn_down_read','fn_up_read','fn_down_write','fn_up_write','fn_downgrade_write'}),
             ('kernel/locking','percpu-rwsem',{'fn_free_percpu','fn_finish_rcuwait','fn___wake_up'},
              {'fn___percpu_init_rwsem','fn___percpu_down_read','fn_percpu_down_write','fn_percpu_up_write'}),
-            ('mm','percpu',{'fn_k3_get_order','fn_k3_atomic_try_cmpxchg','fn_memblock_alloc_try_nid'},
+            ('mm','percpu',{'fn_k3_ilog2','fn_k3_get_order','fn_k3_atomic_try_cmpxchg','fn_memblock_alloc_try_nid'},
              {'fn_pcpu_alloc_noprof','fn_free_percpu','fn_pcpu_setup_first_chunk','fn_setup_per_cpu_areas'}),
             ('mm','mm_init',{'fn___next_mem_range','fn_k3_u54_muldiv','fn_memblock_free_all','g_memblock','g___init_begin',
                              'g___init_end','g___bss_start','g___bss_stop','g__stext','g__etext'},
