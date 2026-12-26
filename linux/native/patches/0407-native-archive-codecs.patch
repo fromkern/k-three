@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/earlycpio.c
++++ b/lib/earlycpio.c
+@@ -82,7 +82,12 @@
+ 		for (i = C_NFIELDS; i; i--) {
+ 			v = 0;
+ 			while (j--) {
++#ifdef __K3_NATIVE_T27__
++				/* newc fields contain six or eight ASCII hex digits. */
++				v *= 16;
++#else
+ 				v <<= 4;
++#endif
+ 				c = *p++;
+
+ 				x = c - '0';
+@@ -91,7 +96,11 @@
+ 					continue;
+ 				}
+
++#ifdef __K3_NATIVE_T27__
++				x = c >= 'A' && c <= 'F' ? c - 'A' : c - 'a';
++#else
+ 				x = (c | 0x20) - 'a';
++#endif
+ 				if (x < 6) {
+ 					v += x + 10;
+ 					continue;
+@@ -108,18 +117,43 @@
+
+ 		len -= cpio_header_len;
+
++#ifdef __K3_NATIVE_T27__
++		/* Alignment is relative to the archive, even when its first
++		 * octet is at an unaligned or negative T27 pointer encoding.
++		 * Validate both lengths before forming any data pointers. */
++		if (!ch[C_NAMESIZE] || ch[C_NAMESIZE] > len ||
++		    p[ch[C_NAMESIZE] - 1])
++			goto quit;
++		size_t name_span = ALIGN(cpio_header_len + ch[C_NAMESIZE], 4) - cpio_header_len;
++		size_t payload = ALIGN((size_t)ch[C_FILESIZE], 4);
++
++		if (name_span > len || payload > len - name_span)
++			goto quit;
++		dptr = p + name_span;
++		nptr = dptr + payload;
++#else
+ 		dptr = PTR_ALIGN(p + ch[C_NAMESIZE], 4);
+ 		nptr = PTR_ALIGN(dptr + ch[C_FILESIZE], 4);
+
+ 		if (nptr > p + len || dptr < p || nptr < dptr)
+ 			goto quit; /* Buffer overrun */
+
++#endif
++#ifdef __K3_NATIVE_T27__
++		/* S_IFMT in newc is the high nibble of the low 16 bits. */
++		if ((ch[C_MODE] / 4096) % 16 == 8 &&
++#else
+ 		if ((ch[C_MODE] & 0170000) == 0100000 &&
++#endif
+ 		    ch[C_NAMESIZE] >= mypathsize &&
+ 		    !memcmp(p, path, mypathsize)) {
+
+ 			if (nextoff)
++#ifdef __K3_NATIVE_T27__
++				*nextoff = nptr - (const char *)data;
++#else
+ 				*nextoff = (long)nptr - (long)data;
++#endif
+
+ 			if (ch[C_NAMESIZE] - mypathsize >= MAX_CPIO_FILE_NAME) {
+ 				pr_warn(
+--- a/lib/base64.c
++++ b/lib/base64.c
+@@ -15,6 +15,13 @@
+ #include <linux/string.h>
+ #include <linux/base64.h>
+
++#ifdef __K3_NATIVE_T27__
++/* Keep only the unconsumed bits at this external format boundary.
++ * Each octet is a validated field in a T27 cell. The largest live
++ * accumulator has 12 bits before encoding and 12 before decoding. */
++static const int base64_radix[] = { 1, 2, 4, 8, 16, 32, 64, 128, 256 };
++#endif
++
+ static const char base64_table[65] =
+ 	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+@@ -31,21 +38,40 @@
+  */
+ int base64_encode(const u8 *src, int srclen, char *dst)
+ {
++#ifdef __K3_NATIVE_T27__
++	int ac = 0;
++#else
+ 	u32 ac = 0;
++#endif
+ 	int bits = 0;
+ 	int i;
+ 	char *cp = dst;
+
+ 	for (i = 0; i < srclen; i++) {
++#ifdef __K3_NATIVE_T27__
++		if (src[i].octets[0] > 255)
++			return -1;
++		ac = ac * 256 + src[i].octets[0];
++#else
+ 		ac = (ac << 8) | src[i];
++#endif
+ 		bits += 8;
+ 		do {
+ 			bits -= 6;
++#ifdef __K3_NATIVE_T27__
++			*cp++ = base64_table[ac / base64_radix[bits]];
++			ac %= base64_radix[bits];
++#else
+ 			*cp++ = base64_table[(ac >> bits) & 0x3f];
++#endif
+ 		} while (bits >= 6);
+ 	}
+ 	if (bits) {
++#ifdef __K3_NATIVE_T27__
++		*cp++ = base64_table[ac * base64_radix[6 - bits]];
++#else
+ 		*cp++ = base64_table[(ac << (6 - bits)) & 0x3f];
++#endif
+ 		bits -= 6;
+ 	}
+ 	while (bits < 0) {
+@@ -72,7 +98,11 @@
+  */
+ int base64_decode(const char *src, int srclen, u8 *dst)
+ {
++#ifdef __K3_NATIVE_T27__
++	int ac = 0;
++#else
+ 	u32 ac = 0;
++#endif
+ 	int bits = 0;
+ 	int i;
+ 	u8 *bp = dst;
+@@ -80,6 +110,20 @@
+ 	for (i = 0; i < srclen; i++) {
+ 		const char *p = strchr(base64_table, src[i]);
+
++#ifdef __K3_NATIVE_T27__
++		if (!src[i] || (src[i] != '=' && !p))
++			return -1;
++		ac = ac * 64;
++		if (src[i] != '=')
++			ac += p - base64_table;
++		bits += 6;
++		if (bits >= 8) {
++			bits -= 8;
++			if (src[i] != '=')
++				(*bp++).octets[0] = ac / base64_radix[bits];
++			ac %= base64_radix[bits];
++		}
++#else
+ 		if (src[i] == '=') {
+ 			ac = (ac << 6);
+ 			bits += 6;
+@@ -95,8 +139,13 @@
+ 			bits -= 8;
+ 			*bp++ = (u8)(ac >> bits);
+ 		}
++#endif
+ 	}
++#ifdef __K3_NATIVE_T27__
++	if (ac)
++#else
+ 	if (ac & ((1 << bits) - 1))
++#endif
+ 		return -1;
+ 	return bp - dst;
+ }

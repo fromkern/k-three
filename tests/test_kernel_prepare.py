@@ -2132,6 +2132,8 @@ halt
             ('lib/math','lcm',{'fn_gcd'},{'fn_lcm','fn_lcm_not_zero'}),
             ('lib/math','div64',{'fn_k3_u54_div_word','fn_k3_u54_muldiv'},
              {'fn_k3_iter_div_u54_rem','fn_k3_u54_muldiv_sat'}),
+            ('lib','earlycpio',{'fn_k3_align_up','fn_memcmp','fn_sized_strscpy','fn__printk'},{'fn_find_cpio_data'}),
+            ('lib','base64',{'fn_strchr'},{'fn_base64_encode','fn_base64_decode'}),
             ('lib','uuid',{'fn_hex_to_bin','fn_k3_get_random_octets','g__ctype'},
              {'fn_uuid_is_valid','fn_guid_parse','fn_uuid_parse','fn_generate_random_uuid','fn_generate_random_guid'}),
             ('drivers/base','property',{'fn_k3_wire_get','fn_k3_size_mul_checked'},
