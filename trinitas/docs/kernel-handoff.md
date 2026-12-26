@@ -1,5 +1,11 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
-# Kernel handoff required for native Trinitas execution
+# Kernel handoff for the full Trinitas service manager
+
+See [the Linux console profile](linux-console.md) for the implemented
+startup, executable and descriptor contract. The original audit below
+records the baseline before that integration.
+
+## December 13 baseline
 
 Audit: current Documentation/k3/03-syscall-abi.md explicitly labels Linux trap
 paths preliminary; 08 specifies the compiler C-call ABI; 13 specifies T27 word

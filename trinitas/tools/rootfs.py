@@ -90,7 +90,7 @@ def create(epoch=0):
     (BUILD / 'initramfs.cpio').write_bytes(archive)
     manifest = {'format': 'trinitas-rootfs-v1', 'architecture': 'native-T27',
                 'bootable': False, 'native_executables': [], 'epoch': epoch,
-                'reason': 'Native Linux executable/startup/syscall ABI not yet verified; configuration-only image',
+                'reason': 'Configuration-only newc export. Linux T27 uses the separate T27R packager.',
                 'archive_sha256': hashlib.sha256(archive).hexdigest(), 'files': files}
     (BUILD / 'rootfs-manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
     return manifest
@@ -102,7 +102,7 @@ def main():
     parser.add_argument('--require-bootable', action='store_true')
     args = parser.parse_args()
     if args.require_bootable:
-        parser.error('native Linux executable/startup/syscall ABI unavailable; no bootable image can be produced')
+        parser.error('configuration-only newc export. Use linux/scripts/make-t27-initramfs.py for Linux T27')
     try:
         manifest = create(args.epoch)
     except (OSError, ValueError) as error:

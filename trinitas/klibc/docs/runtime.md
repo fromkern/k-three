@@ -55,17 +55,15 @@ write-all stops on errors or zero progress. Character-to-external-octet conversi
 belongs in an explicit platform adapter. Library statuses `TR_E*` are abstract
 library values, **not Linux errno numbers or a guessed syscall ABI**.
 
-`tr_native_io` clears the callbacks and returns `-TR_ENOSYS`: the upstream native
-Linux process/descriptor ABI is not established. It does not claim that reads or
-writes succeeded, issue host VM traps, or access MMIO. Real native syscall bindings
-remain blocked until kernel entry registers, error rules, descriptor operations,
-character/buffer sizes and native UAPI layouts have been agreed and verified.
+In the [Linux console build](../../docs/linux-console.md), `tr_native_io`
+binds read and write to the native Linux syscall gateway. Freestanding test
+builds clear both callbacks and return `-TR_ENOSYS`. Neither path accesses
+privileged MMIO or VM host syscalls.
 
 Startup is an explicit caller-supplied argc/argv/envp record. Validation checks
 bounded counts and terminators; getenv reads this validated immutable environment
 and compares full names before '='. Valid storage extents remain the caller's
-responsibility. A native Linux `_start`, executable loader stack contract, exit
-operation, TLS/errno convention and signal-safe libc are not yet implemented.
+responsibility. TLS, per-thread errno and signal-safe libc remain unavailable.
 The VM harness relies on the toolchain's existing standalone main startup and
 is not a Linux executable startup proof.
 

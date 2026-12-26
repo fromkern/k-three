@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # kinit — zero has two sides
 
-Native T27 service-manager development, isolated from the concurrent Linux port.
-This is an implemented, tested portable engine and supporting modules; a native
-Linux PID 1 executable is blocked on the userspace ABI described in
-[the integration audit](docs/platform.md). Existing demos remain untouched.
+The [Linux PID 1 console profile](../docs/linux-console.md) uses the portable
+boot coordinator and inherited console descriptors. The complete service
+manager still needs the process and supervision features described in
+[the integration audit](docs/platform.md).
 
 ```
 make                 # host offline plan validator + kctl diagnostic frontend

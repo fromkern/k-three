@@ -8,10 +8,9 @@ register and run reverse finalizers, flush an adapter and request termination.
 No standard library, allocator, Linux syscall, inline privileged instruction or
 host callback is built into the implementation.
 
-This is not a raw Linux `_start` routine. The kernel has not specified a verified
-Linux user entry stack, argv/envp placement, trap convention, process loader or
-exit contract. A future loader/assembly adapter must supply mapped objects in a
-`struct tr_startup` and call these functions with the documented native C ABI.
+The [Linux adapter](../../docs/linux-console.md) enters through `src/start.s`.
+It passes argc, argv and envp to `tr_linux_start`, which supplies options and
+calls `tr_entry_call` with the documented native C ABI.
 The caller uses ordinary full-width pointers; negative encoded native addresses
 are not rejected or narrowed. The runtime does not infer pointers from host bytes,
 place arguments in invented kernel registers, or interpret a binary initial stack.
@@ -114,4 +113,4 @@ The runtime must be fresh or no longer in use; reentrant initialization of the s
 borrowed context is not supported. klibc/tests/entry_loader.s is a VM fixture that
 passes actual relocated string vectors to this entry, including high signed
 pointer encodings, and checks r0=42 after dispatch. It uses HALT for the fixture,
-not a guessed Linux exit trap. A real loader/termination binding remains blocked.
+not a guessed Linux exit trap.

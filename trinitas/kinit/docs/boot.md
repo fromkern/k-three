@@ -3,10 +3,17 @@
 
 `include/boot.h` and `src/boot.c` implement the portable boot/supervision/shutdown
 control flow. They perform no system calls, output, MMIO or process operations.
-This is a functional acknowledged-action machine, not a claim of a running
-native PID1. The caller must perform each requested operation and acknowledge
-its actual result; an action remains pending until then. No syscall numbers,
-register conventions, raw wait encodings or Linux entry stack are invented.
+The caller must perform each requested operation and acknowledge its actual
+result. An action remains pending until then.
+
+`ki_boot_init_console` selects the [Linux ramfs profile](../../docs/linux-console.md).
+It requires GETPID, ENVIRONMENT and CONSOLE_SHELL. Linux supplies the root
+cwd and inherited standard descriptors. A successful prompt write moves
+the coordinator to RUNNING with no managed children or mounted services.
+An environment or startup error uses the same DEGRADED and retry states
+as the service manager.
+
+## Full service profile
 
 `ki_boot_init` requests GETPID. Only an actual result1 enables further actions;
 any other nonnegative PID refuses initialization. Negative operation errors put
@@ -63,7 +70,7 @@ Shutdown errors can be retried; startup/restart is not silently resumed during
 shutdown. Pending startup actions cannot be superseded by a shutdown request
 while an operation could still be in flight.
 
-Required native interfaces remain getpid, console open/dup/close, environment
+Required native interfaces for this profile include getpid, console open/dup/close, environment
 entry/startup, chdir, mkdir/stat, mount/mounted-type verification, process creation
 and real exec/readiness, wait-any/orphan adoption, signals/atomic event waits,
 sync and authorized reboot/poweroff. All need actual kernel behavior and native

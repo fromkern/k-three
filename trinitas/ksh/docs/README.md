@@ -47,10 +47,11 @@ multiline interactive continuation and editing/history are not implemented.
 Not implemented: `&&`, `||`, background jobs/job control, fd duplication syntax,
 here-documents, command/arithmetic substitution, shell functions, conditionals,
 loops, positional parameters, local variables, globbing and POSIX field splitting.
-Signal handling keeps the host shell alive on Ctrl-C; children restore standard
-signal dispositions. There is no native Linux process adapter or installed native
-shell binary yet. The native harness proves parser/expansion execution in the VM,
-not Linux userspace execution. Host callbacks and VM host I/O are not a sandbox.
+Signal handling keeps the host shell alive on Ctrl-C. Children restore standard
+signal dispositions. The separate [Linux console](../../docs/linux-console.md)
+uses this parser inside PID 1 and dispatches native kutils applets in process.
+It has no external command or pipeline execution. Host callbacks and VM host
+I/O are not a sandbox.
 
 Verification inputs: `tests/test_parser.c`, `tests/native_parser.c`, and
 `tests/test_host.py PATH-TO-HOST-KSH`. The Python test uses host commands only to

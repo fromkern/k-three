@@ -9,7 +9,7 @@ password or automatic root session is included.
 
 This is a **configuration-only, nonbootable artifact**. There is no /init,
 /sbin/kinit, shell executable or native Linux executable payload. The manifest
-sets bootable=false and native_executables=[] with the concrete ABI blocker.
+sets bootable=false and native_executables=[] to describe this export.
 --require-bootable rejects the request explicitly. Test harnesses and host ELF
 programs are never installed as native commands. Target files describe service
 dependencies; they do not themselves perform mounts or shutdown operations.
@@ -25,8 +25,7 @@ executable permission. Tests independently parse the framing and verify identica
 archives and manifests on repeated generation and reject oversized external fields.
 
 The builder owns only build/rootfs(.staging), build/initramfs.cpio and its
-manifest. It does not modify the parent initramfs infrastructure. Native payload
-installation remains deliberately absent until the kernel can actually load
-T27 Linux executables with a verified startup and syscall ABI. The next integration
-step is to define a checked native executable manifest/loader contract, then add
-installation, /init entry, mounts, console and real PID1 boot tests.
+manifest. The [Linux console packager](linux-console.md) uses this same
+configuration tree and the separately linked `linux-init` target to produce
+a T27R archive with a native T27X `/init`. Only that latter archive is used
+for Linux T27 boot.

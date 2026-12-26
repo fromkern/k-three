@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # Linux integration contract and audit
 
+The [Linux console profile](../../docs/linux-console.md) now implements
+PID 1 startup, interactive I/O and in-process command execution. The
+following baseline predates the native loader and syscall dispatcher.
+
 Audit baseline: parent main, 2026-12-13; sources are concurrently changing.
 No kernel, compiler, assembler, linker, old userspace demo or shared build file
 is modified by this component. This directory is inside the parent Git repository.

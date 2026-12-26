@@ -1,5 +1,10 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
-# Trinitas checkpoint — 2026-12-13
+# Trinitas checkpoints
+
+See [the current Linux console profile](docs/linux-console.md) for the
+native /init build, kernel handoff and end-to-end validation procedure.
+
+## 2026-12-13
 
 Identity: Trinitas — The native userspace for K-THREE. Architecture: native T27,
 27-trit balanced ternary, t27-word-v1, all3^27 pointer representations.

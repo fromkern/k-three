@@ -17,34 +17,20 @@ harnesses are genuine k3cc-generated instructions linked through native K3O;
 these are algorithm verification executables, never Linux programs or /init.
 No guessed Linux trap wrappers or privileged userspace MMIO are introduced.
 
-klibc provides checked runtime primitives. Higher components currently retain
-small standalone implementations to keep native tests independently bounded;
-link-time deduplication and broader standard-library coverage can follow a frozen
-native syscall/entry ABI. Native startup currently validates caller-supplied
-argc/argv/envp; it does not invent an initial Linux stack or syscall entry.
-Native I/O reports unavailable, while callback interfaces permit testing of short
-transfers and real adapter failures without printing false success.
+The [Linux console profile](linux-console.md) uses a separate native link
+with its own assembly entry point and trap gateway. The portable runtime
+validates the supplied argument and environment vectors. The Linux build
+of klibc binds read and write to the operating system. Standalone fixtures
+use explicit test callbacks for stream algorithms and short transfers.
 
-Host file and console I/O use host octets only at the host adapter boundary.
-The rootfs packager emits external UTF-8 text and Linux newc octet fields using
-explicit host serialization. Its hexadecimal u32 fields, four-octet alignment
-and binary file modes describe that external format, not native cell layout.
-Native Linux executable transport/loader compatibility must be verified before
-any program is installed into a bootable image.
+The rootfs configuration export uses external UTF-8 text and newc octet
+fields. Its hexadecimal u32 fields, four-octet alignment and permissions
+describe that external format. Linux T27 uses full words in its T27R
+archive and T27X executable, with native code and data in distinct pages.
+The UART converts character cells to external octets in the kernel driver.
 
-The parent audit remains applicable: kernel/entry.S, VM host TRAP #code and the
-host simulation syscall dispatcher are different preliminary paths. Declared
-syscall numbers are not evidence of real process or descriptor operations.
-The existing host simulation has constant-success execve/pipe/dup paths; it
-cannot validate native userspace. See kinit/docs/platform.md for exact required
-interfaces and the parent Documentation/k3 native ABI/toolchain references.
-
-Native Linux requires agreed entry/argv/envp and error/register contracts; real
-open/read/write/close/dup; fork/clone/execve/waitpid; signals and atomic wait;
-monotonic clocks; directory/stat/mkdir/unlink/rename; mount and console/session
-control; trusted local IPC peer credentials; uid/gid/group changes; sync/reboot;
-and native UAPI records for all those operations. kfetch needs real uname,
-sysinfo/procfs and available clock queries. Login additionally requires secure
-credential storage, verified authentication, console ownership and secret handling.
-Until provided, those facilities are explicitly unavailable. No kernel patches
-or shared toolchain changes are made to conceal that boundary.
+The kernel trap vector, VM host services and host reference frontends are
+separate execution paths. The Linux console requires a real Linux exec
+and user mode, and the PTY test disables VM host syscalls. The remaining
+service manager, authenticated login and system query requirements are
+tracked in [the handoff audit](kernel-handoff.md).

@@ -1,0 +1,102 @@
+<!-- SPDX-License-Identifier: EUPL-1.2 -->
+# Trinitas on Linux T27
+
+The initial ramfs uses a single native executable, `/init`. This is a
+trusted development console with PID 1 privileges. Anyone with access to
+the guest UART can issue commands. There is no login prompt, authentication,
+service startup or separate shell process in this profile. Use only trusted
+images and input. K3VM is not a host security sandbox.
+
+## Build and packaging
+
+From the project root, build the K3 tools and run `make -C trinitas linux-init`.
+The build driver invokes k3native, k3cc, k3asm and k3ld. It links the
+klibc startup and I/O code, kinit coordinator, ksh parser and kutils applets.
+There are no host executables or freestanding test entry points in the link.
+
+- `trinitas/build/linux/init.json` contains the signed T27 cells and load
+  parameters for the native executable packager.
+- `trinitas/build/linux/init.map.json` contains the relocated user symbols.
+  Save it alongside the kernel link map if rebuilding between tests.
+- `python3 linux/scripts/make-t27-initramfs.py --workdir "$work"` uses the
+  prepared `trinitas_defconfig` work tree. It rebuilds the program and
+  configuration tree, emits the native T27X executable as `/init` in the
+  T27R archive and produces an init-only assembly input for Kbuild.
+  The standalone `trinitas/build/initramfs.cpio` exports configuration only.
+
+The link address is 43,046,721 words (3^16). The first part of the image contains code
+and literals and ends at a 729-word page boundary. The final storage object
+is all zero at link time. Linux supplies its writable non-executable pages
+from the memory extent in the T27X header. A guard page precedes the
+downward-growing user stack. The kernel loads each page into the process
+address space. File offsets, pointers and I/O lengths use native word cells.
+
+## Handoff and console
+
+Linux passes `argc`, `argv`, `envp` and SP in r0, r1, r2 and r7.
+The vector slots contain full-word pointers and a final null. The assembly
+entry keeps the Linux stack, calls `tr_linux_start` and enters the existing
+`tr_entry_call` runtime. Linux has already opened `/dev/console` and
+installed descriptors 0, 1 and 2.
+
+The klibc assembly gateway issues `TRAP #0` with the Linux UAPI number
+in r0 and up to three arguments in r1, r2 and r4. A successful call
+returns a result in r0. Kernel errors return negative errno values.
+The console uses getpid, read, write, read-only open and close. Startup
+failure or an unrecoverable console error returns through the exit trap.
+Linux treats loss of PID 1 as fatal.
+
+The kinit console profile requires getpid to return exactly 1. It
+acknowledges the actual environment import and initial console writes,
+then runs ksh in process. The full service-manager profile retains its
+separate mount, spawn and supervision requirements. The console imports
+the Linux environment over PATH=/sbin:/bin, HOME=/ and TERM=linux defaults.
+
+The prompt is `ksh$ `. Try these commands on separate lines.
+
+```sh
+pid
+CHECK=hello
+echo "T27-$CHECK"
+false
+echo $?
+env
+cat /etc/os-release
+grep -F root /etc/passwd
+wc /etc/group
+```
+
+The native kutils frontend also handles true, clear, head and tail. The
+shell adds help, assignment, export NAME=value, unset and getpid (also pid).
+Each line uses a single environment snapshot for expansion, even across
+semicolons. The limit is 2,187 input cells with four commands, twelve
+arguments per command, 95 cells per word and eight environment entries.
+The console rejects unsupported pipelines and redirection before running
+commands. External programs, child creation and job control require more
+kernel and shell integration. The `exit` builtin refuses to kill PID 1.
+
+Use K3VM's `--uart-terminal` option for interactive input. It disables
+host syscalls and passes characters to the guest as they arrive. ksh
+echoes input, accepts CR, LF or CRLF, handles backspace and DEL, and
+cancels the current input line on Ctrl-C or Ctrl-D. In a command reading
+the terminal, Ctrl-D ends input and Ctrl-C interrupts the command with
+status 130. These rules apply only to the console. Files retain their
+original character values. Ctrl-] stops the host VM session while PID 1
+is still running.
+
+## End-to-end verification
+
+Use the matching K3B, kernel link map and user link map. The test boots a
+fresh VM on a PTY, awaits a prompt before generating its challenge,
+checks command output separately from input echo and stops the VM using
+Ctrl-]. It checks instruction fetches through Linux exec, user entry,
+the trap vector, syscall dispatch and user returns. It also checks
+that repeated ksh and kutils work executes in the same nonzero user ASID.
+The UART log, sparse fetch trace, exact command and execution summary
+are retained under a new output directory.
+
+```sh
+python3 tests/test_trinitas_boot.py --image "$capture/selected.k3b" \
+    --map "$capture/selected.map.json" \
+    --init-map trinitas/build/linux/init.map.json --check-stdin --output "$run"
+```

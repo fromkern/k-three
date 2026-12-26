@@ -33,7 +33,8 @@ Exit statuses:0 success,1 false/no-match/operation failure,2 invalid arguments o
 grep error,3 unavailable frontend/adapter. Diagnostics are best-effort actual
 writes to descriptor2; inability to emit a diagnostic does not turn an error
 into success. This is a documented minimal option subset, not full POSIX/GNU
-compatibility. No native Linux filesystem or console adapter is enabled yet.
+compatibility. The [Linux console](../docs/linux-console.md) supplies a
+read-only filesystem adapter and native descriptor I/O via klibc.
 
 `tests/test_app.c` checks dispatch, argc/envp, deliberately short transfers,
 stream selection, T27 count overflow, open/read/write/close failures and missing
