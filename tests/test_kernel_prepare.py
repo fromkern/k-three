@@ -1402,6 +1402,14 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    bm_source=(source/'lib/bitmap-str.c').read_text()
+    bm_text=bm_source[bm_source.index('struct region {'):bm_source.index('EXPORT_SYMBOL(bitmap_parselist);')]
+    bm_text+=body(bm_source,'int bitmap_parse(const char *start,')
+    bm_text+=''.join(body((source/'lib/string.c').read_text(),sig) for sig in ('int strncasecmp(', 'char *strnchrnul('))
+    fixture=(ROOT/'tests/linux/k3-bitmap-str.c').read_text().replace('/* upstream bitmap text parsers */',bm_text)
+    (source/'arch/k3/lib/k3-bitmap-str.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-bitmap-str')
+    extra.append(('k3-bitmap-str',[start,out/'arch/k3/lib/k3-bitmap-str.o',out/'lib/ctype.o',out/'lib/hex_tables.o',*native],2000000))
     sw_source=(source/'drivers/base/swnode.c').read_text()
     sw_ops=sw_source[sw_source.index('static const struct property_entry *\nproperty_entry_get('):sw_source.index('static int property_entry_read_string_array(')]
     sw_ops+=body((source/'lib/string.c').read_text(),'int strcmp(const char *cs,')
@@ -2050,6 +2058,8 @@ halt
              {'fn___dev_fwnode','fn_fwnode_handle_get','fn_fwnode_get_parent','fn_fwnode_get_next_parent','fn_fwnode_get_next_available_child_node'}),
             ('drivers/base','swnode',{'fn_k3_wire_get','fn___dev_fwnode','fn_fwnode_handle_get'},
              {'fn_software_node_notify','fn_software_node_notify_remove','fn_software_node_fwnode'}),
+            ('lib','bitmap-str',{'fn_bitmap_zero','fn_bitmap_set','fn___set_bit','fn_hex_to_bin','fn_k3_size_add_checked'},
+             {'fn_bitmap_parselist','fn_bitmap_parse','fn_bitmap_print_to_pagebuf','fn_bitmap_parselist_user'}),
             ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},

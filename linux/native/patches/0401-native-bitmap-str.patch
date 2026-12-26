@@ -1,0 +1,145 @@
+--- a/lib/bitmap-str.c
++++ b/lib/bitmap-str.c
+@@ -1,4 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/bitmap.h>
+ #include <linux/ctype.h>
+@@ -12,5 +15,7 @@
+ #include <linux/string.h>
+ 
++#ifndef __K3_NATIVE_T27__
+ #include "kstrtox.h"
++#endif
+ 
+ /**
+@@ -243,6 +248,11 @@
+ 				 unsigned int lastbit)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int n = 0;
++	const char *first = str;
++#else
+ 	unsigned long long n;
+ 	unsigned int len;
++#endif
+ 
+ 	if (str[0] == 'N') {
+@@ -251,4 +261,18 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	while (*str >= '0' && *str <= '9') {
++		unsigned int digit = *str - '0';
++
++		if (n > (UINT_MAX - digit) / 10)
++			return ERR_PTR(-EOVERFLOW);
++		n = n * 10 + digit;
++		str++;
++	}
++	if (str == first)
++		return ERR_PTR(-EINVAL);
++	*num = n;
++	return str;
++#else
+ 	len = _parse_integer(str, 10, &n);
+ 	if (!len)
+@@ -259,4 +283,5 @@
+ 	*num = n;
+ 	return str + len;
++#endif
+ }
+ 
+@@ -288,4 +313,5 @@
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ static const char *bitmap_find_region_reverse(const char *start, const char *end)
+ {
+@@ -295,4 +321,5 @@
+ 	return end;
+ }
++#endif
+ 
+ static const char *bitmap_parse_region(const char *str, struct region *r)
+@@ -387,5 +414,11 @@
+ 	long ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (nmaskbits < 0)
++		return -EINVAL;
+ 	r.nbits = nmaskbits;
++#else
++	r.nbits = nmaskbits;
++#endif
+ 	bitmap_zero(maskp, r.nbits);
+ 
+@@ -441,4 +474,5 @@
+ EXPORT_SYMBOL(bitmap_parselist_user);
+ 
++#ifndef __K3_NATIVE_T27__
+ static const char *bitmap_get_x32_reverse(const char *start,
+ 					const char *end, u32 *num)
+@@ -468,4 +502,5 @@
+ 	return end;
+ }
++#endif
+ 
+ /**
+@@ -488,4 +523,47 @@
+ 		unsigned long *maskp, int nmaskbits)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* Input groups have up to eight hexadecimal digits, rightmost
++	 * group first. Group boundaries have no relation to bitmap words.
++	 * Keep end exclusive, including when the input is empty.
++	 */
++	const char *end = strnchrnul(start, buflen, '\n');
++	unsigned int base = 0;
++
++	if (nmaskbits < 0)
++		return -EINVAL;
++	bitmap_zero(maskp, nmaskbits);
++	while (end != start) {
++		unsigned int digits = 0;
++
++		if (__end_of_region(end[-1])) {
++			end--;
++			continue;
++		}
++		if (base >= nmaskbits)
++			return -EOVERFLOW;
++		while (end != start && !__end_of_region(end[-1])) {
++			int value = hex_to_bin(*--end);
++
++			if (value < 0)
++				return -EINVAL;
++			if (digits == 8)
++				return -EOVERFLOW;
++			for (unsigned int i = 0; i < 4; i++) {
++				unsigned int pos = base + digits * 4 + i;
++
++				if (value % 2) {
++					if (pos >= nmaskbits)
++						return -EOVERFLOW;
++					__set_bit(pos, maskp);
++				}
++				value /= 2;
++			}
++			digits++;
++		}
++		base += 32;
++	}
++	return 0;
++#else
+ 	const char *end = strnchrnul(start, buflen, '\n') - 1;
+ 	int chunks = BITS_TO_U32(nmaskbits);
+@@ -521,4 +599,5 @@
+ 
+ 	return 0;
++#endif
+ }
+ EXPORT_SYMBOL(bitmap_parse);
