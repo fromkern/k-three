@@ -1,0 +1,127 @@
+--- a/fs/mount.h
++++ b/fs/mount.h
+@@ -107,8 +107,15 @@
+ 
+ enum {
++#ifdef __K3_NATIVE_T27__
++	T_SHARED		= 1U << 0,
++	T_UNBINDABLE		= 1U << 1,
++	T_MARKED		= 1U << 2,
++	T_UMOUNT_CANDIDATE	= 1U << 3,
++#else
+ 	T_SHARED		= 1, /* mount is shared */
+ 	T_UNBINDABLE		= 2, /* mount is unbindable */
+ 	T_MARKED		= 4, /* internal mark for propagate_... */
+ 	T_UMOUNT_CANDIDATE	= 8, /* for propagate_umount */
++#endif
+ 
+ 	/*
+--- a/fs/pnode.h
++++ b/fs/pnode.h
+@@ -10,15 +10,38 @@
+ #include <linux/list.h>
+ #include "mount.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_task_flags.h>
++static inline void k3_mnt_clear_tflags(struct mount *mnt, unsigned int mask)
++{
++	mnt->mnt_t_flags = k3_flags_word_clear(mnt->mnt_t_flags, mask);
++}
++#endif
+ 
+ #define IS_MNT_SHARED(m) ((m)->mnt_t_flags & T_SHARED)
+ #define IS_MNT_SLAVE(m) ((m)->mnt_master)
+ #define IS_MNT_NEW(m) (!(m)->mnt_ns)
++#ifdef __K3_NATIVE_T27__
++#define CLEAR_MNT_SHARED(m) k3_mnt_clear_tflags((m), T_SHARED)
++#else
+ #define CLEAR_MNT_SHARED(m) ((m)->mnt_t_flags &= ~T_SHARED)
++#endif
+ #define IS_MNT_UNBINDABLE(m) ((m)->mnt_t_flags & T_UNBINDABLE)
+ #define IS_MNT_MARKED(m) ((m)->mnt_t_flags & T_MARKED)
+ #define SET_MNT_MARK(m) ((m)->mnt_t_flags |= T_MARKED)
++#ifdef __K3_NATIVE_T27__
++#define CLEAR_MNT_MARK(m) k3_mnt_clear_tflags((m), T_MARKED)
++#else
+ #define CLEAR_MNT_MARK(m) ((m)->mnt_t_flags &= ~T_MARKED)
++#endif
+ #define IS_MNT_LOCKED(m) ((m)->mnt.mnt_flags & MNT_LOCKED)
+ 
++#ifdef __K3_NATIVE_T27__
++#define CL_EXPIRE		(1U << 0)
++#define CL_SLAVE		(1U << 1)
++#define CL_COPY_UNBINDABLE	(1U << 2)
++#define CL_MAKE_SHARED		(1U << 3)
++#define CL_PRIVATE		(1U << 4)
++#define CL_COPY_MNT_NS_FILE	(1U << 6)
++#else
+ #define CL_EXPIRE    		0x01
+ #define CL_SLAVE     		0x02
+@@ -27,4 +50,5 @@
+ #define CL_PRIVATE 		0x10
+ #define CL_COPY_MNT_NS_FILE	0x40
++#endif
+ 
+ /*
+@@ -33,5 +57,9 @@
+ static inline void set_mnt_shared(struct mount *mnt)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_mnt_clear_tflags(mnt, T_SHARED_MASK);
++#else
+ 	mnt->mnt_t_flags &= ~T_SHARED_MASK;
++#endif
+ 	mnt->mnt_t_flags |= T_SHARED;
+ }
+--- a/fs/pnode.c
++++ b/fs/pnode.c
+@@ -120,5 +120,9 @@
+ 			mnt->mnt_t_flags |= T_UNBINDABLE;
+ 		else
++#ifdef __K3_NATIVE_T27__
++			k3_mnt_clear_tflags(mnt, T_UNBINDABLE);
++#else
+ 			mnt->mnt_t_flags &= ~T_UNBINDABLE;
++#endif
+ 	}
+ }
+@@ -547,5 +551,9 @@
+ 		child = __lookup_mnt(&m->mnt, mnt->mnt_mountpoint);
+ 		if (child)
++#ifdef __K3_NATIVE_T27__
++			child->mnt.mnt_flags = k3_flags_word_clear(child->mnt.mnt_flags, MNT_LOCKED);
++#else
+ 			child->mnt.mnt_flags &= ~MNT_LOCKED;
++#endif
+ 	}
+ }
+@@ -566,5 +574,9 @@
+ static void remove_from_candidate_list(struct mount *m)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_mnt_clear_tflags(m, T_MARKED | T_UMOUNT_CANDIDATE);
++#else
+ 	m->mnt_t_flags &= ~(T_MARKED | T_UMOUNT_CANDIDATE);
++#endif
+ 	list_del_init(&m->mnt_list);
+ }
+@@ -604,5 +616,9 @@
+ 	}
+ 	list_for_each_entry(m, set, mnt_list)
++#ifdef __K3_NATIVE_T27__
++		k3_mnt_clear_tflags(m, T_UMOUNT_CANDIDATE);
++#else
+ 		m->mnt_t_flags &= ~T_UMOUNT_CANDIDATE;
++#endif
+ }
+ 
+@@ -621,5 +637,9 @@
+ 		SET_MNT_MARK(m);
+ 		if (m != p->overmount)
++#ifdef __K3_NATIVE_T27__
++			k3_mnt_clear_tflags(p, T_UMOUNT_CANDIDATE);
++#else
+ 			p->mnt_t_flags &= ~T_UMOUNT_CANDIDATE;
++#endif
+ 	}
+ }

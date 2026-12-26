@@ -1381,6 +1381,9 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    (source/'arch/k3/lib/k3-pnode.c').write_bytes((ROOT/'tests/linux/k3-pnode.c').read_bytes())
+    build_unit('arch/k3/lib','k3-pnode')
+    extra.append(('k3-pnode',[start,out/'arch/k3/lib/k3-pnode.o',*native],2000000))
     utimes=(source/'fs/utimes.c').read_text()
     validate_ns=body(utimes,'static bool nsec_valid(')
     fixture=(ROOT/'tests/linux/k3-utimes.c').read_text().replace('/* upstream utimensat validation */',validate_ns)
@@ -1884,6 +1887,8 @@ halt
              {'fn_vfs_utimes','fn_do_utimes','fn_sys_utimensat'}),
             ('fs','stack',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_inode_set_ctime_to_ts'},
              {'fn_fsstack_copy_inode_size','fn_fsstack_copy_attr_all'}),
+            ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
+             {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','attr',{'fn_send_sig','fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_flags_word_clear','fn_simple_setattr'},
              {'fn_notify_change','fn_inode_newsize_ok','fn_setattr_prepare','fn_setattr_copy','fn_setattr_should_drop_sgid'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},
