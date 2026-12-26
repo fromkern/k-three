@@ -27,6 +27,9 @@ int k3_mm_create(mm_context_t *ctx)
         if (!k3t_write(ASID_REG, id) && k3t_command(CREATE_SPACE)) {
             ctx->root.asid = id;
             ctx->owner = ctx;
+#ifdef CONFIG_K3_INITRAMFS
+            ctx->image = 0;
+#endif
             result = 0;
         }
     }
@@ -48,6 +51,12 @@ _Bool k3_mm_drop(mm_context_t *ctx)
         removed = 1;
     }
     arch_local_irq_restore(flags);
+#ifdef CONFIG_K3_INITRAMFS
+    if (removed) {
+        k3_free_image(ctx->image);
+        ctx->image = 0;
+    }
+#endif
     return removed;
 }
 

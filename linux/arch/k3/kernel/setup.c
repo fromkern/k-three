@@ -76,6 +76,9 @@ static void __init k3_boot_memory(void)
             panic("K3: cannot provision supervisor RAM at %lu", addr);
     }
 
+    pr_info("K3 RAM: %lu T27 cells, %lu pages, VM backing %lu/%lu host bytes\n",
+            words, words / PAGE_SIZE, (unsigned long)k3t_read(23),
+            (unsigned long)k3t_read(20));
     if (memblock_add(base, words) ||
         memblock_reserve_kern(base, image - base))
         panic("K3: cannot register or reserve boot RAM");

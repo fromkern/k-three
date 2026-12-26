@@ -94,3 +94,11 @@ config K3_HW_MMIO
 	  Enable direct hardware MMIO peripherals (UART, Timer, RNG, Disk DMA).
 
 endmenu
+
+config K3_INITRAMFS
+	bool "Embedded native T27 initramfs"
+	depends on !BLK_DEV_INITRD && K3_HW_MMIO
+	help
+	  Unpack an initial filesystem of native word records into rootfs.
+	  The Trinitas build supplies arch/k3/kernel/archive.S. This format
+	  preserves complete signed T27 instructions in regular files.

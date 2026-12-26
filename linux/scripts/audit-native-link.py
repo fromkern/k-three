@@ -20,7 +20,7 @@ from k3ld import active_sets, kernel_layout, initial_stack, link, read_object
 TARGETS = [
     'arch/k3/kernel/head.o', 'arch/k3/kernel/jiffies.o', 'arch/k3/kernel/entry.o',
     'arch/k3/kernel/process.o', 'arch/k3/kernel/switch.o', 'arch/k3/kernel/resume.o',
-    'arch/k3/kernel/clone.o', 'arch/k3/kernel/stacktrace.o', 'arch/k3/kernel/sched.o',
+    'arch/k3/kernel/clone.o', 'arch/k3/kernel/user.o', 'arch/k3/kernel/stacktrace.o', 'arch/k3/kernel/sched.o',
     'arch/k3/kernel/setup.o', 'arch/k3/kernel/traps.o',
     'arch/k3/kernel/irq.o', 'arch/k3/kernel/signal.o',
     'arch/k3/kernel/time.o', 'arch/k3/kernel/sys_k3.o',
@@ -63,6 +63,9 @@ TARGETS = [
 def selected_objects(out):
     targets = TARGETS.copy()
     config = set((out / '.config').read_text().splitlines())
+    if 'CONFIG_K3_INITRAMFS=y' in config:
+        targets.extend('arch/k3/kernel/' + name + '.o' for name in
+                       ('console', 'binfmt', 'unpack', 'archive'))
     if 'CONFIG_MODULES=y' in config:
         targets.append('arch/k3/kernel/k3_ksyms.o')
     if 'CONFIG_BLK_DEV_INITRD=y' not in config:
@@ -77,26 +80,39 @@ def selected_objects(out):
     return targets
 
 
-def audit(work, build, large_image=False):
+def audit(work, build, large_image=False, jobs=1):
     out = work / 'out'
-    report = json.loads((work / 'kernel-report.json').read_text())
+    report_path = work / 'kernel-report.json'
+    if report_path.exists():
+        report = json.loads(report_path.read_text())
+    else:
+        # A selected image needs a successful prepare. It need not run
+        # the independent full vmlinux diagnostic first.
+        report = json.loads((work / 'report.json').read_text())
+        if not report['stages'] or report['stages'][-1]['stage'] != 'prepare' or any(
+                stage['exit'] for stage in report['stages']):
+            raise ValueError('incomplete Kbuild prepare')
     targets = selected_objects(out)
-    for stage in report['kernel_objects']:
+    for stage in report.get('kernel_objects', []):
         for item in stage['objects']:
             path = Path(item['path']).relative_to(out).as_posix()
             if path not in targets:
                 raise ValueError('unexpected object in kernel report: '+path)
     # Use the same native toolchain and build rules as the real vmlinux job.
     if build:
-        job = next(s for s in report['upstream_targets'] if s['stage'] == 'vmlinux')
-        command = job['command']
-        if command[-1] != 'vmlinux' or Path(command[2]).resolve() != work / 'source':
+        if 'upstream_targets' in report:
+            job = next(s for s in report['upstream_targets'] if s['stage'] == 'vmlinux')
+            if job['command'][-1] != 'vmlinux':
+                raise ValueError('unexpected Kbuild target')
+        else:
+            job = report['stages'][-1]
+        if Path(job['command'][2]).resolve() != work / 'source':
             raise ValueError('unexpected Kbuild directory or target')
         # Do not replay arbitrary command lines from a report.
-        # Keep the diagnostic build serial for reproducible failure logs.
+        # Default to serial for reproducible failure logs.
         command = ['make', '-C', str(work/'source'), 'O='+str(out), 'ARCH=k3',
                    'CC='+str(ROOT/'tools/k3-linux-cc'), 'LD='+str(ROOT/'tools/k3-linux-ld'),
-                   '-j1', '-k', *targets]
+                   f'-j{jobs}', '-k', *targets]
         with (work/'boot-inputs.log').open('w') as log:
             status = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
                                     timeout=300, check=False).returncode
@@ -167,12 +183,15 @@ if __name__ == '__main__':
     parser.add_argument('--workdir', type=Path, required=True)
     parser.add_argument('--large-image', action='store_true', help='measure the enlarged final image for a 128 MiB VM')
     parser.add_argument('--build', action='store_true', help='request production objects through make -k')
+    parser.add_argument('-j', '--jobs', type=int, default=1, help='Kbuild parallelism with --build')
     parser.add_argument('--list-targets', action='store_true',
                         help='print the complete ordered Kbuild object list without building')
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error('expected positive Kbuild parallelism')
     if args.list_targets:
         if args.build:
             parser.error('--list-targets and --build are mutually exclusive')
         print(*selected_objects(args.workdir.resolve()/'out'), sep='\n')
         sys.exit(0)
-    sys.exit(audit(args.workdir.resolve(), args.build, args.large_image))
+    sys.exit(audit(args.workdir.resolve(), args.build, args.large_image, args.jobs))

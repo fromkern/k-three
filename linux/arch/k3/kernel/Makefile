@@ -8,3 +8,5 @@ extra-y := vmlinux.lds
 obj-y := head.o entry.o jiffies.o setup.o process.o sched.o traps.o irq.o signal.o \
          sys_k3.o time.o ptrace.o switch.o resume.o clone.o stacktrace.o machine.o
 obj-$(CONFIG_MODULES) += k3_ksyms.o
+obj-y += user.o
+obj-$(CONFIG_K3_INITRAMFS) += console.o binfmt.o unpack.o archive.o

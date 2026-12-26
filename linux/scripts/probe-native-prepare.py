@@ -10,6 +10,7 @@ The report preserves real failure status, without substituting successful output
 from pathlib import Path
 import argparse
 import hashlib
+import os
 import json
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ def main():
     parser.add_argument('--upstream',type=Path,required=True)
     parser.add_argument('--workdir',type=Path,required=True,help='new persistent scratch directory')
     parser.add_argument('--timeout',type=int,default=300)
-    parser.add_argument('--config',choices=('defconfig','boot_defconfig'),default='defconfig')
+    parser.add_argument('--config',choices=('defconfig','boot_defconfig','trinitas_defconfig'),default='defconfig')
     args=parser.parse_args()
     created=False
     report={'is_linux_boot':False,'is_upstream_kernel_build':False,'stages':[]}
@@ -90,8 +91,15 @@ def main():
             patch=workdir/'patches'/name
             shutil.copy2(original_patch,patch)
             for options in (['--check'],['--whitespace=error']):
-                subprocess.run(['git','apply',*options,str(patch)],cwd=source,check=True,capture_output=True)
+                # A shadow inside the checkout must not inherit its Git prefix.
+                # Otherwise git apply skips new files in mixed-format diffs.
+                subprocess.run(['git','apply',*options,str(patch)],cwd=source,check=True,
+                               env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(workdir)))
             report['patches'].append({'name':name,'sha256':hashlib.sha256(patch.read_bytes()).hexdigest()})
+        if args.config == 'trinitas_defconfig':
+            configs = source/'arch/k3/configs'
+            (configs/args.config).write_text((configs/'boot_defconfig').read_text()
+                                            + '\nCONFIG_K3_INITRAMFS=y\n')
         for stage in (args.config,'prepare'):
             command=['make','-C',str(source),'O='+str(output),'ARCH=k3',
                      'CC='+str(ROOT/'tools/k3-linux-cc'),'LD='+str(ROOT/'tools/k3-linux-ld'),'-j2',stage]

@@ -98,7 +98,7 @@ def link_image(work, dest):
 
 
 def observe(image, names, dest, steps, sparse=False):
-    command = [ROOT/'build/k3vm', '--control', '--memory-limit', str(128*1024*1024),
+    command = [ROOT/'build/k3vm', '--control', '--no-syscalls', '--memory-limit', str(128*1024*1024),
                '-d', '-s', str(steps)]
     watch = {names[key]: key for key in MILESTONES if key in names}
     if sparse:
@@ -166,6 +166,7 @@ def main():
     parser.add_argument('--workdir', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True, help='new evidence directory')
     parser.add_argument('--steps', type=int, default=1000000)
+    parser.add_argument('--link-only', action='store_true', help='emit the audited K3B and link map, then exit')
     parser.add_argument('--milestones', action='store_true',
                         help='record selected fetched entry PCs instead of every instruction')
     args = parser.parse_args()
@@ -173,6 +174,9 @@ def main():
     dest = args.output.resolve()
     dest.mkdir(parents=True)
     image, names = link_image(args.workdir.resolve(), dest)
+    if args.link_only:
+        print(image)
+        return 0
     return observe(image, names, dest, args.steps, args.milestones)
 
 

@@ -17,6 +17,9 @@ typedef struct {
     pgd_t root;
     /* dup_mm copies the parent before mm_init. A copy owns no ASID. */
     void *owner;
+#ifdef CONFIG_K3_INITRAMFS
+    struct k3_user_image *image;
+#endif
 #endif
 } mm_context_t;
 
