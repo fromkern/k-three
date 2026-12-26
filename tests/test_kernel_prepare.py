@@ -724,11 +724,31 @@ int k3_verify_mm_inherit(void)
     # stack and start_kernel. Only the binding operation runs in the guest.
     sys.path.insert(0,str(ROOT/'tools'))
     from k3ld import read_object, initial_stack
+    config=set((out/'.config').read_text().splitlines())
+    # A disabled provider must not be needed to relocate the enabled paths.
+    optional={
+        'kernel/sched/fair.o': [('ENERGY_MODEL CPU_FREQ_GOV_SCHEDUTIL','fn_sugov_effective_cpu_perf')],
+        'kernel/irq/chip.o': [('SMP','fn_irq_do_set_affinity')],
+        'mm/swap.o': [('HUGETLB_PAGE','fn_free_huge_folio'),('ZONE_DEVICE','fn_free_zone_device_folio'),
+                      ('TRANSPARENT_HUGEPAGE','fn___folio_unqueue_deferred_split')],
+        'mm/vmscan.o': [('SHMEM','fn_shmem_writeout'),('TRANSPARENT_HUGEPAGE','fn___folio_unqueue_deferred_split')],
+        'mm/truncate.o': [('FS_DAX','fn_dax_delete_mapping_entry'),('FS_DAX','fn_dax_invalidate_mapping_entry_sync')],
+        'mm/mm_init.o': [('CMA','fn_cma_declare_contiguous_nid')],
+        'mm/show_mem.o': [('CMA','fn_cma_declare_contiguous_nid')],
+    }
+    def check_optional(path,obj):
+        for features,symbol in optional.get(path,()):
+            if all('CONFIG_'+flag+'=y' in config for flag in features.split()):
+                continue
+            if any(r['symbol']==symbol for r in obj['relocations']):
+                raise ValueError(path+' unexpectedly requires '+symbol)
     def build_unit(directory,unit):
         path=directory+'/'+unit+'.o'
         cmd=[('obj='+directory if arg.startswith('obj=') else arg) for arg in base]
         run([*cmd,path],(directory.replace('/','-')+'-' if unit in ('extable','inode') else '')+unit+'-kbuild')
-        return read_object(out/path)
+        obj=read_object(out/path)
+        check_optional(path,obj)
+        return obj
     def requires(obj,names):
         refs={r['symbol'] for r in obj['relocations']}-{s['name'] for s in obj['symbols']}
         if not names<=refs:raise ValueError('missing kernel imports: '+repr(names-refs))

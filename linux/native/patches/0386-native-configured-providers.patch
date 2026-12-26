@@ -1,0 +1,168 @@
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -8937,4 +8937,5 @@
+ }
+ 
++#if !defined(__K3_NATIVE_T27__) || (defined(CONFIG_ENERGY_MODEL) && defined(CONFIG_CPU_FREQ_GOV_SCHEDUTIL))
+ /*
+  * energy_env - Utilization landscape for energy estimation.
+@@ -9307,4 +9308,5 @@
+ 	return target;
+ }
++#endif
+ 
+ /*
+@@ -9331,5 +9333,9 @@
+ 	int want_affine = 0;
+ 	/* SD_flags and WF_flags share the first nibble */
++#ifdef __K3_NATIVE_T27__
++	int sd_flag = wake_flags & (WF_EXEC | WF_FORK | WF_TTWU);
++#else
+ 	int sd_flag = wake_flags & 0xF;
++#endif
+ 
+ 	/*
+@@ -9344,4 +9350,5 @@
+ 			return cpu;
+ 
++#if !defined(__K3_NATIVE_T27__) || (defined(CONFIG_ENERGY_MODEL) && defined(CONFIG_CPU_FREQ_GOV_SCHEDUTIL))
+ 		if (!is_rd_overutilized(this_rq()->rd)) {
+ 			new_cpu = find_energy_efficient_cpu(p, prev_cpu);
+@@ -9350,4 +9357,5 @@
+ 			new_cpu = prev_cpu;
+ 		}
++#endif
+ 
+ 		want_affine = !wake_wide(p) && cpumask_test_cpu(cpu, p->cpus_ptr);
+--- a/kernel/irq/chip.c
++++ b/kernel/irq/chip.c
+@@ -292,8 +292,10 @@
+ 				irq_setup_affinity(desc);
+ 			break;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_SMP)
+ 		case IRQ_STARTUP_MANAGED:
+ 			irq_do_set_affinity(d, aff, false);
+ 			ret = __irq_startup(desc);
+ 			break;
++#endif
+ 		case IRQ_STARTUP_ABORT:
+ 			desc->depth = 1;
+--- a/mm/swap.c
++++ b/mm/swap.c
+@@ -100,16 +100,22 @@
+ void __folio_put(struct folio *folio)
+ {
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_ZONE_DEVICE)
+ 	if (unlikely(folio_is_zone_device(folio))) {
+ 		free_zone_device_folio(folio);
+ 		return;
+ 	}
+-
++#endif
++
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_HUGETLB_PAGE)
+ 	if (folio_test_hugetlb(folio)) {
+ 		free_huge_folio(folio);
+ 		return;
+ 	}
++#endif
+ 
+ 	page_cache_release(folio);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TRANSPARENT_HUGEPAGE)
+ 	folio_unqueue_deferred_split(folio);
++#endif
+ 	mem_cgroup_uncharge(folio);
+ 	free_frozen_pages(&folio->page, folio_order(folio));
+@@ -1005,4 +1011,5 @@
+ 			continue;
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_ZONE_DEVICE)
+ 		if (folio_is_zone_device(folio)) {
+ 			if (lruvec) {
+@@ -1014,4 +1021,5 @@
+ 			continue;
+ 		}
++#endif
+ 
+ 		if (!folio_ref_sub_and_test(folio, nr_refs))
+@@ -1019,4 +1027,5 @@
+ 
+ 		/* hugetlb has its own memcg */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_HUGETLB_PAGE)
+ 		if (folio_test_hugetlb(folio)) {
+ 			if (lruvec) {
+@@ -1027,5 +1036,8 @@
+ 			continue;
+ 		}
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TRANSPARENT_HUGEPAGE)
+ 		folio_unqueue_deferred_split(folio);
++#endif
+ 		__page_cache_release(folio, &lruvec, &flags);
+ 
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -689,7 +689,9 @@
+ 	 * the split out folios get added back to folio_list.
+ 	 */
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_SHMEM)
+ 	if (shmem_mapping(mapping))
+ 		res = shmem_writeout(folio, plug, folio_list);
+ 	else
++#endif
+ 		res = swap_writeout(folio, plug);
+ 
+@@ -1624,5 +1626,7 @@
+ 		nr_reclaimed += nr_pages;
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TRANSPARENT_HUGEPAGE)
+ 		folio_unqueue_deferred_split(folio);
++#endif
+ 		if (folio_batch_add(&free_folios, folio) == 0) {
+ 			mem_cgroup_uncharge_folios(&free_folios);
+@@ -2021,5 +2025,7 @@
+ 			__folio_clear_lru_flags(folio);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_TRANSPARENT_HUGEPAGE)
+ 			folio_unqueue_deferred_split(folio);
++#endif
+ 			if (folio_batch_add(&free_folios, folio) == 0) {
+ 				spin_unlock_irq(&lruvec->lru_lock);
+--- a/mm/truncate.c
++++ b/mm/truncate.c
+@@ -83,4 +83,5 @@
+ 		return;
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_DAX)
+ 	if (dax_mapping(mapping)) {
+ 		for (i = j; i < nr; i++) {
+@@ -104,4 +105,5 @@
+ 		goto out;
+ 	}
++#endif
+ 
+ 	xas_set(&xas, indices[j]);
+@@ -747,7 +749,9 @@
+ 			if (xa_is_value(folio)) {
+ 				xa_has_values = true;
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_FS_DAX)
+ 				if (dax_mapping(mapping) &&
+ 				    !dax_invalidate_mapping_entry_sync(mapping, indices[i]))
+ 					ret = -EBUSY;
++#endif
+ 				continue;
+ 			}
+--- a/include/linux/cma.h
++++ b/include/linux/cma.h
+@@ -33,4 +33,5 @@
+ 			bool fixed, const char *name, struct cma **res_cma,
+ 			int nid);
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_CMA)
+ static inline int __init cma_declare_contiguous(phys_addr_t base,
+ 			phys_addr_t size, phys_addr_t limit,
+@@ -41,4 +42,5 @@
+ 			order_per_bit, fixed, name, res_cma, NUMA_NO_NODE);
+ }
++#endif
+ extern int __init cma_declare_contiguous_multi(phys_addr_t size,
+ 			phys_addr_t align, unsigned int order_per_bit,
