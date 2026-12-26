@@ -1,0 +1,113 @@
+--- a/fs/sync.c
++++ b/fs/sync.c
+@@ -16,7 +16,12 @@
+ #include <linux/linkage.h>
+ #include <linux/pagemap.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_QUOTA)
+ #include <linux/quotaops.h>
++#endif
+ #include <linux/backing-dev.h>
+ #include "internal.h"
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
+ 
+ #define VALID_FLAGS (SYNC_FILE_RANGE_WAIT_BEFORE|SYNC_FILE_RANGE_WRITE| \
+@@ -199,5 +204,9 @@
+ int vfs_fsync(struct file *file, int datasync)
+ {
++#ifdef __K3_NATIVE_T27__
++	return vfs_fsync_range(file, (loff_t){ }, OFFSET_MAX, datasync);
++#else
+ 	return vfs_fsync_range(file, 0, LLONG_MAX, datasync);
++#endif
+ }
+ EXPORT_SYMBOL(vfs_fsync);
+@@ -222,4 +231,33 @@
+ 	return do_fsync(fd, 1);
+ }
++
++#ifdef __K3_NATIVE_T27__
++/* SYNC_FILE_RANGE_* retain the three published numeric selectors. */
++#define K3_SYNC_ALL (SYNC_FILE_RANGE_WAIT_BEFORE + SYNC_FILE_RANGE_WRITE + \
++		     SYNC_FILE_RANGE_WAIT_AFTER)
++
++/* Return one for an actionable range, zero for a start outside the
++ * page cache, or the error before touching the caller's output.
++ */
++static int k3_sync_window(loff_t offset, loff_t count, unsigned int flags,
++			  loff_t *last)
++{
++	const loff_t zero = { }, one = { 1, 0 };
++	const loff_t limit = K3_PAGE_CACHE_LIMIT;
++	loff_t end;
++	int sign = k3_s54_compare(&count, &zero);
++
++	if (flags > K3_SYNC_ALL || sign < 0 || k3_s54_compare(&offset, &zero) < 0 ||
++	    !k3_s54_combine(&offset, &count, false, 0, &end))
++		return -EINVAL;
++	if (k3_s54_compare(&offset, &limit) >= 0)
++		return 0;
++	if (!sign || k3_s54_compare(&end, &limit) >= 0)
++		*last = OFFSET_MAX;
++	else if (!k3_s54_combine(&end, &one, true, 0, last))
++		return -EINVAL;
++	return 1;
++}
++#endif
+ 
+ int sync_file_range(struct file *file, loff_t offset, loff_t nbytes,
+@@ -231,4 +269,9 @@
+ 	umode_t i_mode;
+ 
++#ifdef __K3_NATIVE_T27__
++	ret = k3_sync_window(offset, nbytes, flags, &endbyte);
++	if (ret <= 0)
++		goto out;
++#else
+ 	ret = -EINVAL;
+ 	if (flags & ~VALID_FLAGS)
+@@ -265,4 +308,5 @@
+ 	else
+ 		endbyte--;		/* inclusive */
++#endif
+ 
+ 	i_mode = file_inode(file)->i_mode;
+@@ -274,5 +318,9 @@
+ 	mapping = file->f_mapping;
+ 	ret = 0;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, SYNC_FILE_RANGE_WAIT_BEFORE)) {
++#else
+ 	if (flags & SYNC_FILE_RANGE_WAIT_BEFORE) {
++#endif
+ 		ret = file_fdatawait_range(file, offset, endbyte);
+ 		if (ret < 0)
+@@ -280,9 +328,17 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, SYNC_FILE_RANGE_WRITE)) {
++#else
+ 	if (flags & SYNC_FILE_RANGE_WRITE) {
++#endif
+ 		int sync_mode = WB_SYNC_NONE;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (flags == K3_SYNC_ALL)
++#else
+ 		if ((flags & SYNC_FILE_RANGE_WRITE_AND_WAIT) ==
+ 			     SYNC_FILE_RANGE_WRITE_AND_WAIT)
++#endif
+ 			sync_mode = WB_SYNC_ALL;
+ 
+@@ -293,5 +349,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, SYNC_FILE_RANGE_WAIT_AFTER))
++#else
+ 	if (flags & SYNC_FILE_RANGE_WAIT_AFTER)
++#endif
+ 		ret = file_fdatawait_range(file, offset, endbyte);
+ 

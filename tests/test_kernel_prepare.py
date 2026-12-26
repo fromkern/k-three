@@ -1401,6 +1401,13 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    sync_text=(source/'fs/sync.c').read_text()
+    sync_bounds=sync_text[sync_text.index('#define K3_SYNC_ALL'):sync_text.index('static int k3_sync_window(')]
+    sync_bounds+=body(sync_text,'static int k3_sync_window(')
+    fixture=(ROOT/'tests/linux/k3-sync-window.c').read_text().replace('/* upstream sync_file_range bounds */',sync_bounds)
+    (source/'arch/k3/lib/k3-sync-window.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-sync-window')
+    extra.append(('k3-sync-window',[start,out/'arch/k3/lib/k3-sync-window.o',*native],2000000))
     options=(source/'lib/sys_info.c').read_text()
     option_strings=(source/'lib/string.c').read_text()
     methods=''.join(body(option_strings,sig) for sig in ('int strcmp(', 'char *strchr(', 'char *strpbrk(', 'char *strsep('))
@@ -1950,6 +1957,8 @@ halt
              {'fn_bust_spinlocks'}),
             ('lib','sys_info',{'fn___show_mem','fn_show_state_filter','fn_sysrq_timer_list_show','fn_strsep'},
              {'fn_sys_info','fn_sys_info_parse_param'}),
+            ('fs','sync',{'fn___filemap_fdatawrite_range','fn_file_fdatawait_range','fn_sync_inodes_sb','fn_k3_s54_combine'},
+             {'fn_sync_filesystem','fn_vfs_fsync_range','fn_emergency_sync','fn_sys_sync','fn_sys_fsync','fn_sync_file_range'}),
             ('fs','splice',{'fn_import_iovec','fn_k3_s54_combine','fn_k3_task_flags_clear','fn_rw_verify_area','fn_pipe_double_lock'},
              {'fn_iter_file_splice_write','fn_copy_splice_read','fn_do_splice_direct','fn_splice_file_to_pipe',
               'fn_sys_vmsplice','fn_sys_splice','fn_sys_tee','g_page_cache_pipe_buf_ops'}),
