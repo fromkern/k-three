@@ -1251,6 +1251,21 @@ halt
     numbers=printf[begin:printf.index('#ifndef K3_FORMAT_CORE',begin)]
     begin=printf.index('#define SPEC_CHAR')
     numbers+=printf[begin:printf.index('static void set_field_width',begin)]
+    def printf_span(first,last):
+        start_at=printf.index(first)
+        return printf[start_at:printf.index(last,start_at)]+'\n'
+    pointer_code=numbers
+    for first,last in [('bool no_hash_pointers __ro_after_init;', 'EXPORT_SYMBOL_GPL(no_hash_pointers)'),
+                       ('static void move_right(', '#ifndef K3_FORMAT_CORE'),
+                       ('/* Be careful: error messages', '#ifdef __K3_NATIVE_T27__\n#define default_pointer'),
+                       ('static int debug_boot_weak_hash __ro_after_init;', 'static int __init debug_boot_weak_hash_enable'),
+                       ('static bool filled_random_ptr_key','static int fill_ptr_key'),
+                       ('static inline int __ptr_to_hashval(', '#else\nextern char *default_pointer')]:
+        pointer_code+=printf_span(first,last)
+    fixture=(ROOT/'tests/linux/k3-print-pointer.c').read_text().replace('/* upstream default pointer policy */',pointer_code)
+    (source/'arch/k3/lib/k3-print-pointer.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-print-pointer')
+    extra.append(('k3-print-pointer',[start,out/'arch/k3/lib/k3-print-pointer.o',*native],2000000))
     tq=(source/'lib/timerqueue.c').read_text()
     order=tq[tq.index('#define __node_2_tq'):tq.index('/**')]
     for stem,marker,body_src in [('k3-print-number','/* upstream numeric formatter */',numbers),
@@ -1663,8 +1678,11 @@ halt
             ('lib','string_helpers',{'fn_k3_u54_mul_wrap','fn_k3_u54_div_word','fn_snprintf','fn_hex_to_bin'},
              {'fn_strim','fn_skip_spaces','fn_match_string','fn_sysfs_streq','fn_string_get_size'}),
             ('arch/k3/lib','format',{'fn_k3_format_pointer','fn_k3_is_error_pointer',
+                                      'fn_execute_with_initialized_rng','fn_k3_get_random_octets',
+                                      'fn_k3_hash_word','fn__printk','fn_PTR_ERR',
                                       'fn_warn_slowpath_fmt','g__ctype'},
-             {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf'}),
+             {'fn_sprintf','fn_vsprintf','fn_snprintf','fn_vsnprintf','fn_scnprintf','fn_vscnprintf',
+              'fn_hash_pointers_finalize','fn_ptr_to_hashval','g_no_hash_pointers','fn_k3_default_pointer'}),
             ('lib','timerqueue',{'fn_k3_s54_compare','fn_rb_insert_color','fn_rb_erase','fn_rb_next'},
              {'fn_timerqueue_add','fn_timerqueue_del','fn_timerqueue_iterate_next'}),
             ('fs','seq_file',{'fn_k3_s54_combine','fn_k3_s54_compare',

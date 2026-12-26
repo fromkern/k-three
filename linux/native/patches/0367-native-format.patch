@@ -1,0 +1,186 @@
+--- a/lib/vsprintf.c
++++ b/lib/vsprintf.c
+@@ -40,7 +40,9 @@
+ #include <linux/uuid.h>
+ #include <linux/of.h>
+ #include <net/addrconf.h>
++#ifndef __K3_NATIVE_T27__
+ #include <linux/siphash.h>
++#endif
+ #include <linux/compiler.h>
+ #include <linux/property.h>
+ #include <linux/notifier.h>
+@@ -56,7 +58,19 @@
+ 
+ #include <linux/string_helpers.h>
+ #include "kstrtox.h"
+-
++#else
++#include <linux/random.h>
++#include <linux/notifier.h>
++#include <asm/k3_pointer_hash.h>
++#include <asm/k3_hash.h>
++#include <linux/init.h>
++#include <linux/cache.h>
++#include <linux/printk.h>
++#include <linux/sprintf.h>
++#include <linux/string.h>
++
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(K3_FORMAT_CORE)
+ /* Disable pointer hashing if requested */
+ bool no_hash_pointers __ro_after_init;
+ EXPORT_SYMBOL_GPL(no_hash_pointers);
+@@ -74,6 +88,8 @@
+ 	HASH_PTR_NEVER
+ };
+ static enum hash_pointers_policy hash_pointers_mode __initdata;
++#endif
++#ifndef K3_FORMAT_CORE
+ 
+ #ifdef __K3_NATIVE_T27__
+ #include <asm/k3_simple.h>
+@@ -829,7 +845,12 @@
+ 	return string_nocheck(buf, end, s, spec);
+ }
+ 
+-#ifndef K3_FORMAT_CORE
++#ifdef __K3_NATIVE_T27__
++/* The entire 3^27 pointer space needs eleven hex digits. */
++#define K3_POINTER_WIDTH 11
++#else
++#define K3_POINTER_WIDTH (2 * sizeof(void *))
++#endif
+ static char *pointer_string(char *buf, char *end,
+ 			    const void *ptr,
+ 			    struct printf_spec spec)
+@@ -837,13 +858,17 @@
+ 	spec.base = 16;
+ 	spec.flags |= SMALL;
+ 	if (spec.field_width == -1) {
+-		spec.field_width = 2 * sizeof(ptr);
++		spec.field_width = K3_POINTER_WIDTH;
+ 		spec.flags |= ZEROPAD;
+ 	}
+ 
+ 	return number(buf, end, (unsigned long int)ptr, spec);
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#define default_pointer k3_default_pointer
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(K3_FORMAT_CORE)
+ /* Make pointers available for printing early in the boot sequence. */
+ static int debug_boot_weak_hash __ro_after_init;
+ 
+@@ -856,11 +881,19 @@
+ early_param("debug_boot_weak_hash", debug_boot_weak_hash_enable);
+ 
+ static bool filled_random_ptr_key __read_mostly;
++#ifdef __K3_NATIVE_T27__
++static u8 ptr_key[16] __read_mostly;
++#else
+ static siphash_key_t ptr_key __read_mostly;
++#endif
+ 
+ static int fill_ptr_key(struct notifier_block *nb, unsigned long action, void *data)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_get_random_octets(ptr_key, sizeof(ptr_key));
++#else
+ 	get_random_bytes(&ptr_key, sizeof(ptr_key));
++#endif
+ 
+ 	/* Pairs with smp_rmb() before reading ptr_key. */
+ 	smp_wmb();
+@@ -887,7 +920,9 @@
+ 	/* Pairs with smp_wmb() after writing ptr_key. */
+ 	smp_rmb();
+ 
+-#ifdef CONFIG_64BIT
++#ifdef __K3_NATIVE_T27__
++	hashval = k3_pointer_id(ptr, ptr_key);
++#elif defined(CONFIG_64BIT)
+ 	hashval = (unsigned long)siphash_1u64((u64)ptr, &ptr_key);
+ 	/*
+ 	 * Mask off the first 32 bits, this makes explicit that we have
+@@ -922,13 +957,17 @@
+ 
+ 	/* When debugging early boot use non-cryptographically secure hash. */
+ 	if (unlikely(debug_boot_weak_hash)) {
++#ifdef __K3_NATIVE_T27__
++		hashval = k3_hash_word((unsigned long)ptr) % 4294967296UL;
++#else
+ 		hashval = hash_long((unsigned long)ptr, 32);
++#endif
+ 		return pointer_string(buf, end, (const void *)hashval, spec);
+ 	}
+ 
+ 	ret = __ptr_to_hashval(ptr, &hashval);
+ 	if (ret) {
+-		spec.field_width = 2 * sizeof(ptr);
++		spec.field_width = K3_POINTER_WIDTH;
+ 		/* string length must be less than default_width */
+ 		return error_string(buf, end, str, spec);
+ 	}
+@@ -936,19 +975,32 @@
+ 	return pointer_string(buf, end, (const void *)hashval, spec);
+ }
+ 
+-static char *default_pointer(char *buf, char *end, const void *ptr,
++#ifndef __K3_NATIVE_T27__
++static
++#endif
++char *default_pointer(char *buf, char *end, const void *ptr,
+ 			     struct printf_spec spec)
+ {
+ 	/*
+ 	 * default is to _not_ leak addresses, so hash before printing,
+ 	 * unless no_hash_pointers is specified on the command line.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* ERR_PTR is a private kernel object identity. Do not leak its
++	 * address through the usual exception for negative errnos. */
++	if (IS_ERR(ptr))
++		return pointer_string(buf, end, (void *)PTR_ERR(ptr), spec);
++#endif
+ 	if (unlikely(no_hash_pointers))
+ 		return pointer_string(buf, end, ptr, spec);
+ 
+ 	return ptr_to_id(buf, end, ptr, spec);
+ }
+ 
++#else
++extern char *default_pointer(char *, char *, const void *, struct printf_spec);
++#endif
++#ifndef K3_FORMAT_CORE
+ int kptr_restrict __read_mostly;
+ 
+ static noinline_for_stack
+@@ -968,7 +1020,7 @@
+ 		 */
+ 		if (in_hardirq() || in_serving_softirq() || in_nmi()) {
+ 			if (spec.field_width == -1)
+-				spec.field_width = 2 * sizeof(ptr);
++				spec.field_width = K3_POINTER_WIDTH;
+ 			return error_string(buf, end, "pK-error", spec);
+ 		}
+ 
+@@ -2417,6 +2469,8 @@
+ 	return resource_string(buf, end, ptr, spec, fmt);
+ }
+ 
++#endif
++#if !defined(__K3_NATIVE_T27__) || defined(K3_FORMAT_CORE)
+ void __init hash_pointers_finalize(bool slub_debug)
+ {
+ 	switch (hash_pointers_mode) {
+@@ -2480,6 +2534,8 @@
+ 	return hash_pointers_mode_parse("never");
+ }
+ early_param("no_hash_pointers", no_hash_pointers_enable);
++#endif
++#ifndef K3_FORMAT_CORE
+ 
+ /*
+  * Show a '%p' thing.  A kernel extension is that the '%p' is followed

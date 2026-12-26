@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/kernel.h>
 #include <asm/k3_irq_pool.h>
+#include <asm/k3_pointer_hash.h>
+
+/* OpenSSL SipHash-2-4, eight input octets in little-endian order,
+ * key 00..0f, low 32 output bits. Include both sides of the sign boundary. */
+static int check_pointer_ids(void)
+{
+    u8 key[16];
+    for (int i = 0; i < 16; i++)
+        key[i].octets[0] = i;
+    if (k3_pointer_id(NULL, key) != 2692120999UL) return 21;
+    if (k3_pointer_id((void *)1UL, key) != 2246496758UL) return 22;
+    if (k3_pointer_id((void *)4294967296UL, key) != 2522200523UL) return 23;
+    if (k3_pointer_id((void *)4294967297UL, key) != 2679966278UL) return 24;
+    if (k3_pointer_id((void *)3812798742493UL, key) != 1954128074UL) return 25;
+    if (k3_pointer_id((void *)3812798742494UL, key) != 2218324012UL) return 26;
+    if (k3_pointer_id((void *)7625597484986UL, key) != 3851040000UL) return 27;
+    return 0;
+}
 
 /* Expected lanes from Linux SIPHASH_PERMUTATION after each input pair.
  * Input two is IP XOR swab64(257). No kernel entropy is credited here. */
@@ -83,5 +101,6 @@ int main(void)
     if (check) return -check;
     int ret = check_irq_pool();
     if (!ret) ret = check_cells();
+    if (!ret) ret = check_pointer_ids();
     return ret ? -ret : 42;
 }
