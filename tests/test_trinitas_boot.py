@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Boot the linked native Linux image and challenge PID 1 over a real PTY."""
+import argparse
+from collections import Counter
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import secrets
+import select
+import subprocess
+import sys
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+PROMPT = b'ksh$ '
+KERNEL = ('start', 'fn_start_kernel', 'fn_kernel_execve', 'fn_k3_start_thread',
+          'fn_k3_enter_user', 'fn_k3_restore_user', 'kernel_trap_entry',
+          'fn_k3_dispatch_linux_syscall', 'fn_sys_getpid', 'fn_sys_read',
+          'fn_sys_write', 'fn_sys_open', 'fn_sys_close')
+USER = ('fn_tr_linux_start', 'fn_tr_entry_call', 'fn_ki_boot_init_console',
+        'fn_ki_boot_ack', 'fn_ksh_console_open', 'fn_ksh_console_run',
+        'fn_ksh_parse', 'fn_ku_app', 'fn_ku_text')
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def watch_points(kernel, init):
+    names = {key: kernel['exports'][key] for key in KERNEL}
+    names.update({key: init['exports'][key] for key in USER})
+    names['init_entry'] = init['entry']
+    names['syscall'] = init['exports']['fn_tr_syscall']
+    names['syscall_return'] = names['syscall'] + 1
+    require(names['start'] == kernel['entry'] and names['init_entry'] == init['exports']['start'],
+            'unexpected executable entry')
+    require(len(set(names.values())) == len(names), 'ambiguous trace addresses')
+    return names
+
+
+def verify_trace(trace, names, executed):
+    """Match post-instruction trap context and user returns against both link maps."""
+    by_pc = {address: name for name, address in names.items()}
+    last = 0
+    first = {}
+    counts = Counter()
+    asid = None
+    syscall = None
+    with trace.open() as stream:
+        for line in stream:
+            fields = dict(item.split('=', 1) for item in line.split())
+            step = int(fields['fetched'])
+            require(last < step <= executed, 'non-monotone or truncated execution')
+            last = step
+            key = by_pc[int(fields['pc'])]
+            first.setdefault(key, step)
+            counts[key] += 1
+            mode, space = fields['after_mode'], int(fields['after_asid'])
+            if key == 'init_entry':
+                asid = space
+                require(space > 0 and counts[key] == 1, 'bad user entry or restarted init')
+            if key in KERNEL or key == 'syscall':
+                require(mode == 'kernel' and space == 0, f'{key} outside supervisor ASID')
+            else:
+                require(mode == 'user' and space == asid, f'{key} outside init ASID')
+            if key == 'syscall':
+                require(syscall is None and int(fields['next']) == names['kernel_trap_entry'],
+                        'syscall did not enter the Linux trap vector')
+                syscall = step
+            if key == 'syscall' or (key == 'kernel_trap_entry' and fields.get('code') == '0'
+                                    and fields.get('reason') == 'explicit'):
+                require(fields.get('reason') == 'explicit' and fields.get('code') == '0'
+                        and int(fields['saved_pc']) == names['syscall_return'],
+                        'wrong saved syscall PC or reason')
+                if key == 'kernel_trap_entry':
+                    require(step == syscall + 1, 'trap entry did not follow the user TRAP')
+                    counts['user_traps'] += 1
+            if key == 'fn_k3_dispatch_linux_syscall':
+                require(syscall and counts['user_traps'] == counts[key],
+                        'dispatch without a matching user trap')
+            if key == 'syscall_return':
+                require(syscall and counts[key] == counts['fn_k3_dispatch_linux_syscall'],
+                        'return without Linux dispatch')
+                syscall = None
+    chain = ('start', 'fn_start_kernel', 'fn_kernel_execve', 'fn_k3_start_thread',
+             'fn_k3_enter_user', 'fn_k3_restore_user', 'init_entry', 'fn_tr_linux_start',
+             'fn_tr_entry_call', 'fn_ki_boot_init_console', 'syscall',
+             'fn_k3_dispatch_linux_syscall', 'fn_sys_getpid', 'syscall_return',
+             'fn_ki_boot_ack', 'fn_ksh_console_open', 'fn_ksh_console_run',
+             'fn_ksh_parse', 'fn_ku_app', 'fn_ku_text')
+    require(first.keys() == names.keys() and first.get('start') == 1,
+            f'missing trace points {names.keys() - first.keys()}')
+    require(all(first[a] < first[b] for a, b in zip(chain, chain[1:])),
+            'incorrect boot and native command sequence')
+    require(counts['fn_sys_getpid'] >= 3 and counts['fn_ksh_parse'] >= 6
+            and counts['fn_ku_app'] >= 4 and counts['syscall_return'] >= 12,
+            'missing PID query, command parsing or completed syscalls')
+    return dict(user_asid=asid, first_fetch=first, visits=dict(counts))
+
+
+def interact(vm, master, log, timeout, check_stdin):
+    deadline = time.monotonic() + timeout
+    uart = bytearray()
+
+    def receive():
+        delay = deadline - time.monotonic()
+        if delay <= 0 or not select.select([vm.stdout], [], [], delay)[0]:
+            raise TimeoutError('timeout waiting for UART output')
+        chunk = os.read(vm.stdout.fileno(), 8192)
+        if not chunk:
+            raise ValueError('VM exited before the next prompt')
+        log.write(chunk)
+        log.flush()
+        uart.extend(chunk)
+        if b'Kernel panic' in uart or b'unable to open an initial console' in uart:
+            raise ValueError('kernel panic or missing initial console')
+
+    def prompt():
+        while not uart.endswith(PROMPT):
+            receive()
+
+    prompt()
+    require(uart.startswith(b'Linux version 6.18.67 ') and
+            b'Run /init as init process\n' in uart and
+            b'Trinitas kinit (PID 1)\n' in uart, 'missing Linux /init handoff')
+    print('Linux reached the Trinitas prompt', flush=True)
+    token = secrets.token_hex(12).encode()
+    exchanges = [
+        (b'pid\r', b'1\n'),
+        (b'CHECK=' + token + b'\r', b''),
+        (b'echo "T27-$CHECK"\n', b'T27-' + token + b'\n'),
+        (b'false\r', b''),
+        (b'echo $?\r', b'1\n'),
+        (b'cat /etc/os-release\r', b'NAME="Trinitas"\nID=trinitas\n'),
+        (b'echo editX\x7fed\r', b'edited\n'),
+    ]
+    if check_stdin:
+        exchanges.extend([
+            (b'wc\r\na b\r\n\x04', b'1 2 4\n'),
+            (b'cat\r\x03', b'^C\n'),
+            (b'echo $?\r', b'130\n'),
+        ])
+    for command, expected in exchanges:
+        start = len(uart)
+        require(os.write(master, command) == len(command), 'short PTY write')
+        receive()
+        prompt()
+        # The interactive shell echoes the command before emitting its result.
+        _, newline, result = uart[start:-len(PROMPT)].partition(b'\n')
+        require(newline and (result.startswith(expected) if expected else not result),
+                f'unexpected output for {command!r}: {result!r}')
+    # Ctrl-] ends K3VM's terminal session. Linux and PID 1 remain running.
+    os.write(master, b'\x1d')
+    vm.wait(timeout=10)
+    trailer = vm.stdout.read()
+    log.write(trailer)
+    status = re.fullmatch(rb'status=running steps=(\d+) pc=(\d+)\n', trailer)
+    require(vm.returncode == 130 and status, 'expected a live guest stopped by Ctrl-]')
+    return bytes(uart), token.decode(), int(status[1])
+
+
+def capture(args):
+    names = watch_points(json.loads(args.map.read_bytes()), json.loads(args.init_map.read_bytes()))
+    command = [str(ROOT / 'build/k3vm'), '--control', '--uart-terminal',
+               '--memory-limit', str(args.memory_limit), '-s', str(args.steps)]
+    for pc in names.values():
+        command += ['--trace-pc', str(pc)]
+    command.append(str(args.image))
+    dest = args.output
+    dest.mkdir(parents=True)
+    (dest / 'command.json').write_text(json.dumps(command, indent=2) + '\n')
+    trace = dest / 'instructions.log'
+    master, slave = pty.openpty()
+    saved = termios.tcgetattr(slave)
+    try:
+        # Make the input PTY controlling, so its VINTR actually reaches K3VM.
+        # A separate stdout pipe keeps host terminal CRLF out of the UART log.
+        with trace.open('wb') as err, (dest / 'guest.stdout').open('wb') as log:
+            with subprocess.Popen(command, stdin=slave, stdout=subprocess.PIPE, stderr=err,
+                                  start_new_session=True,
+                                  preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
+                try:
+                    uart, token, executed = interact(vm, master, log, args.timeout,
+                                                       args.check_stdin)
+                finally:
+                    if vm.poll() is None:
+                        vm.kill()
+        require(termios.tcgetattr(slave) == saved, 'terminal settings were not restored')
+    finally:
+        os.close(master)
+        os.close(slave)
+    (dest / 'uart.bin').write_bytes(uart)
+    summary = verify_trace(trace, names, executed)
+    summary.update(instructions=executed, vm_exit=vm.returncode, challenge=token,
+                   trace_pcs=names, checked_stdin=args.check_stdin, uart_octets=len(uart))
+    for key, path in [('image', args.image), ('map', args.map), ('init_map', args.init_map)]:
+        with path.open('rb') as stream:
+            summary[key + '_sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    (dest / 'execution.json').write_text(json.dumps(summary, indent=2) + '\n')
+    print(f"PASS: live PID 1 in ASID {summary['user_asid']}, "
+          f"{summary['visits']['syscall_return']} syscall returns, {executed} instructions")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--image', type=Path, required=True)
+    parser.add_argument('--map', type=Path, required=True)
+    parser.add_argument('--init-map', type=Path, default=ROOT / 'trinitas/build/linux/init.map.json')
+    parser.add_argument('--output', type=Path, required=True, help='new evidence directory')
+    parser.add_argument('--check-stdin', action='store_true',
+                        help='also test CRLF, Ctrl-D and Ctrl-C in native stream commands')
+    parser.add_argument('--steps', type=int, default=4000000000)
+    parser.add_argument('--timeout', type=int, default=600, help='overall wall-clock seconds')
+    parser.add_argument('--memory-limit', type=int, default=128 * 1024 * 1024)
+    capture(parser.parse_args())
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(f'Trinitas boot: {exc}')
