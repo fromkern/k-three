@@ -1381,6 +1381,18 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    wb_text=(source/'fs/fs-writeback.c').read_text()
+    defs=next(line for line in wb_text.splitlines() if line.startswith('#define MIN_WRITEBACK_PAGES') and 'PAGE_SHIFT' not in line)+'\n'
+    begin=wb_text.index('struct wb_writeback_work {')
+    defs+=wb_text[begin:wb_text.index('\n};',begin)+3]+'\n'
+    domain=(source/'mm/page-writeback.c').read_text()
+    defs+=next(line for line in domain.splitlines() if line.startswith('struct wb_domain global_wb_domain;'))+'\n'
+    defs+=''.join(body(wb_text,sig) for sig in ('static bool inode_dirtied_after(',
+                  'static unsigned int wb_take_dirty_locked(', 'static long writeback_chunk_size('))
+    fixture=(ROOT/'tests/linux/k3-writeback.c').read_text().replace('/* upstream writeback helpers */',defs)
+    (source/'arch/k3/lib/k3-writeback.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-writeback')
+    extra.append(('k3-writeback',[start,out/'arch/k3/lib/k3-writeback.o',out/'arch/k3/kernel/jiffies.o',*native],2000000))
     (source/'arch/k3/lib/k3-stacktrace.c').write_bytes((ROOT/'tests/linux/k3-stacktrace.c').read_bytes())
     build_unit('arch/k3/lib','k3-stacktrace')
     extra.append(('k3-stacktrace',[start,out/'arch/k3/lib/k3-stacktrace.o',*native],2000000))
@@ -1799,6 +1811,8 @@ halt
              {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
             ('arch/k3/kernel','stacktrace',{'fn_current_thread_info','fn__printk','fn_show_regs_print_info','g__stext','g__etext','g__sinittext','g__einittext'},
              {'fn_show_stack','fn_show_regs'}),
+            ('fs','fs-writeback',{'fn_do_writepages','fn_filemap_fdatawait_range','fn_k3_flags_word_clear','g_global_wb_domain','g_jiffies'},
+             {'fn___mark_inode_dirty','fn_sync_inode_metadata','fn_write_inode_now','fn_sync_inodes_sb','fn_wb_workfn'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},
              {'fn_iterate_dir','fn_sys_getdents','fn_sys_getdents64','fn_wrap_directory_iterator'}),
             ('fs','d_path',{'fn_copy_from_kernel_nofault','fn_vsnprintf','g_mount_lock','g_rename_lock'},

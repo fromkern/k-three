@@ -1,0 +1,329 @@
+--- a/fs/fs-writeback.c
++++ b/fs/fs-writeback.c
+@@ -15,4 +15,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kernel.h>
+ #include <linux/export.h>
+@@ -35,5 +38,10 @@
+  * 4MB minimal write chunk size
+  */
++#ifdef __K3_NATIVE_T27__
++/* A page is 729 cells. Round up to keep the 4 MiB minimum. */
++#define MIN_WRITEBACK_PAGES	((4096UL * 1024 + PAGE_SIZE - 1) / PAGE_SIZE)
++#else
+ #define MIN_WRITEBACK_PAGES	(4096UL >> (PAGE_SHIFT - 10))
++#endif
+ 
+ /*
+@@ -44,4 +52,12 @@
+ 	struct super_block *sb;
+ 	enum writeback_sync_modes sync_mode;
++#ifdef __K3_NATIVE_T27__
++	bool tagged_writepages;
++	bool for_kupdate;
++	bool range_cyclic;
++	bool for_background;
++	bool for_sync;	/* sync(2) WB_SYNC_ALL writeback */
++	bool auto_free;	/* free on completion */
++#else
+ 	unsigned int tagged_writepages:1;
+ 	unsigned int for_kupdate:1;
+@@ -50,4 +66,5 @@
+ 	unsigned int for_sync:1;	/* sync(2) WB_SYNC_ALL writeback */
+ 	unsigned int auto_free:1;	/* free on completion */
++#endif
+ 	enum wb_reason reason;		/* why was writeback initiated? */
+ 
+@@ -307,5 +324,9 @@
+ 	WARN_ON_ONCE(inode->i_state & I_FREEING);
+ 
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_SYNC_QUEUED);
++#else
+ 	inode->i_state &= ~I_SYNC_QUEUED;
++#endif
+ 	if (wb != &wb->bdi->wb)
+ 		list_move(&inode->i_io_list, &wb->b_attached);
+@@ -481,5 +502,9 @@
+ 	 */
+ 	smp_wmb();
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_WB_SWITCH);
++#else
+ 	inode->i_state &= ~I_WB_SWITCH;
++#endif
+ 
+ 	xa_unlock_irq(&mapping->i_pages);
+@@ -1282,5 +1307,9 @@
+ 	WARN_ON_ONCE(inode->i_state & I_FREEING);
+ 
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_SYNC_QUEUED);
++#else
+ 	inode->i_state &= ~I_SYNC_QUEUED;
++#endif
+ 	list_del_init(&inode->i_io_list);
+ 	wb_io_lists_depopulated(wb);
+@@ -1395,5 +1424,9 @@
+ 	spin_lock(&inode->i_lock);
+ 
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_SYNC_QUEUED);
++#else
+ 	inode->i_state &= ~I_SYNC_QUEUED;
++#endif
+ 	list_del_init(&inode->i_io_list);
+ 	wb_io_lists_depopulated(wb);
+@@ -1453,5 +1486,9 @@
+ 	assert_spin_locked(&inode->i_lock);
+ 
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_SYNC_QUEUED);
++#else
+ 	inode->i_state &= ~I_SYNC_QUEUED;
++#endif
+ 	/*
+ 	 * When the inode is being freed just don't bother with dirty list
+@@ -1493,5 +1530,9 @@
+ 	assert_spin_locked(&inode->i_lock);
+ 
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, I_SYNC);
++#else
+ 	inode->i_state &= ~I_SYNC;
++#endif
+ 	/* If inode is clean an unused, put it into LRU now... */
+ 	inode_add_lru(inode);
+@@ -1730,5 +1771,9 @@
+ 		inode->dirtied_when = jiffies;
+ 		inode_io_list_move_locked(inode, wb, &wb->b_dirty_time);
++#ifdef __K3_NATIVE_T27__
++		inode->i_state = k3_flags_word_clear(inode->i_state, I_SYNC_QUEUED);
++#else
+ 		inode->i_state &= ~I_SYNC_QUEUED;
++#endif
+ 	} else {
+ 		/* The inode is clean. Remove from writeback lists. */
+@@ -1737,64 +1782,17 @@
+ }
+ 
+-/*
+- * Write out an inode and its dirty pages (or some of its dirty pages, depending
+- * on @wbc->nr_to_write), and clear the relevant dirty flags from i_state.
+- *
+- * This doesn't remove the inode from the writeback list it is on, except
+- * potentially to move it from b_dirty_time to b_dirty due to timestamp
+- * expiration.  The caller is otherwise responsible for writeback list handling.
+- *
+- * The caller is also responsible for setting the I_SYNC flag beforehand and
+- * calling inode_sync_complete() to clear it afterwards.
+- */
+-static int
+-__writeback_single_inode(struct inode *inode, struct writeback_control *wbc)
+-{
+-	struct address_space *mapping = inode->i_mapping;
+-	long nr_to_write = wbc->nr_to_write;
+-	unsigned dirty;
+-	int ret;
+-
+-	WARN_ON(!(inode->i_state & I_SYNC));
+-
+-	trace_writeback_single_inode_start(inode, wbc, nr_to_write);
+-
+-	ret = do_writepages(mapping, wbc);
+-
+-	/*
+-	 * Make sure to wait on the data before writing out the metadata.
+-	 * This is important for filesystems that modify metadata on data
+-	 * I/O completion. We don't do it for sync(2) writeback because it has a
+-	 * separate, external IO completion path and ->sync_fs for guaranteeing
+-	 * inode metadata is written back correctly.
+-	 */
+-	if (wbc->sync_mode == WB_SYNC_ALL && !wbc->for_sync) {
+-		int err = filemap_fdatawait(mapping);
+-		if (ret == 0)
+-			ret = err;
+-	}
+-
+-	/*
+-	 * If the inode has dirty timestamps and we need to write them, call
+-	 * mark_inode_dirty_sync() to notify the filesystem about it and to
+-	 * change I_DIRTY_TIME into I_DIRTY_SYNC.
+-	 */
+-	if ((inode->i_state & I_DIRTY_TIME) &&
+-	    (wbc->sync_mode == WB_SYNC_ALL ||
+-	     time_after(jiffies, inode->dirtied_time_when +
+-			dirtytime_expire_interval * HZ))) {
+-		trace_writeback_lazytime(inode);
+-		mark_inode_dirty_sync(inode);
+-	}
+-
+-	/*
+-	 * Get and clear the dirty flags from i_state.  This needs to be done
+-	 * after calling writepages because some filesystems may redirty the
+-	 * inode during writepages due to delalloc.  It also needs to be done
+-	 * after handling timestamp expiration, as that may dirty the inode too.
+-	 */
+-	spin_lock(&inode->i_lock);
++/* Caller holds i_lock across the exchange and the page-tag recheck. */
++static unsigned int wb_take_dirty_locked(struct inode *inode,
++					 struct address_space *mapping,
++					 struct writeback_control *wbc)
++{
++	unsigned int dirty;
++
+ 	dirty = inode->i_state & I_DIRTY;
++#ifdef __K3_NATIVE_T27__
++	inode->i_state = k3_flags_word_clear(inode->i_state, dirty);
++#else
+ 	inode->i_state &= ~dirty;
++#endif
+ 
+ 	/*
+@@ -1815,5 +1813,9 @@
+ 	else if (unlikely(inode->i_state & I_PINNING_NETFS_WB)) {
+ 		if (!(inode->i_state & I_DIRTY_PAGES)) {
++#ifdef __K3_NATIVE_T27__
++			inode->i_state = k3_flags_word_clear(inode->i_state, I_PINNING_NETFS_WB);
++#else
+ 			inode->i_state &= ~I_PINNING_NETFS_WB;
++#endif
+ 			wbc->unpinned_netfs_wb = true;
+ 			dirty |= I_PINNING_NETFS_WB; /* Cause write_inode */
+@@ -1821,8 +1823,74 @@
+ 	}
+ 
++	return dirty;
++}
++
++/*
++ * Write out an inode and its dirty pages (or some of its dirty pages, depending
++ * on @wbc->nr_to_write), and clear the relevant dirty flags from i_state.
++ *
++ * This doesn't remove the inode from the writeback list it is on, except
++ * potentially to move it from b_dirty_time to b_dirty due to timestamp
++ * expiration.  The caller is otherwise responsible for writeback list handling.
++ *
++ * The caller is also responsible for setting the I_SYNC flag beforehand and
++ * calling inode_sync_complete() to clear it afterwards.
++ */
++static int
++__writeback_single_inode(struct inode *inode, struct writeback_control *wbc)
++{
++	struct address_space *mapping = inode->i_mapping;
++	long nr_to_write = wbc->nr_to_write;
++	unsigned dirty;
++	int ret;
++
++	WARN_ON(!(inode->i_state & I_SYNC));
++
++	trace_writeback_single_inode_start(inode, wbc, nr_to_write);
++
++	ret = do_writepages(mapping, wbc);
++
++	/*
++	 * Make sure to wait on the data before writing out the metadata.
++	 * This is important for filesystems that modify metadata on data
++	 * I/O completion. We don't do it for sync(2) writeback because it has a
++	 * separate, external IO completion path and ->sync_fs for guaranteeing
++	 * inode metadata is written back correctly.
++	 */
++	if (wbc->sync_mode == WB_SYNC_ALL && !wbc->for_sync) {
++		int err = filemap_fdatawait(mapping);
++		if (ret == 0)
++			ret = err;
++	}
++
++	/*
++	 * If the inode has dirty timestamps and we need to write them, call
++	 * mark_inode_dirty_sync() to notify the filesystem about it and to
++	 * change I_DIRTY_TIME into I_DIRTY_SYNC.
++	 */
++	if ((inode->i_state & I_DIRTY_TIME) &&
++	    (wbc->sync_mode == WB_SYNC_ALL ||
++	     time_after(jiffies, inode->dirtied_time_when +
++			dirtytime_expire_interval * HZ))) {
++		trace_writeback_lazytime(inode);
++		mark_inode_dirty_sync(inode);
++	}
++
++	/*
++	 * Get and clear the dirty flags from i_state.  This needs to be done
++	 * after calling writepages because some filesystems may redirty the
++	 * inode during writepages due to delalloc.  It also needs to be done
++	 * after handling timestamp expiration, as that may dirty the inode too.
++	 */
++	spin_lock(&inode->i_lock);
++	dirty = wb_take_dirty_locked(inode, mapping, wbc);
+ 	spin_unlock(&inode->i_lock);
+ 
+ 	/* Don't write the inode if only I_DIRTY_PAGES was set */
++#ifdef __K3_NATIVE_T27__
++	if (k3_flags_word_clear(dirty, I_DIRTY_PAGES)) {
++#else
+ 	if (dirty & ~I_DIRTY_PAGES) {
++#endif
+ 		int err = write_inode(inode, wbc);
+ 		if (ret == 0)
+@@ -1942,6 +2010,13 @@
+ 			    global_wb_domain.dirty_limit / DIRTY_SCOPE);
+ 		pages = min(pages, work->nr_pages);
++#ifdef __K3_NATIVE_T27__
++		/* Upstream advances to the next chunk even at an exact
++		 * multiple. The dirty limit divided by DIRTY_SCOPE bounds
++		 * the sum and product well inside signed T27. */
++		pages = (pages / MIN_WRITEBACK_PAGES + 1) * MIN_WRITEBACK_PAGES;
++#else
+ 		pages = round_down(pages + MIN_WRITEBACK_PAGES,
+ 				   MIN_WRITEBACK_PAGES);
++#endif
+ 	}
+ 
+@@ -1969,6 +2044,11 @@
+ 		.for_sync		= work->for_sync,
+ 		.range_cyclic		= work->range_cyclic,
++#ifdef __K3_NATIVE_T27__
++		.range_start		= { 0, 0 },
++		.range_end		= K3_OFFSET_MAX,
++#else
+ 		.range_start		= 0,
+ 		.range_end		= LLONG_MAX,
++#endif
+ 	};
+ 	unsigned long start_time = jiffies;
+@@ -2598,5 +2678,9 @@
+ 			spin_lock(&inode->i_lock);
+ 			if (inode->i_state & I_DIRTY_TIME) {
++#ifdef __K3_NATIVE_T27__
++				inode->i_state = k3_flags_word_clear(inode->i_state, I_DIRTY_TIME);
++#else
+ 				inode->i_state &= ~I_DIRTY_TIME;
++#endif
+ 				flags |= I_DIRTY_TIME;
+ 			}
+@@ -2618,5 +2702,9 @@
+ 
+ 		/* I_DIRTY_INODE supersedes I_DIRTY_TIME. */
++#ifdef __K3_NATIVE_T27__
++		flags = k3_flags_word_clear(flags, I_DIRTY_TIME);
++#else
+ 		flags &= ~I_DIRTY_TIME;
++#endif
+ 	} else {
+ 		/*
+@@ -2953,6 +3041,11 @@
+ 		.nr_to_write = LONG_MAX,
+ 		.sync_mode = sync ? WB_SYNC_ALL : WB_SYNC_NONE,
++#ifdef __K3_NATIVE_T27__
++		.range_start = { 0, 0 },
++		.range_end = K3_OFFSET_MAX,
++#else
+ 		.range_start = 0,
+ 		.range_end = LLONG_MAX,
++#endif
+ 	};
+ 
