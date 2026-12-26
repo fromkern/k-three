@@ -1381,6 +1381,9 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    (source/'arch/k3/lib/k3-ft.c').write_bytes((ROOT/'tests/linux/k3-ft.c').read_bytes())
+    build_unit('arch/k3/lib','k3-ft')
+    extra.append(('k3-ft',[start,out/'arch/k3/lib/k3-ft.o',out/'fs/fs_types.o',*native],2000000))
     libfs_text=(source/'fs/libfs.c').read_text()
     helpers=''.join(body(libfs_text,sig) for sig in ('int simple_statfs(', 'ssize_t memory_read_from_buffer(',
                                                        'int generic_encode_ino32_fh(', 'int generic_check_addressable('))
@@ -1742,6 +1745,8 @@ halt
              {'fn_anon_inode_getattr','fn_anon_inode_getfd','fn_anon_inode_getfile_fmode'}),
             ('fs','pipe',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_copy_page_from_iter'},
              {'fn_pipe_resize_ring','fn_round_pipe_size','fn_sys_pipe2','g_pipefifo_fops'}),
+            ('lib','plist',{'fn_warn_slowpath_fmt'},{'fn_plist_add','fn_plist_del','fn_plist_requeue'}),
+            ('fs','fs_types',set(),{'fn_fs_umode_to_dtype','fn_fs_umode_to_ftype','fn_fs_ftype_to_dtype'}),
             ('fs','libfs',{'fn_k3_s54_combine','fn_k3_u54_div_word','fn_get_tree_nodev','fn_generic_fillattr'},
              {'fn_init_pseudo','fn_simple_statfs','fn_alloc_anon_inode','fn_dcache_readdir',
               'fn_simple_attr_read','fn_memory_read_from_buffer'}),

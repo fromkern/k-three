@@ -1,0 +1,22 @@
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -735,4 +735,13 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++#define IOP_FASTPERM	(1U << 0)
++#define IOP_LOOKUP	(1U << 1)
++#define IOP_NOFOLLOW	(1U << 2)
++#define IOP_XATTR	(1U << 3)
++#define IOP_DEFAULT_READLINK	(1U << 4)
++#define IOP_MGTIME	(1U << 5)
++#define IOP_CACHED_LINK	(1U << 6)
++#else
+ #define IOP_FASTPERM	0x0001
+ #define IOP_LOOKUP	0x0002
+@@ -742,4 +751,5 @@
+ #define IOP_MGTIME	0x0020
+ #define IOP_CACHED_LINK	0x0040
++#endif
+ 
+ /*
