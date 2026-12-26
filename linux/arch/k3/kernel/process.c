@@ -6,8 +6,30 @@
 
 #ifdef __K3_NATIVE_T27__
 #include <linux/sched.h>
+#include <linux/sched/task.h>
+#include <linux/ptrace.h>
 #include <asm/k3_boot_task.h>
 #include <asm/irqflags.h>
+
+/* T27 has no debug registers. The supervisor's per-thread syscall
+ * trace bit is the only architecture trace state to disarm on detach.
+ * Generic unlink will clear it again under tasklist_lock. */
+void ptrace_disable(struct task_struct *child)
+{
+    clear_tsk_thread_flag(child, TIF_SYSCALL_TRACE);
+}
+
+/* Exec discards the old image's saved general registers. The exception
+ * frame itself belongs to the current trap. Keep its address and the
+ * supervisor continuation intact for the loader and eventual return.
+ * A kernel thread executing its first image has no such frame yet. */
+void flush_thread(void)
+{
+    struct pt_regs *regs = current->thread.regs;
+
+    if (regs)
+        *regs = (struct pt_regs){ 0 };
+}
 
 /* Publish the upstream idle task before Linux first reads current. */
 void k3_boot_bind_task(struct task_struct *task, struct thread_info *info)

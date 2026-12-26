@@ -1402,6 +1402,9 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    (source/'arch/k3/lib/k3-exec-state.c').write_bytes((ROOT/'tests/linux/k3-exec-state.c').read_bytes())
+    build_unit('arch/k3/lib','k3-exec-state')
+    extra.append(('k3-exec-state',[start,out/'arch/k3/lib/k3-exec-state.o',out/'arch/k3/kernel/process.o',*native],2000000))
     platform_source=(source/'drivers/base/platform.c').read_text()
     platform_ops=''.join(body(platform_source,sig) for sig in ('struct resource *platform_get_resource(',
         'struct resource *platform_get_mem_or_io(', 'static void setup_pdev_dma_masks('))
