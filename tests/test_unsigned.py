@@ -44,6 +44,11 @@ class NativeUnsigned(unittest.TestCase):
     def test_full_range_arithmetic_order_and_ternary_shifts(self):
         values=[0,1,2,3,9841,19682,MAX-1,MAX,MAX+1,MAX+2,R-2,R-1]
         pairs=[(a,b) for a in values for b in (0,1,3,MAX+1,R-1)]
+        # Both sides of the bounded MUL cutoffs in each encoded quadrant.
+        for a,b in [(3**13,3**13),(3**6,3**20),(3**20,3**6),(MAX,1)]:
+            pairs += [((sa*(a+delta))%R,(sb*b)%R) for delta in (-1,0,1)
+                      for sa in (-1,1) for sb in (-1,1)]
+        pairs += [(MAX+1,MAX+1),(MAX+1,MAX+2),(R-1,MAX+1),(MAX,MAX),(R-1,1)]
         generator=random.Random(327)
         pairs += [(generator.randrange(R),generator.randrange(R)) for _ in range(48)]
         pairs += [(generator.randrange(R),generator.randrange(1,3**13)) for _ in range(24)]

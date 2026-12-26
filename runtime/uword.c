@@ -41,6 +41,19 @@ static int __k3u_three(int value){
 )
 K3_UWORD_SOURCE(UWORD_MUL,
 static int __k3u_mul(int a,int b){
+ /* Balanced representatives are congruent to the unsigned inputs modulo
+  * 3^27. Use trapping MUL only when the product is known to fit. The
+  * symmetric range also makes negating either endpoint safe. */
+ if(!a || !b)return 0;
+ if(b==1)return a;
+ if(b==-1)return -a;
+ if(a==1)return b;
+ if(a==-1)return -b;
+ int left=a<0?-a:a;
+ int right=b<0?-b:b;
+ if((left<=1594323 && right<=1594323) ||
+    (left<=729 && right<=3486784401) ||
+    (right<=729 && left<=3486784401))return a*b;
  int result=0;
  while(b!=0){
   int q=b>>1;int digit=b-(q<<1);
@@ -81,6 +94,28 @@ static int __k3u_top(int value){
 K3_UWORD_SOURCE(UWORD_DIV,
 static int __k3u_divmod(int a,int b,int remainder){
  if(b==0)return 0;
+ /* A negative encoded divisor exceeds half the radix, so the natural
+  * quotient is at most one. Preserve the full radix for other cases. */
+ if(b<0){
+  if(a>=0 || a<b)return remainder?a:0;
+  return remainder?a-b:1;
+ }
+ if(b==1)return remainder?0:a;
+ /* The common nonnegative case needs no unsigned carries. Scale to
+  * the highest useful power of three, then take one quotient trit
+  * per exact downshift. Keep this private runtime self-contained. */
+ if(a>=0){
+  int scaled=b;
+  int quotient=0;
+  while(scaled<=1270932914164 && (scaled<<1)<=a)scaled=scaled<<1;
+  while(1){
+   quotient=quotient<<1;
+   if(a>=scaled){a-=scaled;quotient++;}
+   if(a>=scaled){a-=scaled;quotient++;}
+   if(scaled==b)return remainder?a:quotient;
+   scaled=scaled>>1;
+  }
+ }
  int digits[27];int i=0;
  while(i<27){
   int q=a>>1;int digit=a-(q<<1);
