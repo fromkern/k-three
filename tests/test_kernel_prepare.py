@@ -1381,6 +1381,12 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    utimes=(source/'fs/utimes.c').read_text()
+    validate_ns=body(utimes,'static bool nsec_valid(')
+    fixture=(ROOT/'tests/linux/k3-utimes.c').read_text().replace('/* upstream utimensat validation */',validate_ns)
+    (source/'arch/k3/lib/k3-utimes.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-utimes')
+    extra.append(('k3-utimes',[start,out/'arch/k3/lib/k3-utimes.o',*native],2000000))
     devcore=(source/'drivers/base/core.c').read_text()
     link_ops=devcore[devcore.index('#define DL_MARKER_FLAGS'):devcore.index('\n}',devcore.index('#define DL_MARKER_FLAGS'))+2]+'\n'
     link_ops+=devcore[devcore.index('#define FW_DEVLINK_FLAGS_PERMISSIVE'):devcore.index('static int __init fw_devlink_setup')]
@@ -1874,6 +1880,10 @@ halt
               'fn_device_shutdown','fn_dev_vprintk_emit','fn__dev_err','fn_dev_err_probe'}),
             ('fs','fs_pin',{'fn_schedule','fn_default_wake_function','fn___wake_up_locked'},
              {'fn_pin_insert','fn_pin_remove','fn_pin_kill','fn_mnt_pin_kill','fn_group_pin_kill'}),
+            ('fs','utimes',{'fn_notify_change','fn_get_timespec64','fn_k3_flags_word_clear','fn_user_path_at'},
+             {'fn_vfs_utimes','fn_do_utimes','fn_sys_utimensat'}),
+            ('fs','stack',{'fn_arch_local_irq_save','fn_arch_local_irq_restore','fn_inode_set_ctime_to_ts'},
+             {'fn_fsstack_copy_inode_size','fn_fsstack_copy_attr_all'}),
             ('fs','attr',{'fn_send_sig','fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_flags_word_clear','fn_simple_setattr'},
              {'fn_notify_change','fn_inode_newsize_ok','fn_setattr_prepare','fn_setattr_copy','fn_setattr_should_drop_sgid'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},

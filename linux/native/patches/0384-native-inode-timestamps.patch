@@ -1,0 +1,99 @@
+--- a/include/linux/stat.h
++++ b/include/linux/stat.h
+@@ -21,6 +21,12 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++/* Linux utimensat UAPI sentinels, outside the nanosecond range. */
++#define UTIME_NOW	1073741823L
++#define UTIME_OMIT	1073741822L
++#else
+ #define UTIME_NOW	((1l << 30) - 1l)
+ #define UTIME_OMIT	((1l << 30) - 2l)
++#endif
+ 
+ #include <linux/types.h>
+--- a/fs/utimes.c
++++ b/fs/utimes.c
+@@ -6,5 +6,10 @@
+ #include <linux/syscalls.h>
+ #include <linux/uaccess.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <linux/compat.h>
++#endif
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
+ #include <asm/unistd.h>
+ #include <linux/filelock.h>
+@@ -41,5 +46,9 @@
+ 	if (times) {
+ 		if (times[0].tv_nsec == UTIME_OMIT)
++#ifdef __K3_NATIVE_T27__
++			newattrs.ia_valid = k3_flags_word_clear(newattrs.ia_valid, ATTR_ATIME);
++#else
+ 			newattrs.ia_valid &= ~ATTR_ATIME;
++#endif
+ 		else if (times[0].tv_nsec != UTIME_NOW) {
+ 			newattrs.ia_atime = times[0];
+@@ -48,5 +57,9 @@
+ 
+ 		if (times[1].tv_nsec == UTIME_OMIT)
++#ifdef __K3_NATIVE_T27__
++			newattrs.ia_valid = k3_flags_word_clear(newattrs.ia_valid, ATTR_MTIME);
++#else
+ 			newattrs.ia_valid &= ~ATTR_MTIME;
++#endif
+ 		else if (times[1].tv_nsec != UTIME_NOW) {
+ 			newattrs.ia_mtime = times[1];
+@@ -84,10 +97,22 @@
+ 	int lookup_flags = 0, error;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_at_valid(flags, false))
++#else
+ 	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))
++#endif
+ 		return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (!k3_abi_has(flags, AT_SYMLINK_NOFOLLOW))
++#else
+ 	if (!(flags & AT_SYMLINK_NOFOLLOW))
++#endif
+ 		lookup_flags |= LOOKUP_FOLLOW;
++#ifdef __K3_NATIVE_T27__
++	if (k3_abi_has(flags, AT_EMPTY_PATH))
++#else
+ 	if (flags & AT_EMPTY_PATH)
++#endif
+ 		lookup_flags |= LOOKUP_EMPTY;
+ 
+@@ -186,7 +211,15 @@
+ 			return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++		tstimes[0].tv_sec = (time64_t){ times[0].tv_sec, 0 };
++#else
+ 		tstimes[0].tv_sec = times[0].tv_sec;
++#endif
+ 		tstimes[0].tv_nsec = 1000 * times[0].tv_usec;
++#ifdef __K3_NATIVE_T27__
++		tstimes[1].tv_sec = (time64_t){ times[1].tv_sec, 0 };
++#else
+ 		tstimes[1].tv_sec = times[1].tv_sec;
++#endif
+ 		tstimes[1].tv_nsec = 1000 * times[1].tv_usec;
+ 	}
+--- a/fs/stack.c
++++ b/fs/stack.c
+@@ -70,5 +70,9 @@
+ 	inode_set_mtime_to_ts(dest, inode_get_mtime(src));
+ 	inode_set_ctime_to_ts(dest, inode_get_ctime(src));
++#ifdef __K3_NATIVE_T27__
++	dest->i_block_cells = src->i_block_cells;
++#else
+ 	dest->i_blkbits = src->i_blkbits;
++#endif
+ 	dest->i_flags = src->i_flags;
+ 	set_nlink(dest, src->i_nlink);
