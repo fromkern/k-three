@@ -727,6 +727,7 @@ int k3_verify_mm_inherit(void)
     config=set((out/'.config').read_text().splitlines())
     # A disabled provider must not be needed to relocate the enabled paths.
     optional={
+        'kernel/sys.o': [('POSIX_TIMERS','fn_update_rlimit_cpu')],
         'kernel/sched/fair.o': [('ENERGY_MODEL CPU_FREQ_GOV_SCHEDUTIL','fn_sugov_effective_cpu_perf')],
         'kernel/irq/chip.o': [('SMP','fn_irq_do_set_affinity')],
         'mm/swap.o': [('HUGETLB_PAGE','fn_free_huge_folio'),('ZONE_DEVICE','fn_free_zone_device_folio'),
@@ -1939,6 +1940,12 @@ halt
             ('lib','argv_split',{'fn_kstrndup','fn_kfree','g__ctype'},{'fn_argv_split','fn_argv_free'}),
             ('lib','klist',{'fn_k3_atomic_try_cmpxchg','fn_schedule','fn_wake_up_process'},
              {'fn_klist_next','fn_klist_prev','fn_klist_del','fn_klist_node_attached'}),
+            ('drivers/base','driver',{'fn_bus_add_driver','fn_bus_remove_driver','fn_driver_find'},
+             {'fn_driver_register','fn_driver_create_file','fn_driver_remove_file','fn_driver_add_groups','fn_driver_remove_groups'}),
+            ('drivers/base','firmware',{'fn_kobject_create_and_add'},{'fn_firmware_init','g_firmware_kobj'}),
+            ('drivers/base','container',{'fn_subsys_system_register'},{'fn_container_dev_init','g_container_subsys'}),
+            ('drivers/base','faux',{'fn_driver_register','fn_bus_register','fn_device_add'},
+             {'fn_faux_bus_init','fn_faux_device_create','fn_faux_device_destroy'}),
             ('drivers/base','syscore',{'fn_mutex_lock','fn_mutex_unlock','fn__printk','g_initcall_debug'},
              {'fn_register_syscore','fn_unregister_syscore','fn_syscore_shutdown'}),
             ('drivers/base','bus',{'fn_klist_add_tail','fn_klist_node_attached','fn_device_attach'},

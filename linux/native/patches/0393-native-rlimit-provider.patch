@@ -1,0 +1,14 @@
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -1546,4 +1546,5 @@
+ 	task_unlock(tsk->group_leader);
+ 
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_POSIX_TIMERS)
+ 	/*
+ 	 * RLIMIT_CPU handling. Arm the posix CPU timer if the limit is not
+@@ -1565,4 +1566,5 @@
+ 		update_rlimit_cpu(tsk->group_leader, new_rlim->rlim_cur);
+ 	}
++#endif
+ 
+ 	return retval;

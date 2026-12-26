@@ -43,7 +43,8 @@ TARGETS = [
     'drivers/base/core.o', 'drivers/base/syscore.o', 'drivers/base/bus.o',
     'drivers/base/class.o', 'drivers/base/component.o', 'lib/klist.o',
     'drivers/base/devres.o', 'lib/usercopy.o', 'lib/kobject.o', 'lib/kobject_uevent.o',
-    'drivers/base/init.o', 'drivers/base/map.o', 'drivers/base/dd.o', 'drivers/char/random.o', 'arch/k3/lib/random_linux.o',
+    'drivers/base/driver.o', 'drivers/base/firmware.o', 'drivers/base/container.o', 'drivers/base/faux.o',
+    'mm/folio-compat.o', 'kernel/time/timer_list.o', 'drivers/base/init.o', 'drivers/base/map.o', 'drivers/base/dd.o', 'drivers/char/random.o', 'arch/k3/lib/random_linux.o',
 ]
 
 
