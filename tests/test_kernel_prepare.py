@@ -1401,6 +1401,13 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    splice=(source/'fs/splice.c').read_text()
+    methods=''.join(body(splice,sig) for sig in ('static bool k3_splice_decode(',
+                     'static noinline void pipe_clear_nowait(', 'static int splice_from_pipe_feed('))
+    fixture=(ROOT/'tests/linux/k3-splice.c').read_text().replace('/* upstream splice feed */',methods)
+    (source/'arch/k3/lib/k3-splice.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-splice')
+    extra.append(('k3-splice',[start,out/'arch/k3/lib/k3-splice.o',*native],2000000))
     xatree=(source/'lib/xarray.c').read_text()
     walk=body(xatree,'static inline unsigned int xa_lock_type(')
     walk+=xatree[xatree.index('static inline bool xa_track_free('):xatree.index('static inline void node_mark_all(')]
@@ -1929,6 +1936,9 @@ halt
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},
              {'fn_sys_setxattrat','fn_sys_getxattrat','fn___vfs_getxattr','fn_simple_xattrs_init','fn_simple_xattr_set'}),
+            ('fs','splice',{'fn_import_iovec','fn_k3_s54_combine','fn_k3_task_flags_clear','fn_rw_verify_area','fn_pipe_double_lock'},
+             {'fn_iter_file_splice_write','fn_copy_splice_read','fn_do_splice_direct','fn_splice_file_to_pipe',
+              'fn_sys_vmsplice','fn_sys_splice','fn_sys_tee','g_page_cache_pipe_buf_ops'}),
             ('lib','xarray',{'fn_bitmap_empty','fn_find_next_bit','fn_k3_flags_word_clear','fn_radix_tree_node_rcu_free','g_radix_tree_node_cachep'},
              {'fn_xas_find','fn_xas_load','fn_xas_find_marked','fn___xas_next','fn___xas_prev','fn_xas_store','fn___xa_alloc_cyclic'}),
             ('fs','attr',{'fn_send_sig','fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_flags_word_clear','fn_simple_setattr'},

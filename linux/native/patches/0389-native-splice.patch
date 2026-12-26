@@ -1,0 +1,406 @@
+--- a/include/linux/splice.h
++++ b/include/linux/splice.h
+@@ -15,4 +15,11 @@
+  * Flags passed in from splice/tee/vmsplice
+  */
++#ifdef __K3_NATIVE_T27__
++/* Private selectors. The three syscall wrappers decode the UAPI. */
++#define SPLICE_F_MOVE     (1U << 0)
++#define SPLICE_F_NONBLOCK (1U << 1)
++#define SPLICE_F_MORE     (1U << 2)
++#define SPLICE_F_GIFT     (1U << 3)
++#else
+ #define SPLICE_F_MOVE	(0x01)	/* move pages instead of copying */
+ #define SPLICE_F_NONBLOCK (0x02) /* don't block on the pipe splicing (but */
+@@ -21,4 +28,5 @@
+ #define SPLICE_F_MORE	(0x04)	/* expect more data */
+ #define SPLICE_F_GIFT	(0x08)	/* pages passed in are a gift */
++#endif
+ 
+ #define SPLICE_F_ALL (SPLICE_F_MOVE|SPLICE_F_NONBLOCK|SPLICE_F_MORE|SPLICE_F_GIFT)
+--- a/fs/splice.c
++++ b/fs/splice.c
+@@ -34,9 +34,30 @@
+ #include <linux/security.h>
+ #include <linux/gfp.h>
++#ifdef CONFIG_NET
+ #include <linux/net.h>
+ #include <linux/socket.h>
++#endif
+ #include <linux/sched/signal.h>
+ 
+ #include "internal.h"
++
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#include <asm/k3_libfs.h>
++
++/* Keep the four published splice selectors at the syscall boundary. */
++static bool k3_splice_decode(unsigned int *flags)
++{
++	unsigned int raw = *flags;
++
++	if (raw > 15)
++		return false;
++	*flags = (raw % 2) * SPLICE_F_MOVE +
++		 (raw / 2 % 2) * SPLICE_F_NONBLOCK +
++		 (raw / 4 % 2) * SPLICE_F_MORE +
++		 (raw / 8) * SPLICE_F_GIFT;
++	return true;
++}
++#endif
+ 
+ /*
+@@ -48,4 +69,8 @@
+ static noinline void pipe_clear_nowait(struct file *file)
+ {
++#ifdef __K3_NATIVE_T27__
++	/* The two mode words share one UP interrupt exclusion window. */
++	k3_fmode_replace(&file->f_mode, FMODE_NOWAIT, (fmode_t){ });
++#else
+ 	fmode_t fmode = READ_ONCE(file->f_mode);
+ 
+@@ -54,4 +79,5 @@
+ 			break;
+ 	} while (!try_cmpxchg(&file->f_mode, &fmode, fmode & ~FMODE_NOWAIT));
++#endif
+ }
+ 
+@@ -110,5 +136,9 @@
+ {
+ 	put_page(buf->page);
++#ifdef __K3_NATIVE_T27__
++	buf->flags = k3_flags_word_clear(buf->flags, PIPE_BUF_FLAG_LRU);
++#else
+ 	buf->flags &= ~PIPE_BUF_FLAG_LRU;
++#endif
+ }
+ 
+@@ -471,5 +501,9 @@
+ 		sd->num_spliced += ret;
+ 		sd->len -= ret;
++#ifdef __K3_NATIVE_T27__
++		sd->pos = k3_pos_advance(sd->pos, ret);
++#else
+ 		sd->pos += ret;
++#endif
+ 		sd->total_len -= ret;
+ 
+@@ -636,7 +670,7 @@
+ 		.flags = flags,
+ 		.pos = *ppos,
+-		.u.file = out,
+ 	};
+ 
++	sd.u.file = out;
+ 	pipe_lock(pipe);
+ 	ret = __splice_from_pipe(pipe, &sd, actor);
+@@ -668,5 +702,4 @@
+ 		.flags = flags,
+ 		.pos = *ppos,
+-		.u.file = out,
+ 	};
+ 	int nbufs = pipe->max_usage;
+@@ -674,4 +707,5 @@
+ 	ssize_t ret;
+ 
++	sd.u.file = out;
+ 	if (!out->f_op->write_iter)
+ 		return -EINVAL;
+@@ -882,5 +916,9 @@
+ 		if (remain && pipe_occupancy(pipe->head, tail) > 0)
+ 			msg.msg_flags |= MSG_MORE;
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(out->f_flags, O_NONBLOCK))
++#else
+ 		if (out->f_flags & O_NONBLOCK)
++#endif
+ 			msg.msg_flags |= MSG_DONTWAIT;
+ 
+@@ -963,5 +1001,9 @@
+ 	unsigned int p_space;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!(k3_fmode_has(&in->f_mode, FMODE_READ))))
++#else
+ 	if (unlikely(!(in->f_mode & FMODE_READ)))
++#endif
+ 		return -EBADF;
+ 	if (!len)
+@@ -970,5 +1012,10 @@
+ 	/* Don't try to read more the pipe has space for. */
+ 	p_space = pipe->max_usage - pipe_buf_usage(pipe);
++#ifdef __K3_NATIVE_T27__
++	if (p_space <= MAX_RW_COUNT / PAGE_SIZE)
++		len = min_t(size_t, len, p_space * PAGE_SIZE);
++#else
+ 	len = min_t(size_t, len, p_space << PAGE_SHIFT);
++#endif
+ 
+ 	if (unlikely(len > MAX_RW_COUNT))
+@@ -981,5 +1028,9 @@
+ 	 * buffer, copy into it and splice that into the pipe.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if ((k3_abi_has(in->f_flags, O_DIRECT)) || IS_DAX(in->f_mapping->host))
++#else
+ 	if ((in->f_flags & O_DIRECT) || IS_DAX(in->f_mapping->host))
++#endif
+ 		return copy_splice_read(in, ppos, pipe, len, flags);
+ 	return in->f_op->splice_read(in, ppos, pipe, len, flags);
+@@ -1041,5 +1092,9 @@
+ 	 * for that!
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!(k3_fmode_has(&in->f_mode, FMODE_LSEEK))))
++#else
+ 	if (unlikely(!(in->f_mode & FMODE_LSEEK)))
++#endif
+ 		return -EINVAL;
+ 
+@@ -1072,5 +1127,9 @@
+ 	/* Don't block on output, we have to drain the direct pipe. */
+ 	flags = sd->flags;
++#ifdef __K3_NATIVE_T27__
++	sd->flags = k3_flags_word_clear(sd->flags, SPLICE_F_NONBLOCK);
++#else
+ 	sd->flags &= ~SPLICE_F_NONBLOCK;
++#endif
+ 
+ 	/*
+@@ -1099,5 +1158,9 @@
+ 		 */
+ 		if (read_len >= len && !more)
++#ifdef __K3_NATIVE_T27__
++			sd->flags = k3_flags_word_clear(sd->flags, SPLICE_F_MORE);
++#else
+ 			sd->flags &= ~SPLICE_F_MORE;
++#endif
+ 
+ 		/*
+@@ -1117,5 +1180,9 @@
+ 
+ 		if (ret < read_len) {
++#ifdef __K3_NATIVE_T27__
++			sd->pos = k3_pos_advance(prev_pos, ret);
++#else
+ 			sd->pos = prev_pos + ret;
++#endif
+ 			goto out_release;
+ 		}
+@@ -1193,5 +1260,4 @@
+ 		.flags		= flags,
+ 		.pos		= *ppos,
+-		.u.file		= out,
+ 		.splice_eof	= direct_file_splice_eof,
+ 		.opos		= opos,
+@@ -1199,8 +1265,17 @@
+ 	ssize_t ret;
+ 
++	sd.u.file = out;
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!(k3_fmode_has(&out->f_mode, FMODE_WRITE))))
++#else
+ 	if (unlikely(!(out->f_mode & FMODE_WRITE)))
++#endif
+ 		return -EBADF;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(k3_abi_has(out->f_flags, O_APPEND)))
++#else
+ 	if (unlikely(out->f_flags & O_APPEND))
++#endif
+ 		return -EINVAL;
+ 
+@@ -1311,6 +1386,11 @@
+ 	ssize_t ret;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!(k3_fmode_has(&in->f_mode, FMODE_READ)) ||
++		     !(k3_fmode_has(&out->f_mode, FMODE_WRITE))))
++#else
+ 	if (unlikely(!(in->f_mode & FMODE_READ) ||
+ 		     !(out->f_mode & FMODE_WRITE)))
++#endif
+ 		return -EBADF;
+ 
+@@ -1326,5 +1406,10 @@
+ 			return -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(in->f_flags, O_NONBLOCK) ||
++		    k3_abi_has(out->f_flags, O_NONBLOCK))
++#else
+ 		if ((in->f_flags | out->f_flags) & O_NONBLOCK)
++#endif
+ 			flags |= SPLICE_F_NONBLOCK;
+ 
+@@ -1334,5 +1419,9 @@
+ 			return -ESPIPE;
+ 		if (off_out) {
++#ifdef __K3_NATIVE_T27__
++			if (!(k3_fmode_has(&out->f_mode, FMODE_PWRITE)))
++#else
+ 			if (!(out->f_mode & FMODE_PWRITE))
++#endif
+ 				return -EINVAL;
+ 			offset = *off_out;
+@@ -1341,5 +1430,9 @@
+ 		}
+ 
++#ifdef __K3_NATIVE_T27__
++		if (unlikely(k3_abi_has(out->f_flags, O_APPEND)))
++#else
+ 		if (unlikely(out->f_flags & O_APPEND))
++#endif
+ 			return -EINVAL;
+ 
+@@ -1348,5 +1441,9 @@
+ 			return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(in->f_flags, O_NONBLOCK))
++#else
+ 		if (in->f_flags & O_NONBLOCK)
++#endif
+ 			flags |= SPLICE_F_NONBLOCK;
+ 
+@@ -1363,5 +1460,9 @@
+ 			return -ESPIPE;
+ 		if (off_in) {
++#ifdef __K3_NATIVE_T27__
++			if (!(k3_fmode_has(&in->f_mode, FMODE_PREAD)))
++#else
+ 			if (!(in->f_mode & FMODE_PREAD))
++#endif
+ 				return -EINVAL;
+ 			offset = *off_in;
+@@ -1374,5 +1475,9 @@
+ 			return ret;
+ 
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(out->f_flags, O_NONBLOCK))
++#else
+ 		if (out->f_flags & O_NONBLOCK)
++#endif
+ 			flags |= SPLICE_F_NONBLOCK;
+ 
+@@ -1463,5 +1568,9 @@
+ 		int i, n;
+ 
++#ifdef __K3_NATIVE_T27__
++		left = iov_iter_get_pages2(from, pages, ULONG_MAX, 16, &start);
++#else
+ 		left = iov_iter_get_pages2(from, pages, ~0UL, 16, &start);
++#endif
+ 		if (left <= 0) {
+ 			ret = left;
+@@ -1511,8 +1620,8 @@
+ 		.total_len = iov_iter_count(iter),
+ 		.flags = flags,
+-		.u.data = iter
+ 	};
+ 	ssize_t ret = 0;
+ 
++	sd.u.data = iter;
+ 	if (!pipe)
+ 		return -EBADF;
+@@ -1590,5 +1699,9 @@
+ 	int type;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!k3_splice_decode(&flags)))
++#else
+ 	if (unlikely(flags & ~SPLICE_F_ALL))
++#endif
+ 		return -EINVAL;
+ 
+@@ -1596,7 +1709,15 @@
+ 	if (fd_empty(f))
+ 		return -EBADF;
++#ifdef __K3_NATIVE_T27__
++	if (k3_fmode_has(&fd_file(f)->f_mode, FMODE_WRITE))
++#else
+ 	if (fd_file(f)->f_mode & FMODE_WRITE)
++#endif
+ 		type = ITER_SOURCE;
++#ifdef __K3_NATIVE_T27__
++	else if (k3_fmode_has(&fd_file(f)->f_mode, FMODE_READ))
++#else
+ 	else if (fd_file(f)->f_mode & FMODE_READ)
++#endif
+ 		type = ITER_DEST;
+ 	else
+@@ -1626,5 +1747,9 @@
+ 		return 0;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!k3_splice_decode(&flags)))
++#else
+ 	if (unlikely(flags & ~SPLICE_F_ALL))
++#endif
+ 		return -EINVAL;
+ 
+@@ -1821,6 +1946,14 @@
+ 			 * prevent multiple steals of this page.
+ 			 */
++#ifdef __K3_NATIVE_T27__
++			obuf->flags = k3_flags_word_clear(obuf->flags, PIPE_BUF_FLAG_GIFT);
++#else
+ 			obuf->flags &= ~PIPE_BUF_FLAG_GIFT;
++#endif
++#ifdef __K3_NATIVE_T27__
++			obuf->flags = k3_flags_word_clear(obuf->flags, PIPE_BUF_FLAG_CAN_MERGE);
++#else
+ 			obuf->flags &= ~PIPE_BUF_FLAG_CAN_MERGE;
++#endif
+ 
+ 			obuf->len = len;
+@@ -1938,6 +2071,14 @@
+ 		 * multiple steals of this page.
+ 		 */
++#ifdef __K3_NATIVE_T27__
++		obuf->flags = k3_flags_word_clear(obuf->flags, PIPE_BUF_FLAG_GIFT);
++#else
+ 		obuf->flags &= ~PIPE_BUF_FLAG_GIFT;
++#endif
++#ifdef __K3_NATIVE_T27__
++		obuf->flags = k3_flags_word_clear(obuf->flags, PIPE_BUF_FLAG_CAN_MERGE);
++#else
+ 		obuf->flags &= ~PIPE_BUF_FLAG_CAN_MERGE;
++#endif
+ 
+ 		if (obuf->len > len)
+@@ -1976,6 +2117,11 @@
+ 	ssize_t ret = -EINVAL;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!(k3_fmode_has(&in->f_mode, FMODE_READ)) ||
++		     !(k3_fmode_has(&out->f_mode, FMODE_WRITE))))
++#else
+ 	if (unlikely(!(in->f_mode & FMODE_READ) ||
+ 		     !(out->f_mode & FMODE_WRITE)))
++#endif
+ 		return -EBADF;
+ 
+@@ -1985,5 +2131,10 @@
+ 	 */
+ 	if (ipipe && opipe && ipipe != opipe) {
++#ifdef __K3_NATIVE_T27__
++		if (k3_abi_has(in->f_flags, O_NONBLOCK) ||
++		    k3_abi_has(out->f_flags, O_NONBLOCK))
++#else
+ 		if ((in->f_flags | out->f_flags) & O_NONBLOCK)
++#endif
+ 			flags |= SPLICE_F_NONBLOCK;
+ 
+@@ -2001,5 +2152,9 @@
+ SYSCALL_DEFINE4(tee, int, fdin, int, fdout, size_t, len, unsigned int, flags)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(!k3_splice_decode(&flags)))
++#else
+ 	if (unlikely(flags & ~SPLICE_F_ALL))
++#endif
+ 		return -EINVAL;
+ 
