@@ -1,0 +1,14 @@
+--- a/include/linux/export.h
++++ b/include/linux/export.h
+@@ -39,5 +39,10 @@
+ 	.previous
+ 
+-#if defined(__DISABLE_EXPORTS)
++/* The static K3 image has no module loader. Keep all linked definitions,
++ * but do not emit the binary .export_symbol records for this configuration.
++ * A module-enabled build must still process the real export metadata. */
++#if defined(__DISABLE_EXPORTS) || \
++	(defined(__K3_NATIVE_T27__) && defined(CONFIG_K3) && !defined(CONFIG_MODULES) && \
++	 !defined(__GENKSYMS__) && !defined(__GENDWARFKSYMS__))
+ 
+ /*

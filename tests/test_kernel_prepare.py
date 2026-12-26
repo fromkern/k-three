@@ -5,7 +5,7 @@
 The full prepare exit is reported independently, never converted into success.
 """
 from pathlib import Path
-import argparse,json,os,random,re,subprocess,sys
+import argparse,json,os,random,re,shlex,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
 def allocator_probe(src):
     """Use production page allocator functions with fixture-owned page arrays."""
@@ -1847,6 +1847,9 @@ halt
              {'fn_sys_select','fn_sys_pselect6','fn_sys_poll','fn_sys_ppoll','fn_poll_select_set_timeout','fn_select_estimate_accuracy'}),
             ('fs','bad_inode',{'fn___remove_inode_hash','fn_k3_flags_word_clear','fn_simple_inode_init_ts','fn_unlock_new_inode'},
              {'fn_make_bad_inode','fn_is_bad_inode','fn_iget_failed'}),
+            ('lib','argv_split',{'fn_kstrndup','fn_kfree','g__ctype'},{'fn_argv_split','fn_argv_free'}),
+            ('fs','fs_pin',{'fn_schedule','fn_default_wake_function','fn___wake_up_locked'},
+             {'fn_pin_insert','fn_pin_remove','fn_pin_kill','fn_mnt_pin_kill','fn_group_pin_kill'}),
             ('fs','attr',{'fn_send_sig','fn_k3_s54_compare','fn_k3_s54_from_magnitude','fn_k3_flags_word_clear','fn_simple_setattr'},
              {'fn_notify_change','fn_inode_newsize_ok','fn_setattr_prepare','fn_setattr_copy','fn_setattr_should_drop_sgid'}),
             ('fs','readdir',{'fn_raw_copy_to_user','fn_k3_time_encode_le64','fn_k3_wire_get','fn_fdget_pos'},
@@ -2123,6 +2126,16 @@ halt
             ('kernel/printk','printk_safe',{'fn_vprintk_default','fn_nmi_count','fn_k3_atomic_inc'},
              {'fn_vprintk','fn___printk_safe_enter','fn___printk_safe_exit'})):
             obj=build_unit(directory,unit)
+            if unit=='argv_split':
+                # Reuse Kbuild's real includes without replacing the object's dependency file.
+                saved=(out/'lib/.argv_split.o.cmd').read_text().splitlines()[0]
+                argv=shlex.split(saved.split(':=',1)[1])
+                cpp=[arg for arg in argv[:argv.index('-c')] if not arg.startswith('-Wp,-MMD,')]
+                for modules in (False,True):
+                    result=run([*cpp,*(['-DCONFIG_MODULES=1'] if modules else []),
+                                '-E','-P',source/'lib/argv_split.c'],'exports-'+str(modules))
+                    if result.stdout.count('.export_symbol')!=(2 if modules else 0):
+                        raise ValueError('unexpected T27 export selection')
             requires(obj,deps)
             if directory=='fs' and unit=='init':
                 if any(r['symbol']=='fn_k3_wire_put' for r in obj['relocations']):
