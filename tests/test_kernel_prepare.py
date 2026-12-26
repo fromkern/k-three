@@ -1402,6 +1402,14 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    dump_text=(source/'lib/hexdump.c').read_text()
+    formatter=''.join(body(dump_text,sig) for sig in ('int hex2bin(', 'char *bin2hex(', 'int hex_dump_to_buffer('))
+    formatter+=body((source/'lib/seq_buf.c').read_text(),'static bool seq_buf_can_fit(')
+    fixture=(ROOT/'tests/linux/k3-hex-seq.c').read_text().replace('/* upstream hex and sequence buffer functions */',formatter)
+    (source/'arch/k3/lib/k3-hex-seq.c').write_text(fixture)
+    build_unit('lib','hex_tables')
+    build_unit('arch/k3/lib','k3-hex-seq')
+    extra.append(('k3-hex-seq',[start,out/'arch/k3/lib/k3-hex-seq.o',out/'lib/hex_tables.o',*native],2000000))
     (source/'arch/k3/lib/k3-mount-ids.c').write_bytes((ROOT/'tests/linux/k3-mount-ids.c').read_bytes())
     build_unit('arch/k3/lib','k3-mount-ids')
     extra.append(('k3-mount-ids',[start,out/'arch/k3/lib/k3-mount-ids.o',*native],2000000))
@@ -1907,7 +1915,11 @@ halt
              {'fn_ramfs_nommu_expand_for_mapping','g_ramfs_file_operations','g_ramfs_file_inode_operations'}),
             ('lib','debug_locks',{'fn_console_verbose','fn_arch_local_irq_save'},
              {'g_debug_locks','g_debug_locks_silent','fn_debug_locks_off'}),
-            ('lib','hex_tables',set(),{'g_hex_asc','g_hex_asc_upper'}),
+            ('lib','hex_tables',set(),{'g_hex_asc','g_hex_asc_upper','fn_hex_to_bin'}),
+            ('lib','hexdump',{'fn__printk','fn_hex_to_bin','g_hex_asc'},
+             {'fn_hex2bin','fn_bin2hex','fn_hex_dump_to_buffer','fn_print_hex_dump'}),
+            ('lib','seq_buf',{'fn_hex_dump_to_buffer','fn_vsnprintf','fn_seq_write','fn_mangle_path','g_hex_asc'},
+             {'fn_seq_buf_printf','fn_seq_buf_puts','fn_seq_buf_putc','fn_seq_buf_putmem_hex','fn_seq_buf_hex_dump'}),
             ('lib','lockref',{'fn_preempt_disable','fn_preempt_enable'},
              {'fn_lockref_get','fn_lockref_put_or_lock','fn_lockref_get_not_dead'}),
             ('fs','filesystems',{'fn_synchronize_rcu','fn_strchr'},
