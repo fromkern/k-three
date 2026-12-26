@@ -1402,6 +1402,14 @@ halt
     (source/'arch/k3/lib/k3-timer-list.c').write_text(fixture.replace('/* timer limits */',limits))
     build_unit('arch/k3/lib','k3-timer-list')
     extra.append(('k3-timer-list',[start,out/'arch/k3/lib/k3-timer-list.o',*native],2000000))
+    uuid_source=(source/'lib/uuid.c').read_text()
+    uuid_ops=uuid_source[uuid_source.index('const u8 guid_index'):uuid_source.index('/**\n * generate_random_uuid')]
+    uuid_ops+=''.join(body(uuid_source,sig) for sig in ('static void k3_uuid_version4(', 'bool uuid_is_valid(',
+        'static int __uuid_parse(', 'int guid_parse(', 'int uuid_parse('))
+    fixture=(ROOT/'tests/linux/k3-uuid-wire.c').read_text().replace('/* upstream UUID parser and version fields */',uuid_ops)
+    (source/'arch/k3/lib/k3-uuid-wire.c').write_text(fixture)
+    build_unit('arch/k3/lib','k3-uuid-wire')
+    extra.append(('k3-uuid-wire',[start,out/'arch/k3/lib/k3-uuid-wire.o',out/'lib/ctype.o',out/'lib/hex_tables.o',*native],2000000))
     remap_source=(source/'fs/remap_range.c').read_text()
     remap_helpers=''.join(body(remap_source,sig) for sig in (
         'static bool k3_remap_negative(', 'static bool k3_remap_end(',
@@ -2029,6 +2037,8 @@ halt
              {'fn_sg_alloc_table','fn_sg_free_table','fn_sg_nents_for_len','fn_extract_iter_to_sg'}),
             ('fs','remap_range',{'fn_k3_s54_combine','fn_k3_s54_compare','fn_k3_wire_get','fn_k3_wire_put'},
              {'fn_vfs_clone_file_range','fn_vfs_dedupe_file_range','fn_vfs_dedupe_file_range_one'}),
+            ('lib','uuid',{'fn_hex_to_bin','fn_k3_get_random_octets','g__ctype'},
+             {'fn_uuid_is_valid','fn_guid_parse','fn_uuid_parse','fn_generate_random_uuid','fn_generate_random_guid'}),
             ('fs','pnode',{'fn_k3_flags_word_clear','fn_mnt_release_group_id','fn_copy_tree','g_mount_lock'},
              {'fn_propagate_mnt','fn_propagate_umount','fn_change_mnt_propagation','fn_bulk_make_private'}),
             ('fs','xattr',{'fn_k3_u54_muladd_shr','fn_k3_wire_get','fn_cap_inode_setxattr','fn_rb_erase','fn_rb_insert_color'},

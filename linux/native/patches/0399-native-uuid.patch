@@ -1,0 +1,100 @@
+--- a/include/linux/uuid.h
++++ b/include/linux/uuid.h
+@@ -13,4 +13,20 @@
+ #include <linux/uuid_types.h>
+ 
++#ifdef __K3_NATIVE_T27__
++/* External octet order is independent of native trit shifts. */
++#define GUID_INIT(a, b, c, d0, d1, d2, d3, d4, d5, d6, d7)			\
++((guid_t)								\
++{{ (a) % 256, ((a) / 256UL) % 256, ((a) / 65536UL) % 256, ((a) / 16777216UL) % 256, \
++   (b) % 256, ((b) / 256UL) % 256,					\
++   (c) % 256, ((c) / 256UL) % 256,					\
++   (d0), (d1), (d2), (d3), (d4), (d5), (d6), (d7) }})
++
++#define UUID_INIT(a, b, c, d0, d1, d2, d3, d4, d5, d6, d7)			\
++((uuid_t)								\
++{{ ((a) / 16777216UL) % 256, ((a) / 65536UL) % 256, ((a) / 256UL) % 256, (a) % 256, \
++   ((b) / 256UL) % 256, (b) % 256,					\
++   ((c) / 256UL) % 256, (c) % 256,					\
++   (d0), (d1), (d2), (d3), (d4), (d5), (d6), (d7) }})
++#else
+ #define GUID_INIT(a, b, c, d0, d1, d2, d3, d4, d5, d6, d7)			\
+ ((guid_t)								\
+@@ -26,4 +42,5 @@
+    ((c) >> 8) & 0xff, (c) & 0xff,					\
+    (d0), (d1), (d2), (d3), (d4), (d5), (d6), (d7) }})
++#endif
+ 
+ extern const guid_t guid_null;
+--- a/lib/uuid.c
++++ b/lib/uuid.c
+@@ -7,4 +7,7 @@
+  */
+ 
++#if defined(__K3_NATIVE_T27__) && !defined(CONFIG_MODULES)
++#define __DISABLE_EXPORTS
++#endif
+ #include <linux/kernel.h>
+ #include <linux/ctype.h>
+@@ -31,4 +34,37 @@
+  * useful for other kernel drivers.
+  */
++#ifdef __K3_NATIVE_T27__
++static void k3_uuid_version4(unsigned char *bytes, unsigned int version_index)
++{
++	bytes[version_index] = 64 + bytes[version_index] % 16;
++	bytes[8] = 128 + bytes[8] % 64;
++}
++
++void generate_random_uuid(unsigned char uuid[16])
++{
++	k3_get_random_octets(uuid, 16);
++	k3_uuid_version4(uuid, 6);
++}
++EXPORT_SYMBOL(generate_random_uuid);
++
++void generate_random_guid(unsigned char guid[16])
++{
++	k3_get_random_octets(guid, 16);
++	k3_uuid_version4(guid, 7);
++}
++EXPORT_SYMBOL(generate_random_guid);
++
++void guid_gen(guid_t *lu)
++{
++	generate_random_guid((unsigned char *)lu->b);
++}
++EXPORT_SYMBOL_GPL(guid_gen);
++
++void uuid_gen(uuid_t *bu)
++{
++	generate_random_uuid((unsigned char *)bu->b);
++}
++EXPORT_SYMBOL_GPL(uuid_gen);
++#else
+ void generate_random_uuid(unsigned char uuid[16])
+ {
+@@ -73,4 +109,5 @@
+ }
+ EXPORT_SYMBOL_GPL(uuid_gen);
++#endif
+ 
+ /**
+@@ -112,8 +149,16 @@
+ 
+ 	for (i = 0; i < 16; i++) {
++#ifdef __K3_NATIVE_T27__
++		unsigned int pos = si[i].octets[0];
++		int hi = hex_to_bin(uuid[pos]);
++		int lo = hex_to_bin(uuid[pos + 1]);
++
++		b[ei[i].octets[0]].octets[0] = hi * 16 + lo;
++#else
+ 		int hi = hex_to_bin(uuid[si[i] + 0]);
+ 		int lo = hex_to_bin(uuid[si[i] + 1]);
+ 
+ 		b[ei[i]] = (hi << 4) | lo;
++#endif
+ 	}
+ 
