@@ -2,6 +2,7 @@
 #include <linux/base64.h>
 #include <linux/earlycpio.h>
 #include <linux/string.h>
+#include <linux/io.h>
 
 /* One uncompressed newc entry with a mixed-case hex field, a four-byte
  * aligned payload and a final pad octet. Test offsets from the archive
@@ -11,6 +12,39 @@ static const char header[] =
     "070701" "000000aB" "000081A4" "00000000" "00000000" "00000001"
     "00000000" "00000003" "00000000" "00000000" "00000000" "00000000"
     "00000004" "00000000";
+
+static int check_bulk_io(void)
+{
+    int source[] = { -3812798742493L, -1, 0, 256, 3812798742493L };
+    int cells[7];
+    int readback[5];
+    unsigned char bytes[] = { 1, 2, 3, 4, 255, 255, 255, 255 };
+    unsigned char result[8];
+
+    memset_io(cells, -9, 7);
+    memcpy_toio(cells + 1, source, 5);
+    memcpy_fromio(readback, cells + 1, 5);
+    for (int i = 0; i < 5; i++)
+        if (readback[i] != source[i])
+            return 9;
+    if (cells[0] != -9 || cells[6] != -9)
+        return 10;
+    __iowrite32_copy(cells, bytes, 2);
+    if (cells[0] != 67305985 || cells[1] != 4294967295UL || cells[2] != -1)
+        return 11;
+    __ioread32_copy(result, cells, 2);
+    if (memcmp(result, bytes, 8))
+        return 12;
+    __iowrite64_copy(cells + 3, bytes, 1);
+    if (cells[3] != cells[0] || cells[4] != cells[1] || cells[5] != source[4])
+        return 13;
+    memset_io(NULL, 3, 0);
+    memcpy_toio(NULL, NULL, 0);
+    memcpy_fromio(NULL, NULL, 0);
+    __ioread32_copy(NULL, NULL, 0);
+    __iowrite64_copy(NULL, NULL, 0);
+    return 0;
+}
 
 int main(void);
 int main(void)
@@ -60,5 +94,6 @@ int main(void)
         if (file.data)
             return 8;
     }
-    return 42;
+    int error = check_bulk_io();
+    return error ? error : 42;
 }

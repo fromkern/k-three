@@ -43,6 +43,7 @@ TARGETS = [
     'lib/scatterlist.o',
     'fs/remap_range.o',
     'lib/uuid.o', 'lib/earlycpio.o', 'lib/base64.o',
+    'lib/iomem_copy.o', 'lib/iomap_copy.o',
     'fs/statfs.o', 'fs/kernel_read_file.o',
     'lib/math/gcd.o', 'lib/math/lcm.o', 'lib/math/div64.o',
     'drivers/base/property.o', 'drivers/base/swnode.o',

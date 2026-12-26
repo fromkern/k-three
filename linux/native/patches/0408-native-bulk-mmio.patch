@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/io.h
++++ b/include/linux/io.h
+@@ -13,6 +13,25 @@
+ #include <asm/page.h>
+
+ struct device;
++
++#ifdef __K3_NATIVE_T27__
++/* Raw memcpy and memset use full native addressable cells. The numbered
++ * copy functions below instead move explicit little-endian octet records
++ * between RAM and consecutive single-cell 32-bit device registers.
++ */
++/* Each register transaction is one native access. Reject wrapping
++ * before the first potentially side-effecting transfer. */
++static inline void k3_check_copy_span(const volatile void *base, size_t count, size_t stride)
++{
++	unsigned long left = -1UL - (unsigned long)base;
++
++	if (count && (!stride || left < stride - 1 || count - 1 > (left - (stride - 1)) / stride))
++		__builtin_trap();
++}
++void memset_io(volatile void __iomem *addr, int value, size_t count);
++void memcpy_fromio(void *dst, const volatile void __iomem *src, size_t count);
++void memcpy_toio(volatile void __iomem *dst, const void *src, size_t count);
++#endif
+
+ #ifndef __iowrite32_copy
+ void __iowrite32_copy(void __iomem *to, const void *from, size_t count);
+--- a/lib/iomem_copy.c
++++ b/lib/iomem_copy.c
+@@ -7,7 +7,9 @@
+ #include <linux/export.h>
+ #include <linux/io.h>
+ #include <linux/types.h>
++#ifndef __K3_NATIVE_T27__
+ #include <linux/unaligned.h>
++#endif
+
+ #ifndef memset_io
+ /**
+@@ -20,6 +22,14 @@
+  */
+ void memset_io(volatile void __iomem *addr, int val, size_t count)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_check_copy_span(addr, count, 1);
++	while (count) {
++		k3_iowrite_word(val, addr);
++		addr++;
++		count--;
++	}
++#else
+ 	long qc = (u8)val;
+
+ 	qc *= ~0UL / 0xff;
+@@ -46,6 +56,7 @@
+ 		addr++;
+ 		count--;
+ 	}
++#endif
+ }
+ EXPORT_SYMBOL(memset_io);
+ #endif
+@@ -61,6 +72,17 @@
+  */
+ void memcpy_fromio(void *dst, const volatile void __iomem *src, size_t count)
+ {
++#ifdef __K3_NATIVE_T27__
++	int *cells = dst;
++
++	k3_check_copy_span(src, count, 1);
++	k3_check_copy_span(dst, count, 1);
++	while (count) {
++		*cells++ = k3_ioread_word(src);
++		src++;
++		count--;
++	}
++#else
+ 	while (count && !IS_ALIGNED((long)src, sizeof(long))) {
+ 		*(u8 *)dst = __raw_readb(src);
+ 		src++;
+@@ -88,6 +110,7 @@
+ 		dst++;
+ 		count--;
+ 	}
++#endif
+ }
+ EXPORT_SYMBOL(memcpy_fromio);
+ #endif
+@@ -103,6 +126,17 @@
+  */
+ void memcpy_toio(volatile void __iomem *dst, const void *src, size_t count)
+ {
++#ifdef __K3_NATIVE_T27__
++	const int *cells = src;
++
++	k3_check_copy_span(src, count, 1);
++	k3_check_copy_span(dst, count, 1);
++	while (count) {
++		k3_iowrite_word(*cells++, dst);
++		dst++;
++		count--;
++	}
++#else
+ 	while (count && !IS_ALIGNED((long)dst, sizeof(long))) {
+ 		__raw_writeb(*(u8 *)src, dst);
+ 		src++;
+@@ -129,6 +163,7 @@
+ 		dst++;
+ 		count--;
+ 	}
++#endif
+ }
+ EXPORT_SYMBOL(memcpy_toio);
+ #endif
+--- a/lib/iomap_copy.c
++++ b/lib/iomap_copy.c
+@@ -5,6 +5,10 @@
+
+ #include <linux/export.h>
+ #include <linux/io.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_wire.h>
++
++#endif
+
+ /**
+  * __iowrite32_copy - copy data to MMIO space, in 32-bit units
+@@ -19,12 +23,28 @@
+ #ifndef __iowrite32_copy
+ void __iowrite32_copy(void __iomem *to, const void *from, size_t count)
+ {
++#ifdef __K3_NATIVE_T27__
++	const unsigned char *src = from;
++	unsigned long value;
++
++	k3_check_copy_span(from, count, 4);
++	k3_check_copy_span(to, count, 1);
++	while (count) {
++		if (!k3_wire_get(src, 4, 0, 32, &value))
++			__builtin_trap();
++		writel(value, to);
++		src += 4;
++		to++;
++		count--;
++	}
++#else
+ 	u32 __iomem *dst = to;
+ 	const u32 *src = from;
+ 	const u32 *end = src + count;
+
+ 	while (src < end)
+ 		__raw_writel(*src++, dst++);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(__iowrite32_copy);
+ #endif
+@@ -41,12 +61,29 @@
+  */
+ void __ioread32_copy(void *to, const void __iomem *from, size_t count)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned char *dst = to;
++
++	k3_check_copy_span(from, count, 1);
++	k3_check_copy_span(to, count, 4);
++	while (count) {
++		u32 value = { };
++		if (!k3_wire_put(value.octets, 4, 0, 32, readl(from)))
++			__builtin_trap();
++		for (int i = 0; i < 4; i++)
++			dst[i] = value.octets[i];
++		from++;
++		dst += 4;
++		count--;
++	}
++#else
+ 	u32 *dst = to;
+ 	const u32 __iomem *src = from;
+ 	const u32 __iomem *end = src + count;
+
+ 	while (src < end)
+ 		*dst++ = __raw_readl(src++);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(__ioread32_copy);
+
+@@ -71,6 +108,12 @@
+ 	while (src < end)
+ 		__raw_writeq(*src++, dst++);
+ #else
++#ifdef __K3_NATIVE_T27__
++	/* As on 32-bit Linux, this API promises a block copy, never
++	 * an atomic 64-bit register operation. */
++	if (count > -1UL / 2)
++		__builtin_trap();
++#endif
+ 	__iowrite32_copy(to, from, count * 2);
+ #endif
+ }
