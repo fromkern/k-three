@@ -12,6 +12,7 @@ struct fixture {
     int err_count;
     int opened;
     int closed;
+    int reads;
     int read_error;
     int write_error;
     int close_error;
@@ -25,10 +26,14 @@ static long read_input(void *context, long fd, char *out, long count)
 {
     struct fixture *f = context;
     assert(fd == 0 || fd == 5);
+    assert(fd || count == 1);
+    f->reads++;
     if (f->read_error) return -TR_EIO;
     if (!count || !f->input[f->position]) return 0;
-    out[0] = f->input[f->position++];
-    return 1;
+    long n = 0;
+    while (n < count && n < 7 && f->input[f->position])
+        out[n++] = f->input[f->position++];
+    return n;
 }
 static long write_output(void *context, long fd, const char *text, long count)
 {
@@ -97,6 +102,7 @@ int main(void)
     reset(""); assert(!ku_app(1, env, environment, &platform, &workspace));
     assert(!strcmp(fixture.output, "HOME=/\nNATIVE=T27\n"));
     reset("one two\nthree\n"); assert(!run(2, cat));
+    assert(fixture.reads == 3); /* two short transfers and EOF */
     assert(fixture.opened == 1 && fixture.closed == 1 && !strcmp(fixture.output, fixture.input));
     reset("literal"); assert(!run(3, literal) && fixture.closed == 1);
     reset("one\ntwo\n"); assert(!run(3, head) && !strcmp(fixture.output, "one\n"));

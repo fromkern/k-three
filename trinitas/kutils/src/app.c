@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include "kutils_app.h"
-struct ku_bridge { const struct ku_platform *platform; long descriptor; };
+struct ku_bridge {
+    const struct ku_platform *platform;
+    long descriptor;
+    long next, length;
+    char input[81];
+};
 static int output(const struct ku_platform *p, long fd, const char *text)
 {
     long n = tr_strnlen(text, KU_APP_TEXT);
@@ -15,8 +20,19 @@ static int diagnostic(const struct ku_platform *p, const char *message, int stat
 static int read_character(void *context, char *c)
 {
     struct ku_bridge *b = context;
-    long result = tr_read(&b->platform->io, b->descriptor, c, 1);
-    return result < 0 ? -1 : (int)result;
+    /* Only read ahead on files opened by this applet. A command such as
+     * head must leave subsequent console input for the shell. */
+    if (!b->descriptor) {
+        long result = tr_read(&b->platform->io, 0, c, 1);
+        return result < 0 ? -1 : (int)result;
+    }
+    if (b->next == b->length) {
+        b->length = tr_read(&b->platform->io, b->descriptor, b->input, sizeof(b->input));
+        if (b->length <= 0) return b->length < 0 ? -1 : 0;
+        b->next = 0;
+    }
+    *c = b->input[b->next++];
+    return 1;
 }
 static int write_character(void *context, char c)
 {
@@ -72,6 +88,8 @@ static int streams(const char *name, int argc, char **argv,
         int result;
         bridge.platform = p;
         bridge.descriptor = 0;
+        bridge.next = 0;
+        bridge.length = 0;
         if (path && !literal_paths && path[0] == '-' && tr_strcmp(path, "-"))
             return diagnostic(p, "kutils: unsupported option\n", 2);
         if (close_needed) {
