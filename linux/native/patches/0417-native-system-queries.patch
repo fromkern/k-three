@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/kernel/sys_k3.c
++++ b/arch/k3/kernel/sys_k3.c
+@@ -7,9 +7,16 @@
+
+ #ifdef __K3_NATIVE_T27__
+ #include <linux/syscalls.h>
++#include <uapi/linux/utsname.h>
++#include <uapi/linux/sysinfo.h>
+ #include <linux/errno.h>
+ #include <asm/unistd.h>
+ #include <asm/k3_user.h>
++
++/* Native user buffers are arrays of T27 cells, without binary padding. */
++_Static_assert(sizeof(struct new_utsname) == 390, "T27 uname layout");
++_Static_assert(sizeof(struct sysinfo) == 14 && SI_LOAD_SHIFT == 16,
++               "T27 sysinfo layout");
+
+ /* TRAP #0 accepts the ordinary T27 C argument registers. The selector
+  * occupies r0 so the third argument is in r4, leaving r3 as the frame
+@@ -30,6 +37,10 @@
+             return -EINVAL;
+         return sys_open((const char __user *)regs->r1, 0, 0);
+     case __NR_close: return sys_close((unsigned int)regs->r1);
++    case __NR_uname:
++        return sys_newuname((struct new_utsname __user *)regs->r1);
++    case __NR_sysinfo:
++        return sys_sysinfo((struct sysinfo __user *)regs->r1);
+     case __NR_getpid: return sys_getpid();
+     case __NR_getppid: return sys_getppid();
+     case __NR_gettid: return sys_gettid();
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -41,6 +41,9 @@
+ #include <linux/seccomp.h>
+ #include <linux/cpu.h>
+ #include <linux/personality.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_open.h>
++#endif
+ #include <linux/ptrace.h>
+ #include <linux/fs_struct.h>
+ #include <linux/file.h>
+@@ -1334,7 +1337,12 @@
+ {
+ 	int ret = 0;
+
++#ifdef __K3_NATIVE_T27__
++	/* UNAME26 is a numeric Linux personality selector, not a trit mask. */
++	if (k3_abi_has(current->personality, UNAME26)) {
++#else
+ 	if (current->personality & UNAME26) {
++#endif
+ 		const char *rest = UTS_RELEASE;
+ 		char buf[65] = { 0 };
+ 		int ndots = 0;

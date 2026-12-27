@@ -62,10 +62,22 @@ r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
 | 5 | open | path | 0 (read only) | ignored |
 | 6 | close | descriptor | | |
 | 20 | getpid | | | |
+| 116 | sysinfo | writable 14-cell buffer | | |
+| 122 | uname | writable 390-cell buffer | | |
 
 These are the calls used by the Trinitas console profile. See the
-[native dispatcher](../../linux/arch/k3/kernel/sys_k3.c) for all routed
-selectors. A number in the UAPI header alone does not establish support.
+[native dispatcher](../../linux/arch/k3/kernel/sys_k3.c) and the
+[system query overlay](../../linux/native/patches/0417-native-system-queries.patch)
+for routed selectors. A number in the UAPI header alone does not establish support.
+
+Both queries return zero on success. `uname` writes six 65-cell strings in
+the order sysname, nodename, release, version, machine and domainname.
+`sysinfo` writes uptime in seconds, the three load averages (65536 units
+per task), total/free/shared/buffer RAM, total/free swap, thread count,
+total/free high memory and the number of cells per memory unit. Each
+field occupies one cell. Multiply memory counts by the returned unit.
+The [klibc declarations](../../trinitas/klibc/include/trlinux.h) describe
+these native layouts.
 
 The [vector](../../linux/arch/k3/kernel/entry.S) saves the seven general
 registers on the trusted kernel stack and records the original mode, SP

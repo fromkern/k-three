@@ -2,6 +2,9 @@
 #include "trklibc.h"
 #include "trlinux.h"
 
+_Static_assert(sizeof(struct tr_utsname) == 390, "T27 uname layout");
+_Static_assert(sizeof(struct tr_sysinfo) == 14, "T27 sysinfo layout");
+
 /* A Linux pointer occupies one register, including above the signed cut. */
 static long read_cells(void *context, long fd, char *buffer, long count)
 {
@@ -27,6 +30,16 @@ int tr_native_io(struct tr_io *io)
 long tr_getpid(void)
 {
     return tr_syscall(__NR_getpid, 0, 0, 0);
+}
+
+long tr_uname(struct tr_utsname *name)
+{
+    return tr_syscall(__NR_uname, (long)name, 0, 0);
+}
+
+long tr_sysinfo(struct tr_sysinfo *info)
+{
+    return tr_syscall(__NR_sysinfo, (long)info, 0, 0);
 }
 
 long tr_open_input(void *context, const char *path)
