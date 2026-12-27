@@ -59,14 +59,21 @@ def pack(items):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workdir', type=Path, required=True)
+    parser.add_argument('--processes', action='store_true', help='include fork/exec launcher and /bin/kbox')
     args = parser.parse_args()
     work = args.workdir.resolve()
     if 'CONFIG_K3_INITRAMFS=y' not in (work/'out/.config').read_text().splitlines():
         parser.error('prepare trinitas_defconfig first')
-    subprocess.run(['make', '-C', TRINITAS, 'linux-init', 'rootfs'], check=True)
-    build = TRINITAS / 'build'
-    image = json.loads((build/'linux/init.json').read_text())
-    cells, files = pack(records(build/'rootfs', image))
+    if args.processes:
+        from t27_processes import build
+        image, kbox = build(work)
+        items = list(records(work/'user/rootfs', image))
+        items.append(('/bin/kbox', stat.S_IFREG + 0o755, executable(kbox)))
+    else:
+        subprocess.run(['make', '-C', TRINITAS, 'linux-init', 'rootfs'], check=True)
+        image = json.loads((TRINITAS/'build/linux/init.json').read_text())
+        items = records(TRINITAS/'build/rootfs', image)
+    cells, files = pack(items)
     source = work/'source/arch/k3/kernel/archive.S'
     data = ('.section .init.rodata\n.global g_k3_archive\n.global g_k3_archive_end\n'
             'g_k3_archive:\n' + ''.join(f'.word {value}\n' for value in cells) +

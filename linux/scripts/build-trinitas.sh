@@ -21,15 +21,15 @@ fi
 make -j"${JOBS:-4}" build/k3cc build/k3asm build/k3vm
 python3 linux/scripts/probe-native-prepare.py --config trinitas_defconfig \
     --upstream "$upstream" --workdir "$work"
-python3 linux/scripts/make-t27-initramfs.py --workdir "$work"
 if [ "$target" = vmlinux ]; then
+    python3 linux/scripts/make-t27-initramfs.py --workdir "$work" --processes
     make -j"$JOBS" -C "$work/source" O="$work/out" ARCH=k3 \
         CC="$root/tools/k3-linux-cc" LD="$root/tools/k3-linux-ld" vmlinux
     python3 tools/k3vmlinux.py "$work/out/vmlinux" -o "$work/out/vmlinux.k3b" \
         --map "$work/out/vmlinux.map.json"
-    cp trinitas/build/linux/init.map.json "$work/out/"
     exit 0
 fi
+python3 linux/scripts/make-t27-initramfs.py --workdir "$work"
 python3 linux/scripts/audit-native-link.py --workdir "$work" --build --large-image -j "${JOBS:-4}"
 python3 linux/scripts/trace-native-boot.py --workdir "$work" --output "$work/image" --link-only
 cp trinitas/build/linux/init.map.json "$work/image/"

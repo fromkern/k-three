@@ -42,6 +42,7 @@ directory for each capture.
 python3 tests/test_trinitas_boot.py --vmlinux "$work/out/vmlinux" \
     --image "$work/out/vmlinux.k3b" --map "$work/out/vmlinux.map.json" \
     --init-map "$work/out/init.map.json" --output "$work/pty" --check-stdin
+python3 tests/test_linux_processes.py --out "$work/out" --output "$work/processes"
 ```
 
 ## Selected-object image
@@ -85,6 +86,27 @@ directory navigation, long listings, writable ramfs commands, uname,
 uptime, free and the text-only report. Files created in the guest
 disappear on VM restart.
 
+The full Kbuild profile adds `run` to the console applet dispatcher.
+Ordinary commands continue to run inside PID 1. To create a process
+and wait for it, use
+
+```sh
+pid
+run pid
+run id
+run echo hello
+run /bin/kbox cat /etc/os-release
+run false
+echo $?
+```
+
+Bare applet names select the T27X executable `/bin/kbox`. Absolute paths
+and paths starting with a dot go directly to execve. The parent waits for
+the requested PID and reports the exit code in `$?`. The child sends an
+exec failure through a close-on-exec pipe. The shell returns 127 for a
+missing executable and 126 for other exec errors. This is foreground
+execution. Job control and shell pipelines remain unsupported.
+
 ## Memory accounting
 
 This configuration registers one RAM bank of 3^14 = 4,782,969 T27 cells
@@ -106,9 +128,11 @@ temporary buffer. Neither count describes the 3^27 logical address space.
 
 ## Native records and process entry
 
-The Trinitas build compiles klibc, kinit, ksh, kutils and kfetch into
-a single word-addressed executable with a page-aligned boundary between
-immutable and mutable storage. Linux's external newc format cannot represent
+The console build compiles klibc, kinit, ksh, kutils and kfetch into
+a word-addressed executable with a page-aligned boundary between
+immutable and mutable storage. The full profile also links a separate
+command executable at the same virtual base. The process builder writes
+both sets of objects below the kernel work directory. Linux's external newc format cannot represent
 a full signed T27 instruction in one octet. The built-in T27R archive uses
 one cell per value. Files such as `/etc/os-release` use one cell per
 source UTF-8 octet. The configuration-only newc export remains separate.

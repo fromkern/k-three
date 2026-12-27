@@ -113,7 +113,9 @@ linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 build/trinity/f
 make boot-vmlinux
 ```
 
-At `ksh$ `, try `pid` and `kfetch --full`. Press Ctrl-] to stop K3VM.
+At `ksh$ `, try `pid` and `kfetch --full`. Use `run pid` to see a child
+process and its parent, or `run /bin/kbox cat /etc/os-release` to launch
+an executable by path. Press Ctrl-] to stop K3VM.
 See [Trinitas on Linux](Documentation/k3/36-trinitas-linux.md) for the
 ELF and boot verification steps, configuration limits and the earlier
 `make boot-trinitas` selected-object image.
