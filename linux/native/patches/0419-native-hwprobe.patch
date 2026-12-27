@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/kernel/sys_k3.c
++++ b/arch/k3/kernel/sys_k3.c
+@@ -10,6 +10,11 @@
+ #include <uapi/linux/utsname.h>
+ #include <uapi/linux/sysinfo.h>
+ #include <linux/errno.h>
++#include <linux/cpumask.h>
++#include <linux/uaccess.h>
++#include <asm/processor.h>
++#include <asm/page.h>
++#include <uapi/asm/k3_hwprobe.h>
+ #include <asm/unistd.h>
+ #include <uapi/asm/k3_directory.h>
+ #include <uapi/linux/limits.h>
+@@ -22,6 +27,29 @@
+
+ _Static_assert(K3_PATH_MAX == PATH_MAX && sizeof(unsigned long) == 1 &&
+                sizeof(unsigned short) == 1, "T27 directory ABI");
++
++_Static_assert(sizeof(struct k3_hwprobe_v1) == K3_HWPROBE_V1_CELLS &&
++               sizeof(K3_CPU_NAME) <= sizeof(((struct k3_hwprobe_v1 *)0)->model),
++               "K3 hardware query layout");
++
++long k3_sys_hwprobe(struct k3_hwprobe_v1 __user *dst, unsigned long cells);
++
++long k3_sys_hwprobe(struct k3_hwprobe_v1 __user *dst, unsigned long cells)
++{
++    struct k3_hwprobe_v1 info;
++
++    if (cells != sizeof(info))
++        return -EINVAL;
++    memset(&info, 0, sizeof(info));
++    memcpy(info.model, K3_CPU_NAME, sizeof(K3_CPU_NAME));
++    info.online_cpus = num_online_cpus();
++    info.word_trits = K3_CPU_TRITS;
++    info.registers = K3_CPU_REG_COUNT;
++    info.page_cells = PAGE_SIZE;
++    info.ticks_per_second = CONFIG_HZ;
++    info.instructions_per_tick = CONFIG_K3_INSTRUCTIONS_PER_TICK;
++    return copy_to_user(dst, &info, sizeof(info)) ? -EFAULT : 0;
++}
+
+ /* TRAP #0 accepts the ordinary T27 C argument registers. The selector
+  * occupies r0 so the third argument is in r4, leaving r3 as the frame
+@@ -50,6 +78,9 @@
+         return sys_getdents((unsigned int)regs->r1,
+                             (struct linux_dirent __user *)regs->r2,
+                             (unsigned int)regs->r4);
++    case __NR_k3_hwprobe:
++        return k3_sys_hwprobe((struct k3_hwprobe_v1 __user *)regs->r1,
++                              (unsigned long)regs->r2);
+     case __NR_uname:
+         return sys_newuname((struct new_utsname __user *)regs->r1);
+     case __NR_sysinfo:
+--- a/arch/k3/include/asm/unistd.h
++++ b/arch/k3/include/asm/unistd.h
+@@ -7,6 +7,9 @@
+
+ #ifndef _ASM_K3_UNISTD_H
+ #define _ASM_K3_UNISTD_H
++
++#include <uapi/asm/k3_directory.h>
++#include <uapi/asm/k3_hwprobe.h>
+
+ /* Standard Linux POSIX System Call Numbers */
+ #define __NR_restart_syscall    0
+--- a/arch/k3/include/uapi/asm/unistd.h
++++ b/arch/k3/include/uapi/asm/unistd.h
+@@ -2,5 +2,8 @@
+ #ifndef _UAPI_ASM_K3_UNISTD_H
+ #define _UAPI_ASM_K3_UNISTD_H
++
++#include <asm/k3_directory.h>
++#include <asm/k3_hwprobe.h>
+
+ #define __NR_restart_syscall            0
+ #define __NR_exit                       1

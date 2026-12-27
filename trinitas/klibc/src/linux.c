@@ -4,6 +4,7 @@
 
 _Static_assert(sizeof(struct tr_utsname) == 390, "T27 uname layout");
 _Static_assert(sizeof(struct tr_sysinfo) == 14, "T27 sysinfo layout");
+_Static_assert(sizeof(struct k3_hwprobe_v1) == K3_HWPROBE_V1_CELLS, "T27 hwprobe layout");
 
 /* A Linux pointer occupies one register, including above the signed cut. */
 static long read_cells(void *context, long fd, char *buffer, long count)
@@ -40,6 +41,11 @@ long tr_uname(struct tr_utsname *name)
 long tr_sysinfo(struct tr_sysinfo *info)
 {
     return tr_syscall(__NR_sysinfo, (long)info, 0, 0);
+}
+
+long tr_hwprobe(struct k3_hwprobe_v1 *info)
+{
+    return tr_syscall(__NR_k3_hwprobe, (long)info, sizeof(*info), 0);
 }
 
 long tr_chdir(const char *path)

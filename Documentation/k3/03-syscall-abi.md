@@ -67,11 +67,13 @@ r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
 | 122 | uname | writable 390-cell buffer | | |
 | 194 | getcwd | path buffer | capacity in cells | |
 | 195 | getdents | descriptor | record buffer | capacity in cells |
+| 205 | k3_hwprobe | writable record | record size in cells | |
 
 These are the calls used by the Trinitas console profile. See the
 [native dispatcher](../../linux/arch/k3/kernel/sys_k3.c),
-[system query overlay](../../linux/native/patches/0417-native-system-queries.patch)
-and [directory overlay](../../linux/native/patches/0418-native-directory-syscalls.patch)
+[system query overlay](../../linux/native/patches/0417-native-system-queries.patch),
+[directory overlay](../../linux/native/patches/0418-native-directory-syscalls.patch)
+and [K3 hardware query](../../linux/native/patches/0419-native-hwprobe.patch)
 for routed selectors. A number in the UAPI header alone does not establish support.
 
 The [directory UAPI](../../linux/arch/k3/include/uapi/asm/k3_directory.h)
@@ -90,6 +92,17 @@ total/free high memory and the number of cells per memory unit. Each
 field occupies one cell. Multiply memory counts by the returned unit.
 The [klibc declarations](../../trinitas/klibc/include/trlinux.h) describe
 these native layouts.
+
+`k3_hwprobe` is a K3-specific Linux syscall. Pass the exact size of
+[`struct k3_hwprobe_v1`](../../linux/arch/k3/include/uapi/asm/k3_hwprobe.h)
+in r2 (38 cells). A successful call returns zero and writes a 32-cell
+NUL-terminated CPU model followed by six scalars. These give the number
+of CPUs Linux has online, trits per word, register count, cells per page,
+kernel ticks per guest second and VM instructions per tick. Model and
+register geometry come from the K3 processor definition. The timer
+settings describe guest time and cannot measure host CPU frequency.
+The kernel returns `-EINVAL` for an unsupported size and `-EFAULT` on a
+failed copy to the caller.
 
 The [vector](../../linux/arch/k3/kernel/entry.S) saves the seven general
 registers on the trusted kernel stack and records the original mode, SP
