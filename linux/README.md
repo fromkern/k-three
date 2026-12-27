@@ -68,6 +68,11 @@ to interrupt the foreground job. **Ctrl-]** stops the VM immediately.
 Guest files disappear on restart. Use a trusted terminal, as anyone at
 the prompt controls PID 1.
 
+For [KWM](../Documentation/k3/37-framebuffer-kwm.md), run `make boot-kwm`
+from a graphical host session with Python Tk. At the guest prompt,
+`kwm --check` tests pixel readback and `kwm` opens the display.
+The readback check also works on the UART-only launcher.
+
 ## How the port works
 
 * **Source and build.** The [build script](scripts/build-trinitas.sh)
@@ -88,7 +93,7 @@ the prompt controls PID 1.
   segments to K3B before execution. ELF encodes each native cell in
   eight octets for transport.
 * **Userspace.** The [initramfs builder](scripts/make-t27-initramfs.py)
-  packages T27X executables for `/init` and `/bin/kbox` in a T27R archive.
+  packages T27X executables for `/init`, `/bin/kbox` and `/bin/kwm` in a T27R archive.
   Linux loads them through the [binary format handler](arch/k3/kernel/binfmt.c).
   User code invokes Linux via `TRAP #0`. See the [syscall ABI](../Documentation/k3/03-syscall-abi.md#native-linux-entry-and-syscalls)
   and [process entry layout](../Documentation/k3/36-trinitas-linux.md#native-records-and-process-entry).

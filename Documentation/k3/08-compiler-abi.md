@@ -72,7 +72,7 @@ sketches cannot be assumed to compile with this toolchain.
 High labels, string/global pointers, CALL targets and return addresses are encoded
 modulo 3^27 by the assembler. Use `k3asm --base ADDRESS` to place an image, and
 `k3cc --stack ADDRESS` with `k3vm/k3dbg --stack ADDRESS` to configure a high stack.
-The default stack stays at 6560. With MMIO, large low images crossing 6000..6129
+The default stack stays at 6560. With MMIO, large low images crossing 6000..6140
 must be relocated (the c_os regression uses base 10000). Signed arithmetic keeps
 its overflow behavior. Array/pointer indexing, indexed address-of and global
 field offsets form encoded addresses modulo 3^27 with a private generated

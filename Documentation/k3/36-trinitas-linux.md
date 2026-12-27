@@ -155,7 +155,8 @@ echo hello | grep hello | cat
 cat /etc/os-release | grep NAME
 ```
 
-Bare applet names select the T27X executable `/bin/kbox`. Absolute paths
+The [KWM](37-framebuffer-kwm.md) command starts `/bin/kwm` in a child
+process. Other bare applet names following `run` select `/bin/kbox`. Absolute paths
 and paths starting with a dot go directly to execve. The parent waits for
 the requested PID and reports the exit code in `$?`. A single foreground
 command normally reports exec failure over a close-on-exec pipe. With
@@ -255,8 +256,9 @@ temporary buffer. Neither count describes the 3^27 logical address space.
 The console build compiles klibc, kinit, ksh, kutils and kfetch into
 a word-addressed executable with a page-aligned boundary between
 immutable and mutable storage. The full profile also links a separate
-command executable at the same virtual base. The process builder writes
-both sets of objects below the kernel work directory. Linux's external
+command executable and the KWM desktop at the same virtual base in separate
+address spaces. The process builder writes the objects and maps below
+the kernel work directory. Linux's external
 newc format cannot represent a full signed T27 instruction in one octet.
 The built-in T27R archive uses
 one cell per value. Files such as `/etc/os-release` use one cell per
