@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/include/asm/io.h
++++ b/arch/k3/include/asm/io.h
+@@ -9,4 +9,6 @@
+ #endif
+ #include <asm/pgtable.h>
++/* Inclusive logical resource limit, measured in T27 cells. */
++#define IO_SPACE_LIMIT ((unsigned long)-1)
+ #define K3_IO_VIRTUAL_BASE 387420489UL
+ #define K3_IO_SLOTS 9
+--- a/include/linux/topology.h
++++ b/include/linux/topology.h
+@@ -210,5 +210,9 @@
+ #endif
+ #ifndef topology_ppin
++#ifdef __K3_NATIVE_T27__
++#define topology_ppin(cpu)			((void)(cpu), 0UL)
++#else
+ #define topology_ppin(cpu)			((void)(cpu), 0ull)
++#endif
+ #endif
+ #ifndef topology_sibling_cpumask
+--- a/drivers/base/topology.c
++++ b/drivers/base/topology.c
+@@ -75,5 +75,9 @@
+ static DEVICE_ATTR_RO(core_id);
+
++#ifdef __K3_NATIVE_T27__
++define_id_show_func(ppin, "0x%lx");
++#else
+ define_id_show_func(ppin, "0x%llx");
++#endif
+ static DEVICE_ATTR_ADMIN_RO(ppin);
+
+--- a/lib/logic_pio.c
++++ b/lib/logic_pio.c
+@@ -176,5 +176,5 @@
+ 		return range->hw_start + pio - range->io_start;
+
+-	return (resource_size_t)~0;
++	return (resource_size_t)-1;
+ }
+
+@@ -195,10 +195,10 @@
+ 	if (!range || range->flags == LOGIC_PIO_CPU_MMIO) {
+ 		pr_err("IO range not found or invalid\n");
+-		return ~0UL;
++		return (unsigned long)-1;
+ 	}
+ 	if (range->size < size) {
+ 		pr_err("resource size %pa cannot fit in IO range size %pa\n",
+ 		       &size, &range->size);
+-		return ~0UL;
++		return (unsigned long)-1;
+ 	}
+ 	return addr - range->hw_start + range->io_start;
+@@ -226,5 +226,5 @@
+ 	pr_err("addr %pa not registered in io_range_list\n", &addr);
+
+-	return ~0UL;
++	return (unsigned long)-1;
+ }
+
+--- a/include/linux/list_sort.h
++++ b/include/linux/list_sort.h
+@@ -7,5 +7,10 @@
+ struct list_head;
+
++#ifdef __K3_NATIVE_T27__
++/* k3cc checks the nonnull contract on the call adapter below. */
++typedef int (*list_cmp_func_t)(void *,
++#else
+ typedef int __attribute__((nonnull(2,3))) (*list_cmp_func_t)(void *,
++#endif
+ 		const struct list_head *, const struct list_head *);
+
+--- a/lib/list_sort.c
++++ b/lib/list_sort.c
+@@ -4,4 +4,11 @@
+ #include <linux/list_sort.h>
+ #include <linux/list.h>
++
++__attribute__((nonnull(1,3,4)))
++static inline int list_compare(list_cmp_func_t cmp, void *priv,
++			       const struct list_head *a, const struct list_head *b)
++{
++	return cmp(priv, a, b);
++}
+
+ /*
+@@ -18,5 +25,5 @@
+ 	for (;;) {
+ 		/* if equal, take 'a' -- important for sort stability */
+-		if (cmp(priv, a, b) <= 0) {
++		if (list_compare(cmp, priv, a, b) <= 0) {
+ 			*tail = a;
+ 			tail = &a->next;
+@@ -51,9 +58,9 @@
+ {
+ 	struct list_head *tail = head;
+-	u8 count = 0;
++	unsigned int count = 0;
+
+ 	for (;;) {
+ 		/* if equal, take 'a' -- important for sort stability */
+-		if (cmp(priv, a, b) <= 0) {
++		if (list_compare(cmp, priv, a, b) <= 0) {
+ 			tail->next = a;
+ 			a->prev = tail;
+@@ -84,6 +91,6 @@
+ 		 * routine can invoke cond_resched() periodically.
+ 		 */
+-		if (unlikely(!++count))
+-			cmp(priv, b, b);
++		if (unlikely(!(count = (count + 1) % 256)))
++			list_compare(cmp, priv, b, b);
+ 		b->prev = tail;
+ 		tail = b;
+@@ -221,5 +228,5 @@
+
+ 		/* Find the least-significant clear bit in count */
+-		for (bits = count; bits & 1; bits >>= 1)
++		for (bits = count; bits % 2; bits /= 2)
+ 			tail = &(*tail)->prev;
+ 		/* Do the indicated merge */
+--- a/include/linux/win_minmax.h
++++ b/include/linux/win_minmax.h
+@@ -9,8 +9,15 @@
+ #include <linux/types.h>
+
++/* Time and elapsed intervals wrap in the same unsigned tick domain. */
++#ifdef __K3_NATIVE_T27__
++typedef unsigned long minmax_word_t;
++#else
++typedef u32 minmax_word_t;
++#endif
++
+ /* A single data point for our parameterized min-max tracker */
+ struct minmax_sample {
+-	u32	t;	/* time measurement was taken */
+-	u32	v;	/* value measured */
++	minmax_word_t	t;	/* time measurement was taken */
++	minmax_word_t	v;	/* value measured */
+ };
+
+@@ -20,10 +27,10 @@
+ };
+
+-static inline u32 minmax_get(const struct minmax *m)
++static inline minmax_word_t minmax_get(const struct minmax *m)
+ {
+ 	return m->s[0].v;
+ }
+
+-static inline u32 minmax_reset(struct minmax *m, u32 t, u32 meas)
++static inline minmax_word_t minmax_reset(struct minmax *m, minmax_word_t t, minmax_word_t meas)
+ {
+ 	struct minmax_sample val = { .t = t, .v = meas };
+@@ -33,6 +40,6 @@
+ }
+
+-u32 minmax_running_max(struct minmax *m, u32 win, u32 t, u32 meas);
+-u32 minmax_running_min(struct minmax *m, u32 win, u32 t, u32 meas);
++minmax_word_t minmax_running_max(struct minmax *m, minmax_word_t win, minmax_word_t t, minmax_word_t meas);
++minmax_word_t minmax_running_min(struct minmax *m, minmax_word_t win, minmax_word_t t, minmax_word_t meas);
+
+ #endif
+--- a/lib/win_minmax.c
++++ b/lib/win_minmax.c
+@@ -27,8 +27,8 @@
+
+ /* As time advances, update the 1st, 2nd, and 3rd choices. */
+-static u32 minmax_subwin_update(struct minmax *m, u32 win,
++static minmax_word_t minmax_subwin_update(struct minmax *m, minmax_word_t win,
+ 				const struct minmax_sample *val)
+ {
+-	u32 dt = val->t - m->s[0].t;
++	minmax_word_t dt = val->t - m->s[0].t;
+
+ 	if (unlikely(dt > win)) {
+@@ -65,5 +65,5 @@
+
+ /* Check if new measurement updates the 1st, 2nd or 3rd choice max. */
+-u32 minmax_running_max(struct minmax *m, u32 win, u32 t, u32 meas)
++minmax_word_t minmax_running_max(struct minmax *m, minmax_word_t win, minmax_word_t t, minmax_word_t meas)
+ {
+ 	struct minmax_sample val = { .t = t, .v = meas };
+@@ -83,5 +83,5 @@
+
+ /* Check if new measurement updates the 1st, 2nd or 3rd choice min. */
+-u32 minmax_running_min(struct minmax *m, u32 win, u32 t, u32 meas)
++minmax_word_t minmax_running_min(struct minmax *m, minmax_word_t win, minmax_word_t t, minmax_word_t meas)
+ {
+ 	struct minmax_sample val = { .t = t, .v = meas };
+--- a/arch/k3/include/asm/k3_prandom.h
++++ b/arch/k3/include/asm/k3_prandom.h
+@@ -14,7 +14,7 @@
+ #define K3_PRANDOM_VALUE_UNSUPPORTED(...) ({ _Static_assert(0,"use explicit k3_prandom_* pointer/record interfaces; once and native byte adapters require a port"); 0; })
+ #define prandom_seed_state(...) K3_PRANDOM_VALUE_UNSUPPORTED(__VA_ARGS__)
+-#define prandom_u32_state(...) K3_PRANDOM_VALUE_UNSUPPORTED(__VA_ARGS__)
++__u32 prandom_u32_state(struct rnd_state *state);
+ #define next_pseudo_random32(...) K3_PRANDOM_VALUE_UNSUPPORTED(__VA_ARGS__)
+-#define prandom_bytes_state(...) K3_PRANDOM_VALUE_UNSUPPORTED(__VA_ARGS__)
++void prandom_bytes_state(struct rnd_state *state, void *buf, unsigned long count);
+ #define prandom_init_once(...) K3_PRANDOM_VALUE_UNSUPPORTED(__VA_ARGS__)
+ #endif
+--- a/lib/random32.c
++++ b/lib/random32.c
+@@ -41,5 +41,25 @@
+ #include <linux/bitops.h>
+ #include <linux/slab.h>
++#ifndef __K3_NATIVE_T27__
+ #include <linux/unaligned.h>
++#endif
++#ifdef __K3_NATIVE_T27__
++/* The native arch library owns the Tausworthe state and full seeding. */
++u32 prandom_u32_state(struct rnd_state *state)
++{
++	u32 out;
++
++	k3_prandom_u32_state(state, &out);
++	return out;
++}
++EXPORT_SYMBOL(prandom_u32_state);
++
++void prandom_bytes_state(struct rnd_state *state, void *buf, size_t bytes)
++{
++	k3_prandom_octets_state(state, buf, bytes);
++}
++EXPORT_SYMBOL(prandom_bytes_state);
++#else
++
+
+ /**
+@@ -126,4 +146,6 @@
+ }
+ EXPORT_SYMBOL(prandom_seed_full_state);
++
++#endif
+
+ #ifdef CONFIG_RANDOM32_SELFTEST
