@@ -409,6 +409,7 @@ $(BUILD)/math_probe_debug: tests/math_probe.c $(BUILD)/ternary_debug.o core/tern
 linux-tools-test:
 	python3 tests/test_linux_tools.py
 	python3 tests/test_t27_initramfs.py
+	python3 tests/test_k3display.py
 
 u32-runtime-test: $(BUILD)/k3asm $(BUILD)/k3vm
 	K3ASM=$(abspath $(BUILD)/k3asm) K3VM=$(abspath $(BUILD)/k3vm) python3 tests/test_u32_runtime.py
@@ -536,7 +537,7 @@ native-string-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debu
 native-boot: $(BUILD)/k3cc $(BUILD)/k3asm
 	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) python3 linux/native/boot/build.py --output $(BUILD)/native-boot
 
-.PHONY: boot-vmlinux boot-trinitas
+.PHONY: boot-vmlinux boot-trinitas boot-kwm
 VMLINUX_WORK ?= $(BUILD)/trinity/final
 # Foreground the VM in its own process group so its Ctrl-] interrupt
 # reaches the guest terminal handler without also interrupting make.
@@ -550,6 +551,12 @@ boot-vmlinux: $(BUILD)/k3vm
 	@test -f "$(VMLINUX_WORK)/out/vmlinux.k3b" || { \
 		echo 'Build first with linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 "$(VMLINUX_WORK)"' >&2; exit 1; }
 	$(call run_linux_uart,$(VMLINUX_WORK)/out/vmlinux.k3b)
+
+boot-kwm: $(BUILD)/k3vm
+	@test -f "$(VMLINUX_WORK)/out/kwm.map.json" && test -f "$(VMLINUX_WORK)/out/vmlinux.k3b" || { \
+		echo 'Build the KWM image with linux/scripts/build-trinitas.sh --vmlinux first.' >&2; exit 1; }
+	@echo 'Type kwm at ksh$$ to open the desktop. Ctrl-] stops K3VM.'
+	python3 tools/k3display.py "$(VMLINUX_WORK)/out/vmlinux.k3b"
 
 TRINITAS_WORK ?= $(BUILD)/linux-trinitas
 boot-trinitas: $(BUILD)/k3vm
