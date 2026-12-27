@@ -3,6 +3,7 @@
 """Boot the linked native Linux image and challenge PID 1 over a real PTY."""
 import argparse
 from collections import Counter
+import filecmp
 import fcntl
 import hashlib
 import json
@@ -14,6 +15,7 @@ import secrets
 import select
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 
@@ -345,6 +347,8 @@ def interact(vm, master, log, timeout, check_stdin):
     require(uart.startswith(b'Linux version 6.18.67 ') and
             b'Run /init as init process\n' in uart and
             b'Trinitas kinit (PID 1)\n' in uart, 'missing Linux /init handoff')
+    require(b'WARNING: CPU:' not in uart and b'BUG:' not in uart,
+            'kernel warning or BUG before PID 1 prompt, inspect guest.stdout')
     print('Linux reached the Trinitas prompt', flush=True)
     token = secrets.token_hex(12).encode()
     exchanges = [
@@ -409,6 +413,29 @@ def interact(vm, master, log, timeout, check_stdin):
     return bytes(uart), token.decode(), int(status[1])
 
 
+def check_vmlinux(args, names):
+    """Tie the traced K3B and kernel PCs to the actual Kbuild output."""
+    system_map = args.vmlinux.with_name('System.map')
+    addresses = {}
+    with system_map.open() as stream:
+        for line in stream:
+            address, kind, name = line.split()
+            if kind.isupper() and name in KERNEL:
+                require(name not in addresses, 'ambiguous System.map symbol ' + name)
+                addresses[name] = int(address, 16)
+    for name in KERNEL:
+        require(addresses.get(name) == names[name], 'System.map disagreement for ' + name)
+    with tempfile.TemporaryDirectory(dir=args.output) as tmp:
+        image = Path(tmp) / 'check.k3b'
+        symbols = Path(tmp) / 'check.map.json'
+        subprocess.run([sys.executable, ROOT/'tools/k3vmlinux.py', args.vmlinux,
+                        '-o', image, '--map', symbols], check=True, timeout=90)
+        require(filecmp.cmp(image, args.image, shallow=False), 'K3B differs from vmlinux')
+        require(json.loads(symbols.read_bytes()) == json.loads(args.map.read_bytes()),
+                'trace map differs from vmlinux')
+    return [('vmlinux', args.vmlinux), ('system_map', system_map)]
+
+
 def capture(args):
     names = watch_points(json.loads(args.map.read_bytes()), json.loads(args.init_map.read_bytes()))
     command = [str(ROOT / 'build/k3vm'), '--control', '--uart-terminal',
@@ -418,6 +445,13 @@ def capture(args):
     command.append(str(args.image))
     dest = args.output
     dest.mkdir(parents=True)
+    inputs = [('image', args.image), ('map', args.map), ('init_map', args.init_map)]
+    if args.vmlinux:
+        inputs.extend(check_vmlinux(args, names))
+    hashes = {}
+    for key, path in inputs:
+        with path.open('rb') as stream:
+            hashes[key + '_sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
     (dest / 'command.json').write_text(json.dumps(command, indent=2) + '\n')
     trace = dest / 'instructions.log'
     master, slave = pty.openpty()
@@ -444,9 +478,11 @@ def capture(args):
     summary['ram'] = ram_accounting(uart, args.memory_limit)
     summary.update(instructions=executed, vm_exit=vm.returncode, challenge=token,
                    trace_pcs=names, checked_stdin=args.check_stdin, uart_octets=len(uart))
-    for key, path in [('image', args.image), ('map', args.map), ('init_map', args.init_map)]:
+    for key, path in inputs:
         with path.open('rb') as stream:
-            summary[key + '_sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
+            require(hashlib.file_digest(stream, 'sha256').hexdigest() == hashes[key + '_sha256'],
+                    'boot input changed during capture: ' + str(path))
+    summary.update(hashes)
     (dest / 'execution.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(f"PASS: live PID 1 in ASID {summary['user_asid']}, "
           f"{summary['visits']['syscall_return']} syscall returns, {executed} instructions")
@@ -456,6 +492,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, required=True)
     parser.add_argument('--map', type=Path, required=True)
+    parser.add_argument('--vmlinux', type=Path, help='check the Kbuild ELF and adjacent System.map')
     parser.add_argument('--init-map', type=Path, default=ROOT / 'trinitas/build/linux/init.map.json')
     parser.add_argument('--output', type=Path, required=True, help='new evidence directory')
     parser.add_argument('--check-stdin', action='store_true',

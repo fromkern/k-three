@@ -246,6 +246,25 @@ def partial(inputs):
 
 PH = struct.Struct('<IIQQQQQQ')
 EXEC_FLAGS = 0x4b330004
+# Section name, first and one-past native linker symbols, ELF permissions.
+REGIONS = (
+    ('.text', 'g__stext', 'g___start_rodata', 5),
+    ('.rodata', 'g___start_rodata', 'g__sdata', 4),
+    ('.data', 'g__sdata', 'g___init_begin', 6),
+    ('.init.text', 'g__sinittext', 'g__einittext', 5),
+    ('.init.data', 'g__einittext', 'g___init_end', 6),
+    ('.bss', 'g___bss_start', 'g___bss_stop', 6),
+)
+
+
+def regions(exports):
+    for name, first, last, flags in REGIONS:
+        need(first in exports and last in exports, 'missing linker bounds for ' + name)
+        yield name, exports[first], exports[last], flags
+
+
+def section_flags(flags):
+    return 2 | (1 if flags & 2 else 0) | (4 if flags & 1 else 0)
 
 
 def read_layout(script):
@@ -270,23 +289,17 @@ def executable(inputs, base):
     need(objs[0]['sections'][0]['name'] == '.head.text', 'missing first .head.text')
     words, entry, layout = link(objs, base, 'start', large_image=True)
     exp = layout['exports']
+    need(entry == base, 'start must be the first native cell')
     need(exp['g_init_thread_info'] == exp['g_init_stack'] and
          exp['g___end_init_stack'] == exp['g_init_stack'] + THREAD_WORDS and
          exp['g_init_stack'] % THREAD_WORDS == 0, 'misplaced kernel stack')
     # Pad to the same protection boundaries as k3_protect_image().
-    regions = [
-        ('.text', base, exp['g___start_rodata'], 5),
-        ('.rodata', exp['g___start_rodata'], exp['g__sdata'], 4),
-        ('.data', exp['g__sdata'], exp['g___init_begin'], 6),
-        ('.init.text', exp['g__sinittext'], exp['g__einittext'], 5),
-        ('.init.data', exp['g__einittext'], exp['g___init_end'], 6),
-        ('.bss', exp['g___bss_start'], exp['g___bss_stop'], 6),
-    ]
+    spans = list(regions(exp))
     elf = Elf()
-    count = len(regions) + 1
+    count = len(spans) + 1
     elf.payload.extend(bytes(count * PH.size))
     cursor = base
-    for i, (name, start, stop, flags) in enumerate(regions):
+    for i, (name, start, stop, flags) in enumerate(spans):
         need(cursor == start and start <= stop, 'noncontiguous kernel regions')
         cursor = stop
         values = words[start - base:stop - base]
@@ -294,12 +307,11 @@ def executable(inputs, base):
         need(not bss or not any(values), 'initialized kernel BSS')
         data = b'' if bss else cells(values)
         length = (stop - start) * 8
-        shflags = 2 | (1 if flags & 2 else 0) | (4 if flags & 1 else 0)
-        elf.add(name, data, 8 if bss else 1, shflags, 8, address=start * 8, size=length)
+        elf.add(name, data, 8 if bss else 1, section_flags(flags), 8, address=start * 8, size=length)
         PH.pack_into(elf.payload, EH.size + i * PH.size, 1, flags, len(elf.payload) - len(data),
                      start * 8, start * 8, len(data), length, 8)
     need(cursor == base + len(words), 'kernel extent mismatch')
-    PH.pack_into(elf.payload, EH.size + len(regions) * PH.size,
+    PH.pack_into(elf.payload, EH.size + len(spans) * PH.size,
                  0x6474e551, 6, 0, 0, 0, 0, 0, 8)
     # Native modinfo cells are resident read-only records. Expose a separate
     # octet stream for the standard modules.builtin.modinfo extraction rule.
@@ -320,7 +332,7 @@ def executable(inputs, base):
     symbols = bytearray(SYM.size)
     strings = Strings()
     def symbol(name, value, binding):
-        for i, (_, start, stop, _) in enumerate(regions):
+        for i, (_, start, stop, _) in enumerate(spans):
             if start <= value < stop or value == stop == cursor:
                 symbols.extend(SYM.pack(strings.add(name), binding, 0, i+1, value * 8, 0))
                 return
@@ -356,7 +368,7 @@ def read_exec(path):
     data = path.read_bytes()
     h = EH.unpack_from(data)
     need(h[0] == IDENT and h[1:4] == (2, 0, 1) and h[7] == EXEC_FLAGS and
-         h[8:12] == (EH.size, PH.size, 7, SH.size) and h[4] % 8 == 0 and
+         h[8:12] == (EH.size, PH.size, len(REGIONS)+1, SH.size) and h[4] % 8 == 0 and
          h[5] == EH.size and h[5]+h[10]*PH.size <= h[6] and
          h[6] + h[12] * SH.size <= len(data) and 0 < h[13] < h[12],
          'invalid T27 kernel ELF')
@@ -413,24 +425,35 @@ def boot_image(path, output, map_path=None):
     need(base % PAGE_CELLS == 0 and exports.get('start') == base,
          'kernel entry does not match start')
     words = []
-    permissions = (5, 4, 6, 5, 6, 6)
+    spans = list(regions(exports))
+    allocated = [s for s in headers if s[2] & 2]
+    need(len(allocated) == len(spans), 'unexpected allocated sections')
+    strings = headers[h[13]]
+    labels = data[strings[4]:strings[4]+strings[5]]
     for i in range(h[10]):
         typ, flags, off, va, pa, length, size, boundary = PH.unpack_from(data, h[5] + i*PH.size)
-        if i == len(permissions):
+        if i == len(spans):
             need(typ == 0x6474e551 and flags == 6 and length == size == 0,
                  'missing or executable kernel stack')
             continue
-        need(typ == 1 and flags == permissions[i] and va == pa == (base+len(words))*8
+        name, first, last, permissions = spans[i]
+        section = allocated[i]
+        bss = name == '.bss'
+        need(typ == 1 and flags == permissions and va == pa == (base+len(words))*8
              and off % 8 == 0 and off + length <= len(data)
-             and length == (0 if i == 5 else size) and size % 8 == 0 and boundary == 8
+             and length == (0 if bss else size) and size % 8 == 0 and boundary == 8
              and len(words) + size // 8 <= LARGE_WORDS, 'invalid kernel load segment')
-        if i == 3:
+        # objcopy may move the empty file span of SHT_NOBITS independently.
+        need(labels.startswith(name.encode('ascii')+b'\0', section[0])
+             and section[1] == (8 if bss else 1) and section[2] == section_flags(flags)
+             and section[3] == va == first*8 and section[5] == size == (last-first)*8
+             and (bss or section[4] == off), 'inconsistent load section ' + name)
+        if name == '.init.text':
             need(va <= exports.get('fn_start_kernel', -1)*8 < va+size,
                  'start_kernel outside init text')
         words.extend(v for v, in struct.iter_unpack('<q', data[off:off+length]))
         words.extend([0]*((size-length)//8))
     need(words and all(-MAX <= v <= MAX for v in words), 'invalid native kernel payload')
-    need(exports.get('g___bss_stop') == base+len(words), 'inconsistent kernel extent')
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.k3boot-') as d:
         src, temp = Path(d)/'linked.s', Path(d)/'linux.k3b'
         write_payload(src, words)
