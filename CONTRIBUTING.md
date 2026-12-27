@@ -47,6 +47,18 @@ components and Linux-syscall-note exceptions retain their terms. The migration
 from Apache-2.0 needs rights-holder verification; do not relabel historical code
 without provenance evidence. See [LICENSING.md](LICENSING.md).
 
+
+## AI-Assisted Contributions
+
+The use of Anthropic Claude in contributions to this project is strictly prohibited.
+
+- Contributions generated, modified, or reviewed using Claude will not be accepted.
+- This restriction applies to all Claude models, including Claude Code and third-party integrations.
+- Contributors must disclose any AI tools used in preparing their submissions.
+- Pull requests violating this policy will be closed without exception.
+
+Other AI-assisted contributions are permitted, provided they meet the project's quality and security standards.
+
 Use the canonical repository at https://github.com/fromkern/k-three. Keep
 existing component notices and record actual copyright holders rather than
 guessing from commit authors. See LICENSING.md for unresolved provenance.
