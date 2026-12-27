@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/kernel/sys_k3.c
++++ b/arch/k3/kernel/sys_k3.c
+@@ -143,4 +143,5 @@
+     case __NR_pipe: return sys_pipe((int __user *)regs->r1);
+     case __NR_pipe2: return sys_pipe2((int __user *)regs->r1, regs->r2);
++    case __NR_dup: return sys_dup(regs->r1);
+     case __NR_dup3: return sys_dup3(regs->r1, regs->r2, regs->r4);
+     case __NR_sync: return sys_sync();
+--- a/arch/k3/include/asm/unistd.h
++++ b/arch/k3/include/asm/unistd.h
+@@ -12,4 +12,5 @@
+ #include <uapi/asm/k3_hwprobe.h>
+ #include <uapi/asm/k3_files.h>
++#include <uapi/asm/k3_process.h>
+
+ /* Standard Linux POSIX System Call Numbers */
+--- a/arch/k3/include/uapi/asm/unistd.h
++++ b/arch/k3/include/uapi/asm/unistd.h
+@@ -6,4 +6,5 @@
+ #include <asm/k3_hwprobe.h>
+ #include <asm/k3_files.h>
++#include <asm/k3_process.h>
+
+ #define __NR_restart_syscall            0

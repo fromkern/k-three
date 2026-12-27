@@ -70,6 +70,7 @@ r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
 | 38 | rename | old path | new path | |
 | 39 | mkdir | path | mode | |
 | 40 | rmdir | path | | |
+| 41 | dup | descriptor | | |
 | 42 | pipe | pointer to two descriptors | | |
 | 54 | ioctl | descriptor | request | argument or user address |
 | 64 | getppid | | | |
@@ -160,6 +161,11 @@ signal frame remain unsupported.
   Boolean trits in the patched linux/wait.h. Status retains the Linux
   numeric representation. For a normal exit the code is status / 256
   modulo 256. The low seven bits encode a terminating signal.
+* `dup` uses Linux's lowest unused descriptor and shares the open file
+  description. The console saves a builtin's original descriptors with
+  `dup`, installs open files with `dup3` and closes temporary descriptors.
+  Linux handles truncation and append through numeric O_TRUNC (512)
+  and O_APPEND (1024) selectors. Stream lengths remain T27 cell counts.
 * The legacy clone selector uses the Linux numeric flag field with the
   exit signal in the low octet. Shared VM without a supplied stack
   requires CLONE_VFORK. CLONE_THREAD and CLONE_SETTLS are unsupported.
