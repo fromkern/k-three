@@ -11,7 +11,8 @@ images and input. K3VM is not a host security sandbox.
 
 From the project root, build the K3 tools and run `make -C trinitas linux-init`.
 The build driver invokes k3native, k3cc, k3asm and k3ld. It links the
-klibc startup and I/O code, kinit coordinator, ksh parser and kutils applets.
+klibc startup and I/O code, kinit coordinator, ksh parser, kutils applets
+and kfetch.
 There are no host executables or freestanding test entry points in the link.
 
 - `trinitas/build/linux/init.json` contains the signed T27 cells and load
@@ -42,8 +43,9 @@ installed descriptors 0, 1 and 2.
 The klibc assembly gateway issues `TRAP #0` with the Linux UAPI number
 in r0 and up to three arguments in r1, r2 and r4. A successful call
 returns a result in r0. Kernel errors return negative errno values.
-The console uses getpid, read, write, read-only open and close. Startup
-failure or an unrecoverable console error returns through the exit trap.
+The console uses getpid, read, write, read-only open, close, uname and
+sysinfo. Startup failure or an unrecoverable console error returns
+through the exit trap.
 Linux treats loss of PID 1 as fatal.
 
 The kinit console profile requires getpid to return exactly 1. It
@@ -56,6 +58,8 @@ The prompt is `ksh$ `. Try these commands on separate lines.
 
 ```sh
 pid
+kfetch
+kfetch --plain
 CHECK=hello
 echo "T27-$CHECK"
 false
@@ -65,6 +69,9 @@ cat /etc/os-release
 grep -F root /etc/passwd
 wc /etc/group
 ```
+
+[kfetch](../kfetch/README.md) reports guest system information. Memory is
+shown in T27 cells. Set NO_COLOR=1 to omit the logo and terminal colors.
 
 The native kutils frontend also handles true, clear, head and tail. The
 shell adds help, assignment, export NAME=value, unset and getpid (also pid).
@@ -91,7 +98,8 @@ fresh VM on a PTY, awaits a prompt before generating its challenge,
 checks command output separately from input echo and stops the VM using
 Ctrl-]. It checks instruction fetches through Linux exec, user entry,
 the trap vector, syscall dispatch and user returns. It also checks
-that repeated ksh and kutils work executes in the same nonzero user ASID.
+that ksh, kutils and kfetch execute in the same nonzero user ASID and
+that each system report enters Linux uname and sysinfo.
 The UART log, sparse fetch trace, exact command and execution summary
 are retained under a new output directory.
 

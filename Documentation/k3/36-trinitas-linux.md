@@ -28,6 +28,10 @@ The UART terminal option disables the host syscall callback and restores
 the host terminal on Ctrl-]. That key stops the VM session. It does not
 shut down Linux. K3VM is not a host security sandbox.
 
+At the `ksh$ ` prompt, run `kfetch` or `kfetch --plain`. The
+[report](../../trinitas/kfetch/README.md) shows guest uptime and load
+alongside the kernel release, thread count and managed memory in cells.
+
 To repeat the interactive test, keep the two maps with the image. Use a
 fresh output directory on each run.
 
@@ -58,9 +62,9 @@ temporary buffer. Neither count describes the 3^27 logical address space.
 
 ## Native records and process entry
 
-The Trinitas build compiles klibc, kinit, ksh and kutils into a single
-word-addressed executable with a page-aligned boundary between immutable
-and mutable storage. Linux's regular external newc format cannot represent
+The Trinitas build compiles klibc, kinit, ksh, kutils and kfetch into
+a single word-addressed executable with a page-aligned boundary between
+immutable and mutable storage. Linux's external newc format cannot represent
 a full signed T27 instruction in one octet. The built-in T27R archive uses
 one cell per value. Files such as `/etc/os-release` use one cell per
 source UTF-8 octet. The configuration-only newc export remains separate.

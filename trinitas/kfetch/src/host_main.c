@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
-/* Host Linux reference utility; native kernel bindings are not yet available. */
+/* Host Linux reference utility. The T27 console uses linux.c. */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <stdio.h>

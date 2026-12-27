@@ -2,6 +2,7 @@
 #include "ksh_console.h"
 #include "ksh_storage.h"
 #include "trlinux.h"
+#include "kfetch.h"
 
 static int emit(long fd, const char *text)
 {
@@ -116,8 +117,14 @@ static int run_command(struct ksh_command *cmd)
     char *name = cmd->args[0];
     int i;
     if (!tr_strcmp(name, "help"))
-        return emit(1, "ksh: help pid export unset NAME=value\n"
+        return emit(1, "ksh: help pid kfetch export unset NAME=value\n"
                        "kutils: echo env clear true false cat head tail grep wc\n") != 0;
+    if (!tr_strcmp(name, "kfetch")) {
+        const char *term = ksh_env_get(&shell_env, "TERM");
+        const char *no_color = ksh_env_get(&shell_env, "NO_COLOR");
+        int plain = (term && !tr_strcmp(term, "dumb")) || (no_color && *no_color);
+        return kfetch_run(&terminal.raw, cmd->argc, cmd->args[1], plain);
+    }
     if (!tr_strcmp(name, "pid") || !tr_strcmp(name, "getpid")) {
         char pid[27];
         if (cmd->argc != 1) return 2;

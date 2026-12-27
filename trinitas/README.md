@@ -5,8 +5,8 @@
 A lightweight, self-contained Unix-like userspace with no mandatory GNU,
 BusyBox, glibc or systemd dependency in the native runtime design.
 
-The [Linux console profile](docs/linux-console.md) links kinit, klibc, ksh
-and kutils into a native T27 `/init`. Its privileged development console
+The [Linux console profile](docs/linux-console.md) links kinit, klibc, ksh,
+kutils and kfetch into a native T27 `/init`. Its privileged development console
 runs in PID 1 and uses Linux syscalls for terminal and file I/O. Standalone
 algorithm tests and POSIX host frontends have separate build targets.
 
@@ -17,7 +17,7 @@ algorithm tests and POSIX host frontends have separate build targets.
 | klibc | Character-cell memory/strings, bounded allocator, T27 numbers, runtime/finalizers and C ABI argc/argv/envp entry | Linux startup, I/O, PID and exit traps |
 | ksh | Bounded parser/environment, quotes/expansion, pipelines/redirections, list/script foundations | In-process Linux console, POSIX host process adapter |
 | kutils | 19 essential applets, stream algorithms, bounded counts | Ten Linux multicall applets, 19 host applets |
-| kfetch | Kernel/host/memory/uptime information from real queries | Host reference; native queries pending |
+| [kfetch](kfetch/README.md) | OS, kernel, machine, shell, uptime, tasks, memory and load | Native Linux console and separate host reference |
 | klogin | Account parsing, name validation and login denial | Native account core; secure authentication/session backend pending |
 
 ```

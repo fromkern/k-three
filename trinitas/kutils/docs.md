@@ -43,8 +43,8 @@ These host tools are intended for trusted reference fixtures and ordinary files.
 /proc/loadavg and sysconf physical page queries. Host page units are explicitly
 labelled octets. Missing information reports failure; no constant hardware,
 version, memory, uptime or distribution values substitute for kernel queries.
-Native kfetch remains unavailable until native kernel information interfaces
-are specified and verified. Host output identifies itself as host reference.
+The [native kfetch command](../kfetch/README.md) runs inside the Linux ksh
+console and reads guest uname, sysinfo, getpid and /etc/os-release.
 
 Host tests: build the multicall and kfetch with C11 warnings as errors, compile
 `tests/test_text.c` with `src/text.c`, then run

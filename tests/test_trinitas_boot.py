@@ -22,10 +22,12 @@ PROMPT = b'ksh$ '
 KERNEL = ('start', 'fn_start_kernel', 'fn_kernel_execve', 'fn_k3_start_thread',
           'fn_k3_enter_user', 'fn_k3_restore_user', 'kernel_trap_entry',
           'fn_k3_dispatch_linux_syscall', 'fn_sys_getpid', 'fn_sys_read',
-          'fn_sys_write', 'fn_sys_open', 'fn_sys_close')
+          'fn_sys_write', 'fn_sys_open', 'fn_sys_close', 'fn_sys_newuname',
+          'fn_sys_sysinfo')
 USER = ('fn_tr_linux_start', 'fn_tr_entry_call', 'fn_ki_boot_init_console',
         'fn_ki_boot_ack', 'fn_ksh_console_open', 'fn_ksh_console_run',
-        'fn_ksh_parse', 'fn_ku_app', 'fn_ku_text')
+        'fn_ksh_parse', 'fn_ku_app', 'fn_ku_text', 'fn_kfetch_run',
+        'fn_tr_uname', 'fn_tr_sysinfo')
 
 
 def require(condition, message):
@@ -116,7 +118,33 @@ def verify_trace(trace, names, executed):
     require(counts['fn_sys_getpid'] >= 3 and counts['fn_ksh_parse'] >= 6
             and counts['fn_ku_app'] >= 4 and counts['syscall_return'] >= 12,
             'missing PID query, command parsing or completed syscalls')
+    queries = ('fn_kfetch_run', 'fn_tr_uname', 'fn_sys_newuname',
+               'fn_tr_sysinfo', 'fn_sys_sysinfo')
+    require(all(first[a] < first[b] for a, b in zip(queries, queries[1:]))
+            and all(counts[key] == 3 for key in queries[1:]),
+            'kfetch did not query Linux for each report')
     return dict(user_asid=asid, first_fetch=first, visits=dict(counts))
+
+
+def check_kfetch(result, uart, plain):
+    if plain:
+        require(b'\x1b' not in result and b'##' not in result, 'decorated plain report')
+    else:
+        require(result.count(b'\x1b[1;36m') == result.count(b'\x1b[0m') == 8
+                and b'zero has two sides' in result, 'missing kfetch logo or color reset')
+        result = b''.join(line[23:] for line in
+                          re.sub(rb'\x1b\[[0-9;]*m', b'', result).splitlines(True))
+    release = uart.split(b' ', 3)[2]
+    pattern = (rb'OS +Trinitas\nKernel +Linux ' + re.escape(release)
+               + rb'\nMachine +k3\nShell +ksh \(PID 1\)\n'
+                 rb'Uptime +(?:\d+d )?(?:\d+h )?(?:\d+m )?\d+s\nTasks +[1-9]\d*\n'
+                 rb'Memory +(\d+) / (\d+) cells\nLoad +\d+\.\d\d  \d+\.\d\d  \d+\.\d\d\n')
+    fields = re.fullmatch(pattern, result)
+    require(fields, f'bad kfetch output: {result!r}')
+    used, total = map(int, fields.groups())
+    installed = int(re.search(rb'K3 RAM: (\d+) T27 cells', uart)[1])
+    require(0 < used <= total <= installed and total % 729 == 0,
+            'invalid sysinfo memory counts or unit')
 
 
 def interact(vm, master, log, timeout, check_stdin):
@@ -162,15 +190,31 @@ def interact(vm, master, log, timeout, check_stdin):
             (b'cat\r\x03', b'^C\n'),
             (b'echo $?\r', b'130\n'),
         ])
-    for command, expected in exchanges:
+    def run(command):
         start = len(uart)
         require(os.write(master, command) == len(command), 'short PTY write')
         receive()
         prompt()
         # The interactive shell echoes the command before emitting its result.
         _, newline, result = uart[start:-len(PROMPT)].partition(b'\n')
-        require(newline and (result.startswith(expected) if expected else not result),
+        require(newline, f'missing command echo for {command!r}')
+        return bytes(result)
+
+    for command, expected in exchanges:
+        result = run(command)
+        require(result.startswith(expected) if expected else not result,
                 f'unexpected output for {command!r}: {result!r}')
+    require(b'kfetch' in run(b'help\r'), 'missing kfetch in help')
+    check_kfetch(run(b'kfetch\r'), uart, False)
+    check_kfetch(run(b'kfetch --plain\r'), uart, True)
+    require(not run(b'NO_COLOR=1\r'), 'failed to set NO_COLOR')
+    check_kfetch(run(b'kfetch\r'), uart, True)
+    require(run(b'echo $?\r') == b'0\n', 'kfetch exit status')
+    usage = run(b'kfetch --help\r')
+    require(usage.startswith(b'usage: kfetch ') and run(b'echo $?\r') == b'0\n',
+            'kfetch help')
+    require(run(b'kfetch --unknown\r') == usage and run(b'echo $?\r') == b'2\n',
+            'kfetch invalid option')
     # Ctrl-] ends K3VM's terminal session. Linux and PID 1 remain running.
     os.write(master, b'\x1d')
     vm.wait(timeout=10)

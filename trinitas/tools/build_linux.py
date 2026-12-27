@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: EUPL-1.2
-"""Link Trinitas kinit, ksh and kutils for the Linux T27 executable loader."""
+"""Link Trinitas kinit, ksh, kutils and kfetch for the Linux T27 executable loader."""
 from pathlib import Path
 import json
 import subprocess
@@ -17,7 +17,8 @@ SOURCES = [
     'klibc/src/start.s', 'klibc/src/entry.c', 'klibc/src/runtime.c',
     'klibc/src/io.c', 'klibc/src/string.c', 'klibc/src/linux.c',
     'kinit/src/boot.c', 'kinit/src/linux.c', 'ksh/src/parser.c',
-    'ksh/src/console.c', 'kutils/src/app.c', 'kutils/src/text.c', STORAGE,
+    'ksh/src/console.c', 'kutils/src/app.c', 'kutils/src/text.c',
+    'kfetch/src/linux.c', STORAGE,
 ]
 
 
@@ -30,7 +31,8 @@ def compile_source(source):
         subprocess.run([sys.executable, PROJECT / 'tools/k3native.py', ROOT / source,
                         '--library', '--link-symbols', '-DTRINITAS_LINUX=1',
                         '-Iklibc/include', '-Ikinit/include', '-Iksh/include',
-                        '-Ikutils/include', '-I../linux/arch/k3/include/uapi',
+                        '-Ikutils/include', '-Ikfetch/include',
+                        '-I../linux/arch/k3/include/uapi',
                         '-o', assembly], cwd=ROOT, check=True)
         if source == STORAGE:
             assembly.write_text(f'.align {PAGE_CELLS}\n' + assembly.read_text())

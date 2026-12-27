@@ -34,7 +34,7 @@ The loader adapter must translate a future agreed OS entry into this call.
 | Monotonic clock layout and units, signal mask/actions, pending delivery and atomic event wait | Existing elapsed-time restart/timeout policies; native event-loop adapter pending |
 | uid/gid/groups, trusted local IPC endpoint/peer credentials and exact frame truncation behavior | Version1 request codec and trusted-peer authorization policy; transport unavailable |
 | Service stop completion, filesystem sync, reboot/poweroff authorization and nonreturn/failure semantics | Reverse service shutdown and boot coordinator; returning shutdown remains failure |
-| uname/sysinfo/procfs native query records and units | kfetch real host reference; native queries unavailable |
+| [uname and sysinfo records](../../Documentation/k3/03-syscall-abi.md) | Native kfetch verified over the UART without procfs |
 | Secure credential store, console/session ownership, authentication and credential transition primitives | Locked root template; account parser; all login attempts denied |
 
 Kernel verification must exercise real operations under Linux, including exec

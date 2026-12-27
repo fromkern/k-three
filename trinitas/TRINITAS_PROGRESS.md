@@ -4,6 +4,13 @@
 See [the current Linux console profile](docs/linux-console.md) for the
 native /init build, kernel handoff and end-to-end validation procedure.
 
+## 2026-12-27
+
+The [kfetch command](kfetch/README.md) now runs in the Linux console.
+The PTY boot test traces uname and sysinfo through TRAP #0, checks the
+kernel release against the Linux banner and verifies the memory units.
+The host reference remains separate.
+
 ## 2026-12-13
 
 Identity: Trinitas — The native userspace for K-THREE. Architecture: native T27,
