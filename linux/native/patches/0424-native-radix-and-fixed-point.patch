@@ -1,0 +1,527 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/generic-radix-tree.h
++++ b/include/linux/generic-radix-tree.h
+@@ -47,38 +47,46 @@
+ struct genradix_root;
+
+-#define GENRADIX_NODE_SHIFT	9
+-#define GENRADIX_NODE_SIZE	(1U << GENRADIX_NODE_SHIFT)
+-
+-#define GENRADIX_ARY		(GENRADIX_NODE_SIZE / sizeof(struct genradix_node *))
+-#define GENRADIX_ARY_SHIFT	ilog2(GENRADIX_ARY)
+-
+-/* depth that's needed for a genradix that can address up to ULONG_MAX: */
+-#define GENRADIX_MAX_DEPTH	\
+-	DIV_ROUND_UP(BITS_PER_LONG - GENRADIX_NODE_SHIFT, GENRADIX_ARY_SHIFT)
+-
+-#define GENRADIX_DEPTH_MASK				\
+-	((unsigned long) (roundup_pow_of_two(GENRADIX_MAX_DEPTH + 1) - 1))
+-
+-static inline int genradix_depth_shift(unsigned depth)
+-{
+-	return GENRADIX_NODE_SHIFT + GENRADIX_ARY_SHIFT * depth;
+-}
+-
+-/*
+- * Returns size (of data, in bytes) that a tree of a given depth holds:
+- */
++/* One 3^6-cell node, one cell per child. Four interior levels
++ * cover 30 trits, so only the lower levels have a representable span.
++ * A single published pointer includes the depth in its two alignment trits.
++ */
++#define GENRADIX_NODE_SHIFT	6
++#define GENRADIX_NODE_SIZE	729UL
++#define GENRADIX_ARY		GENRADIX_NODE_SIZE
++#define GENRADIX_MAX_DEPTH	4
++#define GENRADIX_TAG_RADIX	9UL
++
+ static inline size_t genradix_depth_size(unsigned depth)
+ {
+-	return 1UL << genradix_depth_shift(depth);
++	size_t size = GENRADIX_NODE_SIZE;
++
++	if (depth >= GENRADIX_MAX_DEPTH)
++		__builtin_trap();
++	while (depth--)
++		size *= GENRADIX_ARY;
++	return size;
++}
++
++static inline bool genradix_contains(unsigned depth, size_t offset)
++{
++	return depth == GENRADIX_MAX_DEPTH || offset < genradix_depth_size(depth);
+ }
+
+ static inline unsigned genradix_root_to_depth(struct genradix_root *r)
+ {
+-	return (unsigned long) r & GENRADIX_DEPTH_MASK;
++	return (unsigned long)r % GENRADIX_TAG_RADIX;
+ }
+
+ static inline struct genradix_node *genradix_root_to_node(struct genradix_root *r)
+ {
+-	return (void *) ((unsigned long) r & ~GENRADIX_DEPTH_MASK);
++	return (void *)((unsigned long)r - genradix_root_to_depth(r));
++}
++
++static inline struct genradix_root *genradix_make_root(struct genradix_node *n,
++						       unsigned depth)
++{
++	if ((unsigned long)n % GENRADIX_TAG_RADIX || depth > GENRADIX_MAX_DEPTH)
++		__builtin_trap();
++	return (struct genradix_root *)((unsigned long)n + depth);
+ }
+
+@@ -93,5 +101,5 @@
+
+ 		/* Leaf: */
+-		u8			data[GENRADIX_NODE_SIZE];
++		unsigned char		data[GENRADIX_NODE_SIZE];
+ 	};
+ };
+@@ -119,5 +127,5 @@
+
+ /*
+- * We use a 0 size array to stash the type we're storing without taking any
++ * We use a flexible array to stash the type we're storing without taking any
+  * space at runtime - then the various accessor macros can use typeof() to get
+  * to it for casts/sizeof - we also force the alignment so that storing a type
+@@ -129,5 +137,5 @@
+ struct {							\
+ 	struct __genradix	tree;				\
+-	_type			type[0] __aligned(1);		\
++	_type			type[];		\
+ }
+
+@@ -163,5 +171,5 @@
+ 		BUG_ON(obj_size > GENRADIX_NODE_SIZE);
+
+-	if (!is_power_of_2(obj_size)) {
++	if (GENRADIX_NODE_SIZE % obj_size) {
+ 		size_t objs_per_page = GENRADIX_NODE_SIZE / obj_size;
+
+@@ -188,13 +196,13 @@
+ 	struct genradix_node *n = genradix_root_to_node(r);
+ 	unsigned level		= genradix_root_to_depth(r);
+-	unsigned shift		= genradix_depth_shift(level);
+-
+-	if (unlikely(ilog2(offset) >= genradix_depth_shift(level)))
++
++	if (!genradix_contains(level, offset))
+ 		return NULL;
+
+-	while (n && shift > GENRADIX_NODE_SHIFT) {
+-		shift -= GENRADIX_ARY_SHIFT;
+-		n = n->children[offset >> shift];
+-		offset &= (1UL << shift) - 1;
++	while (n && level) {
++		size_t span = genradix_depth_size(--level);
++
++		n = READ_ONCE(n->children[offset / span]);
++		offset %= span;
+ 	}
+
+@@ -321,7 +329,15 @@
+ 	iter->offset += obj_size;
+
+-	if (!is_power_of_2(obj_size) &&
+-	    (iter->offset & (GENRADIX_NODE_SIZE - 1)) + obj_size > GENRADIX_NODE_SIZE)
+-		iter->offset = round_up(iter->offset, GENRADIX_NODE_SIZE);
++	if (GENRADIX_NODE_SIZE % obj_size &&
++	    (iter->offset % GENRADIX_NODE_SIZE) + obj_size > GENRADIX_NODE_SIZE) {
++		size_t step = GENRADIX_NODE_SIZE - iter->offset % GENRADIX_NODE_SIZE;
++
++		if (iter->offset > SIZE_MAX - step) {
++			iter->offset = SIZE_MAX;
++			iter->pos = SIZE_MAX;
++			return;
++		}
++		iter->offset += step;
++	}
+
+ 	iter->pos++;
+@@ -340,5 +356,5 @@
+ 	}
+
+-	if ((iter->offset & (GENRADIX_NODE_SIZE - 1)) == 0)
++	if ((iter->offset % GENRADIX_NODE_SIZE) == 0)
+ 		iter->offset -= GENRADIX_NODE_SIZE % obj_size;
+
+--- a/lib/generic-radix-tree.c
++++ b/lib/generic-radix-tree.c
+@@ -38,5 +38,5 @@
+ 		level	= genradix_root_to_depth(r);
+
+-		if (n && ilog2(offset) < genradix_depth_shift(level))
++		if (n && genradix_contains(level, offset))
+ 			break;
+
+@@ -48,8 +48,7 @@
+
+ 		new_node->children[0] = n;
+-		new_root = ((struct genradix_root *)
+-			    ((unsigned long) new_node | (n ? level + 1 : 0)));
+-
+-		if ((v = cmpxchg_release(&radix->root, r, new_root)) == r) {
++		new_root = genradix_make_root(new_node, n ? level + 1 : 0);
++
++		if ((v = cmpxchg(&radix->root, r, new_root)) == r) {
+ 			v = new_root;
+ 			new_node = NULL;
+@@ -61,6 +60,6 @@
+ 	while (level--) {
+ 		struct genradix_node **p =
+-			&n->children[offset >> genradix_depth_shift(level)];
+-		offset &= genradix_depth_size(level) - 1;
++			&n->children[offset / genradix_depth_size(level)];
++		offset %= genradix_depth_size(level);
+
+ 		n = READ_ONCE(*p);
+@@ -72,5 +71,5 @@
+ 			}
+
+-			if (!(n = cmpxchg_release(p, NULL, new_node)))
++			if (!(n = cmpxchg(p, NULL, new_node)))
+ 				swap(n, new_node);
+ 		}
+@@ -103,5 +102,5 @@
+ 	level	= genradix_root_to_depth(r);
+
+-	if (ilog2(iter->offset) >= genradix_depth_shift(level))
++	if (!genradix_contains(level, iter->offset))
+ 		return NULL;
+
+@@ -109,11 +108,10 @@
+ 		level--;
+
+-		i = (iter->offset >> genradix_depth_shift(level)) &
+-			(GENRADIX_ARY - 1);
++		i = (iter->offset / genradix_depth_size(level)) % GENRADIX_ARY;
+
+ 		while (!n->children[i]) {
+ 			size_t objs_per_ptr = genradix_depth_size(level);
+
+-			if (iter->offset + objs_per_ptr < iter->offset) {
++			if (SIZE_MAX - iter->offset < objs_per_ptr - iter->offset % objs_per_ptr) {
+ 				iter->offset	= SIZE_MAX;
+ 				iter->pos	= SIZE_MAX;
+@@ -122,7 +120,6 @@
+
+ 			i++;
+-			iter->offset = round_down(iter->offset + objs_per_ptr,
+-						  objs_per_ptr);
+-			iter->pos = (iter->offset >> GENRADIX_NODE_SHIFT) *
++			iter->offset += objs_per_ptr - iter->offset % objs_per_ptr;
++			iter->pos = (iter->offset / GENRADIX_NODE_SIZE) *
+ 				objs_per_page;
+ 			if (i == GENRADIX_ARY)
+@@ -133,5 +130,5 @@
+ 	}
+
+-	return &n->data[iter->offset & (GENRADIX_NODE_SIZE - 1)];
++	return &n->data[iter->offset % GENRADIX_NODE_SIZE];
+ }
+ EXPORT_SYMBOL(__genradix_iter_peek);
+@@ -157,7 +154,7 @@
+ 	level	= genradix_root_to_depth(r);
+
+-	if (ilog2(iter->offset) >= genradix_depth_shift(level)) {
++	if (!genradix_contains(level, iter->offset)) {
+ 		iter->offset = genradix_depth_size(level);
+-		iter->pos = (iter->offset >> GENRADIX_NODE_SHIFT) * objs_per_page;
++		iter->pos = (iter->offset / GENRADIX_NODE_SIZE) * objs_per_page;
+
+ 		iter->offset -= obj_size_plus_page_remainder;
+@@ -168,12 +165,11 @@
+ 		level--;
+
+-		i = (iter->offset >> genradix_depth_shift(level)) &
+-			(GENRADIX_ARY - 1);
++		i = (iter->offset / genradix_depth_size(level)) % GENRADIX_ARY;
+
+ 		while (!n->children[i]) {
+ 			size_t objs_per_ptr = genradix_depth_size(level);
+
+-			iter->offset = round_down(iter->offset, objs_per_ptr);
+-			iter->pos = (iter->offset >> GENRADIX_NODE_SHIFT) * objs_per_page;
++			iter->offset -= iter->offset % objs_per_ptr;
++			iter->pos = (iter->offset / GENRADIX_NODE_SIZE) * objs_per_page;
+
+ 			if (!iter->offset)
+@@ -191,5 +187,5 @@
+ 	}
+
+-	return &n->data[iter->offset & (GENRADIX_NODE_SIZE - 1)];
++	return &n->data[iter->offset % GENRADIX_NODE_SIZE];
+ }
+ EXPORT_SYMBOL(__genradix_iter_peek_prev);
+@@ -213,7 +209,10 @@
+ 	size_t offset;
+
+-	for (offset = 0; offset < size; offset += GENRADIX_NODE_SIZE)
++	for (offset = 0; offset < size; offset += GENRADIX_NODE_SIZE) {
+ 		if (!__genradix_ptr_alloc(radix, offset, NULL, gfp_mask))
+ 			return -ENOMEM;
++		if (size - offset <= GENRADIX_NODE_SIZE)
++			break;
++	}
+
+ 	return 0;
+--- a/include/linux/reciprocal_div.h
++++ b/include/linux/reciprocal_div.h
+@@ -4,4 +4,48 @@
+
+ #include <linux/types.h>
++#include <asm/k3_math54.h>
++#include <asm/k3_wire.h>
++
++/* Reciprocal multipliers describe a specified 32-bit division, not
++ * native word division. Keep the numerator exact in two T27 limbs.
++ */
++static inline unsigned long k3_recip_word(u32 value)
++{
++	unsigned long n;
++
++	if (!k3_wire_get(value.octets, 4, 0, 32, &n))
++		__builtin_trap();
++	return n;
++}
++
++static inline u32 k3_recip_field(unsigned long value)
++{
++	u32 field = { 0 };
++
++	if (!k3_wire_put(field.octets, 4, 0, 32, value))
++		__builtin_trap();
++	return field;
++}
++
++static inline unsigned long k3_recip_scale(unsigned int exp)
++{
++	unsigned long n = 1;
++
++	if (exp > 32)
++		__builtin_trap();
++	while (exp--)
++		n *= 2;
++	return n;
++}
++
++static inline unsigned long k3_recip_muldiv(unsigned long a, unsigned long b,
++					   unsigned long divisor)
++{
++	__k3_u54 x = { a, 0 }, y = { b, 0 }, d = { divisor, 0 }, q;
++
++	if (!k3_u54_muldiv(&x, &y, &d, &q) || q.high)
++		__builtin_trap();
++	return q.low;
++}
+
+ /*
+@@ -23,5 +67,5 @@
+ struct reciprocal_value {
+ 	u32 m;
+-	u8 sh1, sh2;
++	unsigned int sh1, sh2;
+ };
+
+@@ -33,11 +77,14 @@
+ static inline u32 reciprocal_divide(u32 a, struct reciprocal_value R)
+ {
+-	u32 t = (u32)(((u64)a * R.m) >> 32);
+-	return (t + ((a - t) >> R.sh1)) >> R.sh2;
++	unsigned long n = k3_recip_word(a);
++	unsigned long t = k3_recip_muldiv(n, k3_recip_word(R.m), 4294967296UL);
++
++	return k3_recip_field((t + (n - t) / k3_recip_scale(R.sh1)) /
++			      k3_recip_scale(R.sh2));
+ }
+
+ struct reciprocal_value_adv {
+ 	u32 m;
+-	u8 sh, exp;
++	unsigned int sh, exp;
+ 	bool is_wide_m;
+ };
+@@ -100,5 +147,5 @@
+  *   }
+  */
+-struct reciprocal_value_adv reciprocal_value_adv(u32 d, u8 prec);
++struct reciprocal_value_adv reciprocal_value_adv(u32 d, unsigned int prec);
+
+ #endif /* _LINUX_RECIPROCAL_DIV_H */
+--- a/lib/math/reciprocal_div.c
++++ b/lib/math/reciprocal_div.c
+@@ -5,4 +5,5 @@
+ #include <linux/limits.h>
+ #include <linux/math.h>
++#include <asm/k3_math.h>
+ #include <linux/minmax.h>
+ #include <linux/types.h>
+@@ -15,58 +16,41 @@
+  */
+
+-struct reciprocal_value reciprocal_value(u32 d)
++struct reciprocal_value reciprocal_value(u32 value)
+ {
+ 	struct reciprocal_value R;
+-	u64 m;
+-	int l;
++	unsigned long d = k3_recip_word(value);
++	unsigned int l = k3_order_base_2(d);
++	unsigned long m = k3_recip_muldiv(4294967296UL, k3_recip_scale(l) - d, d);
+
+-	l = fls(d - 1);
+-	m = ((1ULL << 32) * ((1ULL << l) - d));
+-	do_div(m, d);
+-	++m;
+-	R.m = (u32)m;
+-	R.sh1 = min(l, 1);
+-	R.sh2 = max(l - 1, 0);
+-
++	R.m = k3_recip_field(m + 1);
++	R.sh1 = l ? 1 : 0;
++	R.sh2 = l ? l - 1 : 0;
+ 	return R;
+ }
+ EXPORT_SYMBOL(reciprocal_value);
+
+-struct reciprocal_value_adv reciprocal_value_adv(u32 d, u8 prec)
++struct reciprocal_value_adv reciprocal_value_adv(u32 value, unsigned int prec)
+ {
+ 	struct reciprocal_value_adv R;
+-	u32 l, post_shift;
+-	u64 mhigh, mlow;
++	unsigned long d = k3_recip_word(value);
++	unsigned int l = k3_order_base_2(d);
++	unsigned int post_shift = l;
++	unsigned long power = k3_recip_scale(l);
++	unsigned long mlow, mhigh;
+
+-	/* ceil(log2(d)) */
+-	l = fls(d - 1);
+-	/* NOTE: mlow/mhigh could overflow u64 when l == 32. This case needs to
+-	 * be handled before calling "reciprocal_value_adv", please see the
+-	 * comment at include/linux/reciprocal_div.h.
+-	 */
+-	WARN(l == 32,
+-	     "ceil(log2(0x%08x)) == 32, %s doesn't support such divisor",
+-	     d, __func__);
+-	post_shift = l;
+-	mlow = 1ULL << (32 + l);
+-	do_div(mlow, d);
+-	mhigh = (1ULL << (32 + l)) + (1ULL << (32 + l - prec));
+-	do_div(mhigh, d);
+-
+-	for (; post_shift > 0; post_shift--) {
+-		u64 lo = mlow >> 1, hi = mhigh >> 1;
+-
+-		if (lo >= hi)
+-			break;
+-
+-		mlow = lo;
+-		mhigh = hi;
++	if (!prec || prec > 32)
++		__builtin_trap();
++	/* Factor out 2^l before multiplication, including for l == 32. */
++	mlow = k3_recip_muldiv(power, 4294967296UL, d);
++	mhigh = k3_recip_muldiv(power, 4294967296UL + k3_recip_scale(32 - prec), d);
++	while (post_shift && mlow / 2 < mhigh / 2) {
++		mlow /= 2;
++		mhigh /= 2;
++		post_shift--;
+ 	}
+-
+-	R.m = (u32)mhigh;
++	R.m = k3_recip_field(mhigh % 4294967296UL);
+ 	R.sh = post_shift;
+ 	R.exp = l;
+-	R.is_wide_m = mhigh > U32_MAX;
+-
++	R.is_wide_m = mhigh >= 4294967296UL;
+ 	return R;
+ }
+--- a/lib/math/int_log.c
++++ b/lib/math/int_log.c
+@@ -13,4 +13,7 @@
+
+ #include <asm/bug.h>
++#include <asm/k3_math.h>
++#include <asm/k3_math54.h>
++#include <asm/k3_wire.h>
+
+ static const unsigned short logtable[256] = {
+@@ -49,5 +52,5 @@
+ };
+
+-unsigned int intlog2(u32 value)
++unsigned int intlog2(u32 field)
+ {
+ 	/**
+@@ -59,4 +62,8 @@
+ 	unsigned int significand;
+ 	unsigned int interpolation;
++	unsigned long value;
++
++	if (!k3_wire_get(field.octets, 4, 0, 32, &value))
++		__builtin_trap();
+
+ 	if (unlikely(value == 0)) {
+@@ -66,5 +73,5 @@
+
+ 	/* first detect the msb (count begins at 0) */
+-	msb = fls(value) - 1;
++	msb = k3_ilog2(value);
+
+ 	/**
+@@ -82,6 +89,8 @@
+ 	 *	so we would use the entry 0x18
+ 	 */
+-	significand = value << (31 - msb);
+-	logentry = (significand >> 23) % ARRAY_SIZE(logtable);
++	significand = value;
++	while (significand < 2147483648UL)
++		significand *= 2;
++	logentry = (significand / 8388608UL) % ARRAY_SIZE(logtable);
+
+ 	/**
+@@ -100,10 +109,9 @@
+ 	 *	logtable_next is 256
+ 	 */
+-	interpolation = ((significand & 0x7fffff) *
+-			((logtable[(logentry + 1) % ARRAY_SIZE(logtable)] -
+-			  logtable[logentry]) & 0xffff)) >> 15;
++	interpolation = (significand % 8388608UL) *
++		((65536UL + logtable[(logentry + 1) % ARRAY_SIZE(logtable)] -
++		  logtable[logentry]) % 65536UL) / 32768UL;
+
+-	/* now we return the result */
+-	return ((msb << 24) + (logtable[logentry] << 8) + interpolation);
++	return msb * 16777216UL + logtable[logentry] * 256UL + interpolation;
+ }
+ EXPORT_SYMBOL(intlog2);
+@@ -115,19 +123,10 @@
+ 	 *	wrong result if value = 0 (log10(0) is undefined)
+ 	 */
+-	u64 log;
++	__k3_u54 log = { intlog2(value), 0 };
++	__k3_u54 factor = { 646456993, 0 }, scale = { 2147483648UL, 0 }, q;
+
+-	if (unlikely(value == 0)) {
+-		WARN_ON(1);
+-		return 0;
+-	}
+-
+-	log = intlog2(value);
+-
+-	/**
+-	 *	we use the following method:
+-	 *	log10(x) = log2(x) * log10(2)
+-	 */
+-
+-	return (log * 646456993) >> 31;
++	if (!k3_u54_muldiv(&log, &factor, &scale, &q) || q.high)
++		__builtin_trap();
++	return q.low;
+ }
+ EXPORT_SYMBOL(intlog10);
