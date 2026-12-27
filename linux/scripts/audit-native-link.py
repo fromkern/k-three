@@ -63,6 +63,10 @@ TARGETS = [
 def selected_objects(out):
     targets = TARGETS.copy()
     config = set((out / '.config').read_text().splitlines())
+    # Linux still implements clock_gettime and relative/absolute sleeps
+    # in the reduced time provider when per-process timers are disabled.
+    targets.append('kernel/time/posix-timers.o' if 'CONFIG_POSIX_TIMERS=y' in config
+                   else 'kernel/time/posix-stubs.o')
     if 'CONFIG_K3_INITRAMFS=y' in config:
         targets.extend('arch/k3/kernel/' + name + '.o' for name in
                        ('console', 'binfmt', 'unpack', 'archive'))

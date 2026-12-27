@@ -4,6 +4,8 @@
 #include <asm/mmu.h>
 
 #ifdef CONFIG_K3_INITRAMFS
+struct mm_struct;
+int k3_copy_image(struct mm_struct *mm, const struct mm_struct *old);
 void k3_free_image(struct k3_user_image *image);
 #endif
 int k3_mm_create(mm_context_t *ctx);

@@ -57,20 +57,28 @@ r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
 | Selector | Call | r1 | r2 | r4 |
 |---|---|---|---|---|
 | 1 | exit | status | | |
+| 2 | fork | | | |
 | 3 | read | descriptor | buffer | count in cells |
 | 4 | write | descriptor | buffer | count in cells |
 | 5 | open | path | Linux open flags | creation mode |
 | 6 | close | descriptor | | |
+| 7 | waitpid | PID or group selector | status pointer or null | native wait options |
 | 10 | unlink | path | | |
+| 11 | execve | path | argv | envp |
 | 12 | chdir | path | | |
 | 20 | getpid | | | |
 | 38 | rename | old path | new path | |
 | 39 | mkdir | path | mode | |
 | 40 | rmdir | path | | |
+| 42 | pipe | pointer to two descriptors | | |
+| 64 | getppid | | | |
 | 85 | readlink | path | output buffer | capacity in cells |
 | 93 | ftruncate | descriptor | signed length in cells | |
 | 116 | sysinfo | writable 14-cell buffer | | |
+| 120 | clone | Linux clone selectors and signal | child SP or zero | optional k3_clone_tail pointer |
 | 122 | uname | writable 390-cell buffer | | |
+| 192 | pipe2 | pointer to two descriptors | Linux open flags | |
+| 193 | dup3 | old descriptor | new descriptor | flags |
 | 194 | getcwd | path buffer | capacity in cells | |
 | 195 | getdents | descriptor | record buffer | capacity in cells |
 | 196 | statx | directory descriptor | path | pointer to three argument cells |
@@ -82,7 +90,8 @@ These are the calls used by the Trinitas console profile. See the
 [system query overlay](../../linux/native/patches/0417-native-system-queries.patch),
 [directory overlay](../../linux/native/patches/0418-native-directory-syscalls.patch),
 [K3 hardware query](../../linux/native/patches/0419-native-hwprobe.patch)
-and [file operations](../../linux/native/patches/0420-native-file-syscalls.patch)
+[file operations](../../linux/native/patches/0420-native-file-syscalls.patch)
+and [process syscalls](../../linux/native/patches/0430-native-process-syscalls.patch)
 for routed selectors. A number in the UAPI header alone does not establish support.
 
 For `statx` and `utimensat`, the dispatcher copies the remaining
@@ -133,4 +142,40 @@ The [return path](../../linux/arch/k3/kernel/user.c) processes pending
 rescheduling and resume work. A private supervisor `TRAP #4` at the
 verified return site supplies an active context for `ERET` to switch to
 the process ASID and user mode. IRQs use the original hardware context
-directly. This path does not yet implement user signal delivery or fork.
+directly. The return path processes pending default signal dispositions
+and Linux restart codes. Installing user handlers and restoring a user
+signal frame remain unsupported.
+
+## Process ABI in the T27X profile
+
+* `fork` returns the child's PID to the parent and zero to the child at
+  the same post-TRAP PC. Linux duplicates the files table and holds the
+  executable reference. Each private mm gets its own ASID, writable pages
+  and stack. The guard remains unmapped. RX pages use page references.
+* `execve` replaces the current user frame on success. It enters the
+  program with its new argc in r0 and both terminated pointer vectors.
+  A failed path lookup returns a negative errno in the old address space.
+* `waitpid` calls Linux wait4 without rusage. Options use the native
+  Boolean trits in the patched linux/wait.h. Status retains the Linux
+  numeric representation. For a normal exit the code is status / 256
+  modulo 256. The low seven bits encode a terminating signal.
+* The legacy clone selector uses the Linux numeric flag field with the
+  exit signal in the low octet. Shared VM without a supplied stack
+  requires CLONE_VFORK. CLONE_THREAD and CLONE_SETTLS are unsupported.
+  A null tail supplies zero arguments. See
+  [the native tail records](../../linux/arch/k3/include/uapi/asm/k3_process.h)
+  for clone, prctl, clock_nanosleep and reboot.
+* The dispatcher also covers credentials, process groups, priorities,
+  scheduling queries, pause, thread-directed signals, sync, brk, clock
+  queries and sleep. Readahead takes a pointer to the signed 54-trit
+  offset in r2. The NOMMU break is bounded by the mapped final data page.
+* K3 uptime uses the kernel monotonic clock in milliseconds. Halt goes
+  through Linux reboot permission checks. LED writes, display flush and
+  disk transfers require CAP_SYS_RAWIO. Disk transfers take a sector in
+  r1, a pointer to 16 cells in r2 and read (1) or write (2) in r4.
+  Only the kernel's transfer buffer is passed to the device.
+* With the current configuration mbind, get_mempolicy and set_mempolicy
+  lack a NUMA provider. The block subsystem providing ioprio_get and
+  ioprio_set is disabled. k3_entropy has no hardware entropy source.
+  All six return `-ENOSYS`. The VM xorshift registers do not supply
+  hardware entropy.

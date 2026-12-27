@@ -31,9 +31,51 @@ void k3_free_image(struct k3_user_image *image)
 {
     if (image) {
         while (image->count)
-            __free_page(image->pages[--image->count]);
+            put_page(image->pages[--image->count]);
         kfree(image);
     }
+}
+
+/* NOMMU dup_mmap copies the executable reference, but T27X mappings
+ * belong to the ASID, outside the VMA tree. The new task is not runnable
+ * yet. Its mm owns every acquired page even if the next mapping fails. */
+int k3_copy_image(struct mm_struct *mm, const struct mm_struct *old)
+{
+    mm_context_t *ctx = &mm->context;
+    struct k3_user_image *src = old->context.image;
+    struct k3_user_image *dst;
+    unsigned long base = old->start_code;
+    unsigned long pages = PAGE_ALIGN(old->start_brk - base) / PAGE_SIZE;
+
+    if (!src || !ctx->root.asid || ctx->owner != ctx || ctx->image ||
+        ctx->root.asid == old->context.root.asid || !pages ||
+        pages > K3_MAX_PAGES || src->count != pages + K3_STACK_PAGES)
+        return -EINVAL;
+    dst = kzalloc(sizeof(*dst), GFP_KERNEL);
+    if (!dst)
+        return -ENOMEM;
+    ctx->image = dst;
+    for (unsigned long i = 0; i < src->count; i++) {
+        /* Leave the guard page below the downward stack unmapped. */
+        unsigned long va = base + (i < pages ? i : i + 1) * PAGE_SIZE;
+        struct page *page = src->pages[i];
+        bool text = va < old->end_code;
+        pte_t pte;
+
+        if (text) {
+            get_page(page);
+        } else {
+            page = alloc_page(GFP_KERNEL);
+            if (!page)
+                return -ENOMEM;
+            copy_page(page_address(page), page_address(src->pages[i]));
+        }
+        dst->pages[dst->count++] = page;
+        if (!k3_pte_make(page_to_pfn(page), text ? 13UL : PAGE_SHARED, &pte) ||
+            !k3_pte_apply(ctx->root.asid, va, &pte))
+            return -ENOMEM;
+    }
+    return 0;
 }
 
 static int k3_load_pages(struct linux_binprm *bprm, const struct k3_header *h,
@@ -145,6 +187,7 @@ static int k3_load_binary(struct linux_binprm *bprm)
     mm->end_data = h->base + h->stored;
     mm->start_brk = h->base + h->memory;
     mm->brk = mm->start_brk;
+    mm->context.end_brk = stack - PAGE_SIZE;
     strings = top;
     err = transfer_args_to_stack(bprm, &strings);
     if (err)

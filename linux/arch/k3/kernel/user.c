@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: EUPL-1.2
 #include <linux/sched.h>
 #include <linux/sched/task.h>
+#include <linux/sched/signal.h>
 #include <linux/mm_types.h>
 #include <linux/resume_user_mode.h>
 #include <asm/irqflags.h>
 #include <asm/k3_context.h>
 #include <asm/k3_nofault.h>
 #include <asm/k3_user.h>
+#include <asm/unistd.h>
 
 typedef void (*k3_trap_handler)(struct k3_user_frame *frame, unsigned long asid,
                                 int reason, int code);
@@ -49,7 +51,18 @@ static void __noreturn k3_user_trap(struct k3_user_frame *frame, unsigned long a
         pr_err("K3 user fault %d at %lu (pid %d)\n", reason, frame->pc, current->pid);
         do_exit(reason == 2 ? SIGSEGV : SIGILL);
     }
-    regs->r0 = code ? -ENOSYS : k3_dispatch_linux_syscall(regs);
+    long result = code ? -ENOSYS : k3_dispatch_linux_syscall(regs);
+    /* With default dispositions Linux either consumes the pending event,
+     * stops the task, or exits it before ERET. Restart the one-cell TRAP
+     * with its original arguments, or the saved restart block. */
+    if (result == -ERESTARTSYS || result == -ERESTARTNOINTR ||
+        result == -ERESTARTNOHAND || result == -ERESTART_RESTARTBLOCK) {
+        if (result == -ERESTART_RESTARTBLOCK)
+            regs->r0 = __NR_restart_syscall;
+        frame->pc--;
+    } else {
+        regs->r0 = result;
+    }
     k3_enter_user();
 }
 
@@ -61,9 +74,19 @@ void __noreturn k3_enter_user(void)
         arch_irqs_disabled() || k3t_read(31) || k3t_read(21))
         __builtin_trap();
 
-    while (need_resched() || test_thread_flag(TIF_NOTIFY_RESUME)) {
+    while (need_resched() || test_thread_flag(TIF_NOTIFY_RESUME) ||
+           signal_pending(current)) {
         if (need_resched())
             schedule();
+        if (signal_pending(current)) {
+            struct ksignal ksig;
+            /* No syscall installs a user handler until the signal-frame
+             * ABI is available. Never resume past an unhandled delivery. */
+            if (get_signal(&ksig)) {
+                pr_err("K3 cannot deliver user handler for signal %d\n", ksig.sig);
+                do_group_exit(SIGSEGV);
+            }
+        }
         if (test_thread_flag(TIF_NOTIFY_RESUME))
             resume_user_mode_work(&frame->exception.regs);
     }

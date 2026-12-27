@@ -20,9 +20,10 @@ int k3_prepare_context(struct task_struct *task,
     unsigned long base = (unsigned long)task->stack;
     unsigned long top = base + THREAD_SIZE;
 
-    /* The initial init and kthreadd tasks both start in supervisor C.
-     * A user clone needs a distinct saved exception frame and TLS state. */
-    if (!args->fn || args->stack || args->stack_size || args->tls)
+    if (args->tls || (args->fn && (args->stack || args->stack_size)))
+        return -EOPNOTSUPP;
+    if (!args->fn && (args->kthread || !task->mm || !current->mm ||
+                      !current->thread.regs || !user_mode(current->thread.regs)))
         return -EOPNOTSUPP;
     if (!base || top <= base || task_thread_info(task)->task != task)
         return -EINVAL;
@@ -36,6 +37,15 @@ int k3_prepare_context(struct task_struct *task,
     task->thread.krsp = (unsigned long)k3_bad_thread_return;
     task->thread.mode = K3_MODE_KERNEL;
     task->thread.regs = NULL;
+    if (!args->fn) {
+        /* Copy the post-TRAP PC and the entire user register bank. The
+         * parent's return register is updated only after kernel_clone. */
+        frame->user = *(struct k3_user_frame *)current->thread.regs;
+        frame->user.exception.regs.r0 = 0;
+        if (args->stack)
+            frame->user.sp = args->stack;
+        task->thread.regs = &frame->user.exception.regs;
+    }
     return 0;
 }
 

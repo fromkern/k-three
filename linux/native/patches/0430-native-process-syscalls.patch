@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -3061,8 +3061,8 @@
+ }
+
+-#ifdef __ARCH_WANT_SYS_FORK
++#if defined(__ARCH_WANT_SYS_FORK) || defined(CONFIG_K3_INITRAMFS)
+ SYSCALL_DEFINE0(fork)
+ {
+-#ifdef CONFIG_MMU
++#if defined(CONFIG_MMU) || defined(CONFIG_K3_INITRAMFS)
+ 	struct kernel_clone_args args = {
+ 		.exit_signal = SIGCHLD,
+@@ -3093,5 +3093,5 @@
+ #endif
+
+-#ifdef __ARCH_WANT_SYS_CLONE
++#if defined(__ARCH_WANT_SYS_CLONE) || defined(CONFIG_K3_INITRAMFS)
+ #ifdef CONFIG_CLONE_BACKWARDS
+ SYSCALL_DEFINE5(clone, unsigned long, clone_flags, unsigned long, newsp,
+@@ -3135,4 +3135,17 @@
+ 	};
+
++#ifdef CONFIG_K3_INITRAMFS
++	/* Only process contexts have a T27 restore path. TLS and thread
++	 * groups require per-thread state that the port cannot install. */
++	if (clone_flags >= 4294967296UL)
++		return -EINVAL;
++	if (k3_clone_has(clone_flags, CLONE_SETTLS) ||
++	    k3_clone_has(clone_flags, CLONE_THREAD))
++		return -EOPNOTSUPP;
++	if (k3_clone_has(clone_flags, CLONE_VM) && !newsp &&
++	    !k3_clone_has(clone_flags, CLONE_VFORK))
++		return -EINVAL;
++	args.tls = 0; /* ignored without CLONE_SETTLS */
++#endif
+ 	return kernel_clone(&args);
+ }
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -5337,5 +5337,5 @@
+ #endif /* __ARCH_WANT_SYS_SIGNAL */
+
+-#ifdef __ARCH_WANT_SYS_PAUSE
++#if defined(__ARCH_WANT_SYS_PAUSE) || defined(__K3_NATIVE_T27__)
+
+ SYSCALL_DEFINE0(pause)
+--- a/arch/k3/kernel/sys_k3.c
++++ b/arch/k3/kernel/sys_k3.c
+@@ -16,4 +16,7 @@
+ #include <asm/page.h>
+ #include <uapi/asm/k3_hwprobe.h>
++#include <uapi/asm/k3_process.h>
++#include <asm/k3_platform_calls.h>
++#include <uapi/linux/time.h>
+ #include <asm/unistd.h>
+ #include <uapi/asm/k3_directory.h>
+@@ -63,4 +66,113 @@
+     case __NR_restart_syscall: return sys_restart_syscall();
+     case __NR_exit: return sys_exit(regs->r1);
++#ifdef CONFIG_K3_INITRAMFS
++    case __NR_fork: return sys_fork();
++    case __NR_clone: {
++        struct k3_clone_tail args = { 0 };
++
++        if (regs->r4 && copy_from_user(&args, (const void __user *)regs->r4, sizeof(args)))
++            return -EFAULT;
++        return sys_clone(regs->r1, regs->r2, args.parent_tid, args.child_tid, args.tls);
++    }
++#endif
++    case __NR_execve: {
++        long err = sys_execve((const char __user *)regs->r1,
++                              (const char __user *const __user *)regs->r2,
++                              (const char __user *const __user *)regs->r4);
++        /* On success the loader replaced the frame, including argc in r0. */
++        return err ? err : regs->r0;
++    }
++    case __NR_waitpid:
++        return sys_wait4(regs->r1, (int __user *)regs->r2, regs->r4, NULL);
++    case __NR_k3_halt:
++        return sys_reboot(LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_HALT, NULL);
++    case __NR_k3_uptime: return k3_uptime_ms();
++    case __NR_k3_leds: return k3_panel_leds(regs->r1);
++    case __NR_k3_disk_dma: return k3_disk_transfer(regs->r1, (long __user *)regs->r2, regs->r4);
++    case __NR_k3_vram_flush: return k3_display_flush();
++    case __NR_pause: return sys_pause();
++    case __NR_getpgrp: return sys_getpgid(0);
++    case __NR_getpgid: return sys_getpgid(regs->r1);
++    case __NR_setpgid: return sys_setpgid(regs->r1, regs->r2);
++    case __NR_setsid: return sys_setsid();
++    case __NR_getuid: return sys_getuid();
++    case __NR_getgid: return sys_getgid();
++    case __NR_geteuid: return sys_geteuid();
++    case __NR_getegid: return sys_getegid();
++    case __NR_setreuid: return sys_setreuid(regs->r1, regs->r2);
++    case __NR_setregid: return sys_setregid(regs->r1, regs->r2);
++    case __NR_setfsuid: return sys_setfsuid(regs->r1);
++    case __NR_setfsgid: return sys_setfsgid(regs->r1);
++    case __NR_setresuid: return sys_setresuid(regs->r1, regs->r2, regs->r4);
++    case __NR_setresgid: return sys_setresgid(regs->r1, regs->r2, regs->r4);
++    case __NR_getresuid:
++        return sys_getresuid((uid_t __user *)regs->r1, (uid_t __user *)regs->r2,
++                             (uid_t __user *)regs->r4);
++    case __NR_getresgid:
++        return sys_getresgid((gid_t __user *)regs->r1, (gid_t __user *)regs->r2,
++                             (gid_t __user *)regs->r4);
++    case __NR_getgroups: return sys_getgroups(regs->r1, (gid_t __user *)regs->r2);
++    case __NR_setgroups: return sys_setgroups(regs->r1, (gid_t __user *)regs->r2);
++    case __NR_tkill: return sys_tkill(regs->r1, regs->r2);
++    case __NR_tgkill: return sys_tgkill(regs->r1, regs->r2, regs->r4);
++    case __NR_getpriority: return sys_getpriority(regs->r1, regs->r2);
++    case __NR_setpriority: return sys_setpriority(regs->r1, regs->r2, regs->r4);
++    case __NR_sched_getparam:
++        return sys_sched_getparam(regs->r1, (struct sched_param __user *)regs->r2);
++    case __NR_sched_setparam:
++        return sys_sched_setparam(regs->r1, (struct sched_param __user *)regs->r2);
++    case __NR_sched_getscheduler: return sys_sched_getscheduler(regs->r1);
++    case __NR_sched_setscheduler:
++        return sys_sched_setscheduler(regs->r1, regs->r2, (struct sched_param __user *)regs->r4);
++    case __NR_sched_get_priority_min: return sys_sched_get_priority_min(regs->r1);
++    case __NR_sched_get_priority_max: return sys_sched_get_priority_max(regs->r1);
++    case __NR_sched_rr_get_interval:
++        return sys_sched_rr_get_interval(regs->r1, (struct __kernel_timespec __user *)regs->r2);
++    case __NR_getcpu:
++        return sys_getcpu((unsigned __user *)regs->r1, (unsigned __user *)regs->r2,
++                          (struct getcpu_cache __user *)regs->r4);
++    case __NR_prctl: {
++        struct k3_prctl_tail tail = { 0 };
++
++        if (regs->r4 && copy_from_user(&tail, (const void __user *)regs->r4, sizeof(tail)))
++            return -EFAULT;
++        return sys_prctl(regs->r1, regs->r2, tail.arg3, tail.arg4, tail.arg5);
++    }
++    case __NR_brk: return sys_brk(regs->r1);
++    case __NR_pipe: return sys_pipe((int __user *)regs->r1);
++    case __NR_pipe2: return sys_pipe2((int __user *)regs->r1, regs->r2);
++    case __NR_dup3: return sys_dup3(regs->r1, regs->r2, regs->r4);
++    case __NR_sync: return sys_sync();
++    case __NR_readahead: {
++        loff_t offset;
++        if (copy_from_user(&offset, (const void __user *)regs->r2, sizeof(offset)))
++            return -EFAULT;
++        return sys_readahead(regs->r1, offset, regs->r4);
++    }
++    case __NR_gettimeofday:
++        return sys_gettimeofday((struct __kernel_old_timeval __user *)regs->r1,
++                                (struct timezone __user *)regs->r2);
++    case __NR_clock_gettime:
++        return sys_clock_gettime(regs->r1, (struct __kernel_timespec __user *)regs->r2);
++    case __NR_clock_getres:
++        return sys_clock_getres(regs->r1, (struct __kernel_timespec __user *)regs->r2);
++    case __NR_clock_settime:
++        return sys_clock_settime(regs->r1, (struct __kernel_timespec __user *)regs->r2);
++    case __NR_nanosleep:
++        return sys_clock_nanosleep(CLOCK_MONOTONIC, 0,
++                                   (const struct __kernel_timespec __user *)regs->r1,
++                                   (struct __kernel_timespec __user *)regs->r2);
++    case __NR_clock_nanosleep: {
++        struct k3_clock_sleep_tail tail;
++        if (copy_from_user(&tail, (const void __user *)regs->r4, sizeof(tail)))
++            return -EFAULT;
++        return sys_clock_nanosleep(regs->r1, regs->r2, tail.request, tail.remaining);
++    }
++    case __NR_reboot: {
++        struct k3_reboot_tail tail;
++        if (copy_from_user(&tail, (const void __user *)regs->r4, sizeof(tail)))
++            return -EFAULT;
++        return sys_reboot(regs->r1, regs->r2, tail.command, tail.argument);
++    }
+     case __NR_read:
+         return sys_read((unsigned int)regs->r1, (char __user *)regs->r2,

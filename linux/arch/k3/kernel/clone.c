@@ -3,6 +3,7 @@
 #include <linux/sched/task.h>
 #include <linux/kernel.h>
 #include <asm/k3_switch.h>
+#include <asm/k3_context.h>
 
 static void __noreturn k3_ret_from_fork(struct task_struct *prev)
 {
@@ -10,6 +11,8 @@ static void __noreturn k3_ret_from_fork(struct task_struct *prev)
     int result;
 
     schedule_tail(prev);
+    if (!frame->fn)
+        k3_enter_user();
     if (!frame->kthread) {
         frame->user = (struct k3_user_frame){ 0 };
         current->thread.regs = &frame->user.exception.regs;
@@ -24,5 +27,15 @@ static void __noreturn k3_ret_from_fork(struct task_struct *prev)
 
 int copy_thread(struct task_struct *task, const struct kernel_clone_args *args)
 {
-    return k3_prepare_context(task, args, k3_ret_from_fork);
+    int ret = k3_prepare_context(task, args, k3_ret_from_fork);
+
+    if (ret || args->fn)
+        return ret;
+#ifdef CONFIG_K3_INITRAMFS
+    if (task->mm != current->mm)
+        return k3_copy_image(task->mm, current->mm);
+    return 0;
+#else
+    return -EOPNOTSUPP;
+#endif
 }
