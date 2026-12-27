@@ -169,6 +169,17 @@ void k3_collect(void)
     long pid;
     if (!jobs.serial)
         return;
+    for (i = 0; i < K3_JOBS; i++)
+        if (jobs.slot[i].alive)
+            break;
+    /* The polled UART and several WNOHANG queries can all fit in one
+     * guest tick. Give newly woken children a turn at command boundaries
+     * without waiting for a running or stopped job to terminate. */
+    if (i < K3_JOBS) {
+        long ret = tr_syscall(__NR_sched_yield, 0, 0, 0);
+        if (ret < 0)
+            failed("jobs: sched_yield", ret);
+    }
     for (;;) {
         pid = wait_event(-1, WAIT_NOHANG + WAIT_STOPPED + WAIT_CONTINUED, &status);
         if (pid <= 0) {

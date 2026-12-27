@@ -5,7 +5,7 @@ import re
 import secrets
 from test_trinitas_boot import require
 
-JOB_CALLS = ('fn_sys_kill', 'fn_sys_setpgid', 'fn_sys_ioctl', 'fn_get_signal',
+JOB_CALLS = ('fn_sys_kill', 'fn_sys_setpgid', 'fn_sys_ioctl', 'fn_get_signal', 'fn_sys_sched_yield',
              'fn_sys_pause', 'fn_kill_pgrp', 'fn_sys_clock_nanosleep')
 
 
