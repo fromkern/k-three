@@ -179,3 +179,11 @@ signal frame remain unsupported.
   ioprio_set is disabled. k3_entropy has no hardware entropy source.
   All six return `-ENOSYS`. The VM xorshift registers do not supply
   hardware entropy.
+
+After a full Kbuild link, run
+`python3 tests/test_linux_syscalls.py --workdir build/trinity/final`.
+It checks selector agreement, the native switch and the syscall
+relocations in `sys_k3.o` against strong text symbols in both link maps.
+Some selectors share an implementation and others use K3 helpers.
+This is a link audit. The separate [console tests](36-trinitas-linux.md)
+exercise a subset of the calls from guest user mode.
