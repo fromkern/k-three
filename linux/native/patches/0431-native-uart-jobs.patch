@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/kernel/sys_k3.c
++++ b/arch/k3/kernel/sys_k3.c
+@@ -83,4 +83,5 @@
+         return err ? err : regs->r0;
+     }
++    case __NR_ioctl: return sys_ioctl(regs->r1, regs->r2, regs->r4);
+     case __NR_waitpid:
+         return sys_wait4(regs->r1, (int __user *)regs->r2, regs->r4, NULL);
+--- a/arch/k3/kernel/irq.c
++++ b/arch/k3/kernel/irq.c
+@@ -23,4 +23,5 @@
+                               int is_chained, const char *name);
+ extern int generic_handle_irq(unsigned int irq);
++extern void k3_console_poll(void);
+
+ void __init init_IRQ(void)
+@@ -53,4 +54,9 @@
+     irq_enter();
+     int ret = generic_handle_irq(line);
++#if defined(CONFIG_K3_INITRAMFS) && !defined(CONFIG_TTY)
++    if (line == 0) {
++        k3_console_poll();
++    }
++#endif
+     irq_exit();
+     WRITE_ONCE(*slot, prev);

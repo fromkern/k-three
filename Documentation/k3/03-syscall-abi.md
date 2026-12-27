@@ -71,6 +71,7 @@ r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
 | 39 | mkdir | path | mode | |
 | 40 | rmdir | path | | |
 | 42 | pipe | pointer to two descriptors | | |
+| 54 | ioctl | descriptor | request | argument or user address |
 | 64 | getppid | | | |
 | 85 | readlink | path | output buffer | capacity in cells |
 | 93 | ftruncate | descriptor | signed length in cells | |
@@ -169,6 +170,17 @@ signal frame remain unsupported.
   scheduling queries, pause, thread-directed signals, sync, brk, clock
   queries and sleep. Readahead takes a pointer to the signed 54-trit
   offset in r2. The NOMMU break is bounded by the mapped final data page.
+* The raw UART uses Linux ioctl through the VFS. `K3_TIOCSPGRP` and
+  `K3_TIOCGPGRP` take a pointer to a single native process group ID.
+  Only PID 1 can select an existing group in its session. The driver
+  holds a reference to the group until the next handoff. Before the
+  first handoff the reported group is zero.
+* During foreground work, timer IRQ 0 and console reads poll the UART.
+  Ctrl-C sends SIGINT to the foreground group. Ctrl-Z and a background
+  read send SIGSTOP to the affected group. Linux treats children of
+  global init as orphaned for job control and discards default SIGTSTP
+  and SIGTTIN in such groups. The driver restarts interrupted reads
+  after SIGCONT. This UP console has no general TTY line discipline.
 * K3 uptime uses the kernel monotonic clock in milliseconds. Halt goes
   through Linux reboot permission checks. LED writes, display flush and
   disk transfers require CAP_SYS_RAWIO. Disk transfers take a sector in

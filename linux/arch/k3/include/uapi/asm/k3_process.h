@@ -2,6 +2,10 @@
 #ifndef _UAPI_ASM_K3_PROCESS_H
 #define _UAPI_ASM_K3_PROCESS_H
 
+#define __NR_ioctl 54
+#define K3_TIOCGPGRP 0x540f
+#define K3_TIOCSPGRP 0x5410
+
 /* TRAP #0 uses r1 and r2 for the first two arguments. For calls with
  * more than three arguments r4 addresses the remaining T27 cells. */
 #ifndef __ASSEMBLY__
