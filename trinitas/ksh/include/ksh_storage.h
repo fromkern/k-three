@@ -17,4 +17,9 @@ extern struct ku_platform shell_platform;
 extern struct ku_workspace shell_workspace;
 extern char shell_values[KSH_ENV][KU_APP_TEXT];
 extern char shell_line[KSH_CONSOLE_INPUT];
+extern char shell_path[];
+int ksh_refresh_pwd(void);
+int ksh_cd(const struct ksh_command *cmd);
+int ksh_pwd(const struct ksh_command *cmd);
+int ksh_ls(const struct ksh_command *cmd);
 #endif

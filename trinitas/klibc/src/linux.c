@@ -42,6 +42,21 @@ long tr_sysinfo(struct tr_sysinfo *info)
     return tr_syscall(__NR_sysinfo, (long)info, 0, 0);
 }
 
+long tr_chdir(const char *path)
+{
+    return tr_syscall(__NR_chdir, (long)path, 0, 0);
+}
+
+long tr_getcwd(char *path, long capacity)
+{
+    return tr_syscall(__NR_getcwd, (long)path, capacity, 0);
+}
+
+long tr_getdents(long descriptor, char *records, long capacity)
+{
+    return tr_syscall(__NR_getdents, descriptor, (long)records, capacity);
+}
+
 long tr_open_input(void *context, const char *path)
 {
     (void)context;

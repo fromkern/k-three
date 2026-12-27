@@ -61,14 +61,26 @@ r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
 | 4 | write | descriptor | buffer | count in cells |
 | 5 | open | path | 0 (read only) | ignored |
 | 6 | close | descriptor | | |
+| 12 | chdir | path | | |
 | 20 | getpid | | | |
 | 116 | sysinfo | writable 14-cell buffer | | |
 | 122 | uname | writable 390-cell buffer | | |
+| 194 | getcwd | path buffer | capacity in cells | |
+| 195 | getdents | descriptor | record buffer | capacity in cells |
 
 These are the calls used by the Trinitas console profile. See the
-[native dispatcher](../../linux/arch/k3/kernel/sys_k3.c) and the
+[native dispatcher](../../linux/arch/k3/kernel/sys_k3.c),
 [system query overlay](../../linux/native/patches/0417-native-system-queries.patch)
+and [directory overlay](../../linux/native/patches/0418-native-directory-syscalls.patch)
 for routed selectors. A number in the UAPI header alone does not establish support.
+
+The [directory UAPI](../../linux/arch/k3/include/uapi/asm/k3_directory.h)
+allocates K3 selectors 12, 194 and 195. `chdir` changes the calling task's
+working directory and returns zero. `getcwd` returns the length including
+the terminating cell. `getdents` returns a count of cells, zero at EOF or a
+negative errno. Each record starts with the inode number, opaque offset
+cookie and record length, one cell each. The name starts at cell 3 and
+ends in NUL before the final type cell. Advance by the record length.
 
 Both queries return zero on success. `uname` writes six 65-cell strings in
 the order sysname, nodename, release, version, machine and domainname.

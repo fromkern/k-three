@@ -2,6 +2,12 @@
 #ifndef TRINITAS_LINUX_H
 #define TRINITAS_LINUX_H
 #include <asm/unistd.h>
+#include <asm/k3_directory.h>
+
+/* Linux asm-generic/errno-base.h values used by the K3 VFS. */
+#define TR_LINUX_ENOENT  2
+#define TR_LINUX_EACCES 13
+#define TR_LINUX_ENOTDIR 20
 
 /* Native Linux UAPI, one T27 cell per character or scalar. */
 struct tr_utsname {
@@ -24,6 +30,9 @@ long tr_syscall(long number, long first, long second, long third);
 long tr_getpid(void);
 long tr_uname(struct tr_utsname *name);
 long tr_sysinfo(struct tr_sysinfo *info);
+long tr_chdir(const char *path);
+long tr_getcwd(char *path, long capacity);
+long tr_getdents(long descriptor, char *records, long capacity);
 long tr_open_input(void *context, const char *path);
 int tr_close_input(void *context, long descriptor);
 #endif

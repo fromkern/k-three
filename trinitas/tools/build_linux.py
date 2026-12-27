@@ -17,7 +17,8 @@ SOURCES = [
     'klibc/src/start.s', 'klibc/src/entry.c', 'klibc/src/runtime.c',
     'klibc/src/io.c', 'klibc/src/string.c', 'klibc/src/linux.c',
     'kinit/src/boot.c', 'kinit/src/linux.c', 'ksh/src/parser.c',
-    'ksh/src/console.c', 'kutils/src/app.c', 'kutils/src/text.c',
+    'ksh/src/console.c', 'ksh/src/directory.c',
+    'kutils/src/app.c', 'kutils/src/text.c',
     'kfetch/src/linux.c', STORAGE,
 ]
 

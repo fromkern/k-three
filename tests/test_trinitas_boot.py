@@ -23,11 +23,13 @@ KERNEL = ('start', 'fn_start_kernel', 'fn_kernel_execve', 'fn_k3_start_thread',
           'fn_k3_enter_user', 'fn_k3_restore_user', 'kernel_trap_entry',
           'fn_k3_dispatch_linux_syscall', 'fn_sys_getpid', 'fn_sys_read',
           'fn_sys_write', 'fn_sys_open', 'fn_sys_close', 'fn_sys_newuname',
-          'fn_sys_sysinfo')
+          'fn_sys_sysinfo', 'fn_sys_chdir', 'fn_sys_getcwd', 'fn_sys_getdents',
+          'fn_iterate_dir', 'fn_dcache_readdir')
 USER = ('fn_tr_linux_start', 'fn_tr_entry_call', 'fn_ki_boot_init_console',
         'fn_ki_boot_ack', 'fn_ksh_console_open', 'fn_ksh_console_run',
         'fn_ksh_parse', 'fn_ku_app', 'fn_ku_text', 'fn_kfetch_run',
-        'fn_tr_uname', 'fn_tr_sysinfo')
+        'fn_tr_uname', 'fn_tr_sysinfo', 'fn_ksh_ls', 'fn_ksh_pwd', 'fn_ksh_cd',
+        'fn_tr_chdir', 'fn_tr_getcwd', 'fn_tr_getdents')
 
 
 def require(condition, message):
@@ -113,6 +115,10 @@ def verify_trace(trace, names, executed):
              'fn_ksh_parse', 'fn_ku_app', 'fn_ku_text')
     require(first.keys() == names.keys() and first.get('start') == 1,
             f'missing trace points {names.keys() - first.keys()}')
+    for name in ('chdir', 'getcwd', 'getdents'):
+        wrapper, handler = 'fn_tr_' + name, 'fn_sys_' + name
+        require(first[wrapper] < first[handler] and counts[wrapper] == counts[handler] > 1,
+                f'missing Linux {name} dispatch')
     require(all(first[a] < first[b] for a, b in zip(chain, chain[1:])),
             'incorrect boot and native command sequence')
     require(counts['fn_sys_getpid'] >= 3 and counts['fn_ksh_parse'] >= 6
@@ -145,6 +151,31 @@ def check_kfetch(result, uart, plain):
     installed = int(re.search(rb'K3 RAM: (\d+) T27 cells', uart)[1])
     require(0 < used <= total <= installed and total % 729 == 0,
             'invalid sysinfo memory counts or unit')
+
+
+def check_directories(run):
+    require(run(b'pwd\r') == b'/\n', 'initial cwd')
+    root = run(b'ls -p /\r').splitlines()
+    require(b'etc/' in root and b'init' in root and b'./' not in root,
+            f'bad root directory listing: {root!r}')
+    require(not run(b'cd /etc\r'), 'cd /etc')
+    require(run(b'pwd\r') == b'/etc\n' and run(b'echo $PWD $OLDPWD\r') == b'/etc /\n',
+            'physical cwd and environment disagree')
+    listing = run(b'ls -a\r').splitlines()
+    require({b'.', b'..', b'os-release', b'passwd', b'group'} <= set(listing)
+            and len(listing) == len(set(listing)), f'bad directory entries: {listing!r}')
+    require(run(b'ls -A\r').splitlines() == [p for p in listing if p not in (b'.', b'..')],
+            'ls -A filtering')
+    require(run(b'cat os-release\r').startswith(b'NAME="Trinitas"\n'), 'relative open')
+    require(run(b'ls passwd\r') == b'passwd\n', 'regular file operand')
+    require(run(b'cd passwd\r').startswith(b'cd: passwd: not a directory')
+            and run(b'echo $?\r') == b'1\n' and run(b'pwd\r') == b'/etc\n',
+            'failed chdir modified cwd or status')
+    require(run(b'ls missing-entry\r').startswith(b'ls: missing-entry: no such file')
+            and run(b'echo $?\r') == b'1\n', 'missing path status')
+    require(not run(b'cd ..\r') and run(b'pwd\r') == b'/\n', 'relative cd')
+    require(run(b'cd -\r') == b'/etc\n' and run(b'pwd -P\r') == b'/etc\n', 'cd -')
+    require(not run(b'cd\r') and run(b'pwd\r') == b'/\n', 'cd HOME')
 
 
 def interact(vm, master, log, timeout, check_stdin):
@@ -205,6 +236,7 @@ def interact(vm, master, log, timeout, check_stdin):
         require(result.startswith(expected) if expected else not result,
                 f'unexpected output for {command!r}: {result!r}')
     require(b'kfetch' in run(b'help\r'), 'missing kfetch in help')
+    check_directories(run)
     check_kfetch(run(b'kfetch\r'), uart, False)
     check_kfetch(run(b'kfetch --plain\r'), uart, True)
     require(not run(b'NO_COLOR=1\r'), 'failed to set NO_COLOR')

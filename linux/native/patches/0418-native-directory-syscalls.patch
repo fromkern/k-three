@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/kernel/sys_k3.c
++++ b/arch/k3/kernel/sys_k3.c
+@@ -11,12 +11,17 @@
+ #include <uapi/linux/sysinfo.h>
+ #include <linux/errno.h>
+ #include <asm/unistd.h>
++#include <uapi/asm/k3_directory.h>
++#include <uapi/linux/limits.h>
+ #include <asm/k3_user.h>
+
+ /* Native user buffers are arrays of T27 cells, without binary padding. */
+ _Static_assert(sizeof(struct new_utsname) == 390, "T27 uname layout");
+ _Static_assert(sizeof(struct sysinfo) == 14 && SI_LOAD_SHIFT == 16,
+                "T27 sysinfo layout");
++
++_Static_assert(K3_PATH_MAX == PATH_MAX && sizeof(unsigned long) == 1 &&
++               sizeof(unsigned short) == 1, "T27 directory ABI");
+
+ /* TRAP #0 accepts the ordinary T27 C argument registers. The selector
+  * occupies r0 so the third argument is in r4, leaving r3 as the frame
+@@ -37,6 +42,14 @@
+             return -EINVAL;
+         return sys_open((const char __user *)regs->r1, 0, 0);
+     case __NR_close: return sys_close((unsigned int)regs->r1);
++    case __NR_chdir:
++        return sys_chdir((const char __user *)regs->r1);
++    case __NR_getcwd:
++        return sys_getcwd((char __user *)regs->r1, (unsigned long)regs->r2);
++    case __NR_getdents:
++        return sys_getdents((unsigned int)regs->r1,
++                            (struct linux_dirent __user *)regs->r2,
++                            (unsigned int)regs->r4);
+     case __NR_uname:
+         return sys_newuname((struct new_utsname __user *)regs->r1);
+     case __NR_sysinfo:

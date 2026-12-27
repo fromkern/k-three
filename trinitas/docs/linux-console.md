@@ -43,8 +43,8 @@ installed descriptors 0, 1 and 2.
 The klibc assembly gateway issues `TRAP #0` with the Linux UAPI number
 in r0 and up to three arguments in r1, r2 and r4. A successful call
 returns a result in r0. Kernel errors return negative errno values.
-The console uses getpid, read, write, read-only open, close, uname and
-sysinfo. Startup failure or an unrecoverable console error returns
+The console uses getpid, read, write, read-only open, close, chdir, getcwd,
+getdents, uname and sysinfo. Startup failure or an unrecoverable console error returns
 through the exit trap.
 Linux treats loss of PID 1 as fatal.
 
@@ -65,6 +65,12 @@ echo "T27-$CHECK"
 false
 echo $?
 env
+ls -p /
+cd /etc
+pwd
+ls -a
+cat os-release
+cd -
 cat /etc/os-release
 grep -F root /etc/passwd
 wc /etc/group
@@ -72,6 +78,14 @@ wc /etc/group
 
 [kfetch](../kfetch/README.md) reports guest system information. Memory is
 shown in T27 cells. Set NO_COLOR=1 to omit the logo and terminal colors.
+
+`cd` changes the working directory of this shell using Linux chdir.
+With no operand it uses HOME. `cd -` selects OLDPWD and prints the new
+path. The shell refreshes PWD and OLDPWD from physical paths when they
+fit in the environment. `pwd` and `pwd -P` always call getcwd.
+`ls [-aA1p] [--] [path ...]` lists one name per line in filesystem
+order. Use `-p` for directory suffixes, `-a` for all entries or `-A`
+to exclude only dot and dot-dot. Metadata and long listings are unavailable.
 
 The native kutils frontend also handles true, clear, head and tail. The
 shell adds help, assignment, export NAME=value, unset and getpid (also pid).

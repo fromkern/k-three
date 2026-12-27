@@ -78,6 +78,7 @@ int ksh_console_init(const struct tr_runtime *runtime)
     if (assign("PATH=/sbin:/bin") || assign("HOME=/") || assign("TERM=linux")) return -1;
     for (i = 0; i < runtime->environment_count; i++)
         if (assign(runtime->startup.envp[i])) return -1;
+    if (ksh_refresh_pwd()) emit(2, "ksh: cannot initialize PWD\n");
     return 0;
 }
 
@@ -117,8 +118,11 @@ static int run_command(struct ksh_command *cmd)
     char *name = cmd->args[0];
     int i;
     if (!tr_strcmp(name, "help"))
-        return emit(1, "ksh: help pid kfetch export unset NAME=value\n"
+        return emit(1, "ksh: help pid cd pwd ls kfetch export unset NAME=value\n"
                        "kutils: echo env clear true false cat head tail grep wc\n") != 0;
+    if (!tr_strcmp(name, "cd")) return ksh_cd(cmd);
+    if (!tr_strcmp(name, "pwd")) return ksh_pwd(cmd);
+    if (!tr_strcmp(name, "ls")) return ksh_ls(cmd);
     if (!tr_strcmp(name, "kfetch")) {
         const char *term = ksh_env_get(&shell_env, "TERM");
         const char *no_color = ksh_env_get(&shell_env, "NO_COLOR");
