@@ -220,12 +220,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True, help='Kbuild output directory')
     parser.add_argument('--output', type=Path, required=True, help='new validation directory')
-    parser.add_argument('--jobs', action='store_true', help='exercise kernel job control')
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument('--jobs', action='store_true', help='exercise kernel job control')
+    suite.add_argument('--redirect', action='store_true', help='exercise file redirection')
     args = parser.parse_args()
     calls, challenge = CALLS, process_commands
     if args.jobs:
         from linux_job_probe import JOB_CALLS, job_commands, verify_jobs
         calls, challenge = CALLS + JOB_CALLS, job_commands
+    if args.redirect:
+        from linux_redirect_probe import REDIRECT_CALLS, redirect_commands, verify_redirects
+        calls, challenge = CALLS + REDIRECT_CALLS, redirect_commands
     out = args.out
     args.image = out/'vmlinux.k3b'
     args.vmlinux = out/'vmlinux'
@@ -267,7 +272,9 @@ def main():
     finally:
         os.close(master)
         os.close(slave)
-    if args.jobs:
+    if args.redirect:
+        result['redirect_trace'] = verify_redirects(trace, names, entry, returned)
+    elif args.jobs:
         result['job_trace'] = verify_jobs(trace, names, entry, returned)
     else:
         result['children'] = verify(trace, names, entry, returned)
@@ -275,6 +282,9 @@ def main():
     require(hashes == fingerprints(), 'inputs changed during execution')
     result['sha256'] = hashes
     (args.output/'execution.json').write_text(json.dumps(result, indent=2)+'\n')
+    if args.redirect:
+        print('PASS: ordered file redirects, append, stderr, exec and background pipes')
+        return
     if args.jobs:
         print('PASS: native pipelines, job stops, resumes, group signals and reaping')
         return

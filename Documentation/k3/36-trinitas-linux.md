@@ -45,6 +45,7 @@ python3 tests/test_trinitas_boot.py --vmlinux "$work/out/vmlinux" \
     --init-map "$work/out/init.map.json" --output "$work/pty" --check-stdin
 python3 tests/test_linux_processes.py --out "$work/out" --output "$work/processes"
 python3 tests/test_linux_processes.py --out "$work/out" --output "$work/jobs" --jobs
+python3 tests/test_linux_processes.py --out "$work/out" --output "$work/redirect" --redirect
 ```
 
 ## Selected-object image
@@ -110,9 +111,11 @@ cat /etc/os-release | grep NAME
 
 Bare applet names select the T27X executable `/bin/kbox`. Absolute paths
 and paths starting with a dot go directly to execve. The parent waits for
-the requested PID and reports the exit code in `$?`. The child sends an
-exec failure through a close-on-exec pipe. The shell returns 127 for a
-missing executable and 126 for other exec errors.
+the requested PID and reports the exit code in `$?`. A single foreground
+command normally reports exec failure over a close-on-exec pipe. With
+`2>`, inside a pipeline or in the background, the child writes the
+diagnostic to its own standard error. The shell returns 127 for a missing
+executable and 126 for other exec errors.
 
 The shell starts all stages before waiting. Each pipeline gets a Linux
 process group. Every stage is a child of PID 1. The shell connects
@@ -152,8 +155,35 @@ the group. Ctrl-C interrupts a foreground job. Ctrl-] stops the entire VM.
   execution. Guest seconds can take much longer than wall-clock seconds.
 * The shell keeps eight job slots and accepts four commands per parsed
   line. Quotes and escapes protect literal `|` and `&`. Conditional
-  lists, file redirection and job builtins inside pipelines are unsupported.
+  lists and job builtins inside pipelines are unsupported.
   The console uses the raw UART driver without a general TTY layer.
+
+## File redirection
+
+```sh
+echo first > lines
+echo second >> lines
+cat < lines | grep second > matches
+run /missing 2> errors
+cat < lines | grep first >> matches 2> background-errors &
+jobs
+```
+
+`<` opens an existing file as standard input. `>` and `2>` create or
+truncate the file for standard output and standard error respectively.
+`>>` creates or appends to the output file. File creation requests mode
+0666 subject to the Linux umask. Quote names containing spaces.
+
+The shell connects pipes first, then opens files from left to right for
+each command. In `echo hi > file | cat`, the text goes to `file` and
+`cat` sees end of input. In `echo hi > a > b`, both files are created
+or truncated and only `b` receives the text. A failed open skips the
+command and any remaining redirects. Earlier filesystem changes persist.
+
+Standalone builtins keep their shell state. The console restores its
+descriptors even on error. Files and pipes bypass interactive character
+conversion. Each stage accepts up to 12 redirects. Here-documents,
+descriptor duplication syntax and `2>>` are unsupported.
 
 ## Memory accounting
 
