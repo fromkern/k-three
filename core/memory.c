@@ -72,6 +72,39 @@ static k3_frame *frame(const k3_memory *mem, uint64_t pfn)
     return NULL;
 }
 
+static k3_resident *resident_slot(k3_memory *mem, uint32_t asid, uint64_t vpn)
+{
+    return &mem->resident[(vpn ^ asid) % K3_RESIDENT_SLOTS];
+}
+
+static void forget_mapping(k3_memory *mem, const k3_mapping *m)
+{
+    k3_resident *slot = resident_slot(mem, m->asid, m->vpn);
+    if (slot->map == m) *slot = (k3_resident){0};
+}
+
+bt_word *k3_memory_resident(k3_memory *mem, uint32_t asid, k3_addr va,
+                            unsigned access, bool user, k3_addr *pa)
+{
+    if (va > K3_ADDRESS_MAX) return NULL;
+    uint64_t vpn = va / K3_PAGE_WORDS;
+    k3_resident *slot = resident_slot(mem, asid, vpn);
+    k3_mapping *m = slot->map;
+    if (!m || m->vpn != vpn || m->asid != asid) {
+        m = mapping(mem, asid, vpn);
+        if (!m) return NULL;
+        k3_frame *f = frame(mem, m->pfn);
+        if (!f) return NULL;
+        *slot = (k3_resident){m, f};
+    }
+    /* Protect updates the live mapping. Remap and unmap invalidate its
+     * only slot before reclaim can release the last alias of a frame. */
+    unsigned required = access | (user ? K3_MEM_USER : 0);
+    if ((m->flags & required) != required) return NULL;
+    *pa = m->pfn * K3_PAGE_WORDS + va % K3_PAGE_WORDS;
+    return &slot->frame->words[va % K3_PAGE_WORDS];
+}
+
 static void *allocate(k3_memory *mem, size_t size)
 {
     if (size > mem->limit - mem->bytes) return NULL;
@@ -168,6 +201,7 @@ bool k3_memory_remap(k3_memory *mem, uint32_t asid, k3_addr va, k3_addr pa, unsi
     k3_mapping *m = mapping(mem, asid, va / K3_PAGE_WORDS);
     if (!m) return k3_memory_map(mem, asid, va, pa, flags);
     uint64_t old = m->pfn;
+    forget_mapping(mem, m);
     m->pfn = pa / K3_PAGE_WORDS; m->flags = flags;
     reclaim(mem, old);
     return true;
@@ -180,6 +214,7 @@ bool k3_memory_unmap(k3_memory *mem, uint32_t asid, k3_addr va)
     for (k3_mapping **p = &mem->maps[h]; *p; p = &(*p)->next) {
         if ((*p)->asid == asid && (*p)->vpn == va / K3_PAGE_WORDS) {
             k3_mapping *m = *p; uint64_t pfn = m->pfn; *p = m->next;
+            forget_mapping(mem, m);
             release(mem, m, sizeof(*m)); --mem->mapping_count; reclaim(mem, pfn); return true;
         }
     }

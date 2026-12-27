@@ -566,10 +566,28 @@ bool k3_vm_get_mem(const k3_vm *vm, k3_addr address, bt_word *out)
         k3_memory_read_physical(&vm->memory, pa, out);
 }
 
+/* Common case for the interpreter. Device ranges can cover part of a
+ * backed page, and the user window can change without an ASID change.
+ * Leave faults, demand allocation and MMIO to the normal access paths. */
+static bt_word *resident_ram(k3_vm *vm, k3_addr address, unsigned access)
+{
+    bool user = vm->mode == K3_MODE_USER;
+    if (user && (address < vm->user_base || address > vm->user_limit)) return NULL;
+    k3_addr pa;
+    bt_word *word = k3_memory_resident(&vm->memory, vm->asid, address, access, user, &pa);
+    return word && !device_at(vm, pa) ? word : NULL;
+}
+
 bool k3_vm_read(k3_vm *vm, k3_addr address, unsigned access, bt_word *out)
 {
     k3_addr pa;
-    if (!out || !translate(vm, address, access, false, &pa, &vm->fault)) return false;
+    if (!out) return false;
+    bt_word *word = resident_ram(vm, address, access);
+    if (word) {
+        *out = *word;
+        return true;
+    }
+    if (!translate(vm, address, access, false, &pa, &vm->fault)) return false;
     if (device_at(vm, pa)) {
         if (vm->control.enabled && pa >= vm->control.base && pa - vm->control.base < K3_CONTROL_WORDS) {
             if (k3_control_read(vm, pa, out)) return true;
@@ -624,8 +642,13 @@ bool k3_vm_set_mem(k3_vm *vm, k3_addr address, const bt_word *value)
 bool k3_vm_write(k3_vm *vm, k3_addr address, const bt_word *value)
 {
     k3_addr pa;
-    if (!value || !bt_valid(value->t, K3_TRITS) ||
-        !translate(vm, address, K3_MEM_W, false, &pa, &vm->fault)) return false;
+    if (!value || !bt_valid(value->t, K3_TRITS)) return false;
+    bt_word *word = resident_ram(vm, address, K3_MEM_W);
+    if (word) {
+        *word = *value;
+        return true;
+    }
+    if (!translate(vm, address, K3_MEM_W, false, &pa, &vm->fault)) return false;
     if (device_at(vm, pa)) {
         if (vm->control.enabled && pa >= vm->control.base && pa - vm->control.base < K3_CONTROL_WORDS)
             return k3_control_write(vm, pa, value);

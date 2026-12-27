@@ -7,6 +7,7 @@
 #define K3_ADDRESS_MAX (K3_ADDRESS_SPACE_WORDS - 1)
 #define K3_PAGE_WORDS UINT64_C(729)
 #define K3_MEMORY_BUCKETS 257
+#define K3_RESIDENT_SLOTS 64
 #define K3_MEMORY_DEFAULT_LIMIT (64u * 1024u * 1024u)
 
 typedef uint64_t k3_addr;
@@ -33,6 +34,10 @@ typedef struct k3_page_fault {
 typedef struct k3_mapping k3_mapping;
 typedef struct k3_frame k3_frame;
 typedef struct k3_space k3_space;
+typedef struct k3_resident {
+    k3_mapping *map;
+    k3_frame *frame;
+} k3_resident;
 typedef struct k3_memory {
     k3_mapping *maps[K3_MEMORY_BUCKETS];
     k3_frame *frames[K3_MEMORY_BUCKETS];
@@ -41,6 +46,8 @@ typedef struct k3_memory {
     size_t limit;
     size_t mapping_count;
     size_t frame_count;
+    /* Non-owning lookup hints. No additional mappings or backing frames. */
+    k3_resident resident[K3_RESIDENT_SLOTS];
 } k3_memory;
 
 bool k3_address_from_value(int64_t value, k3_addr *out);
@@ -61,6 +68,10 @@ bool k3_memory_protect(k3_memory *mem, uint32_t asid, k3_addr va, unsigned flags
 bool k3_memory_translate(const k3_memory *mem, uint32_t asid, k3_addr va,
                          unsigned access, bool user, k3_addr *pa, k3_page_fault *fault);
 bool k3_memory_read_physical(const k3_memory *mem, k3_addr pa, bt_word *out);
+/* Resolve a backed cell for the current access only. The VM must still
+ * check physical devices and the user window before touching the cell. */
+bt_word *k3_memory_resident(k3_memory *mem, uint32_t asid, k3_addr va,
+                            unsigned access, bool user, k3_addr *pa);
 /* Atomic RAM writes: allocate all absent frames before changing any words. */
 bool k3_memory_write(k3_memory *mem, uint32_t asid, k3_addr va,
                       const bt_word *words, size_t count, bool user);

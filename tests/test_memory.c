@@ -330,10 +330,82 @@ static void devices_and_dma(void)
     k3_vm_destroy(&vm);
 }
 
+static void resident_access(void)
+{
+    ++cases;
+    const k3_addr va = page(K3_ADDRESS_MAX);
+    const k3_addr pa = 9000 * K3_PAGE_WORDS;
+    const unsigned rwxu = K3_MEM_RWX | K3_MEM_USER;
+    bt_word a = word(91), b = word(-17), out;
+    k3_vm vm;
+    k3_vm_init(&vm, NULL);
+    size_t initial = vm.memory.bytes;
+
+    CHECK(k3_vm_map_page(&vm, 0, va, pa, rwxu));
+    CHECK(k3_vm_write(&vm, va + 728, &a));
+    CHECK(k3_vm_read(&vm, K3_ADDRESS_MAX, K3_MEM_X, &out));
+    CHECK(bt_word_value(&out) == 91);
+    CHECK(!k3_vm_read(&vm, K3_ADDRESS_SPACE_WORDS, K3_MEM_R, &out));
+    CHECK(vm.fault.cause == K3_FAULT_ADDRESS);
+    CHECK(k3_vm_protect_page(&vm, 0, va, K3_MEM_R | K3_MEM_USER));
+    CHECK(!k3_vm_write(&vm, va + 728, &b));
+    CHECK(vm.fault.cause == K3_FAULT_PERMISSION && vm.fault.physical == pa + 728);
+    CHECK(!k3_vm_read(&vm, va + 728, K3_MEM_X, &out));
+    CHECK(vm.fault.access == K3_MEM_X);
+    k3_vm_set_user_bounds(&vm, va, va + 727);
+    k3_vm_set_mode(&vm, K3_MODE_USER);
+    CHECK(!k3_vm_read(&vm, va + 728, K3_MEM_R, &out));
+    CHECK(vm.fault.user && vm.fault.cause == K3_FAULT_PERMISSION);
+    CHECK(k3_vm_read(&vm, va + 727, K3_MEM_R, &out));
+    k3_vm_set_mode(&vm, K3_MODE_KERNEL);
+    CHECK(k3_vm_protect_page(&vm, 0, va, K3_MEM_RWX));
+    k3_vm_set_mode(&vm, K3_MODE_USER);
+    CHECK(!k3_vm_read(&vm, va + 727, K3_MEM_R, &out));
+    k3_vm_set_mode(&vm, K3_MODE_KERNEL);
+
+    /* Same virtual page, colliding ASIDs and a shared physical alias. */
+    const uint32_t id = K3_RESIDENT_SLOTS;
+    CHECK(k3_vm_create_space(&vm, id));
+    CHECK(k3_vm_map_page(&vm, id, va, pa + K3_PAGE_WORDS, rwxu));
+    CHECK(k3_vm_map_page(&vm, id, 0, pa, rwxu));
+    CHECK(k3_vm_switch_space(&vm, id));
+    CHECK(k3_vm_write(&vm, va + 728, &b));
+    CHECK(k3_vm_read(&vm, va + 728, K3_MEM_R, &out) && bt_word_value(&out) == -17);
+    CHECK(k3_vm_read(&vm, 728, K3_MEM_R, &out) && bt_word_value(&out) == 91);
+    CHECK(k3_vm_dma_write(&vm, 728, &b, 1));
+    CHECK(k3_vm_switch_space(&vm, 0));
+    CHECK(k3_vm_read(&vm, va + 728, K3_MEM_R, &out) && bt_word_value(&out) == -17);
+    CHECK(k3_memory_remap(&vm.memory, 0, va, pa + 2 * K3_PAGE_WORDS, rwxu));
+    CHECK(k3_vm_read(&vm, va + 728, K3_MEM_R, &out) && bt_word_value(&out) == 0);
+    CHECK(k3_vm_write(&vm, va + 728, &a));
+    CHECK(k3_vm_read(&vm, va + 728, K3_MEM_R, &out) && bt_word_value(&out) == 91);
+    CHECK(k3_vm_drop_space(&vm, id));
+    CHECK(k3_vm_create_space(&vm, id));
+    CHECK(k3_vm_switch_space(&vm, id));
+    CHECK(!k3_vm_read(&vm, 728, K3_MEM_R, &out));
+    CHECK(vm.fault.cause == K3_FAULT_UNMAPPED && vm.fault.asid == id);
+    CHECK(k3_vm_switch_space(&vm, 0));
+    CHECK(k3_vm_drop_space(&vm, id));
+
+    /* A late device registration can cover just one cell of a warm page. */
+    CHECK(k3_vm_read(&vm, va + 728, K3_MEM_R, &out));
+    CHECK(k3_vm_add_device(&vm, pa + 2 * K3_PAGE_WORDS + 728, 1, K3_MEM_R | K3_MEM_W));
+    CHECK(!k3_vm_read(&vm, va + 728, K3_MEM_R, &out));
+    CHECK(vm.fault.cause == K3_FAULT_DEVICE);
+    CHECK(!k3_vm_write(&vm, va + 728, &b));
+    CHECK(k3_vm_read(&vm, va + 727, K3_MEM_R, &out));
+    CHECK(k3_vm_unmap_page(&vm, 0, va));
+    CHECK(!k3_vm_read(&vm, va + 727, K3_MEM_R, &out));
+    CHECK(vm.fault.cause == K3_FAULT_UNMAPPED);
+    CHECK(vm.memory.bytes == initial && vm.memory.frame_count == 0);
+    k3_vm_destroy(&vm);
+}
+
 int main(void)
 {
     address_model(); high_execution(); sparse_and_allocation(); permissions();
     cross_page_and_trytes(); address_spaces_and_traps(); devices_and_dma();
+    resident_access();
     printf("test_memory: %u cases, %u checks, %u failures\n", cases, checks, failures);
     return failures ? 1 : 0;
 }
