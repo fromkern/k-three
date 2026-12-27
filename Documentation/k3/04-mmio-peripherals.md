@@ -15,6 +15,27 @@ operations reject device ranges rather than bypassing device protection.
 | 6020..6025 | RAM disk sector/DMA/count/command/status/capacity |
 | 6026..6029 | Text display control, dimensions, GUI request stub |
 | 6030..6129 | 20-by-5 text VRAM |
+| 6130..6132 | Pixel width 324, height 216 and 27 colors, read only |
+| 6133 | Linear pixel cursor, 0 through 69984 |
+| 6134 | Pixel data, auto-increment on read or write |
+| 6135..6138 | Rectangle x, y, width and height, write only |
+| 6139 | Write a color to fill the rectangle |
+| 6140 | Write 1 to present. Read 1 for a sink, 0 if absent or -1 after a failed transfer |
+
+## Graphics framebuffer
+
+The supervisor addresses one pixel per T27 access. Row zero is at the top.
+Color indices are `9R + 3G + B` with each channel in 0..2. All 69,984
+pixels start black. The cursor stops one past the last pixel. Further
+data accesses fault until repositioned. A fill requires positive extents
+fully inside the display and leaves the cursor unchanged. Invalid register
+accesses fault without drawing.
+
+K3VM's optional `--framebuffer-fd N` accepts an inherited writable descriptor
+at least 3. Each present sends one row-major frame of 69,984 octet-valued
+indices at this host boundary. Frame writes can block until the consumer
+reads them. The display receives no guest pointers or drawing commands.
+The text device and UART remain independent.
 
 The UART status uses binary bit fields, not balanced trit positions. Control
 register flags likewise use host bit masks. Registers 6004/6005 read host monotonic

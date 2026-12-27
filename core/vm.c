@@ -2,6 +2,7 @@
 
 #include "vm.h"
 #include "control.h"
+#include "io.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -534,7 +535,7 @@ void k3_vm_set_callbacks(k3_vm *vm, const k3_vm_callbacks *callbacks)
     if (callbacks) vm->callbacks = *callbacks;
     else memset(&vm->callbacks, 0, sizeof(vm->callbacks));
     if (vm->callbacks.on_mmio_read || vm->callbacks.on_mmio_write)
-        (void)k3_vm_add_device(vm, 6000, 130, K3_MEM_R | K3_MEM_W);
+        (void)k3_vm_add_device(vm, K3_MMIO_BASE, K3_MMIO_WORDS, K3_MEM_R | K3_MEM_W);
 }
 
 bool k3_vm_add_device(k3_vm *vm, k3_addr base, k3_addr count, unsigned flags)

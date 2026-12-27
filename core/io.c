@@ -396,8 +396,89 @@ static bool standard_peripheral_write(k3_vm *vm, k3_addr address, const bt_word 
     }
 }
 
+/* Indexed device RAM is separate from CPU memory and the text console.
+ * A completed transfer leaves the cursor one past the last pixel. */
+static struct {
+    uint8_t pixels[K3_FB_PIXELS];
+    size_t cursor, x, y, width, height;
+    int status;
+    k3_frame_sink sink;
+    void *user;
+} fb;
+
+void k3_io_set_frame_sink(k3_frame_sink sink, void *user)
+{
+    fb.sink = sink;
+    fb.user = user;
+    fb.status = sink ? 1 : 0;
+}
+
+static bool fb_read(k3_addr reg, bt_word *out)
+{
+    int64_t value;
+    switch (reg) {
+    case K3_MMIO_FB_WIDTH: value = K3_FB_WIDTH; break;
+    case K3_MMIO_FB_HEIGHT: value = K3_FB_HEIGHT; break;
+    case K3_MMIO_FB_COLORS: value = K3_FB_COLORS; break;
+    case K3_MMIO_FB_CURSOR: value = (int64_t)fb.cursor; break;
+    case K3_MMIO_FB_PIXEL:
+        if (fb.cursor >= K3_FB_PIXELS) return false;
+        value = fb.pixels[fb.cursor++];
+        break;
+    case K3_MMIO_FB_PRESENT: value = fb.status; break;
+    default: return false;
+    }
+    return bt_word_from_i64(value, out);
+}
+
+static bool fb_write(k3_addr reg, const bt_word *word)
+{
+    int64_t value;
+    if (!bt_word_to_i64(word, &value) || value < 0 || value > K3_FB_PIXELS)
+        return false;
+    size_t n = (size_t)value;
+    switch (reg) {
+    case K3_MMIO_FB_CURSOR: fb.cursor = n; break;
+    case K3_MMIO_FB_PIXEL:
+        if (n >= K3_FB_COLORS || fb.cursor >= K3_FB_PIXELS) return false;
+        fb.pixels[fb.cursor++] = (uint8_t)n;
+        break;
+    case K3_MMIO_FB_X:
+        if (n >= K3_FB_WIDTH) return false;
+        fb.x = n;
+        break;
+    case K3_MMIO_FB_Y:
+        if (n >= K3_FB_HEIGHT) return false;
+        fb.y = n;
+        break;
+    case K3_MMIO_FB_W:
+        if (!n || n > K3_FB_WIDTH) return false;
+        fb.width = n;
+        break;
+    case K3_MMIO_FB_H:
+        if (!n || n > K3_FB_HEIGHT) return false;
+        fb.height = n;
+        break;
+    case K3_MMIO_FB_FILL:
+        if (n >= K3_FB_COLORS || !fb.width || !fb.height ||
+            fb.width > K3_FB_WIDTH - fb.x || fb.height > K3_FB_HEIGHT - fb.y)
+            return false;
+        for (size_t row = fb.y; row < fb.y + fb.height; ++row)
+            memset(fb.pixels + row * K3_FB_WIDTH + fb.x, (int)n, fb.width);
+        break;
+    case K3_MMIO_FB_PRESENT:
+        if (n != 1) return false;
+        if (fb.sink)
+            fb.status = fb.sink(fb.user, fb.pixels, sizeof(fb.pixels)) ? 1 : -1;
+        break;
+    default: return false;
+    }
+    return true;
+}
+
 void k3_io_init(void)
 {
+    memset(&fb, 0, sizeof(fb));
     s_device_count = 0;
     s_leds = 0;
     s_uart_ctrl = 0;
@@ -436,7 +517,7 @@ bool k3_io_register_device(k3_addr base, k3_addr size,
                            void *user)
 {
     if (s_device_count >= K3_MMIO_MAX_DEVICES || size == 0 || !k3_address_range(base, size) ||
-        (base < K3_MMIO_BASE + 130 && K3_MMIO_BASE < base + size)) {
+        (base < K3_MMIO_BASE + K3_MMIO_WORDS && K3_MMIO_BASE < base + size)) {
         return false;
     }
     for (size_t i = 0; i < s_device_count; ++i)
@@ -454,6 +535,9 @@ bool k3_io_mmio_read(void *user, k3_vm *vm, k3_addr address, bt_word *out)
 {
     (void)user;
     if (!vm || vm->mode != K3_MODE_KERNEL) return false;
+
+    if (address >= K3_MMIO_FB_WIDTH && address <= K3_MMIO_FB_PRESENT)
+        return fb_read(address, out);
 
     /* Check standard peripheral range */
     if (address >= K3_MMIO_BASE && address <= (K3_MMIO_BASE + 31)) {
@@ -486,6 +570,9 @@ bool k3_io_mmio_write(void *user, k3_vm *vm, k3_addr address, const bt_word *val
     (void)user;
     if (!vm || vm->mode != K3_MODE_KERNEL) return false;
 
+    if (address >= K3_MMIO_FB_WIDTH && address <= K3_MMIO_FB_PRESENT)
+        return fb_write(address, value);
+
     /* Check standard peripheral range */
     if (address >= K3_MMIO_BASE && address <= (K3_MMIO_BASE + 31)) {
         if (standard_peripheral_write(vm, address, value)) {
@@ -515,7 +602,7 @@ bool k3_io_mmio_write(void *user, k3_vm *vm, k3_addr address, const bt_word *val
 void k3_io_attach(k3_vm *vm)
 {
     if (vm == NULL) return;
-    (void)k3_vm_add_device(vm, K3_MMIO_BASE, 130, K3_MEM_R | K3_MEM_W);
+    (void)k3_vm_add_device(vm, K3_MMIO_BASE, K3_MMIO_WORDS, K3_MEM_R | K3_MEM_W);
     for (size_t i = 0; i < s_device_count; ++i)
         (void)k3_vm_add_device(vm, s_devices[i].base, s_devices[i].size, K3_MEM_R | K3_MEM_W);
     vm->callbacks.on_mmio_read = k3_io_mmio_read;

@@ -13,6 +13,9 @@
  */
 
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -216,10 +219,23 @@ static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace, bool 
     return k3_vm_get_status(vm);
 }
 
+static bool send_frame(void *user, const uint8_t *pixels, size_t count)
+{
+    int fd = *(int *)user;
+    while (count && !terminal_signal) {
+        ssize_t n = write(fd, pixels, count);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        pixels += n;
+        count -= (size_t)n;
+    }
+    return count == 0;
+}
+
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
+            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
             "      --trace-pc N report fetches at address N (repeat for up to 1024 addresses)\n"
             "  -d, --dump       print registers after the program stops\n"
@@ -228,6 +244,7 @@ static void usage(const char *prog)
             "      --no-io      disable host syscalls and standard peripherals\n"
             "      --no-syscalls disable host syscalls and keep MMIO devices\n"
             "      --uart-terminal use unbuffered terminal input, no host syscalls (Ctrl-] stops VM)\n"
+            "      --framebuffer-fd N send indexed frames to an inherited descriptor (N >= 3)\n"
             "      --control    enable supervisor MMU/trap control device\n"
             "  -s, --steps N    step limit (default 1000000)\n",
             prog);
@@ -244,6 +261,7 @@ int main(int argc, char **argv)
     bool enable_syscalls = true;
     bool terminal = false;
     bool enable_control = false;
+    int frame_fd = -1;
     unsigned long long max_steps = 1000000;
     const char *path = NULL;
     static bt_word default_image[K3_IMAGE_MAX_WORDS];
@@ -285,6 +303,17 @@ int main(int argc, char **argv)
             char *end; const char *arg = argv[++i];
             stack_address = strtoull(arg, &end, 10);
             if (*arg == '-' || end == arg || *end || stack_address > K3_ADDRESS_MAX || !stack_address) return 1;
+        } else if (strcmp(argv[i], "--framebuffer-fd") == 0 && i + 1 < argc) {
+            char *end;
+            const char *arg = argv[++i];
+            long fd = strtol(arg, &end, 10);
+            int flags;
+            if (frame_fd >= 0 || *arg < '0' || *arg > '9' || *end || fd < 3 || fd > INT_MAX ||
+                (flags = fcntl((int)fd, F_GETFL)) < 0 || (flags & O_ACCMODE) == O_RDONLY) {
+                fprintf(stderr, "k3vm: invalid framebuffer descriptor\n");
+                return 1;
+            }
+            frame_fd = (int)fd;
         } else if (strcmp(argv[i], "--control") == 0) {
             enable_control = true;
         } else if (strcmp(argv[i], "--no-io") == 0) {
@@ -349,8 +378,17 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (frame_fd >= 0 && !enable_io) {
+        if (large) free(words);
+        fprintf(stderr, "k3vm: framebuffer requires MMIO\n");
+        return 1;
+    }
     if (enable_io) {
         k3_io_init();
+        if (frame_fd >= 0) {
+            signal(SIGPIPE, SIG_IGN);
+            k3_io_set_frame_sink(send_frame, &frame_fd);
+        }
     }
     k3_vm_callbacks callbacks = {
         .user = NULL,

@@ -82,6 +82,28 @@
 #define K3_MMIO_VRAM_SIZE       100
 #define K3_MMIO_VRAM_END        6129
 
+/* Graphics controller. Each pixel is one native three-trit RGB index. */
+#define K3_FB_WIDTH             324
+#define K3_FB_HEIGHT            216
+#define K3_FB_COLORS            27
+#define K3_FB_PIXELS            (K3_FB_WIDTH * K3_FB_HEIGHT)
+#define K3_MMIO_FB_WIDTH        6130
+#define K3_MMIO_FB_HEIGHT       6131
+#define K3_MMIO_FB_COLORS       6132
+#define K3_MMIO_FB_CURSOR       6133
+#define K3_MMIO_FB_PIXEL        6134
+#define K3_MMIO_FB_X            6135
+#define K3_MMIO_FB_Y            6136
+#define K3_MMIO_FB_W            6137
+#define K3_MMIO_FB_H            6138
+#define K3_MMIO_FB_FILL         6139
+#define K3_MMIO_FB_PRESENT      6140
+#define K3_MMIO_WORDS           (K3_MMIO_FB_PRESENT + 1 - K3_MMIO_BASE)
+
+/* Host display transport only. The frame is borrowed during this call. */
+typedef bool (*k3_frame_sink)(void *user, const uint8_t *pixels, size_t count);
+void k3_io_set_frame_sink(k3_frame_sink sink, void *user);
+
 #define K3_MMIO_MAX_DEVICES     16
 
 typedef bool (*k3_mmio_read_fn)(void *user, k3_vm *vm, k3_addr address, bt_word *out);
