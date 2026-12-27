@@ -22,7 +22,8 @@ CALLS = ('fn_sys_fork', 'fn_kernel_clone', 'fn_copy_thread', 'fn_k3_copy_image',
          'fn_sys_wait4', 'fn_kernel_wait4', 'fn_k3_mm_drop', 'fn_release_task',
          'fn_sys_pipe2', 'fn_do_close_on_exec', 'fn_sys_getuid', 'fn_sys_getgid',
          'fn_sys_geteuid', 'fn_sys_getegid',
-         'fn_sys_getppid', 'fn_sys_getpid', 'fn_start_kernel', 'start')
+         'fn_sys_getppid', 'fn_sys_getpid', 'fn_start_kernel', 'start',
+         'fn_sys_pipe', 'fn_sys_clone', 'fn_sys_dup3')
 
 
 def interact(vm, master, log):
@@ -34,7 +35,8 @@ def interact(vm, master, log):
         if left <= 0 or not select.select([vm.stdout], [], [], left)[0]:
             raise TimeoutError('no response from guest')
         chunk = os.read(vm.stdout.fileno(), 8192)
-        require(chunk, 'VM stopped before returning to ksh')
+        if not chunk:
+            raise ValueError(f'VM stopped before returning to ksh (exit {vm.wait(timeout=10)})')
         log.write(chunk)
         log.flush()
         uart.extend(chunk)
@@ -69,6 +71,13 @@ def interact(vm, master, log):
     require(not run(b'run false') and run(b'echo $?') == b'1\n', 'nonzero child status')
     require(run(b'run /missing-' + token) == b'run: execve -2\n' and
             run(b'echo $?') == b'127\n', 'exec failure or wait status lost')
+    nested = re.fullmatch(rb'pid=(\d+) ppid=(\d+)\n', run(b'run pipe pid -- cat'))
+    require(nested and int(nested[1]) > 1 and int(nested[2]) > 1 and
+            nested[1] != nested[2], 'wrong producer or consumer PID')
+    require(run(b'run pipe echo ' + token + b' -- grep ' + token) == token + b'\n' and
+            run(b'echo $?') == b'0\n', 'pipe did not transfer the challenge')
+    require(not run(b'run pipe echo ' + token + b' -- grep missing') and
+            run(b'echo $?') == b'1\n', 'lost the consumer exit status')
     require(run(b'pid') == b'1\n', 'parent did not resume')
     os.write(master, b'\x1d')
     vm.wait(timeout=10)
@@ -76,7 +85,27 @@ def interact(vm, master, log):
     log.write(trailer)
     stopped = re.fullmatch(rb'status=running steps=(\d+) pc=(\d+)\n', trailer)
     require(vm.returncode == 130 and stopped, 'expected a live Linux console')
-    return dict(pid=int(match[1]), token=token.decode(), instructions=int(stopped[1]))
+    return dict(pid=int(match[1]), token=token.decode(), instructions=int(stopped[1]),
+                producer=int(nested[1]), consumer=int(nested[2]))
+
+
+def verify_pipeline(event):
+    sub = event['pipeline']
+    for name in ('fn_kernel_clone', 'fn_copy_thread', 'fn_k3_copy_image', 'fn_sys_dup3',
+                 'fn_sys_wait4', 'fn_kernel_wait4', 'fn_sys_exit', 'fn_do_exit', 'fn_release_task'):
+        require(len(sub[name]) == 2, 'expected both tasks to reach ' + name)
+    require(event['fn_k3_start_thread'] < event['fn_sys_pipe'] < event['fn_sys_clone'] <
+            sub['fn_kernel_clone'][1] < sub['fn_copy_thread'][1] <
+            sub['fn_k3_copy_image'][1] < sub['fn_sys_dup3'][0], 'bad clone sequence')
+    require(sub['fn_sys_dup3'][0] < sub['fn_anon_pipe_write'][0] < sub['fn_sys_exit'][0] and
+            any(sub['fn_sys_dup3'][0] < step < sub['fn_release_task'][0]
+                for step in sub['fn_anon_pipe_read']),
+            'no redirected pipe traffic')
+    require(all(x < y < z for x, y, z in zip(sub['fn_sys_wait4'], sub['fn_kernel_wait4'],
+                                             sub['fn_release_task'])) and
+            sub['fn_sys_exit'][0] < sub['fn_do_exit'][0] < sub['fn_release_task'][0] <
+            sub['fn_sys_exit'][1] < sub['fn_do_exit'][1] < sub['fn_release_task'][1] <
+            event['parent_return'], 'nested process was not reaped before its consumer exited')
 
 
 def verify(path, names, entry, returned):
@@ -85,6 +114,8 @@ def verify(path, names, entry, returned):
     users = []
     pipe = None
     current = None
+    calls = {}
+    boot = []
     previous = 0
     with path.open() as stream:
         for line in stream:
@@ -96,31 +127,42 @@ def verify(path, names, entry, returned):
             asid = int(fields['after_asid'])
             if pc in (entry, returned):
                 require(asid and fields['after_mode'] == 'user', 'bad user return')
+                require(boot == ['start', 'fn_start_kernel'], 'incomplete kernel entry trace')
                 if pc == entry:
                     users.append(asid)
                     if current is not None:
                         current['exec_asid'] = asid
                 elif current is not None and asid != users[0] and 'exec_asid' not in current:
                     current['fork_asid'] = asid
-                # The child may exit before its parent even returns from
-                # fork. Only the return after release_task ends the wait.
-                elif current is not None and asid == users[0] and 'fn_release_task' in current:
+                elif current is not None and 'fn_sys_clone' in current and asid not in (
+                        users[0], current['exec_asid']):
+                    current['clone_asid'] = asid
+                # The producer can exit before PID 1 even returns from
+                # fork. Its release alone does not complete the outer wait.
+                elif current is not None and asid == users[0] and len(
+                        calls.get('fn_release_task', ())) == (2 if 'pipeline' in current else 1):
                     current['parent_return'] = step
                     current = None
                 continue
             require(asid == 0 and fields['after_mode'] == 'kernel', 'bad kernel entry')
             name = by_pc[pc]
+            if name in ('start', 'fn_start_kernel'):
+                boot.append(name)
             if name == 'fn_sys_pipe2':
                 require(pipe is None and current is None, 'unexpected pipe creation')
                 pipe = step
             if name == 'fn_sys_fork':
                 require(current is None and pipe, 'unreaped child or missing exec pipe')
                 current = {'fn_sys_pipe2': pipe}
+                calls = {}
                 pipe = None
                 events.append(current)
             if current is not None:
                 current.setdefault(name, step)
-    require(len(users) == 6 and len(events) == 6 and current is None, 'incomplete process trace')
+                calls.setdefault(name, []).append(step)
+                if name == 'fn_sys_pipe':
+                    current['pipeline'] = calls
+    require(len(users) == 9 and len(events) == 9 and current is None, 'incomplete process trace')
     for i, event in enumerate(events):
         chain = ['fn_sys_fork', 'fn_kernel_clone', 'fn_copy_thread', 'fn_k3_copy_image',
                  'fn_sys_execve', 'fn_sys_exit', 'fn_do_exit', 'parent_return']
@@ -130,7 +172,7 @@ def verify(path, names, entry, returned):
                 event['fn_do_exit'] < event['fn_release_task'], 'wait did not reap the child')
         require(event['fork_asid'] != users[0], 'fork shares parent ASID')
         require(event['fn_anon_pipe_read'] < event['fn_sys_wait4'], 'no parent pipe read')
-        if i < 5:
+        if i != 5:
             require(event['exec_asid'] not in (event['fork_asid'], users[0]) and
                     event['fn_sys_execve'] < event['fn_do_close_on_exec'] <
                     event['fn_k3_start_thread'] < event['fn_sys_exit'],
@@ -139,12 +181,33 @@ def verify(path, names, entry, returned):
                 for call in ('getuid', 'getgid', 'geteuid', 'getegid'):
                     require(event['fn_k3_start_thread'] < event['fn_sys_' + call] <
                             event['fn_sys_exit'], 'missing child credential call')
+            if i >= 6:
+                require(event['clone_asid'] not in (users[0], event['exec_asid']),
+                        'shared pipeline address space')
+                verify_pipeline(event)
         else:
             require('exec_asid' not in event and 'fn_k3_start_thread' not in event,
                     'failed exec changed address space')
             require(event['fn_sys_execve'] < event['fn_anon_pipe_write'] < event['fn_sys_exit'],
                     'no child exec error on pipe')
     return events
+
+
+def process_symbols(out, kernel):
+    names = {name: kernel['exports'][name] for name in CALLS}
+    seen = set()
+    for line in (out/'System.map').read_text().splitlines():
+        addr, kind, name = line.split()
+        if name in ('fn_anon_pipe_read', 'fn_anon_pipe_write'):
+            names[name] = int(addr, 16)
+        if name in names:
+            require(name not in seen and kind.lower() == 't' and int(addr, 16) == names[name],
+                    'ambiguous or mismatched System.map entry for ' + name)
+            seen.add(name)
+    require(seen == set(CALLS) | {'fn_anon_pipe_read', 'fn_anon_pipe_write'},
+            'missing process symbols')
+    require(len(names) == len(set(names.values())), 'ambiguous process trace addresses')
+    return names
 
 
 def main():
@@ -160,12 +223,7 @@ def main():
     kernel, init, box = [json.loads((out/(n+'.map.json')).read_bytes())
                           for n in ('vmlinux', 'init', 'kbox')]
     check_vmlinux(args, watch_points(kernel, init))
-    names = {name: kernel['exports'][name] for name in CALLS}
-    for line in (out/'System.map').read_text().splitlines():
-        addr, kind, name = line.split()
-        if name in ('fn_anon_pipe_read', 'fn_anon_pipe_write'):
-            require(name not in names and kind.lower() == 't', 'ambiguous pipe symbol')
-            names[name] = int(addr, 16)
+    names = process_symbols(out, kernel)
     entry = init['entry']
     returned = init['exports']['fn_tr_syscall'] + 1
     require(box['entry'] == entry and box['exports']['fn_tr_syscall']+1 == returned,
@@ -203,7 +261,7 @@ def main():
     require(hashes == fingerprints(), 'inputs changed during execution')
     result['sha256'] = hashes
     (args.output/'execution.json').write_text(json.dumps(result, indent=2)+'\n')
-    print('PASS: 6 children reaped, 5 execs, 1 failed exec, parent PID 1 resumed')
+    print('PASS: 9 children and 3 producers reaped, 8 execs, 1 failed exec, PID 1 resumed')
 
 
 if __name__ == '__main__':

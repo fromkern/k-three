@@ -33,10 +33,11 @@ objects again. The K3 executable ELF uses eight octets per T27 cell, with
 an ABI note and K3 flags under `EM_NONE`. Both maps use native cell addresses.
 Module device tables and a general module loader remain unsupported.
 
-The following test checks the kernel PCs against `System.map`, reproduces
-the K3B from the ELF, then traces the actual guest through `start_kernel`,
-the first user instruction and the PID 1 console. Use a new output
-directory for each capture.
+The console test checks the kernel PCs against `System.map`, reproduces
+the K3B from the ELF, then traces the guest through `start_kernel`,
+the first user instruction and the PID 1 console. The process test
+checks ASID transitions, exec errors, pipe traffic and child reaping.
+Use a new output directory for each capture.
 
 ```sh
 python3 tests/test_trinitas_boot.py --vmlinux "$work/out/vmlinux" \
@@ -98,14 +99,22 @@ run echo hello
 run /bin/kbox cat /etc/os-release
 run false
 echo $?
+run pipe pid -- cat
+run pipe echo hello -- grep hello
 ```
 
 Bare applet names select the T27X executable `/bin/kbox`. Absolute paths
 and paths starting with a dot go directly to execve. The parent waits for
 the requested PID and reports the exit code in `$?`. The child sends an
 exec failure through a close-on-exec pipe. The shell returns 127 for a
-missing executable and 126 for other exec errors. This is foreground
-execution. Job control and shell pipelines remain unsupported.
+missing executable and 126 for other exec errors.
+
+`run pipe` connects two kbox applets. The first `--` separates the
+producer from the consumer. The consumer creates a Linux pipe, starts
+the producer with `clone(SIGCHLD)` and waits for it before exiting.
+Each process redirects its own descriptor with `dup3`. The shell gets
+the consumer's exit status. The console supports foreground commands.
+Shell `|` syntax, background jobs and terminal job control remain unsupported.
 
 ## Memory accounting
 
@@ -132,8 +141,9 @@ The console build compiles klibc, kinit, ksh, kutils and kfetch into
 a word-addressed executable with a page-aligned boundary between
 immutable and mutable storage. The full profile also links a separate
 command executable at the same virtual base. The process builder writes
-both sets of objects below the kernel work directory. Linux's external newc format cannot represent
-a full signed T27 instruction in one octet. The built-in T27R archive uses
+both sets of objects below the kernel work directory. Linux's external
+newc format cannot represent a full signed T27 instruction in one octet.
+The built-in T27R archive uses
 one cell per value. Files such as `/etc/os-release` use one cell per
 source UTF-8 octet. The configuration-only newc export remains separate.
 

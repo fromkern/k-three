@@ -14,10 +14,6 @@ static int command(int argc, char **argv, char **envp)
     platform.file_context = 0;
     platform.open_input = tr_open_input;
     platform.close_input = tr_close_input;
-    if (argc && !tr_strcmp(argv[0], "/bin/kbox")) {
-        argc--;
-        argv++;
-    }
     if (!argc)
         return 2;
     if (!tr_strcmp(argv[0], "pid") || !tr_strcmp(argv[0], "id")) {
@@ -50,9 +46,83 @@ static int command(int argc, char **argv, char **envp)
     return ku_app(argc, argv, envp, &platform, &kbox_workspace);
 }
 
+static int error(const char *message, long result)
+{
+    struct tr_io io;
+    char code[27];
+
+    if (!tr_native_io(&io)) {
+        tr_write_all(&io, 2, message, tr_strlen(message));
+        if (result < 0 && tr_format_long(result, code, sizeof(code)) >= 0)
+            tr_write_all(&io, 2, code, tr_strlen(code));
+        tr_write_all(&io, 2, "\n", 1);
+    }
+    return result < 0 ? 125 : 2;
+}
+
+/* Run the writer in a private clone. The original kbox consumes the
+ * stream. Close the reader before waiting even if the consumer stopped
+ * early, so a blocked writer receives SIGPIPE instead of hanging PID 1. */
+static int pipeline(int argc, char **argv, char **envp)
+{
+    int fd[2], at, status;
+    long pid, result;
+
+    for (at = 1; at < argc && tr_strcmp(argv[at], "--"); at++)
+        ;
+    if (at < 2 || at + 1 >= argc)
+        return error("usage: run pipe PRODUCER [args...] -- CONSUMER [args...]", 0);
+    argv[at] = 0;
+    result = tr_syscall(__NR_pipe, (long)fd, 0, 0);
+    if (result < 0)
+        return error("pipe: pipe ", result);
+    /* Linux's legacy clone selector takes SIGCHLD in its low octet.
+     * No shared VM, shared files or TLS. */
+    pid = tr_syscall(__NR_clone, 17, 0, 0);
+    if (pid < 0) {
+        tr_close_input(0, fd[0]);
+        tr_close_input(0, fd[1]);
+        return error("pipe: clone ", pid);
+    }
+    if (!pid) {
+        tr_close_input(0, fd[0]);
+        if (fd[1] != 1) {
+            result = tr_syscall(__NR_dup3, fd[1], 1, 0);
+            tr_close_input(0, fd[1]);
+            if (result < 0)
+                return error("pipe: dup3 stdout ", result);
+        }
+        return command(at - 1, argv + 1, envp);
+    }
+    tr_close_input(0, fd[1]);
+    if (fd[0] != 0) {
+        result = tr_syscall(__NR_dup3, fd[0], 0, 0);
+        tr_close_input(0, fd[0]);
+    }
+    status = result < 0 ? error("pipe: dup3 stdin ", result) :
+             command(argc - at - 1, argv + at + 1, envp);
+    if (result >= 0)
+        tr_close_input(0, 0);
+    do {
+        result = tr_syscall(__NR_waitpid, pid, 0, 0);
+    } while (result == -4); /* EINTR */
+    if (result < 0)
+        return error("pipe: waitpid ", result);
+    return status;
+}
+
 void tr_linux_start(int argc, char **argv, char **envp)
 {
-    int status = command(argc, argv, envp);
+    int status;
+
+    if (argc && (argv[0][0] == '/' || argv[0][0] == '.')) {
+        argc--;
+        argv++;
+    }
+    if (argc && !tr_strcmp(argv[0], "pipe"))
+        status = pipeline(argc, argv, envp);
+    else
+        status = command(argc, argv, envp);
     tr_syscall(__NR_exit, status, 0, 0);
     __builtin_trap();
 }
