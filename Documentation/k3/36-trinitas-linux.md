@@ -1,13 +1,53 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # Trinitas on Linux 6.18.67
 
-## Build and run
+## Full Kbuild image
 
 Use the Linux source pinned in `linux/upstream.json`, the host prerequisites
 from the [previous boot](35-first-kernel-entry.md) and a new work directory.
-The source tree is read-only. Kbuild compiles the selected objects with
-the native T27 toolchain, and the link audit verifies all input digests.
-The complete upstream `vmlinux` target remains a separate porting project.
+The build applies the K3 patches in a separate source tree. It uses the
+UP NOMMU `trinitas_defconfig`, with a built-in T27R archive and no loadable
+modules. GNU ar reads thin archives and GNU objcopy extracts ELF metadata.
+The T27 tools compile the guest code, resolve relocations and lay out RAM.
+
+```sh
+work="$PWD/build/trinity/final"
+linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 "$work"
+make boot-vmlinux
+```
+
+For later sessions run `make boot-vmlinux` directly. Set
+`VMLINUX_WORK="$work"` on the make command line for another build directory.
+The build produces `out/vmlinux`, `out/System.map` and `out/vmlinux.k3b`.
+K3VM loads the K3B packed from the ELF load segments, including zero-filled
+BSS. To repack an existing link and regenerate the tracing map, run
+
+```sh
+python3 tools/k3vmlinux.py "$work/out/vmlinux" -o "$work/out/vmlinux.k3b" \
+    --map "$work/out/vmlinux.map.json"
+```
+
+Kbuild runs modpost on a built-in ELF64 relocatable object. Its relocation
+offsets and addends use octets. The final link reads the original native
+objects again. The K3 executable ELF uses eight octets per T27 cell, with
+an ABI note and K3 flags under `EM_NONE`. Both maps use native cell addresses.
+Module device tables and a general module loader remain unsupported.
+
+The following test checks the kernel PCs against `System.map`, reproduces
+the K3B from the ELF, then traces the actual guest through `start_kernel`,
+the first user instruction and the PID 1 console. Use a new output
+directory for each capture.
+
+```sh
+python3 tests/test_trinitas_boot.py --vmlinux "$work/out/vmlinux" \
+    --image "$work/out/vmlinux.k3b" --map "$work/out/vmlinux.map.json" \
+    --init-map "$work/out/init.map.json" --output "$work/pty" --check-stdin
+```
+
+## Selected-object image
+
+The earlier development path builds a selected set of objects and audits
+their input digests. It writes its own image and maps in a separate directory.
 
 ```sh
 work="$PWD/build/linux-trinitas"
@@ -23,6 +63,16 @@ equivalent direct invocation is
 build/k3vm --control --memory-limit 134217728 --uart-terminal -s 0 "$work/image/selected.k3b"
 ```
 
+To test this image, keep the two maps with it and use a fresh output directory.
+
+```sh
+python3 tests/test_trinitas_boot.py --image "$work/image/selected.k3b" \
+    --map "$work/image/selected.map.json" --init-map "$work/image/init.map.json" \
+    --output "$work/pty" --check-stdin
+```
+
+## Console
+
 Use a trusted terminal. Anyone with access can issue commands to PID 1.
 The UART terminal option disables the host syscall callback and restores
 the host terminal on Ctrl-]. That key stops the VM session. It does not
@@ -34,15 +84,6 @@ The [console guide](../../trinitas/docs/linux-console.md) covers
 directory navigation, long listings, writable ramfs commands, uname,
 uptime, free and the text-only report. Files created in the guest
 disappear on VM restart.
-
-To repeat the interactive test, keep the two maps with the image. Use a
-fresh output directory on each run.
-
-```sh
-python3 tests/test_trinitas_boot.py --image "$work/image/selected.k3b" \
-    --map "$work/image/selected.map.json" --init-map "$work/image/init.map.json" \
-    --output "$work/pty" --check-stdin
-```
 
 ## Memory accounting
 

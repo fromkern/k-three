@@ -103,16 +103,20 @@ build/k3dbg build/factorial.k3
 
 ## Kernel development
 
-See [Trinitas on Linux](Documentation/k3/36-trinitas-linux.md) for the
-build, interactive boot and PTY test. The native T27 linker uses a selected
-set of Linux 6.18.67 Kbuild objects. The full upstream `vmlinux` target
-still has outstanding porting work. This profile runs ksh and kutils
-inside PID 1 on a trusted UART console. Host syscall services are disabled.
+Linux 6.18.67 with the K3 patches builds the Kbuild `vmlinux` target for
+the native T27 UP NOMMU configuration. The embedded Trinitas PID 1 runs
+ksh and kutils on a trusted UART console. Host syscall services are disabled.
 
-Run `make boot-trinitas` from a terminal if you have the image in
-`build/linux-trinitas/image/`. To prepare it from a fresh checkout, run
-`linux/scripts/build-trinitas.sh /path/to/linux-6.18.67 build/linux-trinitas`
-first. At `ksh$ `, try `pid` and `cat /etc/os-release`. Press Ctrl-] to stop K3VM.
+```sh
+# Build once in a new directory, then start the VM.
+linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 build/trinity/final
+make boot-vmlinux
+```
+
+At `ksh$ `, try `pid` and `kfetch --full`. Press Ctrl-] to stop K3VM.
+See [Trinitas on Linux](Documentation/k3/36-trinitas-linux.md) for the
+ELF and boot verification steps, configuration limits and the earlier
+`make boot-trinitas` selected-object image.
 
 `k3linux` is a separate host simulation and `linux/kernel/vmlinux.s` is an
 assembly demo. For isolated firmware and scheduling experiments, use
