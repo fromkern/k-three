@@ -44,6 +44,7 @@ python3 tests/test_trinitas_boot.py --vmlinux "$work/out/vmlinux" \
     --image "$work/out/vmlinux.k3b" --map "$work/out/vmlinux.map.json" \
     --init-map "$work/out/init.map.json" --output "$work/pty" --check-stdin
 python3 tests/test_linux_processes.py --out "$work/out" --output "$work/processes"
+python3 tests/test_linux_processes.py --out "$work/out" --output "$work/jobs" --jobs
 ```
 
 ## Selected-object image
@@ -87,9 +88,13 @@ directory navigation, long listings, writable ramfs commands, uname,
 uptime, free and the text-only report. Files created in the guest
 disappear on VM restart.
 
-The full Kbuild profile adds `run` to the console applet dispatcher.
-Ordinary commands continue to run inside PID 1. To create a process
-and wait for it, use
+## Processes and job control
+
+In the full Kbuild profile, ordinary standalone builtins run inside PID 1.
+Use `run` to execute a separate T27X program. Pipelines and background
+commands get private processes, even for builtins such as `cd` and `pwd`.
+The profile applies [the console changes](../../linux/user/ksh-jobs.patch)
+to build-directory copies of the Trinitas sources.
 
 ```sh
 pid
@@ -99,8 +104,8 @@ run echo hello
 run /bin/kbox cat /etc/os-release
 run false
 echo $?
-run pipe pid -- cat
-run pipe echo hello -- grep hello
+echo hello | grep hello | cat
+cat /etc/os-release | grep NAME
 ```
 
 Bare applet names select the T27X executable `/bin/kbox`. Absolute paths
@@ -109,12 +114,46 @@ the requested PID and reports the exit code in `$?`. The child sends an
 exec failure through a close-on-exec pipe. The shell returns 127 for a
 missing executable and 126 for other exec errors.
 
-`run pipe` connects two kbox applets. The first `--` separates the
-producer from the consumer. The consumer creates a Linux pipe, starts
-the producer with `clone(SIGCHLD)` and waits for it before exiting.
-Each process redirects its own descriptor with `dup3`. The shell gets
-the consumer's exit status. The console supports foreground commands.
-Shell `|` syntax, background jobs and terminal job control remain unsupported.
+The shell starts all stages before waiting. Each pipeline gets a Linux
+process group. Every stage is a child of PID 1. The shell connects
+descriptors with `pipe` and `dup3`, closes its unused ends, and releases
+the children after assigning the group and transferring the UART. The
+last stage determines `$?`. The older `run pipe echo hello -- cat` form
+still works inside kbox.
+
+For an interactive example, run the following commands in a new session.
+
+```sh
+pause | cat &
+jobs
+kill -STOP %1
+bg %1
+fg %1
+```
+
+Press Ctrl-Z to stop the foreground group and return to the prompt.
+Then use `bg` to continue it in the background and `kill %1` to terminate
+the group. Ctrl-C interrupts a foreground job. Ctrl-] stops the entire VM.
+
+* `jobs` lists the job number, state, process group ID and command.
+  The shell collects child events at command boundaries. A finished
+  background job is reported once as `Done` on listing or slot reuse.
+* `fg` and `bg` accept a job number with or without `%` and default to
+  the current job. A background group attempting a UART read stops.
+  Use `fg` to give it input. Ctrl-D ends a foreground console read.
+* `kill %1` targets the entire group. `kill 18` targets PID 18. The
+  default signal is TERM. Use a signal number or HUP, INT, QUIT, KILL,
+  TERM, STOP, CONT or TSTP. Use STOP for PID 1 children as explained in
+  the [UART ABI](03-syscall-abi.md). `$!` is the PID of the last stage
+  of the most recent background job. Expansions use the input line's
+  initial environment, so query it on the following line.
+* `pause` waits for a signal. `sleep N` uses Linux nanosleep with an
+  integer number of guest seconds. The VM clock follows instruction
+  execution. Guest seconds can take much longer than wall-clock seconds.
+* The shell keeps eight job slots and accepts four commands per parsed
+  line. Quotes and escapes protect literal `|` and `&`. Conditional
+  lists, file redirection and job builtins inside pipelines are unsupported.
+  The console uses the raw UART driver without a general TTY layer.
 
 ## Memory accounting
 

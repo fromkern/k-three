@@ -26,7 +26,7 @@ CALLS = ('fn_sys_fork', 'fn_kernel_clone', 'fn_copy_thread', 'fn_k3_copy_image',
          'fn_sys_pipe', 'fn_sys_clone', 'fn_sys_dup3')
 
 
-def interact(vm, master, log):
+def interact(vm, master, log, challenge):
     deadline = time.monotonic() + 600
     uart = bytearray()
 
@@ -43,9 +43,9 @@ def interact(vm, master, log):
         for error in (b'Kernel panic', b'WARNING: CPU:', b'BUG:', b'K3 user fault'):
             require(error not in uart, 'guest reported ' + error.decode())
 
-    def run(cmd):
+    def run(cmd, keys=b""):
         offset = len(uart)
-        data = cmd + b'\r'
+        data = cmd + b'\r' + keys
         require(os.write(master, data) == len(data), 'short command write')
         receive()
         while not uart.endswith(PROMPT):
@@ -59,6 +59,19 @@ def interact(vm, master, log):
     require(uart.startswith(b'Linux version 6.18.67 ') and
             b'Trinitas kinit (PID 1)\n' in uart, 'wrong kernel or init')
     require(run(b'pid') == b'1\n', 'wrong parent')
+    result = challenge(run)
+    require(run(b'pid') == b'1\n', 'parent did not resume')
+    os.write(master, b'\x1d')
+    vm.wait(timeout=10)
+    trailer = vm.stdout.read()
+    log.write(trailer)
+    stopped = re.fullmatch(rb'status=running steps=(\d+) pc=(\d+)\n', trailer)
+    require(vm.returncode == 130 and stopped, 'expected a live Linux console')
+    result['instructions'] = int(stopped[1])
+    return result
+
+
+def process_commands(run):
     token = secrets.token_hex(8).encode()
     require(not run(b'export PROBE=' + token), 'environment setup failed')
     result = run(b'run pid')
@@ -78,14 +91,7 @@ def interact(vm, master, log):
             run(b'echo $?') == b'0\n', 'pipe did not transfer the challenge')
     require(not run(b'run pipe echo ' + token + b' -- grep missing') and
             run(b'echo $?') == b'1\n', 'lost the consumer exit status')
-    require(run(b'pid') == b'1\n', 'parent did not resume')
-    os.write(master, b'\x1d')
-    vm.wait(timeout=10)
-    trailer = vm.stdout.read()
-    log.write(trailer)
-    stopped = re.fullmatch(rb'status=running steps=(\d+) pc=(\d+)\n', trailer)
-    require(vm.returncode == 130 and stopped, 'expected a live Linux console')
-    return dict(pid=int(match[1]), token=token.decode(), instructions=int(stopped[1]),
+    return dict(pid=int(match[1]), token=token.decode(),
                 producer=int(nested[1]), consumer=int(nested[2]))
 
 
@@ -193,8 +199,8 @@ def verify(path, names, entry, returned):
     return events
 
 
-def process_symbols(out, kernel):
-    names = {name: kernel['exports'][name] for name in CALLS}
+def process_symbols(out, kernel, calls=CALLS):
+    names = {name: kernel['exports'][name] for name in calls}
     seen = set()
     for line in (out/'System.map').read_text().splitlines():
         addr, kind, name = line.split()
@@ -204,7 +210,7 @@ def process_symbols(out, kernel):
             require(name not in seen and kind.lower() == 't' and int(addr, 16) == names[name],
                     'ambiguous or mismatched System.map entry for ' + name)
             seen.add(name)
-    require(seen == set(CALLS) | {'fn_anon_pipe_read', 'fn_anon_pipe_write'},
+    require(seen == set(calls) | {'fn_anon_pipe_read', 'fn_anon_pipe_write'},
             'missing process symbols')
     require(len(names) == len(set(names.values())), 'ambiguous process trace addresses')
     return names
@@ -214,7 +220,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True, help='Kbuild output directory')
     parser.add_argument('--output', type=Path, required=True, help='new validation directory')
+    parser.add_argument('--jobs', action='store_true', help='exercise kernel job control')
     args = parser.parse_args()
+    calls, challenge = CALLS, process_commands
+    if args.jobs:
+        from linux_job_probe import JOB_CALLS, job_commands, verify_jobs
+        calls, challenge = CALLS + JOB_CALLS, job_commands
     out = args.out
     args.image = out/'vmlinux.k3b'
     args.vmlinux = out/'vmlinux'
@@ -223,7 +234,7 @@ def main():
     kernel, init, box = [json.loads((out/(n+'.map.json')).read_bytes())
                           for n in ('vmlinux', 'init', 'kbox')]
     check_vmlinux(args, watch_points(kernel, init))
-    names = process_symbols(out, kernel)
+    names = process_symbols(out, kernel, calls)
     entry = init['entry']
     returned = init['exports']['fn_tr_syscall'] + 1
     require(box['entry'] == entry and box['exports']['fn_tr_syscall']+1 == returned,
@@ -248,7 +259,7 @@ def main():
                                   start_new_session=True,
                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
                 try:
-                    result = interact(vm, master, log)
+                    result = interact(vm, master, log, challenge)
                 finally:
                     if vm.poll() is None:
                         vm.kill()
@@ -256,11 +267,17 @@ def main():
     finally:
         os.close(master)
         os.close(slave)
-    result['children'] = verify(trace, names, entry, returned)
+    if args.jobs:
+        result['job_trace'] = verify_jobs(trace, names, entry, returned)
+    else:
+        result['children'] = verify(trace, names, entry, returned)
     result['trace_pcs'] = names
     require(hashes == fingerprints(), 'inputs changed during execution')
     result['sha256'] = hashes
     (args.output/'execution.json').write_text(json.dumps(result, indent=2)+'\n')
+    if args.jobs:
+        print('PASS: native pipelines, job stops, resumes, group signals and reaping')
+        return
     print('PASS: 9 children and 3 producers reaped, 8 execs, 1 failed exec, PID 1 resumed')
 
 
