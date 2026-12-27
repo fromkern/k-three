@@ -294,5 +294,37 @@ else
     if grep -Fq "duplicate label 'label_0'" "$TMP/many-labels.err"; then ok; else bad duplicate_after_growth "wrong diagnostic"; fi
 fi
 
+# Drive the real supervisor pixel port and keep binary frames off stdout.
+cat > "$TMP/present.s" <<'EOF'
+    li r1, #6134
+    li r0, #26
+    store r0, [r1]
+    li r1, #6140
+    li r0, #1
+    store r0, [r1]
+    halt
+EOF
+"$K3ASM" "$TMP/present.s" -o "$TMP/present.k3b"
+"$K3VM" -q --no-syscalls --framebuffer-fd 3 "$TMP/present.k3b" \
+    3>"$TMP/frame.rgb3" >"$TMP/present.stdout"
+if [ ! -s "$TMP/present.stdout" ] && python3 - "$TMP/frame.rgb3" <<'PYTHON'
+import sys
+from pathlib import Path
+sys.exit(Path(sys.argv[1]).read_bytes() != bytes([26]) + bytes(324 * 216 - 1))
+PYTHON
+then
+    ok
+else
+    bad framebuffer "pixel data leaked to stdout or failed to reach the sink"
+fi
+# Check incompatible options before image I/O, even with an absent input.
+if "$K3VM" --no-io --framebuffer-fd 3 "$TMP/absent.k3b" 3>"$TMP/unused" 2>"$TMP/fb.err"; then
+    bad framebuffer "accepted framebuffer without MMIO"
+elif grep -Fq 'framebuffer requires MMIO' "$TMP/fb.err"; then
+    ok
+else
+    bad framebuffer "missing MMIO conflict diagnostic"
+fi
+
 printf 'test_asm_extended: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

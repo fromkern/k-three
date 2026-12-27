@@ -357,6 +357,10 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 1;
     }
+    if (frame_fd >= 0 && !enable_io) {
+        fprintf(stderr, "k3vm: framebuffer requires MMIO\n");
+        return 1;
+    }
 
     uint64_t entry_point = 0, load_base = 0;
     /* An explicit, larger VM budget also permits larger final images.
@@ -378,11 +382,6 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (frame_fd >= 0 && !enable_io) {
-        if (large) free(words);
-        fprintf(stderr, "k3vm: framebuffer requires MMIO\n");
-        return 1;
-    }
     if (enable_io) {
         k3_io_init();
         if (frame_fd >= 0) {
