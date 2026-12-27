@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/drivers/base/core.c
++++ b/drivers/base/core.c
+@@ -18,4 +18,5 @@
+ #ifdef __K3_NATIVE_T27__
+ #include <linux/delay.h>
++#include <asm/k3_mode.h>
+ #endif
+ #include <linux/dma-map-ops.h> /* for dma_default_coherent */
+@@ -3207,8 +3208,19 @@
+
+ 	if (dev) {
+-		WARN(((attr->attr.mode & S_IWUGO) && !attr->store),
++#ifdef __K3_NATIVE_T27__
++		/* Linux mode selectors are octal numbers. Stripping a class
++		 * changes the mode iff at least one of its permissions is set.
++		 */
++		umode_t mode = attr->attr.mode;
++		bool writable = k3_mode_strip(mode, S_IWUGO) != mode;
++		bool readable = k3_mode_strip(mode, S_IRUGO) != mode;
++#else
++		bool writable = attr->attr.mode & S_IWUGO;
++		bool readable = attr->attr.mode & S_IRUGO;
++#endif
++		WARN((writable && !attr->store),
+ 			"Attribute %s: write permission without 'store'\n",
+ 			attr->attr.name);
+-		WARN(((attr->attr.mode & S_IRUGO) && !attr->show),
++		WARN((readable && !attr->show),
+ 			"Attribute %s: read permission without 'show'\n",
+ 			attr->attr.name);
