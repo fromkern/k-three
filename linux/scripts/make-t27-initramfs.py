@@ -59,16 +59,17 @@ def pack(items):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workdir', type=Path, required=True)
-    parser.add_argument('--processes', action='store_true', help='include fork/exec launcher and /bin/kbox')
+    parser.add_argument('--processes', action='store_true', help='include fork/exec launcher and /bin/kbox and /bin/kwm')
     args = parser.parse_args()
     work = args.workdir.resolve()
     if 'CONFIG_K3_INITRAMFS=y' not in (work/'out/.config').read_text().splitlines():
         parser.error('prepare trinitas_defconfig first')
     if args.processes:
         from t27_processes import build
-        image, kbox = build(work)
+        image, kbox, kwm = build(work)
         items = list(records(work/'user/rootfs', image))
         items.append(('/bin/kbox', stat.S_IFREG + 0o755, executable(kbox)))
+        items.append(('/bin/kwm', stat.S_IFREG + 0o755, executable(kwm)))
     else:
         subprocess.run(['make', '-C', TRINITAS, 'linux-init', 'rootfs'], check=True)
         image = json.loads((TRINITAS/'build/linux/init.json').read_text())

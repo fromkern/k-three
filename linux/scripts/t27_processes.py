@@ -87,4 +87,17 @@ def build(work):
         raise ValueError('invalid writable command segment')
     kbox = dict(base=base, entry=entry, text_cells=text, cells=cells)
     (work/'out/kbox.map.json').write_text(json.dumps(symbols, indent=2)+'\n')
-    return init, kbox
+
+    # KWM runs as its own T27X process with a private RW segment.
+    inputs = [objects[name] for name in ('klibc/src/start.s', 'klibc/src/io.c',
+              'klibc/src/string.c', 'klibc/src/linux.c')]
+    for unit in ('kwm_main', 'kwm_shell', 'kwm', 'kwm_storage'):
+        inputs.append(compile_user(ROOT/'linux/user'/(unit+'.c'), build_dir/(unit+'.k3o'),
+                                   align=unit == 'kwm_storage'))
+    cells, entry, symbols = link(inputs, base, 'start')
+    text = symbols['exports']['g_desk'] - base
+    if text % PAGE_CELLS or text != symbols['modules'][-1]['base'] - base or any(cells[text:]):
+        raise ValueError('invalid writable KWM segment')
+    kwm = dict(base=base, entry=entry, text_cells=text, cells=cells)
+    (work/'out/kwm.map.json').write_text(json.dumps(symbols, indent=2)+'\n')
+    return init, kbox, kwm

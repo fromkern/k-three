@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+#include "kwm.h"
+
+static void report(const char *s)
+{
+    tr_syscall(__NR_write, 2, (long)s, tr_strlen(s));
+}
+
+/* Exercise both stream positions and reject a partially invalid batch.
+ * Preserve the original pixels, even if a check after the write fails. */
+static int probe(int fd)
+{
+    char saved[27], ramp[27], actual[27];
+    int i, reader, writer, result = 1;
+    struct k3fb_batch *b = &desk.batch;
+
+    if (tr_syscall(__NR_read, fd, (long)saved, 27) != 27)
+        return 1;
+    reader = tr_open("/dev/fb0", 0, 0);
+    if (reader < 0)
+        return 2;
+    writer = tr_open("/dev/fb0", 1, 0);
+    if (writer < 0) {
+        tr_close_input(0, reader);
+        return 3;
+    }
+    for (i = 0; i < 27; i++)
+        ramp[i] = i;
+    b->count = 2;
+    b->rects[0].width = 27;
+    b->rects[0].height = 1;
+    b->rects[0].color = 12;
+    b->rects[1].x = 323;
+    b->rects[1].width = 2;
+    b->rects[1].height = 1;
+    if (tr_syscall(__NR_write, writer, (long)ramp, 27) == 27 &&
+        tr_syscall(__NR_ioctl, reader, K3FB_RECTS, (long)b) == -9 &&
+        tr_syscall(__NR_ioctl, fd, K3FB_RECTS, (long)b) == -22 &&
+        tr_syscall(__NR_read, reader, (long)actual, 27) == 27 &&
+        !tr_memcmp(ramp, actual, 27)) {
+        ramp[0] = 27;
+        if (tr_syscall(__NR_write, writer, (long)ramp, 1) == -22)
+            result = 0;
+    }
+    tr_close_input(0, reader);
+    tr_close_input(0, writer);
+    writer = tr_open("/dev/fb0", 1, 0);
+    if (writer < 0)
+        return 4;
+    if (tr_syscall(__NR_write, writer, (long)saved, 27) != 27)
+        result = 5;
+    tr_close_input(0, writer);
+    return result;
+}
+
+void tr_linux_start(int argc, char **argv, char **envp)
+{
+    struct k3fb_info info;
+    int rc = 1;
+    desk.fd = tr_open("/dev/fb0", 2, 0);
+    if (desk.fd < 0)
+        report("kwm: open /dev/fb0 failed\n");
+    else if (tr_syscall(__NR_ioctl, desk.fd, K3FB_INFO, (long)&info) ||
+             info.width != 324 || info.height != 216 || info.colors != 27)
+        report("kwm: incompatible framebuffer\n");
+    else if (argc == 2 && !tr_strcmp(argv[1], "--check")) {
+        rc = probe(desk.fd);
+        if (rc)
+            report("kwm: framebuffer check failed\n");
+        else
+            report("fb0: 324x216, 27 colors, pixel readback and bounds verified\n");
+    } else if (argc > 1) {
+        report("usage: kwm [--check]\n");
+    } else if (info.attached != 1) {
+        report("kwm: no display attached, start with make boot-kwm\n");
+    } else {
+        rc = kwm_run(envp);
+        if (rc)
+            report("kwm: display or console I/O failed\n");
+    }
+    if (desk.fd >= 0)
+        tr_close_input(0, desk.fd);
+    tr_syscall(__NR_exit, rc, 0, 0);
+    __builtin_trap();
+}

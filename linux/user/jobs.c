@@ -368,7 +368,7 @@ static int sleep_command(struct ksh_command *cmd)
 
 static int external(const char *name)
 {
-    return equal(name, "run") || name[0] == '/' || name[0] == '.';
+    return equal(name, "run") || equal(name, "kwm") || name[0] == '/' || name[0] == '.';
 }
 
 static void label(struct k3_job *job, struct ksh_command *cmd)

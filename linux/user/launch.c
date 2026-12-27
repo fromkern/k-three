@@ -20,10 +20,12 @@ int k3_launch(int argc, char **argv, char **envp,
         }
         argv++;
         argc--;
-    } else if (!argc || (argv[0][0] != '/' && argv[0][0] != '.')) {
+    } else if (!argc || (argv[0][0] != '/' && argv[0][0] != '.' &&
+                         tr_strcmp(argv[0], "kwm"))) {
         return ku_app(argc, argv, envp, platform, workspace);
     }
-    path = argv[0][0] == '/' || argv[0][0] == '.' ? argv[0] : "/bin/kbox";
+    path = !tr_strcmp(argv[0], "kwm") ? "/bin/kwm" :
+           argv[0][0] == '/' || argv[0][0] == '.' ? argv[0] : "/bin/kbox";
     exec_error = tr_syscall(__NR_execve, (long)path, (long)argv, (long)envp);
     result = 0;
     if (jobs.error_fd > 0) {
