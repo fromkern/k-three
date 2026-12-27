@@ -15,9 +15,9 @@ BASE = 3**16
 STORAGE = 'ksh/src/storage.c'
 SOURCES = [
     'klibc/src/start.s', 'klibc/src/entry.c', 'klibc/src/runtime.c',
-    'klibc/src/io.c', 'klibc/src/string.c', 'klibc/src/linux.c',
+    'klibc/src/io.c', 'klibc/src/string.c', 'klibc/src/linux.c', 'klibc/src/stat.c',
     'kinit/src/boot.c', 'kinit/src/linux.c', 'ksh/src/parser.c',
-    'ksh/src/console.c', 'ksh/src/directory.c',
+    'ksh/src/console.c', 'ksh/src/directory.c', 'ksh/src/files.c', 'ksh/src/listing.c',
     'kutils/src/app.c', 'kutils/src/text.c', 'kutils/src/system.c',
     'kfetch/src/linux.c', STORAGE,
 ]

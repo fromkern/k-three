@@ -129,10 +129,14 @@ static int run_command(struct ksh_command *cmd)
     int i;
     if (!tr_strcmp(name, "help"))
         return emit(1, "ksh: help pid cd pwd ls kfetch export unset NAME=value\n"
+                       "files: mkdir touch rm cp mv\n"
                        "kutils: echo env clear true false cat head tail grep wc uname uptime free\n") != 0;
     if (!tr_strcmp(name, "cd")) return ksh_cd(cmd);
     if (!tr_strcmp(name, "pwd")) return ksh_pwd(cmd);
     if (!tr_strcmp(name, "ls")) return ksh_ls(cmd);
+    if (!tr_strcmp(name, "mkdir") || !tr_strcmp(name, "touch") ||
+        !tr_strcmp(name, "rm") || !tr_strcmp(name, "cp") || !tr_strcmp(name, "mv"))
+        return ksh_files(cmd);
     if (!tr_strcmp(name, "pid") || !tr_strcmp(name, "getpid")) {
         char pid[27];
         if (cmd->argc != 1) return 2;

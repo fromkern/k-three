@@ -31,7 +31,9 @@ shut down Linux. K3VM is not a host security sandbox.
 At the `ksh$ ` prompt, run `kfetch --full` to see the K3 CPU model,
 kernel build, guest time, page geometry and memory in T27 cells.
 The [console guide](../../trinitas/docs/linux-console.md) covers
-ls, cd, pwd, uname, uptime, free and the text-only report.
+directory navigation, long listings, writable ramfs commands, uname,
+uptime, free and the text-only report. Files created in the guest
+disappear on VM restart.
 
 To repeat the interactive test, keep the two maps with the image. Use a
 fresh output directory on each run.

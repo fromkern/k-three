@@ -22,4 +22,8 @@ int ksh_refresh_pwd(void);
 int ksh_cd(const struct ksh_command *cmd);
 int ksh_pwd(const struct ksh_command *cmd);
 int ksh_ls(const struct ksh_command *cmd);
+int ksh_files(const struct ksh_command *cmd);
+int ksh_path_error(const char *command, const char *path, long error);
+struct tr_stat;
+int ksh_long_entry(const struct tr_stat *st, const char *dir, const char *name, int slash);
 #endif

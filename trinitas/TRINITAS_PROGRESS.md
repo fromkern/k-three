@@ -6,6 +6,11 @@ native /init build, kernel handoff and end-to-end validation procedure.
 
 ## 2026-12-27
 
+The writable ramfs console now supports mkdir, touch, rm, cp, mv and
+long listings via statx. The VM test verifies content and time changes,
+same-inode protection, shorter overwrites, directory error handling and
+a multi-page /init copy. Guest writes last until VM restart.
+
 The Linux console runs ls, cd, pwd, uname, uptime, free and
 [kfetch](kfetch/README.md). The PTY boot test checks relative file opens
 after chdir, VFS directory traversal, failed path operations, the Linux

@@ -24,13 +24,17 @@ KERNEL = ('start', 'fn_start_kernel', 'fn_kernel_execve', 'fn_k3_start_thread',
           'fn_k3_dispatch_linux_syscall', 'fn_sys_getpid', 'fn_sys_read',
           'fn_sys_write', 'fn_sys_open', 'fn_sys_close', 'fn_sys_newuname',
           'fn_sys_sysinfo', 'fn_sys_chdir', 'fn_sys_getcwd', 'fn_sys_getdents',
-          'fn_iterate_dir', 'fn_dcache_readdir', 'fn_k3_sys_hwprobe')
+          'fn_iterate_dir', 'fn_dcache_readdir', 'fn_k3_sys_hwprobe',
+          'fn_sys_mkdir', 'fn_sys_utimensat', 'fn_sys_unlink', 'fn_sys_rename',
+          'fn_sys_rmdir', 'fn_sys_statx', 'fn_sys_ftruncate')
 USER = ('fn_tr_linux_start', 'fn_tr_entry_call', 'fn_ki_boot_init_console',
         'fn_ki_boot_ack', 'fn_ksh_console_open', 'fn_ksh_console_run',
         'fn_ksh_parse', 'fn_ku_app', 'fn_ku_text', 'fn_kfetch_run',
         'fn_tr_uname', 'fn_tr_sysinfo', 'fn_ksh_ls', 'fn_ksh_pwd', 'fn_ksh_cd',
         'fn_tr_chdir', 'fn_tr_getcwd', 'fn_tr_getdents', 'fn_ku_uname',
-        'fn_ku_free', 'fn_ku_uptime', 'fn_tr_hwprobe')
+        'fn_ku_free', 'fn_ku_uptime', 'fn_tr_hwprobe', 'fn_ksh_files',
+        'fn_ksh_long_entry', 'fn_tr_mkdir', 'fn_tr_touch_now', 'fn_tr_unlink',
+        'fn_tr_rename', 'fn_tr_rmdir', 'fn_tr_stat_at', 'fn_tr_ftruncate')
 
 
 def require(condition, message):
@@ -127,6 +131,11 @@ def verify_trace(trace, names, executed):
         wrapper, handler = 'fn_tr_' + name, 'fn_sys_' + name
         require(first[wrapper] < first[handler] and counts[wrapper] == counts[handler] > 1,
                 f'missing Linux {name} dispatch')
+    for name in ('mkdir', 'unlink', 'rename', 'rmdir', 'utimensat', 'statx', 'ftruncate'):
+        wrapper = 'fn_tr_' + {'utimensat': 'touch_now', 'statx': 'stat_at'}.get(name, name)
+        handler = 'fn_sys_' + name
+        require(first[wrapper] < first[handler] and counts[wrapper] == counts[handler],
+                f'bad Linux {name} dispatch')
     require(all(first[a] < first[b] for a, b in zip(chain, chain[1:])),
             'incorrect boot and native command sequence')
     require(counts['fn_sys_getpid'] >= 3 and counts['fn_ksh_parse'] >= 6
@@ -253,6 +262,64 @@ def check_directories(run):
                 'directory command argument validation')
 
 
+def check_files(run, token):
+    work = b'/tmp/t27-' + token
+    original = run(b'cat /etc/os-release\r')
+    small = run(b'cat /etc/group\r')
+    require(original.startswith(b'NAME="Trinitas"') and 0 < len(small) < len(original),
+            'missing file copy fixtures')
+
+    def ok(line):
+        response = run(line + b'\r')
+        require(not response and run(b'echo $?\r') == b'0\n',
+                f'{line!r} failed: {response!r}')
+
+    ok(b'mkdir ' + work)
+    ok(b'cd ' + work)
+    ok(b'touch blank')
+    ok(b'cp /etc/os-release copy')
+    require(run(b'cat copy\r') == original, 'copy data changed')
+    previous = run(b'ls -l copy\r').split()
+    ok(b'touch copy')
+    require(run(b'cat copy\r') == original, 'touch truncated existing file')
+    listing = run(b'ls -l\r')
+    for size, filename in [(0, b'blank'), (len(original), b'copy')]:
+        row = (rb'^-rw[-x][r-][w-][-x][r-][w-][-x] 1 0 0 +' + str(size).encode()
+               + rb' \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{9} ' + filename + rb'$')
+        require(re.search(row, listing, re.M), f'invalid ls -l metadata: {listing!r}')
+    current = next(line.split() for line in listing.splitlines() if line.endswith(b' copy'))
+    require(previous[:5] == current[:5] and previous[5:7] < current[5:7],
+            'touch failed to advance mtime or changed the file metadata')
+    require(run(b'cp copy ./copy\r').startswith(b'cp: source and destination are the same')
+            and run(b'echo $?\r') == b'1\n' and run(b'cat copy\r') == original,
+            'copying a file onto itself lost data')
+    ok(b'mkdir -p one/two')
+    ok(b'mkdir -p one/two')
+    require(run(b'ls -ld one/two\r').startswith(b'drwx'), 'directory mode')
+    ok(b'mv copy one/two')
+    require(b'directory not empty' in run(b'rm -d one/two\r')
+            and run(b'echo $?\r') == b'1\n', 'rm removed a populated directory')
+    require(run(b'cat one/two/copy\r') == original and b'copy' not in run(b'ls\r').splitlines(),
+            'rename did not move the source')
+    ok(b'cp /etc/group one/two/copy')
+    require(run(b'cat one/two/copy\r') == small, 'overwrite left stale data')
+    ok(b'rm blank one/two/copy')
+    ok(b'rm -d one/two one')
+    # The genuine T27X executable contains zero and non-octet cells and
+    # requires many reads and writes. Compare length and executable mode.
+    source = run(b'ls -l /init\r').split()
+    ok(b'cp /init program')
+    duplicate = run(b'ls -l program\r').split()
+    require(source[0] == duplicate[0] == b'-rwxr-xr-x' and source[4] == duplicate[4]
+            and int(source[4]) > 729, f'bad multi-page copy: {source!r} {duplicate!r}')
+    ok(b'rm program')
+    ok(b'touch -c absent')
+    ok(b'rm -f absent')
+    require(not run(b'ls\r'), 'temporary files remain')
+    ok(b'cd /')
+    ok(b'rm -d ' + work)
+
+
 def interact(vm, master, log, timeout, check_stdin):
     deadline = time.monotonic() + timeout
     uart = bytearray()
@@ -311,9 +378,10 @@ def interact(vm, master, log, timeout, check_stdin):
         require(result.startswith(expected) if expected else not result,
                 f'unexpected output for {command!r}: {result!r}')
     commands = run(b'help\r').split()
-    require(all(name in commands for name in b'kfetch uptime uname free ls cd pwd'.split()),
+    require(all(name in commands for name in b'kfetch uptime uname free ls cd pwd mkdir touch rm cp mv'.split()),
             'missing console commands in help')
     check_directories(run)
+    check_files(run, token)
     check_kfetch(run(b'kfetch\r'), uart, False)
     check_kfetch(run(b'kfetch --plain\r'), uart, True)
     details = check_kfetch(run(b'kfetch --full --plain\r'), uart, True, full=True)

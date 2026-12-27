@@ -43,8 +43,8 @@ installed descriptors 0, 1 and 2.
 The klibc assembly gateway issues `TRAP #0` with the Linux UAPI number
 in r0 and up to three arguments in r1, r2 and r4. A successful call
 returns a result in r0. Kernel errors return negative errno values.
-The console uses getpid, read, write, read-only open, close, chdir, getcwd,
-getdents, uname, sysinfo and the K3 hardware query. Startup failure or an
+The console uses Linux [file operations and system queries](../../Documentation/k3/03-syscall-abi.md)
+through this gateway. Startup failure or an
 unrecoverable console error returns through the exit trap.
 Linux treats loss of PID 1 as fatal.
 
@@ -97,9 +97,41 @@ time even when a long boot takes much more time on the host.
 With no operand it uses HOME. `cd -` selects OLDPWD and prints the new
 path. The shell refreshes PWD and OLDPWD from physical paths when they
 fit in the environment. `pwd` and `pwd -P` always call getcwd.
-`ls [-aA1p] [--] [path ...]` lists one name per line in filesystem
+`ls [-aA1dlp] [--] [path ...]` lists one name per line in filesystem
 order. Use `-p` for directory suffixes, `-a` for all entries or `-A`
-to exclude only dot and dot-dot. Metadata and long listings are unavailable.
+to exclude only dot and dot-dot. Use `-d` to list the directory itself.
+`ls -l` reads statx without following the final symlink. It prints type,
+permissions, link count, numeric UID and GID, size in cells, modification
+time in UTC and name. The guest clock starts at the Unix epoch in this
+profile, so dates in 1970 are expected.
+
+### Files in ramfs
+
+The writable filesystem lives in guest RAM. Restarting the VM restores
+the embedded archive. These commands accept `--` before path operands.
+
+| Command | Behavior |
+| --- | --- |
+| `mkdir [-p] path ...` | Create directories. With `-p`, create missing parents and accept existing directories. |
+| `touch [-c] path ...` | Set access and modification times using utimensat. Create missing files unless `-c` is set. |
+| `cp source ... destination` | Copy regular files through Linux descriptors. Check device and inode before truncating. Refuse a final output symlink. |
+| `mv source ... destination` | Use Linux rename within a filesystem. Multiple sources for cp or mv require a destination directory. |
+| `rm [-fd] path ...` | Unlink files. Use `-f` for missing operands or paths and `-d` for empty directories. Recursive removal is unavailable. |
+
+For example, in a fresh guest run these commands one per prompt.
+
+```sh
+mkdir /tmp/demo
+cp /etc/os-release /tmp/demo/release
+touch /tmp/demo/empty
+ls -l /tmp/demo
+mv /tmp/demo/release /tmp/demo/info
+cat /tmp/demo/info
+rm /tmp/demo/info /tmp/demo/empty
+rm -d /tmp/demo
+```
+
+### Console limits
 
 The native kutils frontend also handles true, clear, head and tail. The
 shell adds help, assignment, export NAME=value, unset and getpid (also pid).
@@ -129,6 +161,9 @@ the trap vector, syscall dispatch and user returns. It also checks
 that ksh, kutils and kfetch execute in the same nonzero user ASID.
 It traces chdir, getcwd, getdents, the ramfs directory iterator and the
 Linux queries behind every report, including the K3 hardware query.
+File tests use a fresh directory in /tmp. They verify copied text,
+timestamps, same-file protection, shorter overwrites, directory deletion
+errors and the size and mode of a multi-page copy of /init.
 The UART log, sparse fetch trace, exact command and execution summary
 are retained under a new output directory.
 

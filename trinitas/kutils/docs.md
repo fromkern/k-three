@@ -3,8 +3,8 @@
 
 For the [native Linux console](../docs/linux-console.md), `src/system.c`
 implements uname, uptime and free and shares formatting with kfetch.
-The shell provides cd, pwd and ls using Linux VFS calls. The host options
-below apply to the separate POSIX reference adapter.
+The shell provides cd, pwd, ls, mkdir, touch, rm, cp and mv using Linux VFS
+calls. The host options below apply to the separate POSIX reference adapter.
 
 `kutils` is a multicall utility implementation. Its portable character-stream
 core (`include/kutils.h`, `src/text.c`) has no libc or OS dependency and supports
