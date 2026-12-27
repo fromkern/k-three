@@ -1,0 +1,827 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/buildid.c
++++ b/lib/buildid.c
+@@ -8,4 +8,5 @@
+ #include <linux/fs.h>
+ #include <linux/secretmem.h>
++#include <asm/k3_libfs.h>
+
+ #define BUILD_ID 3
+@@ -15,6 +16,7 @@
+ struct freader {
+ 	void *buf;
+-	u32 buf_sz;
++	size_t buf_sz;
+ 	int err;
++	bool big_endian;
+ 	union {
+ 		struct {
+@@ -27,10 +29,10 @@
+ 		struct {
+ 			const char *data;
+-			u64 data_sz;
++			size_t data_sz;
+ 		};
+ 	};
+ };
+
+-static void freader_init_from_file(struct freader *r, void *buf, u32 buf_sz,
++static void freader_init_from_file(struct freader *r, void *buf, size_t buf_sz,
+ 				   struct file *file, bool may_fault)
+ {
+@@ -42,5 +44,5 @@
+ }
+
+-static void freader_init_from_mem(struct freader *r, const char *data, u64 data_sz)
++static void freader_init_from_mem(struct freader *r, const char *data, size_t data_sz)
+ {
+ 	memset(r, 0, sizeof(*r));
+@@ -58,70 +60,64 @@
+ }
+
+-static int freader_get_folio(struct freader *r, loff_t file_off)
+-{
+-	/* check if we can just reuse current folio */
+-	if (r->folio && file_off >= r->folio_off &&
+-	    file_off < r->folio_off + folio_size(r->folio))
+-		return 0;
+-
+-	freader_put_folio(r);
+-
+-	/* the page index must fit in pgoff_t */
+-	if (file_off < 0 || file_off > MAX_LFS_FILESIZE)
++/* Keep full native file positions until indexing a cached folio or a
++ * bounded memory buffer. Never cast an ELF offset to a pointer.
++ */
++static int freader_get_folio(struct freader *r, loff_t pos, size_t *off)
++{
++	const loff_t limit = K3_PAGE_CACHE_LIMIT;
++	pgoff_t index;
++	size_t count = 1;
++
++	if (k3_s54_compare(&pos, &limit) >= 0)
+ 		return -EFAULT;
+-
+-	/* only use page cache lookup - fail if not already cached */
+-	r->folio = filemap_get_folio(r->file->f_mapping, file_off >> PAGE_SHIFT);
+-
+-	if (IS_ERR(r->folio) || !folio_test_uptodate(r->folio)) {
+-		if (!IS_ERR(r->folio))
+-			folio_put(r->folio);
+-		r->folio = NULL;
++	index = k3_position_index(pos, false);
++	if (!r->folio || index < r->folio->index ||
++	    index - r->folio->index >= folio_nr_pages(r->folio)) {
++		freader_put_folio(r);
++		r->folio = filemap_get_folio(r->file->f_mapping, index);
++		if (IS_ERR(r->folio) || !folio_test_uptodate(r->folio)) {
++			if (!IS_ERR(r->folio))
++				folio_put(r->folio);
++			r->folio = NULL;
++			return -EFAULT;
++		}
++		r->folio_off = k3_index_position(r->folio->index);
++		r->addr = kmap_local_folio(r->folio, 0);
++	}
++	if (!k3_folio_read_range(pos, r->folio_off, off, &count) ||
++	    *off >= folio_size(r->folio))
+ 		return -EFAULT;
+-	}
+-
+-	r->folio_off = folio_pos(r->folio);
+-	r->addr = kmap_local_folio(r->folio, 0);
+-
+ 	return 0;
+ }
+
+-static const void *freader_fetch(struct freader *r, loff_t file_off, size_t sz)
+-{
+-	size_t folio_sz;
+-
+-	/* provided internal temporary buffer should be sized correctly */
+-	if (WARN_ON(r->buf && sz > r->buf_sz)) {
+-		r->err = -E2BIG;
++static const void *freader_fetch(struct freader *r, loff_t pos, size_t sz)
++{
++	size_t off, part;
++	__k3_u54 start;
++
++	if (k3_s54_magnitude(&pos, &start)) {
++		r->err = -EINVAL;
+ 		return NULL;
+ 	}
+-
+-	if (unlikely(file_off + sz < file_off)) {
+-		r->err = -EOVERFLOW;
+-		return NULL;
+-	}
+-
+-	/* working with memory buffer is much more straightforward */
+ 	if (!r->buf) {
+-		if (file_off + sz > r->data_sz) {
++		if (start.high || start.low > r->data_sz || sz > r->data_sz - start.low) {
+ 			r->err = -ERANGE;
+ 			return NULL;
+ 		}
+-		return r->data + file_off;
+-	}
+-
+-	/* reject secretmem folios created with memfd_secret() */
++		return r->data + start.low;
++	}
++	if (WARN_ON(sz > r->buf_sz)) {
++		r->err = -E2BIG;
++		return NULL;
++	}
+ 	if (secretmem_mapping(r->file->f_mapping)) {
+ 		r->err = -EFAULT;
+ 		return NULL;
+ 	}
+-
+-	/* use __kernel_read() for sleepable context */
+ 	if (r->may_fault) {
+-		ssize_t ret;
+-
+-		ret = __kernel_read(r->file, r->buf, sz, &file_off);
++		ssize_t ret = __kernel_read(r->file, r->buf, sz, &pos);
++
+ 		if (ret != sz) {
+-			r->err = (ret < 0) ? ret : -EIO;
++			r->err = ret < 0 ? ret : -EIO;
+ 			return NULL;
+ 		}
+@@ -129,33 +125,18 @@
+ 	}
+
+-	/* fetch or reuse folio for given file offset */
+-	r->err = freader_get_folio(r, file_off);
++	r->err = freader_get_folio(r, pos, &off);
+ 	if (r->err)
+ 		return NULL;
+-
+-	/* if requested data is crossing folio boundaries, we have to copy
+-	 * everything into our local buffer to keep a simple linear memory
+-	 * access interface
+-	 */
+-	folio_sz = folio_size(r->folio);
+-	if (file_off + sz > r->folio_off + folio_sz) {
+-		int part_sz = r->folio_off + folio_sz - file_off;
+-
+-		/* copy the part that resides in the current folio */
+-		memcpy(r->buf, r->addr + (file_off - r->folio_off), part_sz);
+-
+-		/* fetch next folio */
+-		r->err = freader_get_folio(r, r->folio_off + folio_sz);
+-		if (r->err)
+-			return NULL;
+-
+-		/* copy the rest of requested data */
+-		memcpy(r->buf + part_sz, r->addr, sz - part_sz);
+-
+-		return r->buf;
+-	}
+-
+-	/* if data fits in a single folio, just return direct pointer */
+-	return r->addr + (file_off - r->folio_off);
++	part = folio_size(r->folio) - off;
++	if (sz <= part)
++		return r->addr + off;
++
++	/* A request is at most one ELF header, shorter than a T27 page. */
++	memcpy(r->buf, r->addr + off, part);
++	r->err = freader_get_folio(r, k3_pos_advance(pos, part), &off);
++	if (r->err)
++		return NULL;
++	memcpy(r->buf + part, r->addr + off, sz - part);
++	return r->buf;
+ }
+
+@@ -173,125 +154,112 @@
+  * identical.
+  */
++/* An external ELF byte occupies one validated cell. Decode fields before
++ * a subsequent fetch can invalidate the current folio or scratch buffer.
++ */
++static bool elf_number(struct freader *r, const unsigned char *p, int n,
++		       unsigned long *out)
++{
++	unsigned long value = 0;
++
++	for (int i = 0; i < n; i++) {
++		unsigned int c = p[r->big_endian ? i : n - i - 1];
++
++		if (c > 255 || value > (ULONG_MAX - c) / 256UL)
++			return false;
++		value = value * 256 + c;
++	}
++	*out = value;
++	return true;
++}
++
++static bool elf_offset(struct freader *r, const unsigned char *p, int n,
++		       loff_t *out)
++{
++	u64 field = { 0 };
++	__k3_u54 value;
++
++	for (int i = 0; i < n; i++)
++		field.octets[i] = p[r->big_endian ? n - i - 1 : i];
++	if (!k3_fs_unpack(field, &value))
++		return false;
++	k3_s54_from_magnitude(&value, false, out);
++	return true;
++}
++
+ static int parse_build_id(struct freader *r, unsigned char *build_id, __u32 *size,
+-			  loff_t note_off, Elf32_Word note_size)
+-{
+-	const char note_name[] = "GNU";
+-	const size_t note_name_sz = sizeof(note_name);
+-	u32 build_id_off, new_off, note_end, name_sz, desc_sz;
+-	const Elf32_Nhdr *nhdr;
+-	const char *data;
+-
+-	if (check_add_overflow(note_off, note_size, &note_end))
++			  loff_t pos, loff_t length)
++{
++	loff_t end, next;
++
++	if (!k3_s54_combine(&pos, &length, false, 0, &end))
+ 		return -EINVAL;
+-
+-	while (note_end - note_off > sizeof(Elf32_Nhdr) + note_name_sz) {
+-		nhdr = freader_fetch(r, note_off, sizeof(Elf32_Nhdr) + note_name_sz);
+-		if (!nhdr)
++	for (;;) {
++		unsigned long namesz, descsz, type;
++		const unsigned char *header, *data;
++		loff_t desc;
++
++		next = k3_pos_advance(pos, 16);
++		if (k3_s54_compare(&next, &end) >= 0)
++			break;
++		header = freader_fetch(r, pos, 16);
++		if (!header)
+ 			return r->err;
+-
+-		name_sz = READ_ONCE(nhdr->n_namesz);
+-		desc_sz = READ_ONCE(nhdr->n_descsz);
+-
+-		new_off = note_off + sizeof(Elf32_Nhdr);
+-		if (check_add_overflow(new_off, ALIGN(name_sz, 4), &new_off) ||
+-		    check_add_overflow(new_off, ALIGN(desc_sz, 4), &new_off) ||
+-		    new_off > note_end)
++		if (!elf_number(r, header, 4, &namesz) ||
++		    !elf_number(r, header + 4, 4, &descsz) ||
++		    !elf_number(r, header + 8, 4, &type))
++			return -EINVAL;
++		desc = k3_pos_advance(pos, 12 + ((namesz + 3) / 4) * 4);
++		next = k3_pos_advance(desc, ((descsz + 3) / 4) * 4);
++		if (k3_s54_compare(&next, &end) > 0)
+ 			break;
+-
+-		if (nhdr->n_type == BUILD_ID &&
+-		    name_sz == note_name_sz &&
+-		    memcmp(nhdr + 1, note_name, note_name_sz) == 0 &&
+-		    desc_sz > 0 && desc_sz <= BUILD_ID_SIZE_MAX) {
+-			build_id_off = note_off + sizeof(Elf32_Nhdr) + ALIGN(note_name_sz, 4);
+-
+-			/* freader_fetch() will invalidate nhdr pointer */
+-			data = freader_fetch(r, build_id_off, desc_sz);
++		if (type == BUILD_ID && namesz == 4 && !memcmp(header + 12, "GNU", 4) &&
++		    descsz && descsz <= BUILD_ID_SIZE_MAX) {
++			data = freader_fetch(r, desc, descsz);
+ 			if (!data)
+ 				return r->err;
+-
+-			memcpy(build_id, data, desc_sz);
+-			memset(build_id + desc_sz, 0, BUILD_ID_SIZE_MAX - desc_sz);
+-			if (size)
+-				*size = desc_sz;
++			for (unsigned int i = 0; i < descsz; i++)
++				if (data[i] > 255)
++					return -EINVAL;
++			memcpy(build_id, data, descsz);
++			memset(build_id + descsz, 0, BUILD_ID_SIZE_MAX - descsz);
++			if (size && !k3_fh_component(size, descsz))
++				return -EOVERFLOW;
+ 			return 0;
+ 		}
+-
+-		note_off = new_off;
+-	}
+-
++		pos = next;
++	}
+ 	return -EINVAL;
+ }
+
+-/* Parse build ID from 32-bit ELF */
+-static int get_build_id_32(struct freader *r, unsigned char *build_id, __u32 *size)
+-{
+-	const Elf32_Ehdr *ehdr;
+-	const Elf32_Phdr *phdr;
+-	__u32 phnum, phoff, i;
+-
+-	ehdr = freader_fetch(r, 0, sizeof(Elf32_Ehdr));
++/* ELF32 and ELF64 have different on-disk field offsets and widths. */
++static int get_build_id(struct freader *r, unsigned char *build_id, __u32 *size,
++			bool wide)
++{
++	const unsigned char *ehdr, *phdr;
++	unsigned long phnum, type;
++	loff_t phoff, note, length;
++	int width = wide ? 8 : 4;
++	int step = wide ? 56 : 32;
++
++	ehdr = freader_fetch(r, (loff_t){ 0, 0 }, wide ? 64 : 52);
+ 	if (!ehdr)
+ 		return r->err;
+-
+-	/* subsequent freader_fetch() calls invalidate pointers, so remember locally */
+-	phnum = READ_ONCE(ehdr->e_phnum);
+-	phoff = READ_ONCE(ehdr->e_phoff);
+-
+-	/* set upper bound on amount of segments (phdrs) we iterate */
++	if (!elf_number(r, ehdr + (wide ? 56 : 44), 2, &phnum) ||
++	    !elf_offset(r, ehdr + (wide ? 32 : 28), width, &phoff))
++		return -EINVAL;
+ 	if (phnum > MAX_PHDR_CNT)
+ 		phnum = MAX_PHDR_CNT;
+-
+-	/* check that phoff is not large enough to cause an overflow */
+-	if (phoff + phnum * sizeof(Elf32_Phdr) < phoff)
+-		return -EINVAL;
+-
+-	for (i = 0; i < phnum; ++i) {
+-		phdr = freader_fetch(r, phoff + i * sizeof(Elf32_Phdr), sizeof(Elf32_Phdr));
++	for (unsigned int i = 0; i < phnum; i++) {
++		phdr = freader_fetch(r, k3_pos_advance(phoff, i * step), step);
+ 		if (!phdr)
+ 			return r->err;
+-
+-		if (phdr->p_type == PT_NOTE &&
+-		    !parse_build_id(r, build_id, size, READ_ONCE(phdr->p_offset),
+-				    READ_ONCE(phdr->p_filesz)))
++		if (!elf_number(r, phdr, 4, &type))
++			return -EINVAL;
++		if (type == PT_NOTE &&
++		    elf_offset(r, phdr + width, width, &note) &&
++		    elf_offset(r, phdr + 4 * width, width, &length) &&
++		    !parse_build_id(r, build_id, size, note, length))
+ 			return 0;
+ 	}
+-	return -EINVAL;
+-}
+-
+-/* Parse build ID from 64-bit ELF */
+-static int get_build_id_64(struct freader *r, unsigned char *build_id, __u32 *size)
+-{
+-	const Elf64_Ehdr *ehdr;
+-	const Elf64_Phdr *phdr;
+-	__u32 phnum, i;
+-	__u64 phoff;
+-
+-	ehdr = freader_fetch(r, 0, sizeof(Elf64_Ehdr));
+-	if (!ehdr)
+-		return r->err;
+-
+-	/* subsequent freader_fetch() calls invalidate pointers, so remember locally */
+-	phnum = READ_ONCE(ehdr->e_phnum);
+-	phoff = READ_ONCE(ehdr->e_phoff);
+-
+-	/* set upper bound on amount of segments (phdrs) we iterate */
+-	if (phnum > MAX_PHDR_CNT)
+-		phnum = MAX_PHDR_CNT;
+-
+-	/* check that phoff is not large enough to cause an overflow */
+-	if (phoff + phnum * sizeof(Elf64_Phdr) < phoff)
+-		return -EINVAL;
+-
+-	for (i = 0; i < phnum; ++i) {
+-		phdr = freader_fetch(r, phoff + i * sizeof(Elf64_Phdr), sizeof(Elf64_Phdr));
+-		if (!phdr)
+-			return r->err;
+-
+-		if (phdr->p_type == PT_NOTE &&
+-		    !parse_build_id(r, build_id, size, READ_ONCE(phdr->p_offset),
+-				    READ_ONCE(phdr->p_filesz)))
+-			return 0;
+-	}
+-
+ 	return -EINVAL;
+ }
+@@ -303,5 +271,6 @@
+ 			    __u32 *size, bool may_fault)
+ {
+-	const Elf32_Ehdr *ehdr;
++	const unsigned char *ehdr;
++	unsigned long type;
+ 	struct freader r;
+ 	char buf[MAX_FREADER_BUF_SZ];
+@@ -311,5 +280,5 @@
+
+ 	/* fetch first 18 bytes of ELF header for checks */
+-	ehdr = freader_fetch(&r, 0, offsetofend(Elf32_Ehdr, e_type));
++	ehdr = freader_fetch(&r, (loff_t){ 0, 0 }, 18);
+ 	if (!ehdr) {
+ 		ret = r.err;
+@@ -320,15 +289,18 @@
+
+ 	/* compare magic x7f "ELF" */
+-	if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0)
++	if (memcmp(ehdr, ELFMAG, SELFMAG) != 0)
+ 		goto out;
+
+ 	/* only support executable file and shared object file */
+-	if (ehdr->e_type != ET_EXEC && ehdr->e_type != ET_DYN)
++	if (ehdr[EI_DATA] != ELFDATA2LSB && ehdr[EI_DATA] != ELFDATA2MSB)
+ 		goto out;
+-
+-	if (ehdr->e_ident[EI_CLASS] == ELFCLASS32)
+-		ret = get_build_id_32(&r, build_id, size);
+-	else if (ehdr->e_ident[EI_CLASS] == ELFCLASS64)
+-		ret = get_build_id_64(&r, build_id, size);
++	r.big_endian = ehdr[EI_DATA] == ELFDATA2MSB;
++	if (!elf_number(&r, ehdr + 16, 2, &type) || (type != ET_EXEC && type != ET_DYN))
++		goto out;
++
++	if (ehdr[EI_CLASS] == ELFCLASS32)
++		ret = get_build_id(&r, build_id, size, false);
++	else if (ehdr[EI_CLASS] == ELFCLASS64)
++		ret = get_build_id(&r, build_id, size, true);
+ out:
+ 	freader_cleanup(&r);
+@@ -403,7 +375,11 @@
+ 	int err;
+
+-	freader_init_from_mem(&r, buf, buf_size);
+-
+-	err = parse_build_id(&r, build_id, NULL, 0, buf_size);
++	unsigned long length;
++
++	if (!k3_wire_get(buf_size.octets, 4, 0, 32, &length))
++		return -EINVAL;
++	freader_init_from_mem(&r, buf, length);
++
++	err = parse_build_id(&r, build_id, NULL, (loff_t){ 0, 0 }, k3_buffer_position(length));
+
+ 	freader_cleanup(&r);
+@@ -423,5 +399,9 @@
+ 	unsigned int size = &__stop_notes - &__start_notes;
+
+-	build_id_parse_buf(&__start_notes, vmlinux_build_id, size);
++	u32 field;
++
++	if (!k3_fh_component(&field, size))
++		__builtin_trap();
++	build_id_parse_buf(&__start_notes, vmlinux_build_id, field);
+ }
+ #endif
+--- a/include/linux/siphash.h
++++ b/include/linux/siphash.h
+@@ -21,9 +21,13 @@
+ } siphash_key_t;
+
+-#define siphash_aligned_key_t siphash_key_t __aligned(16)
++#define siphash_aligned_key_t siphash_key_t __aligned(9)
+
+ static inline bool siphash_key_is_zero(const siphash_key_t *key)
+ {
+-	return !(key->key[0] | key->key[1]);
++	unsigned int any = 0;
++
++	for (int i = 0; i < 16; i++)
++		any |= key->key[i / 8].octets[i % 8] != 0;
++	return !any;
+ }
+
+@@ -41,42 +45,7 @@
+ 		 const siphash_key_t *key);
+
+-static inline u64 siphash_2u32(const u32 a, const u32 b,
+-			       const siphash_key_t *key)
+-{
+-	return siphash_1u64((u64)b << 32 | a, key);
+-}
+-static inline u64 siphash_4u32(const u32 a, const u32 b, const u32 c,
+-			       const u32 d, const siphash_key_t *key)
+-{
+-	return siphash_2u64((u64)b << 32 | a, (u64)d << 32 | c, key);
+-}
++u64 siphash_2u32(u32 a, u32 b, const siphash_key_t *key);
++u64 siphash_4u32(u32 a, u32 b, u32 c, u32 d, const siphash_key_t *key);
+
+-
+-static inline u64 ___siphash_aligned(const __le64 *data, size_t len,
+-				     const siphash_key_t *key)
+-{
+-	if (__builtin_constant_p(len) && len == 4)
+-		return siphash_1u32(le32_to_cpup((const __le32 *)data), key);
+-	if (__builtin_constant_p(len) && len == 8)
+-		return siphash_1u64(le64_to_cpu(data[0]), key);
+-	if (__builtin_constant_p(len) && len == 16)
+-		return siphash_2u64(le64_to_cpu(data[0]), le64_to_cpu(data[1]),
+-				    key);
+-	if (__builtin_constant_p(len) && len == 24)
+-		return siphash_3u64(le64_to_cpu(data[0]), le64_to_cpu(data[1]),
+-				    le64_to_cpu(data[2]), key);
+-	if (__builtin_constant_p(len) && len == 32)
+-		return siphash_4u64(le64_to_cpu(data[0]), le64_to_cpu(data[1]),
+-				    le64_to_cpu(data[2]), le64_to_cpu(data[3]),
+-				    key);
+-	return __siphash_aligned(data, len, key);
+-}
+-
+-/**
+- * siphash - compute 64-bit siphash PRF value
+- * @data: buffer to hash
+- * @size: size of @data
+- * @key: the siphash key
+- */
+ static inline u64 siphash(const void *data, size_t len,
+ 			  const siphash_key_t *key)
+@@ -85,10 +54,10 @@
+ 	    !IS_ALIGNED((unsigned long)data, SIPHASH_ALIGNMENT))
+ 		return __siphash_unaligned(data, len, key);
+-	return ___siphash_aligned(data, len, key);
++	return __siphash_aligned(data, len, key);
+ }
+
+ #define HSIPHASH_ALIGNMENT __alignof__(unsigned long)
+ typedef struct {
+-	unsigned long key[2];
++	u32 key[2];
+ } hsiphash_key_t;
+
+@@ -105,22 +74,4 @@
+ 		  const hsiphash_key_t *key);
+
+-static inline u32 ___hsiphash_aligned(const __le32 *data, size_t len,
+-				      const hsiphash_key_t *key)
+-{
+-	if (__builtin_constant_p(len) && len == 4)
+-		return hsiphash_1u32(le32_to_cpu(data[0]), key);
+-	if (__builtin_constant_p(len) && len == 8)
+-		return hsiphash_2u32(le32_to_cpu(data[0]), le32_to_cpu(data[1]),
+-				     key);
+-	if (__builtin_constant_p(len) && len == 12)
+-		return hsiphash_3u32(le32_to_cpu(data[0]), le32_to_cpu(data[1]),
+-				     le32_to_cpu(data[2]), key);
+-	if (__builtin_constant_p(len) && len == 16)
+-		return hsiphash_4u32(le32_to_cpu(data[0]), le32_to_cpu(data[1]),
+-				     le32_to_cpu(data[2]), le32_to_cpu(data[3]),
+-				     key);
+-	return __hsiphash_aligned(data, len, key);
+-}
+-
+ /**
+  * hsiphash - compute 32-bit hsiphash PRF value
+@@ -135,5 +86,5 @@
+ 	    !IS_ALIGNED((unsigned long)data, HSIPHASH_ALIGNMENT))
+ 		return __hsiphash_unaligned(data, len, key);
+-	return ___hsiphash_aligned(data, len, key);
++	return __hsiphash_aligned(data, len, key);
+ }
+
+--- a/lib/siphash.c
++++ b/lib/siphash.c
+@@ -11,4 +11,233 @@
+
+ #include <linux/siphash.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_sip.h>
++
++/* The Linux PRF interfaces consume octets. The aligned and unaligned
++ * forms both use cell loads, including the final incomplete block.
++ */
++static long sip_load(const unsigned char *p, unsigned int n)
++{
++	long x = 0;
++
++	while (n) {
++		unsigned int c = p[--n];
++
++		if (c > 255)
++			__builtin_trap();
++		x = x * 256 + c;
++	}
++	return x;
++}
++
++static void sip_store(unsigned char *p, long x)
++{
++	for (int i = 0; i < 4; i++) {
++		p[i] = x % 256;
++		x /= 256;
++	}
++}
++
++static void sip_block(struct k3_sip_lane *s, struct k3_sip_lane m)
++{
++	k3_sip_xor(&s[3], m);
++	k3_sip_round(s);
++	k3_sip_round(s);
++	k3_sip_xor(&s[0], m);
++}
++
++u64 __siphash_unaligned(const void *data, size_t len, const siphash_key_t *key)
++{
++	struct k3_sip_lane s[4] = K3_SIP_INIT;
++	const unsigned char *p = data;
++	unsigned int tail = len % 8;
++	struct k3_sip_lane last = { 0, (len % 256) * 16777216UL };
++	u64 out;
++
++	for (int i = 0; i < 2; i++) {
++		struct k3_sip_lane k;
++		k.lo = sip_load(key->key[i].octets, 4);
++		k.hi = sip_load(key->key[i].octets + 4, 4);
++		k3_sip_xor(&s[i], k);
++		k3_sip_xor(&s[i + 2], k);
++	}
++	while (len >= 8) {
++		struct k3_sip_lane m = { sip_load(p, 4), sip_load(p + 4, 4) };
++
++		sip_block(s, m);
++		p += 8;
++		len -= 8;
++	}
++	last.lo = sip_load(p, tail < 4 ? tail : 4);
++	if (tail > 4)
++		last.hi += sip_load(p + 4, tail - 4);
++	sip_block(s, last);
++	s[2].lo = k3_b2_xor(s[2].lo, 255);
++	for (int i = 0; i < 4; i++)
++		k3_sip_round(s);
++	for (int i = 1; i < 4; i++)
++		k3_sip_xor(&s[0], s[i]);
++	sip_store(out.octets, s[0].lo);
++	sip_store(out.octets + 4, s[0].hi);
++	return out;
++}
++EXPORT_SYMBOL(__siphash_unaligned);
++
++u64 __siphash_aligned(const void *data, size_t len, const siphash_key_t *key)
++{
++	return __siphash_unaligned(data, len, key);
++}
++EXPORT_SYMBOL(__siphash_aligned);
++
++/* HalfSipHash-1-3 uses four 32-bit lanes, independent of BITS_PER_LONG. */
++static void half_step(long *a, long *b, long divisor, bool swap)
++{
++	long sum = (*a + *b) % K3_B2_MOD;
++
++	*b = k3_b2_xor(k3_b2_rotate(*b, divisor), sum);
++	*a = swap ? k3_b2_rotate(sum, 65536) : sum;
++}
++
++static void half_round(long *s)
++{
++	half_step(&s[0], &s[1], 134217728L, true);
++	half_step(&s[2], &s[3], 16777216L, false);
++	half_step(&s[0], &s[3], 33554432L, false);
++	half_step(&s[2], &s[1], 524288L, true);
++}
++
++u32 __hsiphash_unaligned(const void *data, size_t len, const hsiphash_key_t *key)
++{
++	const unsigned char *p = data;
++	long s[4] = { 0, 0, HSIPHASH_CONST_2, HSIPHASH_CONST_3 };
++	long last = (len % 256) * 16777216UL;
++	u32 out;
++
++	for (int i = 0; i < 4; i++)
++		s[i] = k3_b2_xor(s[i], sip_load(key->key[i % 2].octets, 4));
++	while (len >= 4) {
++		long m = sip_load(p, 4);
++
++		s[3] = k3_b2_xor(s[3], m);
++		half_round(s);
++		s[0] = k3_b2_xor(s[0], m);
++		p += 4;
++		len -= 4;
++	}
++	last += sip_load(p, len);
++	s[3] = k3_b2_xor(s[3], last);
++	half_round(s);
++	s[0] = k3_b2_xor(s[0], last);
++	s[2] = k3_b2_xor(s[2], 255);
++	for (int i = 0; i < 3; i++)
++		half_round(s);
++	sip_store(out.octets, k3_b2_xor(s[1], s[3]));
++	return out;
++}
++EXPORT_SYMBOL(__hsiphash_unaligned);
++
++u32 __hsiphash_aligned(const void *data, size_t len, const hsiphash_key_t *key)
++{
++	return __hsiphash_unaligned(data, len, key);
++}
++EXPORT_SYMBOL(__hsiphash_aligned);
++
++u64 siphash_1u64(u64 a, const siphash_key_t *key)
++{
++	u64 message[1] = { a };
++
++	return __siphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(siphash_1u64);
++
++u64 siphash_2u64(u64 a, u64 b, const siphash_key_t *key)
++{
++	u64 message[2] = { a, b };
++
++	return __siphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(siphash_2u64);
++
++u64 siphash_3u64(u64 a, u64 b, u64 c, const siphash_key_t *key)
++{
++	u64 message[3] = { a, b, c };
++
++	return __siphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(siphash_3u64);
++
++u64 siphash_4u64(u64 a, u64 b, u64 c, u64 d, const siphash_key_t *key)
++{
++	u64 message[4] = { a, b, c, d };
++
++	return __siphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(siphash_4u64);
++
++u64 siphash_1u32(u32 a, const siphash_key_t *key)
++{
++	u32 message[1] = { a };
++
++	return __siphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(siphash_1u32);
++
++u64 siphash_2u32(u32 a, u32 b, const siphash_key_t *key)
++{
++	u32 message[2] = { a, b };
++
++	return __siphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(siphash_2u32);
++
++u64 siphash_3u32(u32 a, u32 b, u32 c, const siphash_key_t *key)
++{
++	u32 message[3] = { a, b, c };
++
++	return __siphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(siphash_3u32);
++
++u64 siphash_4u32(u32 a, u32 b, u32 c, u32 d, const siphash_key_t *key)
++{
++	u32 message[4] = { a, b, c, d };
++
++	return __siphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(siphash_4u32);
++
++u32 hsiphash_1u32(u32 a, const hsiphash_key_t *key)
++{
++	u32 message[1] = { a };
++
++	return __hsiphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(hsiphash_1u32);
++
++u32 hsiphash_2u32(u32 a, u32 b, const hsiphash_key_t *key)
++{
++	u32 message[2] = { a, b };
++
++	return __hsiphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(hsiphash_2u32);
++
++u32 hsiphash_3u32(u32 a, u32 b, u32 c, const hsiphash_key_t *key)
++{
++	u32 message[3] = { a, b, c };
++
++	return __hsiphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(hsiphash_3u32);
++
++u32 hsiphash_4u32(u32 a, u32 b, u32 c, u32 d, const hsiphash_key_t *key)
++{
++	u32 message[4] = { a, b, c, d };
++
++	return __hsiphash_unaligned(message, sizeof(message), key);
++}
++EXPORT_SYMBOL(hsiphash_4u32);
++
++#else
+ #include <linux/unaligned.h>
+
+@@ -537,2 +766,4 @@
+ EXPORT_SYMBOL(hsiphash_4u32);
+ #endif
++
++#endif /* __K3_NATIVE_T27__ */
