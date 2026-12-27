@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # Native boot interfaces
 
-These contracts apply to the Linux 6.18.67 UP NOMMU overlay and the T27
-toolchain. They describe internal kernel interfaces. No syscall, userspace
-startup or stable binary layout for Trinitas has been verified.
+This page records internal kernel contracts and the scope of the early
+component tests for Linux 6.18.67 UP NOMMU. Statements about unverified
+paths refer to those tests. See the [full kernel trace](36-trinitas-linux.md#verified-execution)
+and the [Linux syscall ABI](03-syscall-abi.md#native-linux-entry-and-syscalls)
+for later execution through user entry, scheduling and system calls.
 
 ## Reset, logging and interrupts
 

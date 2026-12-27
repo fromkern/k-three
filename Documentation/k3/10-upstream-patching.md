@@ -1,27 +1,25 @@
-# Preliminary Linux work
+# Linux source integration
 
-No completed bootable upstream Linux port is demonstrated. There is no verified
-k3-elf-gcc toolchain in this repository. `k3linux` compiles host C simulation
-modules; `vmlinux.k3` is assembled custom demo code. These are not an upstream
-kernel build or boot test.
+The [Linux port guide](../../linux/README.md) covers the bootable T27
+profile for Linux 6.18.67. The [manifest](../../linux/upstream.json)
+pins the source archive. The [prepare script](../../linux/scripts/probe-native-prepare.py)
+creates an isolated kernel build tree, copies the architecture and native
+helpers, and applies the [ordered patch series](../../linux/native/patches/).
+It records the patch digests and Kbuild results in `report.json` in the
+work directory. Keep the original Linux tree available for unchanged
+source files.
 
-The architecture tree mixes host simulator dependencies and upstream-shaped
-headers. `stdio`, VM objects, incompatible page assumptions, partial syscall
-layouts, duplicate schedulers and context handling need substantial redesign.
-Most subsystem-named assembly modules are constant-return stubs. The ten C files
-under tests/kernel merely print PASS and provide no assertions; they are not
-wired into make test and must not be counted as coverage.
+For architecture work, inspect the prepared `source/arch/k3/` and
+`out/.config`. To reproduce changes, update the tracked source or the
+patch series, then prepare a fresh tree. The [full-image tests](36-trinitas-linux.md#full-kbuild-image)
+check the final Kbuild link and guest execution.
 
-The current probe baseline is pinned Linux 6.18.67, with checksum and archive URL
-in `linux/upstream.json`. `linux/scripts/probe-upstream.py` extracts a verified
-archive into a new scratch directory and runs the actual upstream Makefiles.
-The native driver now produces real T27 assembly/K3O objects without claiming
-GNU compatibility. Native tool-selection/version patches allow actual ARCH=k3
-configuration to complete. A Kbuild object-rule probe compiles native components
-with three real upstream compiler headers and verifies executable results.
-Top-level prepare remains blocked by unsupported compiler/ABI flags, starting
-with `-fshort-wchar`. Host x86 compilers remain rejected. See the
-[native toolchain](17-native-toolchain.md) for exact scope and commands.
+## Separate probes and historical exports
+
+`linux/scripts/probe-upstream.py` extracts a verified archive into a new
+scratch directory and runs upstream Makefiles. The [toolchain probes](17-native-toolchain.md)
+test specific Kbuild rules. The host simulator `k3linux` and the assembly
+demo `vmlinux.k3` are independent of these tests.
 
 `python3 linux/scripts/generate-patch.py` exports the local tree to
 `build/k3-architecture.patch` as an explicitly incomplete RFC. The output is

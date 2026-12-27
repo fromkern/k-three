@@ -3,8 +3,8 @@
 
 ## Full Kbuild image
 
-Use the Linux source pinned in `linux/upstream.json`, the host prerequisites
-from the [previous boot](35-first-kernel-entry.md) and a new work directory.
+Use the [Linux build guide](../../linux/README.md#build-and-boot) for
+host prerequisites and source verification. Choose a new work directory.
 The build applies the K3 patches in a separate source tree. It uses the
 UP NOMMU `trinitas_defconfig`, with a built-in T27R archive and no loadable
 modules. GNU ar reads thin archives and GNU objcopy extracts ELF metadata.
@@ -40,6 +40,7 @@ checks ASID transitions, exec errors, pipe traffic and child reaping.
 Use a new output directory for each capture.
 
 ```sh
+python3 tests/test_linux_syscalls.py --workdir "$work"
 python3 tests/test_trinitas_boot.py --vmlinux "$work/out/vmlinux" \
     --image "$work/out/vmlinux.k3b" --map "$work/out/vmlinux.map.json" \
     --init-map "$work/out/init.map.json" --output "$work/pty" --check-stdin
@@ -47,6 +48,51 @@ python3 tests/test_linux_processes.py --out "$work/out" --output "$work/processe
 python3 tests/test_linux_processes.py --out "$work/out" --output "$work/jobs" --jobs
 python3 tests/test_linux_processes.py --out "$work/out" --output "$work/redirect" --redirect
 ```
+
+## Verified execution
+
+The following measurements come from the full Kbuild development image
+at [cac8dbb](https://github.com/fromkern/k-three/commit/cac8dbb338def88baae17fd2dd52dcc72d4337ec)
+with the native patches through 0432. The linked image occupies 2,917,918
+cells. Its packed K3B SHA-256 was
+`53e036a0618cb3ffae4ce094e539419d3d02069ecc68cfef5cdf548736c83b6a`.
+Build metadata and layout can change on rebuild. Use the maps from the
+same build as the running image.
+
+The console test recorded these first instruction fetches. PCs are
+decimal cell addresses. The user entry comes from `init.map.json`.
+
+| Execution point | Mode | ASID | PC | Fetch number |
+|---|---|---:|---:|---:|
+| `start` | kernel | 0 | 1594323 | 1 |
+| `fn_start_kernel` | kernel | 0 | 4305320 | 1416 |
+| `fn_kernel_execve` | kernel | 0 | 2289815 | 1080671471 |
+| `/init` entry | user | 1 | 43046721 | 1173252437 |
+| `fn_sys_getpid` | kernel | 0 | 1784832 | 1173259611 |
+| `fn_ksh_console_run` | user | 1 | 43066225 | 1173770998 |
+
+The UART capture includes this exchange.
+
+```text
+Run /init as init process
+Trinitas kinit (PID 1)
+ksh$ pid
+1
+```
+
+The console test also sent a fresh challenge over stdin and checked the
+response. Separate runs of the same image verified child reaping, a
+failed exec, foreground and background pipelines, Ctrl-Z and Ctrl-C.
+The redirect run traced 41 opens, 29 `dup` calls, 75 `dup3` calls and
+nine child releases. Each run writes `execution.json`, `instructions.log`
+and `guest.stdout` in its capture directory.
+
+The [syscall audit](../../tests/test_linux_syscalls.py) found 81 routes
+among 87 declared selectors and 73 distinct strong syscall targets.
+These counts describe linkage. The guest tests exercise a subset.
+`mbind`, `get_mempolicy`, `set_mempolicy`, `ioprio_get`, `ioprio_set` and
+`k3_entropy` return `-ENOSYS` in this configuration. See the
+[process ABI](03-syscall-abi.md#process-abi-in-the-t27x-profile) for details.
 
 ## Selected-object image
 

@@ -9,7 +9,7 @@ on conventional Linux hosts.
 
 *KernLabs: A different kind of computing.*
 
-[Repository](https://github.com/fromkern/k-three) · [ISA](ISA.md) ·
+[Repository](https://github.com/fromkern/k-three) · [ISA](ISA.md) · [Linux port](linux/README.md) ·
 [Development guide](CONTRIBUTING.md) · [Licensing](LICENSING.md)
 
 ## Architecture
@@ -46,11 +46,11 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 | Assembler, disassembler and debugger | Implemented tools, including full-width image bases and entry addresses |
 | Image format | Version 3 executable images with 64-bit base/entry metadata; canonical v2 and legacy text input remain readable |
 | `k3cc` | Experimental C subset with word pointers, arrays, simple structs and native word-sized storage |
-| Native compiler driver and K3O linker | Preprocessing, assembly/object compilation and isolated upstream Kbuild object-rule integration and experimental native ELF transport; no complete GNU/kernel toolchain |
+| Native compiler driver and K3O linker | Build the patched kernel with Kbuild and use ELF to transport T27 cells and relocations |
 | Forth and K3-OS | Experimental Forth tooling and an assembly monitor with host services |
 | Devices | Simulated UART, instruction timer, IRQs, PRNG, LEDs, RAM disk and text display |
 | Native kernel prerequisites | Tested guest faults/retry, privilege separation, user copies, local atomics and two-task timer preemption |
-| Upstream Linux | Linux 6.18.67 UP NOMMU with a native T27 boot image and embedded Trinitas console |
+| [Linux port](linux/README.md) | Patched Linux 6.18.67 UP NOMMU boots in K3VM and runs a multi-process Trinitas shell |
 | RTL and FPGA | Planned; no verified implementation in this repository |
 
 The C subset is not ISO C or GNU C. Its `sizeof` and alignment units are logical
@@ -101,11 +101,11 @@ build/k3dis build/factorial.k3
 build/k3dbg build/factorial.k3
 ```
 
-## Kernel development
+## Linux on K-THREE
 
-Linux 6.18.67 with the K3 patches builds the Kbuild `vmlinux` target for
-the native T27 UP NOMMU configuration. The embedded Trinitas PID 1 runs
-ksh and kutils on a trusted UART console. Host syscall services are disabled.
+The [Linux build guide](linux/README.md) covers prerequisites, source
+verification and the native T27 ABI. With an extracted Linux 6.18.67
+tree, build the full Kbuild `vmlinux` target and boot its packed image.
 
 ```sh
 # Build once in a new directory, then start the VM.
@@ -113,15 +113,17 @@ linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 build/trinity/f
 make boot-vmlinux
 ```
 
+K3VM runs `start_kernel()` and Trinitas PID 1 with host syscalls disabled.
 At `ksh$ `, try `pid` and `kfetch --full`. Use `run pid` to see a child
 process and its parent, or `run /bin/kbox cat /etc/os-release` to launch
 an executable by path. Try `echo hello | grep hello > result` and
 `cat < result`. Use `>>` to append and `2>` to capture errors.
 Start a background job with `pause &`, inspect it with `jobs`, then
 use `fg` and press Ctrl-C to interrupt it. Ctrl-] stops K3VM.
-See [Trinitas on Linux](Documentation/k3/36-trinitas-linux.md) for the
-ELF and boot verification steps, configuration limits and the earlier
-`make boot-trinitas` selected-object image.
+See the [execution record](Documentation/k3/36-trinitas-linux.md#verified-execution)
+for the guest trace, UART output and verification commands.
+
+## Component experiments
 
 `k3linux` is a separate host simulation and `linux/kernel/vmlinux.s` is an
 assembly demo. For isolated firmware and scheduling experiments, use
@@ -135,19 +137,9 @@ make native-scheduler
 build/k3vm --control --stack 2000000 -d build/native-scheduler/native-boot.k3b
 ```
 
-These programs exercise real guest MMU/trap/timer behavior and native C
-components. Three complete, unmodified upstream library files (`memcat_p.c`,
-`argv_split.c` and `lib/math/lcm.c`) also execute with an explicitly isolated native component ABI and
-real native dependencies. A narrow native GCD branch preserves the original
-binary path and is tested with upstream LCM. Those tests do not compile upstream headers or execute
-`start_kernel()`. The [native Linux ABI](Documentation/k3/13-native-linux-abi.md) documents the
-selected architecture and current compiler limitations.
-
-The [native toolchain probe](Documentation/k3/17-native-toolchain.md) also
-compiles actual upstream compiler headers through real Kbuild object rules.
-Native tool registration enables `ARCH=k3 defconfig` and top-level `prepare`
-in the patched shadow. Upstream mk_elfconfig consumes native ELF transport
-objects. The kernel executes native words from the linked K3B.
+These programs test the guest MMU, traps and timer independently of
+Linux. The [native toolchain probes](Documentation/k3/17-native-toolchain.md)
+cover individual compiler and Kbuild interfaces.
 
 An FPGA implementation would emulate ternary operations with binary FPGA
 resources. Native three-state electronics are a separate research goal.

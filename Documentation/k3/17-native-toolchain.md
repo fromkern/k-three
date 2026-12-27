@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # Native compiler driver and Kbuild integration
 
+For the complete `trinitas_defconfig` build, see the
+[Linux port guide](../../linux/README.md). The probes below isolate
+individual build stages and retain the results of earlier checkpoints.
+
 `tools/k3-linux-cc` preprocesses C or assembly and invokes the actual native
 `k3cc` / `k3asm` backends. `tools/k3-linux-ld` invokes the existing K3O linker.
 The target is `k3-unknown-linux-t27`, with native 27-trit words, full ternary
@@ -64,7 +68,7 @@ This is an isolated Kbuild object-rule integration. It also runs the real upstre
 subsequent module-tool failure separately. It does not establish a configured
 kernel build, a complete modpost executable, vmlinux linking or `start_kernel()`.
 
-## Top-level configuration and remaining blockers
+## Top-level configuration and component checks
 
 ```sh
 python3 linux/scripts/probe-native-prepare.py \
@@ -80,7 +84,7 @@ Linux 6.18.67 completes `make prepare` with both `defconfig` and
 `boot_defconfig`. Kbuild generates bounds, architecture offsets and
 scheduler offsets. A separate VM harness links 37 configured objects
 with test entry points. The [kernel layout checks](33-native-kernel-layout.md)
-describe which paths execute and which still block a kernel link.
+describe the paths exercised at that checkpoint.
 See also [native wide arithmetic](30-native-wide-math.md),
 [native timestamps](31-native-time.md) and
 [scheduler timekeeping](32-native-printk-sched.md).
@@ -105,8 +109,8 @@ GNU case ranges split at the natural word encoding cut when necessary.
 Kbuild compiles the canonical task layout in COMPILE_OFFSETS mode.
 The guest verifies task flags and reschedule operations on this type.
 See [native task flags](28-native-task-flags.md).
-The native random.h adapter compiles but its real upstream entropy-provider
-link remains incomplete. See [native randomness](27-native-randomness.md).
+The full kernel links the random subsystem. K3VM provides no hardware
+entropy source for `k3_entropy`. See [native randomness](27-native-randomness.md).
 Native bitmap operations now use 27 logical trits and word-unit storage. Perf UAPI now uses explicit octet field codecs, without a
 binary CPU endian definition. The
 modpost/219 device-marker checks remain valid; module ingestion still rejects

@@ -1,6 +1,11 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # First upstream Linux entry on K-THREE
 
+This page records the earlier selected-object builds. The
+[full Kbuild image](36-trinitas-linux.md#verified-execution) now runs
+Trinitas as PID 1. Use the [Linux build guide](../../linux/README.md)
+to reproduce the current boot.
+
 ## Initial entry before RAM registration
 
 Linux 6.18.67 with the K3 overlay through 0403, UP NOMMU, boot_defconfig.
@@ -106,13 +111,13 @@ at fetch 1416, kernel_init at 482608215 and panic at 917196705.
 The VM reached its 1,000,000,000 fetch limit. Both UART captures matched
 byte for byte after the first line containing the build stamp.
 
-## Repeating the measurement
+## Historical measurement procedure
 
 Use a local Linux 6.18.67 tree and new work and capture directories.
-Build the K3 tools first. The kernel probe records the independent
-vmlinux failure in kernel-report.json and returns nonzero for it.
-Inspect that failure and confirm prepare and rq-offsets succeeded before
-building the selected image. Keep the same configuration and object set.
+Build the K3 tools first. At this checkpoint the kernel probe recorded
+an independent vmlinux failure in kernel-report.json and returned nonzero.
+Confirm prepare and rq-offsets succeeded before building the selected
+image. Keep the same configuration and object set.
 
 ```sh
 python3 linux/scripts/probe-native-kernel.py --config boot_defconfig \

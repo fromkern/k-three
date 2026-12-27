@@ -1,9 +1,10 @@
 # Native T27 common-code port components
 
-This directory follows the user's selected ternary ABI. It contains executable
-port components, not a booted upstream Linux kernel. These files are not yet
-wired into upstream Kbuild. The historical host simulator in `linux/arch/k3`
-remains separate.
+For a complete kernel build, follow the [Linux port guide](../README.md).
+The [prepare script](../scripts/probe-native-prepare.py) copies the native
+headers and selected libraries into `arch/k3` and applies the ordered
+[patches](patches/) to Linux 6.18.67. The component tests below also run
+independently of that kernel.
 
 `tools/k3native.py` runs a host **preprocessor only**, then k3cc's native word
 backend. No host C type layout or generated host machine code is used. The
