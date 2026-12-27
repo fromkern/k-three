@@ -146,7 +146,7 @@ static int list_path(const char *path, const struct list_options *opts)
             result = say(1, path) || say(1, "\n");
             break;
         }
-        if (n < 0 || n > sizeof(records) || entries(records, n, opts)) {
+        if (n < 0 || n > (long)sizeof(records) || entries(records, n, opts)) {
             result = problem("ls", path, n);
             break;
         }

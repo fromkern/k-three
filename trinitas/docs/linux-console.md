@@ -44,8 +44,8 @@ The klibc assembly gateway issues `TRAP #0` with the Linux UAPI number
 in r0 and up to three arguments in r1, r2 and r4. A successful call
 returns a result in r0. Kernel errors return negative errno values.
 The console uses getpid, read, write, read-only open, close, chdir, getcwd,
-getdents, uname and sysinfo. Startup failure or an unrecoverable console error returns
-through the exit trap.
+getdents, uname, sysinfo and the K3 hardware query. Startup failure or an
+unrecoverable console error returns through the exit trap.
 Linux treats loss of PID 1 as fatal.
 
 The kinit console profile requires getpid to return exactly 1. It
@@ -59,7 +59,10 @@ The prompt is `ksh$ `. Try these commands on separate lines.
 ```sh
 pid
 kfetch
-kfetch --plain
+kfetch --full
+uname -a
+uptime
+free -h
 CHECK=hello
 echo "T27-$CHECK"
 false
@@ -76,8 +79,19 @@ grep -F root /etc/passwd
 wc /etc/group
 ```
 
-[kfetch](../kfetch/README.md) reports guest system information. Memory is
-shown in T27 cells. Set NO_COLOR=1 to omit the logo and terminal colors.
+[kfetch](../kfetch/README.md) reports the K3 CPU model, online CPU count,
+ABI and Linux statistics. Use `--full` to include the guest timer settings
+and memory breakdown. Set NO_COLOR=1 or add `--plain` to omit graphics.
+
+| Command | Linux console behavior |
+| --- | --- |
+| `uname [-asnrvm]` | System name by default. Combine flags for system, node, release, version and machine in that order. `-a` prints all five. |
+| `uptime [-p]` | Guest uptime and the 1, 5 and 15 minute load averages. `-p` shows only elapsed time. |
+| `free` | Managed memory and swap in T27 cells. Used equals total minus free. Shared memory and buffers come from sysinfo. |
+| `free -k`, `free -m`, `free -h` | Groups of 1024 or 1048576 cells, or adaptive units with one decimal for scaled counts. Each column truncates independently. |
+
+The VM timer counts fetched instructions. Linux uptime advances in guest
+time even when a long boot takes much more time on the host.
 
 `cd` changes the working directory of this shell using Linux chdir.
 With no operand it uses HOME. `cd -` selects OLDPWD and prints the new
@@ -112,8 +126,9 @@ fresh VM on a PTY, awaits a prompt before generating its challenge,
 checks command output separately from input echo and stops the VM using
 Ctrl-]. It checks instruction fetches through Linux exec, user entry,
 the trap vector, syscall dispatch and user returns. It also checks
-that ksh, kutils and kfetch execute in the same nonzero user ASID and
-that each system report enters Linux uname and sysinfo.
+that ksh, kutils and kfetch execute in the same nonzero user ASID.
+It traces chdir, getcwd, getdents, the ramfs directory iterator and the
+Linux queries behind every report, including the K3 hardware query.
 The UART log, sparse fetch trace, exact command and execution summary
 are retained under a new output directory.
 

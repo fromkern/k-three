@@ -14,10 +14,10 @@ algorithm tests and POSIX host frontends have separate build targets.
 | --- | --- | --- |
 | kinit | Service graph/lifecycle/logging/IPC, transaction engine and acknowledged PID1 boot/shutdown coordinator | Linux PID 1 console profile, host reference service adapter |
 | kctl | Request validation and trusted-peer authorization policy | Host frontend explicitly reports unavailable transport |
-| klibc | Character-cell memory/strings, bounded allocator, T27 numbers, runtime/finalizers and C ABI argc/argv/envp entry | Linux startup, I/O, PID and exit traps |
-| ksh | Bounded parser/environment, quotes/expansion, pipelines/redirections, list/script foundations | In-process Linux console, POSIX host process adapter |
-| kutils | 19 essential applets, stream algorithms, bounded counts | Ten Linux multicall applets, 19 host applets |
-| [kfetch](kfetch/README.md) | OS, kernel, machine, shell, uptime, tasks, memory and load | Native Linux console and separate host reference |
+| klibc | Character-cell memory/strings, bounded allocator, T27 numbers, runtime/finalizers and C ABI argc/argv/envp entry | Linux startup, I/O, directory, system query, PID and exit traps |
+| ksh | Bounded parser/environment, quotes, expansion, cd, pwd and ls | In-process Linux console, POSIX host process adapter |
+| kutils | Stream operations, bounded counts and system reports | Ten Linux multicall applets plus uname, uptime and free in the console, 19 host applets |
+| [kfetch](kfetch/README.md) | Guest CPU, ABI, OS, kernel, shell, uptime, tasks, memory and load | Native Linux console and separate host reference |
 | klogin | Account parsing, name validation and login denial | Native account core; secure authentication/session backend pending |
 
 ```

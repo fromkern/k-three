@@ -3,6 +3,7 @@
 #include "ksh_storage.h"
 #include "trlinux.h"
 #include "kfetch.h"
+#include "ku_system.h"
 
 static int emit(long fd, const char *text)
 {
@@ -98,6 +99,15 @@ static int applet(struct ksh_command *cmd)
     int i;
     for (i = 0; i < cmd->argc; i++) argv[i] = cmd->args[i];
     argv[i] = 0;
+    if (!tr_strcmp(argv[0], "uname")) return ku_uname(&terminal.raw, cmd->argc, argv);
+    if (!tr_strcmp(argv[0], "uptime")) return ku_uptime(&terminal.raw, cmd->argc, argv);
+    if (!tr_strcmp(argv[0], "free")) return ku_free(&terminal.raw, cmd->argc, argv);
+    if (!tr_strcmp(argv[0], "kfetch")) {
+        const char *term = ksh_env_get(&shell_env, "TERM");
+        const char *no_color = ksh_env_get(&shell_env, "NO_COLOR");
+        int plain = (term && !tr_strcmp(term, "dumb")) || (no_color && *no_color);
+        return kfetch_run(&terminal.raw, cmd->argc, argv, term, plain);
+    }
     for (i = 0; i < shell_env.count; i++) {
         struct ksh_variable *v = &shell_env.variables[i];
         long n = tr_strlen(v->key);
@@ -119,16 +129,10 @@ static int run_command(struct ksh_command *cmd)
     int i;
     if (!tr_strcmp(name, "help"))
         return emit(1, "ksh: help pid cd pwd ls kfetch export unset NAME=value\n"
-                       "kutils: echo env clear true false cat head tail grep wc\n") != 0;
+                       "kutils: echo env clear true false cat head tail grep wc uname uptime free\n") != 0;
     if (!tr_strcmp(name, "cd")) return ksh_cd(cmd);
     if (!tr_strcmp(name, "pwd")) return ksh_pwd(cmd);
     if (!tr_strcmp(name, "ls")) return ksh_ls(cmd);
-    if (!tr_strcmp(name, "kfetch")) {
-        const char *term = ksh_env_get(&shell_env, "TERM");
-        const char *no_color = ksh_env_get(&shell_env, "NO_COLOR");
-        int plain = (term && !tr_strcmp(term, "dumb")) || (no_color && *no_color);
-        return kfetch_run(&terminal.raw, cmd->argc, cmd->args[1], plain);
-    }
     if (!tr_strcmp(name, "pid") || !tr_strcmp(name, "getpid")) {
         char pid[27];
         if (cmd->argc != 1) return 2;

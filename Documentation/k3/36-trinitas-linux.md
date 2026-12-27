@@ -28,9 +28,10 @@ The UART terminal option disables the host syscall callback and restores
 the host terminal on Ctrl-]. That key stops the VM session. It does not
 shut down Linux. K3VM is not a host security sandbox.
 
-At the `ksh$ ` prompt, run `kfetch` or `kfetch --plain`. The
-[report](../../trinitas/kfetch/README.md) shows guest uptime and load
-alongside the kernel release, thread count and managed memory in cells.
+At the `ksh$ ` prompt, run `kfetch --full` to see the K3 CPU model,
+kernel build, guest time, page geometry and memory in T27 cells.
+The [console guide](../../trinitas/docs/linux-console.md) covers
+ls, cd, pwd, uname, uptime, free and the text-only report.
 
 To repeat the interactive test, keep the two maps with the image. Use a
 fresh output directory on each run.

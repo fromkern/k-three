@@ -3,5 +3,6 @@
 #define TRINITAS_KFETCH_H
 #include "trklibc.h"
 
-int kfetch_run(const struct tr_io *io, int argc, const char *option, int plain);
+int kfetch_run(const struct tr_io *io, int argc, char **argv,
+               const char *term, int plain);
 #endif

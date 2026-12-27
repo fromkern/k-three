@@ -24,12 +24,13 @@ KERNEL = ('start', 'fn_start_kernel', 'fn_kernel_execve', 'fn_k3_start_thread',
           'fn_k3_dispatch_linux_syscall', 'fn_sys_getpid', 'fn_sys_read',
           'fn_sys_write', 'fn_sys_open', 'fn_sys_close', 'fn_sys_newuname',
           'fn_sys_sysinfo', 'fn_sys_chdir', 'fn_sys_getcwd', 'fn_sys_getdents',
-          'fn_iterate_dir', 'fn_dcache_readdir')
+          'fn_iterate_dir', 'fn_dcache_readdir', 'fn_k3_sys_hwprobe')
 USER = ('fn_tr_linux_start', 'fn_tr_entry_call', 'fn_ki_boot_init_console',
         'fn_ki_boot_ack', 'fn_ksh_console_open', 'fn_ksh_console_run',
         'fn_ksh_parse', 'fn_ku_app', 'fn_ku_text', 'fn_kfetch_run',
         'fn_tr_uname', 'fn_tr_sysinfo', 'fn_ksh_ls', 'fn_ksh_pwd', 'fn_ksh_cd',
-        'fn_tr_chdir', 'fn_tr_getcwd', 'fn_tr_getdents')
+        'fn_tr_chdir', 'fn_tr_getcwd', 'fn_tr_getdents', 'fn_ku_uname',
+        'fn_ku_free', 'fn_ku_uptime', 'fn_tr_hwprobe')
 
 
 def require(condition, message):
@@ -65,6 +66,7 @@ def watch_points(kernel, init):
 
 def verify_trace(trace, names, executed):
     """Match post-instruction trap context and user returns against both link maps."""
+    reports = []
     by_pc = {address: name for name, address in names.items()}
     last = 0
     first = {}
@@ -80,6 +82,12 @@ def verify_trace(trace, names, executed):
             key = by_pc[int(fields['pc'])]
             first.setdefault(key, step)
             counts[key] += 1
+            if key in ('fn_kfetch_run', 'fn_ku_uname', 'fn_ku_uptime', 'fn_ku_free'):
+                reports.append([key])
+            if key in ('fn_tr_uname', 'fn_sys_newuname', 'fn_tr_sysinfo', 'fn_sys_sysinfo',
+                       'fn_tr_hwprobe', 'fn_k3_sys_hwprobe'):
+                require(reports, 'unexpected query outside a report')
+                reports[-1].append(key)
             mode, space = fields['after_mode'], int(fields['after_asid'])
             if key == 'init_entry':
                 asid = space
@@ -124,33 +132,95 @@ def verify_trace(trace, names, executed):
     require(counts['fn_sys_getpid'] >= 3 and counts['fn_ksh_parse'] >= 6
             and counts['fn_ku_app'] >= 4 and counts['syscall_return'] >= 12,
             'missing PID query, command parsing or completed syscalls')
-    queries = ('fn_kfetch_run', 'fn_tr_uname', 'fn_sys_newuname',
-               'fn_tr_sysinfo', 'fn_sys_sysinfo')
-    require(all(first[a] < first[b] for a, b in zip(queries, queries[1:]))
-            and all(counts[key] == 3 for key in queries[1:]),
-            'kfetch did not query Linux for each report')
+    uname = ['fn_tr_uname', 'fn_sys_newuname']
+    info = ['fn_tr_sysinfo', 'fn_sys_sysinfo']
+    cpu = ['fn_tr_hwprobe', 'fn_k3_sys_hwprobe']
+    # Every successful command must collect fresh data. Help and invalid
+    # options return before entering the Linux query path.
+    expected = ([['fn_kfetch_run', *uname, *info, *cpu]] * 6 + [['fn_kfetch_run']] * 2
+                + [['fn_ku_uname', *uname]] * 3 + [['fn_ku_uptime', *info]] * 2
+                + [['fn_ku_free', *info]] * 4
+                + [['fn_ku_uname'], ['fn_ku_uptime'], ['fn_ku_free']])
+    require(reports == expected, f'incorrect Linux query trace: {reports!r}')
     return dict(user_asid=asid, first_fetch=first, visits=dict(counts))
 
 
-def check_kfetch(result, uart, plain):
+DURATION = rb'(?:\d+d )?(?:\d+h )?(?:\d+m )?\d+s'
+LOAD = rb'\d+\.\d\d'
+
+
+def check_kfetch(result, uart, plain, full=False, term=b'linux'):
+    require(b'zero has two sides' not in result, 'unexpected kfetch slogan')
     if plain:
         require(b'\x1b' not in result and b'##' not in result, 'decorated plain report')
     else:
-        require(result.count(b'\x1b[1;36m') == result.count(b'\x1b[0m') == 8
-                and b'zero has two sides' in result, 'missing kfetch logo or color reset')
-        result = b''.join(line[23:] for line in
-                          re.sub(rb'\x1b\[[0-9;]*m', b'', result).splitlines(True))
+        require(result.count(b'\x1b[1;33m') == (19 if full else 12)
+                and result.endswith(b'\x1b[45m  \x1b[0m\n')
+                and b'\x1b[90m' in result and b'\x1b[37mO' in result
+                and b'\x1b[33m' in result, 'missing Tux colors or terminal reset')
+        rows = re.sub(rb'\x1b\[[0-9;]*m', b'', result).splitlines(True)
+        require(len(rows) == (20 if full else 13) and rows[2].startswith(b'       ##O#O##')
+                and rows[9].startswith(b'#' * 21) and rows[11].startswith(b'  ' + b'#' * 17),
+                'bad Linux logo')
+        result = b''.join(line[24:] for line in rows[:-1])
     release = uart.split(b' ', 3)[2]
+    cpus = re.search(rb'^SLUB: .*CPUs=(\d+), Nodes=', uart, re.M)
+    require(cpus and int(cpus[1]) > 0, 'missing Linux CPU count')
     pattern = (rb'OS +Trinitas\nKernel +Linux ' + re.escape(release)
-               + rb'\nMachine +k3\nShell +ksh \(PID 1\)\n'
-                 rb'Uptime +(?:\d+d )?(?:\d+h )?(?:\d+m )?\d+s\nTasks +[1-9]\d*\n'
-                 rb'Memory +(\d+) / (\d+) cells\nLoad +\d+\.\d\d  \d+\.\d\d  \d+\.\d\d\n')
+               + rb'\nMachine +k3\nCPU +K-Three Balanced Ternary \(' + cpus[1]
+               + rb' online\)\nABI +T27 \(8 registers, 27 trits each\)\nShell +ksh \(PID 1\)\n'
+                 rb'Terminal +' + re.escape(term) + rb'\nUptime +' + DURATION
+               + rb'\nTasks +[1-9]\d*\nLoad +'
+               + b'  '.join([LOAD] * 3) + rb'\nMemory +(\d+) / (\d+) cells  '
+               + (b'' if plain else rb'\[([#-]{10})\]  ')
+               + rb'(\d+)%\nSwap +disabled\n')
+    if full:
+        pattern += (rb'Hostname +(?P<node>[^\n]+)\nBuild +(?P<build>[^\n]+)\n'
+                    rb'Page +729 cells\nTimer +[1-9]\d* Hz, [1-9]\d* instructions per tick\n'
+                    rb'Free +(?P<free>\d+) cells\n'
+                    rb'Shared +\d+ cells\nBuffers +\d+ cells\n')
     fields = re.fullmatch(pattern, result)
     require(fields, f'bad kfetch output: {result!r}')
-    used, total = map(int, fields.groups())
+    used, total = int(fields[1]), int(fields[2])
     installed = int(re.search(rb'K3 RAM: (\d+) T27 cells', uart)[1])
     require(0 < used <= total <= installed and total % 729 == 0,
             'invalid sysinfo memory counts or unit')
+    percent = used * 100 // total
+    require(int(fields[3 if plain else 4]) == percent, 'wrong utilization percentage')
+    if not plain:
+        require(fields[3] == b'#' * (percent // 10) + b'-' * (10 - percent // 10),
+                'incorrect memory bar')
+    if full:
+        require(used + int(fields['free']) == total, 'inconsistent kfetch free count')
+        return total, fields['node'], fields['build']
+
+
+def check_system(run, uart, details):
+    total, node, version = details
+    release = uart.split(b' ', 3)[2]
+    require(run(b'uname\r') == b'Linux\n', 'uname system name')
+    require(run(b'uname -mr -s\r') == b'Linux ' + release + b' k3\n', 'uname field order')
+    require(run(b'uname -a\r') == b' '.join((b'Linux', node, release, version, b'k3\n')),
+            'uname differs from kfetch or boot banner')
+    require(re.fullmatch(rb'up ' + DURATION + rb', load average: ' +
+                         b', '.join([LOAD] * 3) + rb'\n', run(b'uptime\r')), 'bad uptime')
+    require(re.fullmatch(rb'up ' + DURATION + rb'\n', run(b'uptime -p\r')), 'bad uptime -p')
+    for option, label, scale in [(b'', b'Cells', 1), (b' -k', b'Kcells', 1024),
+                                 (b' -m', b'Mcells', 1024 * 1024)]:
+        output = run(b'free' + option + b'\r')
+        rows = [row.split() for row in output.splitlines()]
+        require(len(rows) == 3 and rows[0] == [label, b'total', b'used', b'free', b'shared',
+                                              b'buffers'] and rows[1][0] == b'Mem:'
+                and rows[2] == [b'Swap:', b'0', b'0', b'0'], f'bad free table: {output!r}')
+        size, used, available, shared, buffers = map(int, rows[1][1:])
+        require(size == total // scale and 0 <= size - used - available <= int(scale > 1)
+                and 0 <= shared <= size and 0 <= buffers <= size, 'bad free accounting')
+    compact = run(b'free -h\r').splitlines()
+    require(compact[1].split()[1] == f'{total * 10 // 1048576 / 10:.1f}Mc'.encode(),
+            'bad free -h conversion')
+    for command in (b'uname', b'uptime', b'free'):
+        require(run(command + b' -z\r').startswith(b'usage: ' + command)
+                and run(b'echo $?\r') == b'2\n', 'invalid option handling')
 
 
 def check_directories(run):
@@ -166,6 +236,8 @@ def check_directories(run):
             and len(listing) == len(set(listing)), f'bad directory entries: {listing!r}')
     require(run(b'ls -A\r').splitlines() == [p for p in listing if p not in (b'.', b'..')],
             'ls -A filtering')
+    require(run(b'ls\r').splitlines() == [p for p in listing if not p.startswith(b'.')],
+            'ls default filtering')
     require(run(b'cat os-release\r').startswith(b'NAME="Trinitas"\n'), 'relative open')
     require(run(b'ls passwd\r') == b'passwd\n', 'regular file operand')
     require(run(b'cd passwd\r').startswith(b'cd: passwd: not a directory')
@@ -176,6 +248,9 @@ def check_directories(run):
     require(not run(b'cd ..\r') and run(b'pwd\r') == b'/\n', 'relative cd')
     require(run(b'cd -\r') == b'/etc\n' and run(b'pwd -P\r') == b'/etc\n', 'cd -')
     require(not run(b'cd\r') and run(b'pwd\r') == b'/\n', 'cd HOME')
+    for command in (b'ls -z', b'cd / /etc', b'pwd -z'):
+        require(run(command + b'\r').startswith(b'usage: ') and run(b'echo $?\r') == b'2\n',
+                'directory command argument validation')
 
 
 def interact(vm, master, log, timeout, check_stdin):
@@ -235,10 +310,18 @@ def interact(vm, master, log, timeout, check_stdin):
         result = run(command)
         require(result.startswith(expected) if expected else not result,
                 f'unexpected output for {command!r}: {result!r}')
-    require(b'kfetch' in run(b'help\r'), 'missing kfetch in help')
+    commands = run(b'help\r').split()
+    require(all(name in commands for name in b'kfetch uptime uname free ls cd pwd'.split()),
+            'missing console commands in help')
     check_directories(run)
     check_kfetch(run(b'kfetch\r'), uart, False)
     check_kfetch(run(b'kfetch --plain\r'), uart, True)
+    details = check_kfetch(run(b'kfetch --full --plain\r'), uart, True, full=True)
+    require(check_kfetch(run(b'kfetch --full\r'), uart, False, full=True) == details,
+            'full reports disagree on total memory or UTS fields')
+    require(not run(b'TERM=dumb\r'), 'failed to set TERM')
+    check_kfetch(run(b'kfetch\r'), uart, True, term=b'dumb')
+    require(not run(b'TERM=linux\r'), 'failed to restore TERM')
     require(not run(b'NO_COLOR=1\r'), 'failed to set NO_COLOR')
     check_kfetch(run(b'kfetch\r'), uart, True)
     require(run(b'echo $?\r') == b'0\n', 'kfetch exit status')
@@ -247,6 +330,7 @@ def interact(vm, master, log, timeout, check_stdin):
             'kfetch help')
     require(run(b'kfetch --unknown\r') == usage and run(b'echo $?\r') == b'2\n',
             'kfetch invalid option')
+    check_system(run, uart, details)
     # Ctrl-] ends K3VM's terminal session. Linux and PID 1 remain running.
     os.write(master, b'\x1d')
     vm.wait(timeout=10)
