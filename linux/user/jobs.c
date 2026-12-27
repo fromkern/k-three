@@ -19,26 +19,26 @@ static int equal(const char *a, const char *b)
     return !tr_strcmp(a, b);
 }
 
-static void say(const char *text)
+static void write_text(int fd, const char *text)
 {
-    tr_write_all(&terminal.raw, 2, text, tr_strlen(text));
+    tr_write_all(&terminal.raw, fd, text, tr_strlen(text));
 }
 
-static void number(long n)
+static void write_number(int fd, long n)
 {
     char digits[27];
     if (tr_format_long(n, digits, sizeof(digits)) >= 0)
-        say(digits);
+        write_text(fd, digits);
 }
 
 static int failed(const char *message, long error)
 {
-    say(message);
+    write_text(2, message);
     if (error < 0) {
-        say(" ");
-        number(error);
+        write_text(2, " ");
+        write_number(2, error);
     }
-    say("\n");
+    write_text(2, "\n");
     return 1;
 }
 
@@ -64,9 +64,9 @@ long k3_last_pid(void)
 static int terminal_group(int group)
 {
     int actual = 0;
-    long ret = tr_syscall(__NR_ioctl, 0, K3_TIOCSPGRP, (long)&group);
+    long ret = tr_syscall(__NR_ioctl, jobs.console_fd, K3_TIOCSPGRP, (long)&group);
     if (!ret)
-        ret = tr_syscall(__NR_ioctl, 0, K3_TIOCGPGRP, (long)&actual);
+        ret = tr_syscall(__NR_ioctl, jobs.console_fd, K3_TIOCGPGRP, (long)&actual);
     if (ret || actual != group)
         return failed("ksh: foreground group", ret);
     return 0;
@@ -88,19 +88,19 @@ static int init_groups(void)
     return 0;
 }
 
-static void show(struct k3_job *job)
+static void show(struct k3_job *job, int fd)
 {
-    say("[");
-    number(job->id);
-    say("] ");
-    if (!job->alive) say("Done");
-    else if (job->stopped == job->alive) say("Stopped");
-    else say("Running");
-    say(" ");
-    number(job->group);
-    say(" ");
-    say(job->label);
-    say("\n");
+    write_text(fd, "[");
+    write_number(fd, job->id);
+    write_text(fd, "] ");
+    if (!job->alive) write_text(fd, "Done");
+    else if (job->stopped == job->alive) write_text(fd, "Stopped");
+    else write_text(fd, "Running");
+    write_text(fd, " ");
+    write_number(fd, job->group);
+    write_text(fd, " ");
+    write_text(fd, job->label);
+    write_text(fd, "\n");
 }
 
 /* A foreground task can be stopped between the gate and execve. Never
@@ -213,7 +213,7 @@ static int foreground(struct k3_job *job)
         job->id = 0;
     } else {
         select_job(job);
-        show(job);
+        show(job, 2);
     }
     return status;
 }
@@ -270,7 +270,7 @@ static int resume_job(struct ksh_command *cmd, int fg)
     select_job(job);
     if (fg)
         return foreground(job);
-    show(job);
+    show(job, 1);
     return 0;
 }
 
@@ -395,8 +395,9 @@ struct launch {
     int gate[2], errors[2], stream[2], input;
 };
 
-static void stage(struct launch *fds, int group, struct ksh_command *cmd)
+static void stage(struct launch *fds, int group, int index)
 {
+    struct ksh_command *cmd = &shell_plan.commands[index];
     long ret;
     int byte, i;
     for (i = 0; i < K3_JOBS; i++)
@@ -435,7 +436,11 @@ static void stage(struct launch *fds, int group, struct ksh_command *cmd)
         }
         close_fd(fds->stream[1]);
     }
-    /* Pipe cells must never pass through the interactive CRLF handler. */
+    /* An explicit redirect overrides the endpoint installed by the pipe.
+     * Replacing it also drops the last local reference to that endpoint. */
+    if (k3_redirect(index, 0))
+        leave(1);
+    /* Pipe and file cells must not pass through the interactive CRLF handler. */
     shell_platform.io = terminal.raw;
     if (equal(cmd->args[0], "sleep"))
         leave(sleep_command(cmd));
@@ -460,7 +465,9 @@ static int start_job(struct k3_job *job, int first, int last, int background)
     ret = tr_syscall(__NR_pipe, (long)fds.gate, 0, 0);
     if (ret < 0)
         return failed("ksh: gate", ret);
-    if (!background && first == last && external(shell_plan.commands[first].args[0])) {
+    /* With 2> the child's own diagnostic must follow its new stderr. */
+    if (!background && first == last && external(shell_plan.commands[first].args[0]) &&
+        !k3_redirects_fd(first, 2)) {
         ret = tr_syscall(__NR_pipe2, (long)fds.errors, K3_O_CLOEXEC + TR_O_NONBLOCK, 0);
         if (ret < 0)
             goto abort;
@@ -475,7 +482,7 @@ static int start_job(struct k3_job *job, int first, int last, int background)
         }
         ret = tr_syscall(__NR_fork, 0, 0, 0);
         if (!ret)
-            stage(&fds, job->group, cmd);
+            stage(&fds, job->group, i);
         if (ret < 0)
             goto abort;
         if (!job->group)
@@ -498,7 +505,7 @@ static int start_job(struct k3_job *job, int first, int last, int background)
     if (background) {
         select_job(job);
         jobs.last_pid = job->pid[job->count - 1];
-        show(job);
+        show(job, 2);
     }
     close_fd(fds.gate[1]);
     if (background)
@@ -527,39 +534,73 @@ abort:
     return 125;
 }
 
+static int job_command(const char *word)
+{
+    return equal(word, "jobs") || equal(word, "fg") ||
+           equal(word, "bg") || equal(word, "kill");
+}
+
+static int parent_command(struct ksh_command *cmd)
+{
+    const char *name = cmd->args[0];
+    if (equal(name, "kill"))
+        return send_signal(cmd);
+    if (equal(name, "fg") || equal(name, "bg"))
+        return resume_job(cmd, equal(name, "fg"));
+    if (!equal(name, "jobs"))
+        return k3_shell_command(cmd);
+    if (cmd->argc != 1)
+        return 2;
+    for (int i = 0; i < K3_JOBS; i++) {
+        struct k3_job *job = &jobs.slot[i];
+        if (job->id)
+            show(job, 1);
+        if (!job->alive)
+            job->id = 0;
+    }
+    return 0;
+}
+
+static int local_command(int index)
+{
+    struct ksh_command *cmd = &shell_plan.commands[index];
+    int saved[3] = { -1, -1, -1 };
+    int status;
+    struct tr_io interactive;
+
+    if (!redirects[index].count)
+        return parent_command(cmd);
+    interactive = shell_platform.io;
+    status = k3_redirect(index, saved);
+    if (!status) {
+        if (saved[0] >= 0) {
+            /* File input is raw. Keep the original UART for fg ioctls. */
+            shell_platform.io = terminal.raw;
+            jobs.console_fd = saved[0];
+        }
+        status = parent_command(cmd);
+    }
+    jobs.console_fd = 0;
+    shell_platform.io = interactive;
+    if (k3_restore_fds(saved))
+        return 125;
+    return status;
+}
+
 int k3_execute(int first, int last)
 {
-    struct ksh_command *cmd = &shell_plan.commands[first];
-    const char *name = cmd->args[0];
+    const char *name = shell_plan.commands[first].args[0];
     int background = shell_plan.commands[last].pipe_next == K3_ASYNC;
     int i;
     struct k3_job *slot = 0;
     k3_collect();
-    for (i = first; i <= last; i++) {
-        const char *word = shell_plan.commands[i].args[0];
-        if (equal(word, "jobs") || equal(word, "fg") ||
-            equal(word, "bg") || equal(word, "kill")) {
-            if (first != last || background)
+    if (first != last || background) {
+        for (i = first; i <= last; i++)
+            if (job_command(shell_plan.commands[i].args[0]))
                 return failed("ksh: job commands require the parent shell", 0);
-            if (equal(word, "kill"))
-                return send_signal(cmd);
-            if (equal(word, "fg") || equal(word, "bg"))
-                return resume_job(cmd, equal(word, "fg"));
-            if (cmd->argc != 1)
-                return 2;
-            for (i = 0; i < K3_JOBS; i++) {
-                struct k3_job *job = &jobs.slot[i];
-                if (job->id)
-                    show(job);
-                if (!job->alive)
-                    job->id = 0;
-            }
-            return 0;
-        }
+    } else if (!external(name) && !equal(name, "sleep") && !equal(name, "pause")) {
+        return local_command(first);
     }
-    if (first == last && !background && !external(name) &&
-        !equal(name, "sleep") && !equal(name, "pause"))
-        return k3_shell_command(cmd);
     if (init_groups())
         return 125;
     for (i = 0; i < K3_JOBS; i++) {
@@ -571,6 +612,6 @@ int k3_execute(int first, int last)
     if (!slot)
         return failed("ksh: job capacity exceeded", 0);
     if (slot->id)
-        show(slot);
+        show(slot, 2);
     return start_job(slot, first, last, background);
 }

@@ -66,8 +66,9 @@ def build(work):
     storage = objects.pop(profile.STORAGE)
     launch = compile_user(ROOT/'linux/user/launch.c', build_dir/'launch.k3o')
     jobs = compile_user(ROOT/'linux/user/jobs.c', build_dir/'jobs.k3o')
+    redirect = compile_user(ROOT/'linux/user/redirect.c', build_dir/'redirect.k3o')
     base = profile.BASE
-    cells, entry, symbols = link([*objects.values(), launch, jobs, storage], base, 'start')
+    cells, entry, symbols = link([*objects.values(), launch, jobs, redirect, storage], base, 'start')
     text = symbols['exports']['g_shell_env'] - base
     if text % PAGE_CELLS or text != symbols['modules'][-1]['base'] - base or any(cells[text:]):
         raise ValueError('invalid writable console segment')
