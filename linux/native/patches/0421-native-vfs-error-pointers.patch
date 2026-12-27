@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -4747,6 +4747,6 @@
+ retry:
+ 	dentry = filename_create(dfd, name, &path, lookup_flags);
+-	error = PTR_ERR(dentry);
+-	if (IS_ERR(dentry))
++	error = PTR_ERR_OR_ZERO(dentry);
++	if (error)
+ 		goto out1;
+
+@@ -4849,6 +4849,6 @@
+
+ 	de = dir->i_op->mkdir(idmap, dir, dentry, mode);
+-	error = PTR_ERR(de);
+-	if (IS_ERR(de))
++	error = PTR_ERR_OR_ZERO(de);
++	if (error)
+ 		goto err;
+ 	if (de) {
+@@ -4874,6 +4874,6 @@
+ retry:
+ 	dentry = filename_create(dfd, name, &path, lookup_flags);
+-	error = PTR_ERR(dentry);
+-	if (IS_ERR(dentry))
++	error = PTR_ERR_OR_ZERO(dentry);
++	if (error)
+ 		goto out_putname;
+
+@@ -4992,6 +4992,6 @@
+ 	inode_lock_nested(path.dentry->d_inode, I_MUTEX_PARENT);
+ 	dentry = lookup_one_qstr_excl(&last, path.dentry, lookup_flags);
+-	error = PTR_ERR(dentry);
+-	if (IS_ERR(dentry))
++	error = PTR_ERR_OR_ZERO(dentry);
++	if (error)
+ 		goto exit3;
+ 	error = security_path_rmdir(&path, dentry);
+@@ -5121,6 +5121,6 @@
+ 	inode_lock_nested(path.dentry->d_inode, I_MUTEX_PARENT);
+ 	dentry = lookup_one_qstr_excl(&last, path.dentry, lookup_flags);
+-	error = PTR_ERR(dentry);
+-	if (!IS_ERR(dentry)) {
++	error = PTR_ERR_OR_ZERO(dentry);
++	if (!error) {
+
+ 		/* Why not before? Because we want correct error value */
+@@ -5240,6 +5240,6 @@
+ retry:
+ 	dentry = filename_create(newdfd, to, &path, lookup_flags);
+-	error = PTR_ERR(dentry);
+-	if (IS_ERR(dentry))
++	error = PTR_ERR_OR_ZERO(dentry);
++	if (error)
+ 		goto out_putnames;
+
+@@ -5416,6 +5416,6 @@
+ 	new_dentry = filename_create(newdfd, new, &new_path,
+ 					(how & LOOKUP_REVAL));
+-	error = PTR_ERR(new_dentry);
+-	if (IS_ERR(new_dentry))
++	error = PTR_ERR_OR_ZERO(new_dentry);
++	if (error)
+ 		goto out_putpath;
+
+@@ -5742,11 +5742,11 @@
+ 	old_dentry = lookup_one_qstr_excl(&old_last, old_path.dentry,
+ 					  lookup_flags);
+-	error = PTR_ERR(old_dentry);
+-	if (IS_ERR(old_dentry))
++	error = PTR_ERR_OR_ZERO(old_dentry);
++	if (error)
+ 		goto exit3;
+ 	new_dentry = lookup_one_qstr_excl(&new_last, new_path.dentry,
+ 					  lookup_flags | target_flags);
+-	error = PTR_ERR(new_dentry);
+-	if (IS_ERR(new_dentry))
++	error = PTR_ERR_OR_ZERO(new_dentry);
++	if (error)
+ 		goto exit4;
+ 	if (flags & RENAME_EXCHANGE) {
+@@ -6014,6 +6014,6 @@
+ 	DEFINE_DELAYED_CALL(done);
+ 	link = page_get_link(dentry, d_inode(dentry), &done);
+-	res = PTR_ERR(link);
+-	if (!IS_ERR(link))
++	res = PTR_ERR_OR_ZERO(link);
++	if (!res)
+ 		res = readlink_copy(buffer, buflen, link, strlen(link));
+ 	do_delayed_call(&done);

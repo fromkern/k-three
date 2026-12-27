@@ -59,22 +59,42 @@ r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
 | 1 | exit | status | | |
 | 3 | read | descriptor | buffer | count in cells |
 | 4 | write | descriptor | buffer | count in cells |
-| 5 | open | path | 0 (read only) | ignored |
+| 5 | open | path | Linux open flags | creation mode |
 | 6 | close | descriptor | | |
+| 10 | unlink | path | | |
 | 12 | chdir | path | | |
 | 20 | getpid | | | |
+| 38 | rename | old path | new path | |
+| 39 | mkdir | path | mode | |
+| 40 | rmdir | path | | |
+| 85 | readlink | path | output buffer | capacity in cells |
+| 93 | ftruncate | descriptor | signed length in cells | |
 | 116 | sysinfo | writable 14-cell buffer | | |
 | 122 | uname | writable 390-cell buffer | | |
 | 194 | getcwd | path buffer | capacity in cells | |
 | 195 | getdents | descriptor | record buffer | capacity in cells |
+| 196 | statx | directory descriptor | path | pointer to three argument cells |
+| 197 | utimensat | directory descriptor | path | pointer to two argument cells |
 | 205 | k3_hwprobe | writable record | record size in cells | |
 
 These are the calls used by the Trinitas console profile. See the
 [native dispatcher](../../linux/arch/k3/kernel/sys_k3.c),
 [system query overlay](../../linux/native/patches/0417-native-system-queries.patch),
-[directory overlay](../../linux/native/patches/0418-native-directory-syscalls.patch)
-and [K3 hardware query](../../linux/native/patches/0419-native-hwprobe.patch)
+[directory overlay](../../linux/native/patches/0418-native-directory-syscalls.patch),
+[K3 hardware query](../../linux/native/patches/0419-native-hwprobe.patch)
+and [file operations](../../linux/native/patches/0420-native-file-syscalls.patch)
 for routed selectors. A number in the UAPI header alone does not establish support.
+
+For `statx` and `utimensat`, the dispatcher copies the remaining
+[arguments](../../linux/arch/k3/include/uapi/asm/k3_files.h) from user
+memory once. Each pointer and scalar occupies one native cell. The
+`statx` record contains flags, mask and a user output pointer. Its result
+uses Linux's explicit 256-octet statx layout with one octet per cell.
+The [klibc decoder](../../trinitas/klibc/src/stat.c) checks the result mask
+and preserves all eight octets of each inode, size and seconds field.
+The `utimensat` record contains a times pointer and flags. Trinitas passes
+a null times pointer to request Linux's current access and modification
+times. The syscall arguments retain the full T27 pointer range.
 
 The [directory UAPI](../../linux/arch/k3/include/uapi/asm/k3_directory.h)
 allocates K3 selectors 12, 194 and 195. `chdir` changes the calling task's
@@ -84,7 +104,7 @@ negative errno. Each record starts with the inode number, opaque offset
 cookie and record length, one cell each. The name starts at cell 3 and
 ends in NUL before the final type cell. Advance by the record length.
 
-Both queries return zero on success. `uname` writes six 65-cell strings in
+`uname` and `sysinfo` return zero on success. `uname` writes six 65-cell strings in
 the order sysname, nodename, release, version, machine and domainname.
 `sysinfo` writes uptime in seconds, the three load averages (65536 units
 per task), total/free/shared/buffer RAM, total/free swap, thread count,

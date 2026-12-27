@@ -63,10 +63,53 @@ long tr_getdents(long descriptor, char *records, long capacity)
     return tr_syscall(__NR_getdents, descriptor, (long)records, capacity);
 }
 
+long tr_open(const char *path, long flags, long mode)
+{
+    return tr_syscall(__NR_open, (long)path, flags, mode);
+}
+
+long tr_mkdir(const char *path, long mode)
+{
+    return tr_syscall(__NR_mkdir, (long)path, mode, 0);
+}
+
+long tr_unlink(const char *path)
+{
+    return tr_syscall(__NR_unlink, (long)path, 0, 0);
+}
+
+long tr_rmdir(const char *path)
+{
+    return tr_syscall(__NR_rmdir, (long)path, 0, 0);
+}
+
+long tr_rename(const char *oldpath, const char *newpath)
+{
+    return tr_syscall(__NR_rename, (long)oldpath, (long)newpath, 0);
+}
+
+long tr_readlink(const char *path, char *buffer, long capacity)
+{
+    return tr_syscall(__NR_readlink, (long)path, (long)buffer, capacity);
+}
+
+long tr_ftruncate(long fd, long length)
+{
+    return tr_syscall(__NR_ftruncate, fd, length, 0);
+}
+
+long tr_touch_now(long fd, const char *path)
+{
+    struct k3_utimensat_tail args;
+    args.times = 0;
+    args.flags = 0;
+    return tr_syscall(__NR_utimensat, fd, (long)path, (long)&args);
+}
+
 long tr_open_input(void *context, const char *path)
 {
     (void)context;
-    return tr_syscall(__NR_open, (long)path, 0, 0);
+    return tr_open(path, 0, 0);
 }
 
 int tr_close_input(void *context, long descriptor)

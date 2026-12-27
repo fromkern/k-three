@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/include/asm/unistd.h
++++ b/arch/k3/include/asm/unistd.h
+@@ -11,4 +11,5 @@
+ #include <uapi/asm/k3_directory.h>
+ #include <uapi/asm/k3_hwprobe.h>
++#include <uapi/asm/k3_files.h>
+
+ /* Standard Linux POSIX System Call Numbers */
+--- a/arch/k3/include/uapi/asm/unistd.h
++++ b/arch/k3/include/uapi/asm/unistd.h
+@@ -5,4 +5,5 @@
+ #include <asm/k3_directory.h>
+ #include <asm/k3_hwprobe.h>
++#include <asm/k3_files.h>
+
+ #define __NR_restart_syscall            0
+--- a/arch/k3/kernel/sys_k3.c
++++ b/arch/k3/kernel/sys_k3.c
+@@ -51,4 +51,7 @@
+     return copy_to_user(dst, &info, sizeof(info)) ? -EFAULT : 0;
+ }
++
++_Static_assert(sizeof(struct k3_statx_tail) == 3 &&
++               sizeof(struct k3_utimensat_tail) == 2, "T27 syscall argument tails");
+
+ /* TRAP #0 accepts the ordinary T27 C argument registers. The selector
+@@ -67,7 +70,36 @@
+                          (size_t)regs->r4);
+     case __NR_open:
+-        if (regs->r2)
+-            return -EINVAL;
+-        return sys_open((const char __user *)regs->r1, 0, 0);
++        return sys_open((const char __user *)regs->r1, (int)regs->r2,
++                        (umode_t)regs->r4);
++    case __NR_unlink:
++        return sys_unlink((const char __user *)regs->r1);
++    case __NR_rename:
++        return sys_rename((const char __user *)regs->r1,
++                          (const char __user *)regs->r2);
++    case __NR_mkdir:
++        return sys_mkdir((const char __user *)regs->r1, (umode_t)regs->r2);
++    case __NR_rmdir:
++        return sys_rmdir((const char __user *)regs->r1);
++    case __NR_readlink:
++        return sys_readlink((const char __user *)regs->r1,
++                            (char __user *)regs->r2, (int)regs->r4);
++    case __NR_ftruncate:
++        return sys_ftruncate((unsigned int)regs->r1, (off_t)regs->r2);
++    case __NR_statx: {
++        struct k3_statx_tail args;
++
++        if (copy_from_user(&args, (const void __user *)regs->r4, sizeof(args)))
++            return -EFAULT;
++        return sys_statx((int)regs->r1, (const char __user *)regs->r2,
++                         args.flags, args.mask, (struct statx __user *)args.result);
++    }
++    case __NR_utimensat: {
++        struct k3_utimensat_tail args;
++
++        if (copy_from_user(&args, (const void __user *)regs->r4, sizeof(args)))
++            return -EFAULT;
++        return sys_utimensat((int)regs->r1, (const char __user *)regs->r2,
++                             (struct __kernel_timespec __user *)args.times, args.flags);
++    }
+     case __NR_close: return sys_close((unsigned int)regs->r1);
+     case __NR_chdir:
