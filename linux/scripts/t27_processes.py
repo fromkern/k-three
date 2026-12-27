@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import importlib.util
+import os
+import shutil
 import subprocess
 import sys
 
@@ -19,7 +21,8 @@ def compile_user(source, output, *defines, align=False):
                     '--library', '--link-symbols', '-DTRINITAS_LINUX=1', *defines,
                     '-Iklibc/include', '-Ikinit/include', '-Iksh/include',
                     '-Ikutils/include', '-Ikfetch/include',
-                    '-I../linux/arch/k3/include/uapi', '-o', assembly], cwd=TR, check=True)
+                    '-I../linux/arch/k3/include/uapi', '-I../linux/user',
+                    '-o', assembly], cwd=TR, check=True)
     if align:
         assembly.write_text(f'.align {PAGE_CELLS}\n' + assembly.read_text())
     subprocess.run([ROOT/'build/k3asm', '-r', assembly, '-o', output], check=True)
@@ -41,21 +44,30 @@ def tr_tool(name, output):
 
 def build(work):
     build_dir = work/'user'
-    # Use the same source list and storage alignment as the single-task
-    # console. Only the Linux console's applet call goes through k3_launch.
     profile = tr_tool('build_linux', build_dir)
     tr_tool('rootfs', build_dir).create(0)
+    # The Linux console has its own process model. Apply its integration
+    # changes to private inputs, leaving the standalone ksh build intact.
+    shell = build_dir / 'shell'
+    shell.mkdir(exist_ok=True)
+    for name in ('console.c', 'parser.c', 'storage.c'):
+        shutil.copyfile(TR/'ksh/src'/name, shell/name)
+    subprocess.run(['git', 'apply', '--whitespace=error', ROOT/'linux/user/ksh-jobs.patch'],
+                   cwd=shell, check=True, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(build_dir)))
     objects = {}
     for name in profile.SOURCES:
-        if name == 'ksh/src/console.c':
-            obj = compile_user(TR/name, build_dir/'console.k3o', '-Dku_app=k3_launch')
+        if name in ('ksh/src/console.c', 'ksh/src/parser.c', profile.STORAGE):
+            defines = ['-Dku_app=k3_launch'] if name == 'ksh/src/console.c' else []
+            obj = compile_user(shell/Path(name).name, shell/Path(name).with_suffix('.k3o').name,
+                               *defines, align=name == profile.STORAGE)
         else:
             obj = profile.compile_source(name)
         objects[name] = obj
     storage = objects.pop(profile.STORAGE)
     launch = compile_user(ROOT/'linux/user/launch.c', build_dir/'launch.k3o')
+    jobs = compile_user(ROOT/'linux/user/jobs.c', build_dir/'jobs.k3o')
     base = profile.BASE
-    cells, entry, symbols = link([*objects.values(), launch, storage], base, 'start')
+    cells, entry, symbols = link([*objects.values(), launch, jobs, storage], base, 'start')
     text = symbols['exports']['g_shell_env'] - base
     if text % PAGE_CELLS or text != symbols['modules'][-1]['base'] - base or any(cells[text:]):
         raise ValueError('invalid writable console segment')
