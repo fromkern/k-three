@@ -1,0 +1,652 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/include/asm/termios.h
++++ b/arch/k3/include/asm/termios.h
+@@ -2,4 +2,7 @@
+ #ifndef _ASM_K3_TERMIOS_H
+ #define _ASM_K3_TERMIOS_H
++#ifdef __K3_NATIVE_T27__
++#include <asm-generic/termios.h>
++#else
+ #define TCGETS 0x5401
+ #define TCSETS 0x5402
+@@ -7,2 +10,3 @@
+ #define TCSETSF 0x5404
+ #endif
++#endif
+--- a/include/linux/tty_port.h
++++ b/include/linux/tty_port.h
+@@ -112,5 +112,5 @@
+ 	unsigned long		flags;
+ 	unsigned long		iflags;
+-	unsigned char		console:1;
++	bool			console;
+ 	struct mutex		mutex;
+ 	struct mutex		buf_mutex;
+--- a/include/linux/kfifo.h
++++ b/include/linux/kfifo.h
+@@ -38,4 +38,5 @@
+
+ #include <linux/array_size.h>
++#include <linux/dma-mapping.h>
+ #include <linux/spinlock.h>
+ #include <linux/stddef.h>
+@@ -55,4 +56,23 @@
+ };
+
++/*
++ * Preserve Linux's power-of-two capacity and single-writer cursors.
++ * Native unsigned overflow is modulo 3^27, which is not a multiple
++ * of the capacity. Use a cursor period divisible by every supported
++ * size, with room for the largest single advance in a native word.
++ */
++#define K3_FIFO_PERIOD 4398046511104UL
++#define K3_FIFO_MAX (K3_FIFO_PERIOD / 2)
++
++static inline unsigned int k3_fifo_used(unsigned int in, unsigned int out)
++{
++	return in >= out ? in - out : K3_FIFO_PERIOD - out + in;
++}
++
++static inline unsigned int k3_fifo_advance(unsigned int pos, unsigned int len)
++{
++	return (pos + len) % K3_FIFO_PERIOD;
++}
++
+ #define __STRUCT_KFIFO_COMMON(datatype, recsize, ptrtype) \
+ 	union { \
+@@ -60,5 +80,5 @@
+ 		datatype	*type; \
+ 		const datatype	*const_type; \
+-		char		(*rectype)[recsize]; \
++		char		(*rectype)[(recsize) + 1]; \
+ 		ptrtype		*ptr; \
+ 		ptrtype const	*ptr_const; \
+@@ -68,5 +88,5 @@
+ { \
+ 	__STRUCT_KFIFO_COMMON(type, recsize, ptrtype); \
+-	type		buf[((size < 2) || (size & (size - 1))) ? -1 : size]; \
++	type		buf[((size) < 2 || (size) > K3_FIFO_MAX || K3_FIFO_PERIOD % (size)) ? -1 : size]; \
+ }
+
+@@ -77,5 +97,5 @@
+ { \
+ 	__STRUCT_KFIFO_COMMON(type, recsize, ptrtype); \
+-	type		buf[0]; \
++	type		buf[]; \
+ }
+
+@@ -133,5 +153,5 @@
+ 	__kfifo->in = 0; \
+ 	__kfifo->out = 0; \
+-	__kfifo->mask = __is_kfifo_ptr(__tmp) ? 0 : ARRAY_SIZE(__tmp->buf) - 1;\
++	__kfifo->mask = __is_kfifo_ptr(__tmp) ? 0 : ((sizeof(*__tmp) - offsetof(typeof(*__tmp), buf)) / sizeof(*__tmp->buf)) - 1;\
+ 	__kfifo->esize = sizeof(*__tmp->buf); \
+ 	__kfifo->data = __is_kfifo_ptr(__tmp) ?  NULL : __tmp->buf; \
+@@ -196,5 +216,5 @@
+  * @fifo: address of the fifo to be used
+  */
+-#define kfifo_recsize(fifo)	(sizeof(*(fifo)->rectype))
++#define kfifo_recsize(fifo)	((sizeof(*(fifo)->rectype) - 1))
+
+ /**
+@@ -239,5 +259,5 @@
+ ({ \
+ 	typeof((fifo) + 1) __tmpl = (fifo); \
+-	__tmpl->kfifo.in - __tmpl->kfifo.out; \
++	k3_fifo_used(__tmpl->kfifo.in, __tmpl->kfifo.out); \
+ })
+
+@@ -301,5 +321,5 @@
+ ({ \
+ 	typeof((fifo) + 1) __tmpq = (fifo); \
+-	const size_t __recsize = sizeof(*__tmpq->rectype); \
++	const size_t __recsize = (sizeof(*__tmpq->rectype) - 1); \
+ 	unsigned int __avail = kfifo_size(__tmpq) - kfifo_len(__tmpq); \
+ 	(__recsize) ? ((__avail <= __recsize) ? 0 : \
+@@ -316,10 +336,10 @@
+ #define	kfifo_skip_count(fifo, count) do { \
+ 	typeof((fifo) + 1) __tmp = (fifo); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	if (__recsize) \
+ 		__kfifo_skip_r(__kfifo, __recsize); \
+ 	else \
+-		__kfifo->out += (count); \
++		__kfifo->out = k3_fifo_advance(__kfifo->out, (count)); \
+ } while(0)
+
+@@ -340,5 +360,5 @@
+ ({ \
+ 	typeof((fifo) + 1) __tmp = (fifo); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(!__recsize) ? kfifo_len(__tmp) * sizeof(*__tmp->type) : \
+@@ -419,5 +439,5 @@
+ 	typeof(*__tmp->const_type) __val = (val); \
+ 	unsigned int __ret; \
+-	size_t __recsize = sizeof(*__tmp->rectype); \
++	size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	if (__recsize) \
+@@ -430,8 +450,8 @@
+ 			((typeof(__tmp->type))__kfifo->data) : \
+ 			(__tmp->buf) \
+-			)[__kfifo->in & __tmp->kfifo.mask] = \
++			)[__kfifo->in % (__tmp->kfifo.mask + 1)] = \
+ 				*(typeof(__tmp->type))&__val; \
+ 			smp_wmb(); \
+-			__kfifo->in++; \
++			__kfifo->in = k3_fifo_advance(__kfifo->in, 1); \
+ 		} \
+ 	} \
+@@ -457,5 +477,5 @@
+ 	typeof(__tmp->ptr) __val = (val); \
+ 	unsigned int __ret; \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	if (__recsize) \
+@@ -469,7 +489,7 @@
+ 				((typeof(__tmp->type))__kfifo->data) : \
+ 				(__tmp->buf) \
+-				)[__kfifo->out & __tmp->kfifo.mask]; \
++				)[__kfifo->out % (__tmp->kfifo.mask + 1)]; \
+ 			smp_wmb(); \
+-			__kfifo->out++; \
++			__kfifo->out = k3_fifo_advance(__kfifo->out, 1); \
+ 		} \
+ 	} \
+@@ -496,5 +516,5 @@
+ 	typeof(__tmp->ptr) __val = (val); \
+ 	unsigned int __ret; \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	if (__recsize) \
+@@ -508,5 +528,5 @@
+ 				((typeof(__tmp->type))__kfifo->data) : \
+ 				(__tmp->buf) \
+-				)[__kfifo->out & __tmp->kfifo.mask]; \
++				)[__kfifo->out % (__tmp->kfifo.mask + 1)]; \
+ 			smp_wmb(); \
+ 		} \
+@@ -533,5 +553,5 @@
+ 	typeof(__tmp->ptr_const) __buf = (buf); \
+ 	unsigned long __n = (n); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(__recsize) ?\
+@@ -602,5 +622,5 @@
+ 	typeof(__tmp->ptr) __buf = (buf); \
+ 	unsigned long __n = (n); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(__recsize) ?\
+@@ -678,5 +698,5 @@
+ 	unsigned int __len = (len); \
+ 	unsigned int *__copied = (copied); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(__recsize) ? \
+@@ -706,5 +726,5 @@
+ 	unsigned int __len = (len); \
+ 	unsigned int *__copied = (copied); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(__recsize) ? \
+@@ -734,5 +754,5 @@
+ 	int __nents = (nents); \
+ 	unsigned int __len = (len); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(__recsize) ? \
+@@ -760,10 +780,10 @@
+ 	typeof((fifo) + 1) __tmp = (fifo); \
+ 	unsigned int __len = (len); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	if (__recsize) \
+ 		__kfifo_dma_in_finish_r(__kfifo, __len, __recsize); \
+ 	else \
+-		__kfifo->in += __len / sizeof(*__tmp->type); \
++		__kfifo->in = k3_fifo_advance(__kfifo->in, __len / sizeof(*__tmp->type)); \
+ })
+
+@@ -790,5 +810,5 @@
+ 	int __nents = (nents); \
+ 	unsigned int __len = (len); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(__recsize) ? \
+@@ -835,5 +855,5 @@
+ 	typeof(__tmp->ptr) __buf = (buf); \
+ 	unsigned long __n = (n); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(__recsize) ? \
+@@ -865,5 +885,5 @@
+ 	unsigned int *__tail = (tail); \
+ 	unsigned long __n = (n); \
+-	const size_t __recsize = sizeof(*__tmp->rectype); \
++	const size_t __recsize = (sizeof(*__tmp->rectype) - 1); \
+ 	struct __kfifo *__kfifo = &__tmp->kfifo; \
+ 	(__recsize) ? \
+@@ -921,8 +941,8 @@
+
+ extern unsigned int __kfifo_dma_in_prepare(struct __kfifo *fifo,
+-	struct scatterlist *sgl, int nents, unsigned int len, dma_addr_t dma);
++	struct scatterlist *sgl, int nents, unsigned int len, dma_map_result_t dma);
+
+ extern unsigned int __kfifo_dma_out_prepare(struct __kfifo *fifo,
+-	struct scatterlist *sgl, int nents, unsigned int len, dma_addr_t dma);
++	struct scatterlist *sgl, int nents, unsigned int len, dma_map_result_t dma);
+
+ extern unsigned int __kfifo_out_peek(struct __kfifo *fifo,
+@@ -947,5 +967,5 @@
+ extern unsigned int __kfifo_dma_in_prepare_r(struct __kfifo *fifo,
+ 	struct scatterlist *sgl, int nents, unsigned int len, size_t recsize,
+-	dma_addr_t dma);
++	dma_map_result_t dma);
+
+ extern void __kfifo_dma_in_finish_r(struct __kfifo *fifo,
+@@ -954,5 +974,5 @@
+ extern unsigned int __kfifo_dma_out_prepare_r(struct __kfifo *fifo,
+ 	struct scatterlist *sgl, int nents, unsigned int len, size_t recsize,
+-	dma_addr_t dma);
++	dma_map_result_t dma);
+
+ extern unsigned int __kfifo_len_r(struct __kfifo *fifo, size_t recsize);
+--- a/lib/kfifo.c
++++ b/lib/kfifo.c
+@@ -20,5 +20,5 @@
+ static inline unsigned int kfifo_unused(struct __kfifo *fifo)
+ {
+-	return (fifo->mask + 1) - (fifo->in - fifo->out);
++	return (fifo->mask + 1) - (k3_fifo_used(fifo->in, fifo->out));
+ }
+
+@@ -30,5 +30,5 @@
+ 	 * wrap' technique works only in this case.
+ 	 */
+-	size = roundup_pow_of_two(size);
++	size = size > K3_FIFO_MAX ? 0 : roundup_pow_of_two(size);
+
+ 	fifo->in = 0;
+@@ -36,5 +36,5 @@
+ 	fifo->esize = esize;
+
+-	if (size < 2) {
++	if (size < 2 || size > K3_FIFO_MAX) {
+ 		fifo->data = NULL;
+ 		fifo->mask = 0;
+@@ -70,5 +70,5 @@
+ 	size /= esize;
+
+-	if (!is_power_of_2(size))
++	if (size && !is_power_of_2(size))
+ 		size = rounddown_pow_of_two(size);
+
+@@ -78,5 +78,5 @@
+ 	fifo->data = buffer;
+
+-	if (size < 2) {
++	if (size < 2 || size > K3_FIFO_MAX) {
+ 		fifo->mask = 0;
+ 		return -EINVAL;
+@@ -95,5 +95,5 @@
+ 	unsigned int l;
+
+-	off &= fifo->mask;
++	off %= size;
+ 	if (esize != 1) {
+ 		off *= esize;
+@@ -122,5 +122,5 @@
+
+ 	kfifo_copy_in(fifo, buf, len, fifo->in);
+-	fifo->in += len;
++	fifo->in = k3_fifo_advance(fifo->in, len);
+ 	return len;
+ }
+@@ -134,5 +134,5 @@
+ 	unsigned int l;
+
+-	off &= fifo->mask;
++	off %= size;
+ 	if (esize != 1) {
+ 		off *= esize;
+@@ -156,5 +156,5 @@
+ 	unsigned int l;
+
+-	l = fifo->in - fifo->out;
++	l = k3_fifo_used(fifo->in, fifo->out);
+ 	if (len > l)
+ 		len = l;
+@@ -169,10 +169,10 @@
+ {
+ 	unsigned int size = fifo->mask + 1;
+-	unsigned int off = fifo->out & fifo->mask;
++	unsigned int off = fifo->out % size;
+
+ 	if (tail)
+ 		*tail = off;
+
+-	return min3(n, fifo->in - fifo->out, size - off);
++	return min3(n, k3_fifo_used(fifo->in, fifo->out), size - off);
+ }
+ EXPORT_SYMBOL(__kfifo_out_linear);
+@@ -182,5 +182,5 @@
+ {
+ 	len = __kfifo_out_peek(fifo, buf, len);
+-	fifo->out += len;
++	fifo->out = k3_fifo_advance(fifo->out, len);
+ 	return len;
+ }
+@@ -196,5 +196,5 @@
+ 	unsigned long ret;
+
+-	off &= fifo->mask;
++	off %= size;
+ 	if (esize != 1) {
+ 		off *= esize;
+@@ -243,5 +243,5 @@
+ 	} else
+ 		err = 0;
+-	fifo->in += len;
++	fifo->in = k3_fifo_advance(fifo->in, len);
+ 	return err;
+ }
+@@ -256,5 +256,5 @@
+ 	unsigned int esize = fifo->esize;
+
+-	off &= fifo->mask;
++	off %= size;
+ 	if (esize != 1) {
+ 		off *= esize;
+@@ -293,5 +293,5 @@
+ 		len /= esize;
+
+-	l = fifo->in - fifo->out;
++	l = k3_fifo_used(fifo->in, fifo->out);
+ 	if (len > l)
+ 		len = l;
+@@ -302,5 +302,5 @@
+ 	} else
+ 		err = 0;
+-	fifo->out += len;
++	fifo->out = k3_fifo_advance(fifo->out, len);
+ 	return err;
+ }
+@@ -309,5 +309,5 @@
+ static unsigned int setup_sgl_buf(struct __kfifo *fifo, struct scatterlist *sgl,
+ 				  unsigned int data_offset, int nents,
+-				  unsigned int len, dma_addr_t dma)
++				  unsigned int len, dma_map_result_t dma)
+ {
+ 	const void *buf = fifo->data + data_offset;
+@@ -318,6 +318,6 @@
+ 	sg_set_buf(sgl, buf, len);
+
+-	if (dma != DMA_MAPPING_ERROR) {
+-		sg_dma_address(sgl) = dma + data_offset;
++	if (!dma.failed) {
++		sg_dma_address(sgl) = dma.addr + data_offset;
+ 		sg_dma_len(sgl) = len;
+ 	}
+@@ -327,5 +327,5 @@
+
+ static unsigned int setup_sgl(struct __kfifo *fifo, struct scatterlist *sgl,
+-		int nents, unsigned int len, unsigned int off, dma_addr_t dma)
++		int nents, unsigned int len, unsigned int off, dma_map_result_t dma)
+ {
+ 	unsigned int size = fifo->mask + 1;
+@@ -334,5 +334,5 @@
+ 	unsigned int n;
+
+-	off &= fifo->mask;
++	off %= size;
+ 	if (esize != 1) {
+ 		off *= esize;
+@@ -350,5 +350,5 @@
+ unsigned int __kfifo_dma_in_prepare(struct __kfifo *fifo,
+ 		struct scatterlist *sgl, int nents, unsigned int len,
+-		dma_addr_t dma)
++		dma_map_result_t dma)
+ {
+ 	unsigned int l;
+@@ -364,9 +364,9 @@
+ unsigned int __kfifo_dma_out_prepare(struct __kfifo *fifo,
+ 		struct scatterlist *sgl, int nents, unsigned int len,
+-		dma_addr_t dma)
+-{
+-	unsigned int l;
+-
+-	l = fifo->in - fifo->out;
++		dma_map_result_t dma)
++{
++	unsigned int l;
++
++	l = k3_fifo_used(fifo->in, fifo->out);
+ 	if (len > l)
+ 		len = l;
+@@ -378,5 +378,5 @@
+ unsigned int __kfifo_max_r(unsigned int len, size_t recsize)
+ {
+-	unsigned int max = (1 << (recsize << 3)) - 1;
++	unsigned int max = recsize == 1 ? 255 : 65535;
+
+ 	if (len > max)
+@@ -387,5 +387,5 @@
+
+ #define	__KFIFO_PEEK(data, out, mask) \
+-	((data)[(out) & (mask)])
++	((data)[(out) % ((mask) + 1)])
+ /*
+  * __kfifo_peek_n internal helper function for determinate the length of
+@@ -401,5 +401,5 @@
+
+ 	if (--recsize)
+-		l |= __KFIFO_PEEK(data, fifo->out + 1, mask) << 8;
++		l += __KFIFO_PEEK(data, fifo->out + 1, mask) * 256U;
+
+ 	return l;
+@@ -408,5 +408,5 @@
+ #define	__KFIFO_POKE(data, in, mask, val) \
+ 	( \
+-	(data)[(in) & (mask)] = (unsigned char)(val) \
++	(data)[(in) % ((mask) + 1)] = (unsigned char)(val) \
+ 	)
+
+@@ -420,8 +420,8 @@
+ 	unsigned char *data = fifo->data;
+
+-	__KFIFO_POKE(data, fifo->in, mask, n);
++	__KFIFO_POKE(data, fifo->in, mask, n % 256U);
+
+ 	if (recsize > 1)
+-		__KFIFO_POKE(data, fifo->in + 1, mask, n >> 8);
++		__KFIFO_POKE(data, fifo->in + 1, mask, n / 256U);
+ }
+
+@@ -441,5 +441,5 @@
+
+ 	kfifo_copy_in(fifo, buf, len, fifo->in + recsize);
+-	fifo->in += len + recsize;
++	fifo->in = k3_fifo_advance(fifo->in, len + recsize);
+ 	return len;
+ }
+@@ -492,5 +492,5 @@
+
+ 	len = kfifo_out_copy_r(fifo, buf, len, recsize, &n);
+-	fifo->out += n + recsize;
++	fifo->out = k3_fifo_advance(fifo->out, n + recsize);
+ 	return len;
+ }
+@@ -502,5 +502,5 @@
+
+ 	n = __kfifo_peek_n(fifo, recsize);
+-	fifo->out += n + recsize;
++	fifo->out = k3_fifo_advance(fifo->out, n + recsize);
+ }
+ EXPORT_SYMBOL(__kfifo_skip_r);
+@@ -525,5 +525,5 @@
+ 		return -EFAULT;
+ 	}
+-	fifo->in += len + recsize;
++	fifo->in = k3_fifo_advance(fifo->in, len + recsize);
+ 	return 0;
+ }
+@@ -550,5 +550,5 @@
+ 		return -EFAULT;
+ 	}
+-	fifo->out += n + recsize;
++	fifo->out = k3_fifo_advance(fifo->out, n + recsize);
+ 	return 0;
+ }
+@@ -557,5 +557,5 @@
+ unsigned int __kfifo_dma_in_prepare_r(struct __kfifo *fifo,
+ 	struct scatterlist *sgl, int nents, unsigned int len, size_t recsize,
+-	dma_addr_t dma)
++	dma_map_result_t dma)
+ {
+ 	BUG_ON(!nents);
+@@ -575,5 +575,5 @@
+ 	len = __kfifo_max_r(len, recsize);
+ 	__kfifo_poke_n(fifo, len, recsize);
+-	fifo->in += len + recsize;
++	fifo->in = k3_fifo_advance(fifo->in, len + recsize);
+ }
+ EXPORT_SYMBOL(__kfifo_dma_in_finish_r);
+@@ -581,5 +581,5 @@
+ unsigned int __kfifo_dma_out_prepare_r(struct __kfifo *fifo,
+ 	struct scatterlist *sgl, int nents, unsigned int len, size_t recsize,
+-	dma_addr_t dma)
++	dma_map_result_t dma)
+ {
+ 	BUG_ON(!nents);
+@@ -587,5 +587,5 @@
+ 	len = __kfifo_max_r(len, recsize);
+
+-	if (len + recsize > fifo->in - fifo->out)
++	if (len + recsize > k3_fifo_used(fifo->in, fifo->out))
+ 		return 0;
+
+--- a/drivers/char/mem.c
++++ b/drivers/char/mem.c
+@@ -35,4 +35,5 @@
+ #define DEVPORT_MINOR	4
+
++#ifdef CONFIG_DEVMEM
+ static inline unsigned long size_inside_page(unsigned long start,
+ 					     unsigned long size)
+@@ -299,9 +300,4 @@
+ }
+
+-static unsigned zero_mmap_capabilities(struct file *file)
+-{
+-	return NOMMU_MAP_COPY;
+-}
+-
+ /* can't do an in-place private mapping if there's no MMU */
+ static inline int private_mapping_ok(struct vm_area_struct *vma)
+@@ -365,4 +361,14 @@
+ 	return 0;
+ }
++
++#endif /* CONFIG_DEVMEM */
++
++#ifndef CONFIG_MMU
++static unsigned zero_mmap_capabilities(struct file *file)
++{
++	return NOMMU_MAP_COPY;
++}
++
++#endif
+
+ #ifdef CONFIG_DEVPORT
+@@ -506,9 +512,10 @@
+ #ifndef CONFIG_MMU
+ 	return -ENOSYS;
+-#endif
++#else
+ 	if (vma->vm_flags & VM_SHARED)
+ 		return shmem_zero_setup(vma);
+ 	vma_set_anonymous(vma);
+ 	return 0;
++#endif
+ }
+
+@@ -561,7 +568,9 @@
+ static loff_t null_lseek(struct file *file, loff_t offset, int orig)
+ {
+-	return file->f_pos = 0;
+-}
+-
++	file->f_pos = (loff_t){ 0, 0 };
++	return file->f_pos;
++}
++
++#if defined(CONFIG_DEVMEM) || defined(CONFIG_DEVPORT)
+ /*
+  * The memory devices use the full 32/64 bits of the offset, and so we cannot
+@@ -622,4 +631,6 @@
+ }
+
++#endif
++
+ #define zero_lseek	null_lseek
+ #define full_lseek      null_lseek
+@@ -629,4 +640,5 @@
+ #define open_mem	open_port
+
++#ifdef CONFIG_DEVMEM
+ static const struct file_operations __maybe_unused mem_fops = {
+ 	.llseek		= memory_lseek,
+@@ -641,4 +653,6 @@
+ 	.fop_flags	= FOP_UNSIGNED_OFFSET,
+ };
++
++#endif
+
+ static const struct file_operations null_fops = {
+@@ -686,5 +700,5 @@
+ 	const char *name;
+ 	const struct file_operations *fops;
+-	fmode_t fmode;
++	bool nowait;
+ 	umode_t mode;
+ } devlist[] = {
+@@ -692,12 +706,12 @@
+ 	[DEVMEM_MINOR] = { "mem", &mem_fops, 0, 0 },
+ #endif
+-	[3] = { "null", &null_fops, FMODE_NOWAIT, 0666 },
++	[3] = { "null", &null_fops, true, 0666 },
+ #ifdef CONFIG_DEVPORT
+ 	[4] = { "port", &port_fops, 0, 0 },
+ #endif
+-	[5] = { "zero", &zero_fops, FMODE_NOWAIT, 0666 },
++	[5] = { "zero", &zero_fops, true, 0666 },
+ 	[7] = { "full", &full_fops, 0, 0666 },
+-	[8] = { "random", &random_fops, FMODE_NOWAIT, 0666 },
+-	[9] = { "urandom", &urandom_fops, FMODE_NOWAIT, 0666 },
++	[8] = { "random", &random_fops, true, 0666 },
++	[9] = { "urandom", &urandom_fops, true, 0666 },
+ #ifdef CONFIG_PRINTK
+ 	[11] = { "kmsg", &kmsg_fops, 0, 0644 },
+@@ -719,5 +733,6 @@
+
+ 	filp->f_op = dev->fops;
+-	filp->f_mode |= dev->fmode;
++	if (dev->nowait)
++		filp->f_mode = k3_fmode_join(filp->f_mode, FMODE_NOWAIT);
+
+ 	if (dev->fops->open)
