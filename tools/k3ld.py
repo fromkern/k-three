@@ -290,7 +290,7 @@ def linker_sets():
     return layouts
 
 STACK_SECTION='.data..init_thread_info'
-LIFETIME_SECTIONS=(STACK_SECTION,'.data','.data..once','.bss','.modinfo','.rodata','.init.text','.init.rodata','.init.data')
+LIFETIME_SECTIONS=(STACK_SECTION,'.data','.ref.data','.data..once','.bss','.modinfo','.rodata','.init.text','.init.rodata','.init.data')
 KERNEL_BOUNDS={'g___init_begin','g___init_end','g___start_rodata','g___end_rodata',
                'g__stext','g__etext','g__sdata','g__edata','g___bss_start','g___bss_stop',
                'g__sinittext','g__einittext'}
@@ -316,6 +316,7 @@ def active_sets(payloads,kernel=False):
         yield 'data.prefix',(1,'g___end_rodata',None)
         yield STACK_SECTION,(1,'g__sdata',None)
         yield '.data',(1,None,None)
+        yield '.ref.data',(1,None,None)
         yield '.data..once',(1,None,'g__edata')
         yield 'init.prefix',(1,None,'g___init_begin')
         yield '.init.text',(1,'g__sinittext','g__einittext')

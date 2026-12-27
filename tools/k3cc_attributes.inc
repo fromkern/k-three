@@ -116,7 +116,12 @@ static void parse_attributes(function_contract *contract,bool internal_inline,in
                 else if(!strcmp(section,".ref.text")) contract->ref_text=true;
                 else if(!strcmp(section,".init.text")) contract->init_text=true;
                 else if(!strcmp(section,".init.data")) contract->init_data=true;
-                else if(!strcmp(section,".data")) contract->explicit_data=true;
+                else if(!strcmp(section,".data") || !strcmp(section,".ref.data")) {
+                    enum data_placement placement=!strcmp(section,".data") ? DATA_WRITABLE : DATA_REFERENCE;
+                    if(contract->explicit_data && contract->explicit_data!=placement)
+                        type_error("conflicting global data sections");
+                    contract->explicit_data=placement;
+                }
                 else if(!strcmp(section,".data..once")) contract->once_data=true;
                 else if(k3_class_index(section)) {
                     if(contract->sched_class) type_error("multiple scheduler class sections");

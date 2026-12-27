@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/mm/memblock.c
++++ b/mm/memblock.c
+@@ -166,9 +166,5 @@
+  * pointer will be reset to NULL at memblock_discard()
+  */
+-#ifdef __K3_NATIVE_T27__
+-static __section(".data") struct memblock_type *memblock_memory = &memblock.memory;
+-#else
+ static __refdata struct memblock_type *memblock_memory = &memblock.memory;
+-#endif
+
+ #define for_each_memblock_type(i, memblock_type, rgn)			\

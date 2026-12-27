@@ -1308,6 +1308,7 @@ static bool run_pass_file(assembler_t *as, FILE *f, const char *filepath, int pa
             if (!need_operands(as, lineno, &in, 1)) continue;
             const char *name=in.ops[0];
             if (strcmp(name,".text") && strcmp(name,".rodata") && strcmp(name,".data") && strcmp(name,".bss") &&
+                strcmp(name,".head.text") && strcmp(name,".ref.data") &&
                 strcmp(name,".ref.text") && strcmp(name,".init.text") && strcmp(name,".init.data") && strcmp(name,".data..once") &&
                 !k3_initcall_index(name) && !k3_class_index(name) && strcmp(name,".data..init_thread_info") &&
                 strcmp(name,".init.rodata") && strcmp(name,".init.setup") &&

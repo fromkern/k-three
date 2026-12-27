@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Expose native word addresses to the Linux System.map rule."""
+from pathlib import Path
+import argparse
+from k3vmlinux import nm
+
+parser = argparse.ArgumentParser(allow_abbrev=False)
+parser.add_argument('-n', required=True, action='store_true')
+parser.add_argument('kernel', type=Path)
+nm(parser.parse_args().kernel)

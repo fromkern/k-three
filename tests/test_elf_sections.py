@@ -13,6 +13,56 @@ from k3ld import link,read_object
 from k3elf import EH,SH
 ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'));VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
 class Sections(unittest.TestCase):
+    def test_vmlinux_partial_link_archive_resolution_and_rela(self):
+        from k3elf import SYM, RELA
+        from k3vmlinux import REL_FLAGS, note
+        def unit(name, source):
+            src=self.path/(name+'.c')
+            src.write_text(source)
+            obj=src.with_suffix('.o')
+            self.run_tool([ROOT/'tools/k3-linux-cc','-c','--k3-object-format=elf-sections',
+                           src,'-o',obj])
+            return obj
+
+        root=unit('root','int mid(void); int hook(void) __attribute__((weak));'
+                  'extern int table[4]; int *slot=&table[3];'
+                  'int use(void){return mid()+(hook?hook():0);}')
+        leaf=unit('leaf','int table[4]; int leaf(void){return table[0];}')
+        mid=unit('mid','int leaf(void); int mid(void){return leaf();}')
+        hook=unit('hook','int hook(void){return 5;}')
+        plain=unit('plain','int held=3;')
+        archive=self.path/'lib.a'
+        self.run_tool(['ar','rcST',archive,leaf,mid,hook])
+        out=self.path/'vmlinux.o'
+        ld=[ROOT/'tools/k3-linux-ld','-z','noexecstack','-r','-o',out,'--whole-archive',root,
+            '--no-whole-archive','--start-group',archive,plain,'--end-group']
+        self.run_tool(ld)
+        data=out.read_bytes()
+        h=EH.unpack_from(data)
+        self.assertEqual((h[1],h[7]),(1,REL_FLAGS))
+        headers=[SH.unpack_from(data,h[6]+i*SH.size) for i in range(h[12])]
+        def payload(s):
+            return data[s[4]:s[4]+s[5]]
+        names=payload(headers[h[13]])
+        sections={names[s[0]:names.index(0,s[0])].decode():s for s in headers}
+        self.assertEqual(payload(sections['.note.k3.abi']),note(3))
+        self.assertEqual(sections['.note.GNU-stack'][2],0)
+        self.assertEqual(sections['.bss'][1],8)
+        symbols=list(SYM.iter_unpack(payload(sections['.symtab'])))
+        strings=payload(sections['.strtab'])
+        indices={strings[o:strings.index(0,o)].decode():i
+                 for i,(o,b,*_) in enumerate(symbols) if b>>4}
+        for name in ('fn_use','fn_mid','fn_leaf','g_held','g_table'):
+            self.assertNotEqual(symbols[indices[name]][3],0)
+        self.assertEqual(symbols[indices['fn_hook']][1:4],(32,0,0))
+        self.assertEqual(headers[symbols[indices['g_table']][3]],sections['.bss'])
+        relas=list(RELA.iter_unpack(payload(sections['.rela.data'])))
+        self.assertIn((symbols[indices['g_slot']][4],indices['g_table'],24),
+                      [(site,info>>32,addend) for site,info,addend in relas])
+        failed=self.run_tool([*ld[:-1],root,ld[-1]],good=False)
+        self.assertIn('duplicate export',failed.stderr)
+        self.assertEqual(out.read_bytes(),data)
+
     def test_private_code_pool_observes_identity_and_relocation_targets(self):
         entry=self.path/'entry.s'
         entry.write_text('.global _start\n.extern fn_main\n_start: li r7,#2000000\ncall fn_main\nhalt\n')
@@ -1033,6 +1083,7 @@ const int e=3,f=4;
 int __attribute__((section(".init.data"))) seed=5;
 int __attribute__((section(".init.text"))) initial(void){return seed;}
 int __attribute__((section(".ref.text"))) bridge(void){return initial();}
+int * __attribute__((section(".ref.data"))) saved = &seed;
 int first(void){return a+b+c;}
 int second(void){return d+e+f;}
 """)
@@ -1043,7 +1094,7 @@ int second(void){return d+e+f;}
             native=read_object(obj)
             placement={'.text':['fn_first','fn_second'],'.ref.text':['fn_bridge'],'.data':['g_a','g_b'],
                        '.rodata':['g_e','g_f'],'.bss':['g_c','g_d'],
-                       '.init.text':['fn_initial'],'.init.data':['g_seed']}
+                       '.init.text':['fn_initial'],'.init.data':['g_seed'],'.ref.data':['g_saved']}
             self.assertCountEqual([s['name'] for s in native['sections']],placement)
             offsets={s['name']:s['offset'] for s in native['symbols']}
             for sec in native['sections']:
@@ -1143,6 +1194,8 @@ int main(void){return init()+one+two+zero;}
         self.assertIn('r0 = 42\n',result.stdout)
         for text in ['int __attribute__((section(".init.text"))) x;',
                      'int __attribute__((section(".ref.text"))) x;',
+                     'int __attribute__((section(".ref.data"))) f(void){return 1;}',
+                     'int __attribute__((section(".ref.data"),section(".data"))) x;',
                      'int __attribute__((section(".ref.text"),section(".init.text"))) f(void){return 1;}',
                      'int f(void) __attribute__((section(".init.data")));',
                      'int __attribute__((section(".unknown"))) x;']:

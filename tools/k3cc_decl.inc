@@ -374,7 +374,7 @@ static int complete_static_array(int type,size_t i)
     type_error("unterminated inferred array initializer");
     return type;
 }
-static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external,bool init_data,bool explicit_data)
+static void parse_global_variable(FILE *out,const char *name,int type,bool internal,bool external,bool init_data,enum data_placement explicit_data)
 {
     if(find_alias(name)>=0 || find_function(name)>=0 || find_enum_value(name)>=0) type_error("conflicting ordinary identifier");
     /* An extern incomplete tag needs an address/symbol, not storage layout.
@@ -397,13 +397,14 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
             type_error("aggregate storage exceeds compiler capacity");
     }
     if(index>=0) {
-        if((init_data && g_explicit_data[index]) || (explicit_data && g_init_data[index]))
+        if((explicit_data && g_explicit_data[index] && g_explicit_data[index]!=explicit_data) ||
+           (init_data && g_explicit_data[index]) || (explicit_data && g_init_data[index]))
             type_error("conflicting global data sections");
         if(!g_global_external[index] && ((init_data && !g_init_data[index]) ||
                                          (explicit_data && !g_explicit_data[index])))
             type_error("section specified after object definition");
         if(init_data) g_init_data[index]=true;
-        if(explicit_data) g_explicit_data[index]=true;
+        if(explicit_data) g_explicit_data[index]=explicit_data;
         if(g_global_internal[index] && external && !internal)
             internal=true; /* An extern declaration inherits prior internal linkage. */
         if(g_global_internal[index]!=internal)
@@ -427,7 +428,7 @@ static void parse_global_variable(FILE *out,const char *name,int type,bool inter
         snprintf(g_globals[index],MAX_IDENT,"%s",name);
     }
     if(init_data && explicit_data) type_error("conflicting global data sections");
-    g_explicit_data[index] |= explicit_data;
+    if(explicit_data) g_explicit_data[index]=explicit_data;
     if(!external && g_explicit_data[index] && !g_sections) type_error("explicit data requires sectioned output");
     g_init_data[index] |= init_data;
     if(!external && g_init_data[index] && !g_sections) type_error("init data requires sectioned output");

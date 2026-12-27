@@ -2,7 +2,7 @@
 ; Supervisor reset. Publish the vector after setting the initial stack.
 
 #include <generated/asm-offsets.h>
-.section .text
+.section .head.text
 .global start
 .extern kernel_trap_entry
 .extern g_init_stack

@@ -3,4 +3,10 @@
 """Executable entry for the native K3O linker; no host/BFD fallback."""
 from pathlib import Path
 import runpy
+import sys
+
+if '--whole-archive' in sys.argv:
+    from k3vmlinux import main
+    sys.exit(main())
+
 runpy.run_path(str(Path(__file__).resolve().with_name('k3ld.py')),run_name='__main__')

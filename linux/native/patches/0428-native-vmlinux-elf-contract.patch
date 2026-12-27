@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/Makefile
++++ b/arch/k3/Makefile
+@@ -32,4 +32,9 @@
+ # Linker script
+ KBUILD_LDS := arch/k3/kernel/vmlinux.lds
++# Translate external ELF offsets to native cells for System.map.
++ifeq ($(notdir $(LD)),k3-linux-ld)
++NM := $(dir $(LD))k3-linux-nm
++OBJCOPY := $(OBJCOPY) -I elf64-little
++endif
+
+ all: vmlinux
+--- a/arch/k3/kernel/vmlinux.lds.S
++++ b/arch/k3/kernel/vmlinux.lds.S
+@@ -6,4 +6,11 @@
+ #define K3_ROUND_UP(n) (((. + (n) - 1) / (n)) * (n))
+
++#ifdef __K3_NATIVE_T27__
++/* K3LD's cell layout includes the private code/literal pools, scheduler
++ * classes, every initcall level, the initial stack and reclaimable pages. */
++OUTPUT_ARCH(k3)
++ENTRY(start)
++K3_T27_LAYOUT_V1(K3_IMAGE_BASE, K3_PAGE_WORDS, K3_STACK_WORDS)
++#else
+ OUTPUT_ARCH(k3)
+ ENTRY(start)
+@@ -63,2 +70,3 @@
+     _end = .;
+ }
++#endif
+--- a/scripts/mod/modpost.c
++++ b/scripts/mod/modpost.c
+@@ -411,4 +411,5 @@
+ 	const char *secstrings;
+ 	unsigned int symtab_idx = ~0U, symtab_shndx_idx = ~0U;
++	bool k3_builtin = false, k3_note = false;
+
+ 	hdr = grab_file(filename, &info->size);
+@@ -461,4 +462,12 @@
+ 		fatal("%s: K3 transport requires native module sections and device-table decoding\n",
+ 		      filename);
++	/* Only the K3LD built-in ET_REL view has octet-relative addends.
++	 * An individual module would need native device-table codecs. */
++	if (hdr->e_machine == EM_NONE && hdr->e_flags == 0x4b330003) {
++		if (strcmp(filename, "vmlinux.o") || hdr->e_type != ET_REL ||
++		    hdr->e_ident[EI_CLASS] != ELFCLASS64 || target_is_big_endian)
++			fatal("%s: unsupported K3 built-in ELF context\n", filename);
++		k3_builtin = true;
++	}
+ 	hdr->e_ehsize    = TO_NATIVE(hdr->e_ehsize);
+ 	hdr->e_phentsize = TO_NATIVE(hdr->e_phentsize);
+@@ -521,4 +530,18 @@
+
+ 		secname = secstrings + sechdrs[i].sh_name;
++		if (k3_builtin && !strcmp(secname, ".note.k3.abi")) {
++			static const unsigned char abi[] = {
++				3,0,0,0, 24,0,0,0, 3,0,0,0, 'K','3',0,0,
++				3,0,0,0, 27,0,0,0, 8,0,0,0,
++				't','2','7','-','w','o','r','d','-','v','1',0,
++			};
++
++			if (k3_note || sechdrs[i].sh_type != SHT_NOTE ||
++			    sechdrs[i].sh_size != sizeof(abi) ||
++			    sizeof(abi) > info->size - sechdrs[i].sh_offset ||
++			    memcmp((void *)hdr + sechdrs[i].sh_offset, abi, sizeof(abi)))
++				fatal("%s: invalid K3 built-in ABI note\n", filename);
++			k3_note = true;
++		}
+ 		if (strcmp(secname, ".modinfo") == 0) {
+ 			if (nobits)
+@@ -554,4 +577,6 @@
+ 		}
+ 	}
++	if (k3_builtin && !k3_note)
++		fatal("%s: missing K3 built-in ABI note\n", filename);
+ 	if (!info->symtab_start)
+ 		fatal("%s has no symtab?\n", filename);
+@@ -1626,4 +1651,7 @@
+
+ 		handle_symbol(mod, &info, sym, symname);
++		if (info.hdr->e_machine == EM_NONE && info.hdr->e_flags == 0x4b330003 &&
++		    strstarts(symname, "__mod_device_table__"))
++			fatal("%s: K3 device table needs a native decoder\n", modname);
+ 		handle_moddevtable(mod, &info, sym, symname);
+ 	}

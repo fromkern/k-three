@@ -172,7 +172,8 @@ static size_t g_fragment_bytes;
 #include "k3cc_diag.inc"
 #include "k3cc_initcalls.inc"
 
-typedef struct { bool weak,no_instrument,pure,const_function,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,sched_text,noinstr_text,cpuidle_text,softirq_text,ref_text,init_text,init_data,explicit_data,once_data,retain,initial_thread,setup,init_rodata,param,modinfo,linux_notes; int sched_class,initcall,format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
+enum data_placement { DATA_DEFAULT, DATA_WRITABLE, DATA_REFERENCE };
+typedef struct { bool weak,no_instrument,pure,const_function,cold,maybe_unused,no_return,warn_unused,scan_format,alloc_result,force_inline,no_inline,sched_text,noinstr_text,cpuidle_text,softirq_text,ref_text,init_text,init_data,once_data,retain,initial_thread,setup,init_rodata,param,modinfo,linux_notes; enum data_placement explicit_data; int sched_class,initcall,format,first,alloc_count,alloc_size; unsigned nonnull; } function_contract;
 typedef struct {
     function_contract contract;
     char name[MAX_IDENT];
@@ -395,7 +396,8 @@ static int g_global_sizes[MAX_GLOBALS];
 static int g_global_types[MAX_GLOBALS];
 static int g_initcall[MAX_GLOBALS],g_sched_class[MAX_GLOBALS];
 static bool g_global_initialized[MAX_GLOBALS];
-static bool g_global_external[MAX_GLOBALS],g_init_data[MAX_GLOBALS],g_explicit_data[MAX_GLOBALS],g_once_data[MAX_GLOBALS],g_initial_thread[MAX_GLOBALS],g_param[MAX_GLOBALS],g_modinfo[MAX_GLOBALS],g_linux_notes[MAX_GLOBALS],g_setup[MAX_GLOBALS],g_init_rodata[MAX_GLOBALS];
+static enum data_placement g_explicit_data[MAX_GLOBALS];
+static bool g_global_external[MAX_GLOBALS],g_init_data[MAX_GLOBALS],g_once_data[MAX_GLOBALS],g_initial_thread[MAX_GLOBALS],g_param[MAX_GLOBALS],g_modinfo[MAX_GLOBALS],g_linux_notes[MAX_GLOBALS],g_setup[MAX_GLOBALS],g_init_rodata[MAX_GLOBALS];
 static bool g_global_is_array[MAX_GLOBALS];
 static bool g_global_weak[MAX_GLOBALS];
 static bool g_global_internal[MAX_GLOBALS],g_global_used[MAX_GLOBALS];
@@ -1612,14 +1614,15 @@ static void parse_block(FILE *out)
 /* Ordinary code, inline providers and compiler helpers already share .text.
  * A grouped data request similarly emits each storage class just once,
  * including read-only objects following a string literal pool. */
+#define SETUP_SECTION 11
 static void emit_data_section(FILE *out, int kind)
 {
-    static const char *const names[]={".rodata",".data",".bss",".init.data",".data..once",".data..init_thread_info",".init.rodata",".k3.linux.notes",".modinfo","__param",".init.setup"};
+    static const char *const names[]={".rodata",".data",".bss",".init.data",".data..once",".data..init_thread_info",".init.rodata",".k3.linux.notes",".modinfo",".ref.data","__param",".init.setup"};
     static int last=-1;
     if(g_group_data && last==kind) return;
-    fprintf(out,".section %s\n",kind<11 ? names[kind] :
-            kind<=10+K3_INITCALL_COUNT ? k3_initcall_names[kind-10] :
-            k3_class_names[kind-10-K3_INITCALL_COUNT]);
+    fprintf(out,".section %s\n",kind<=SETUP_SECTION ? names[kind] :
+            kind<=SETUP_SECTION+K3_INITCALL_COUNT ? k3_initcall_names[kind-SETUP_SECTION] :
+            k3_class_names[kind-SETUP_SECTION-K3_INITCALL_COUNT]);
     last=kind;
 }
 
@@ -1909,7 +1912,7 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
      * instruction stream is never interrupted by data words). */
     if (g_global_count > 0) {
         fprintf(out, "; --- global variables ---\n");
-        for(int section=0;section<(g_sections ? 11+K3_INITCALL_COUNT+K3_CLASS_COUNT : 1);section++)
+        for(int section=0;section<(g_sections ? SETUP_SECTION+1+K3_INITCALL_COUNT+K3_CLASS_COUNT : 1);section++)
         for (size_t g = 0; g < g_global_count; ++g) {
             if (g_global_external[g]) continue;
             if(g_sections) {
@@ -1920,10 +1923,12 @@ static void parse_program(FILE *out, const char *src, const char *basedir)
                     size_t at=g_global_init_start[g]+(size_t)i;
                     if(g_init_pool[at]!=0 || g_init_references[at][0]) zero=false;
                 }
-                int kind=g_sched_class[g] ? 10+K3_INITCALL_COUNT+g_sched_class[g] :
-                         g_initcall[g] ? 10+g_initcall[g] : g_setup[g] ? 10 : g_param[g] ? 9 :
+                int kind=g_sched_class[g] ? SETUP_SECTION+K3_INITCALL_COUNT+g_sched_class[g] :
+                         g_initcall[g] ? SETUP_SECTION+g_initcall[g] : g_setup[g] ? SETUP_SECTION :
+                         g_param[g] ? 10 : g_explicit_data[g]==DATA_REFERENCE ? 9 :
                          g_modinfo[g] ? 8 : g_linux_notes[g] ? 7 : g_init_rodata[g] ? 6 : g_initial_thread[g] ? 5 :
-                         g_once_data[g] ? 4 : g_init_data[g] ? 3 : g_explicit_data[g] ? 1 : readonly ? 0 : zero ? 2 : 1;
+                         g_once_data[g] ? 4 : g_init_data[g] ? 3 :
+                         g_explicit_data[g] ? 1 : readonly ? 0 : zero ? 2 : 1;
                 if(kind!=section) continue;
                 emit_data_section(out,kind);
             }
