@@ -20,7 +20,7 @@ WIDTH, HEIGHT = 324, 216
 PIXELS = WIDTH * HEIGHT
 
 
-def check_echo(image, token):
+def check_output(image, token, left=14):
     # Decode only the last output row, not the echoed command line.
     source = (ROOT/'linux/user/kwm_font.h').read_text()
     glyphs = re.findall(r'^    G\(([01,]+)\)', source, re.M)
@@ -30,8 +30,8 @@ def check_echo(image, token):
         for x, column in enumerate(columns + ['0']):
             for y, digit in enumerate(column.zfill(7)):
                 expected = 26 if digit == '1' else 0
-                pixel = image[(168 + y)*WIDTH + 14 + pos*6 + x]
-                require(pixel == expected, 'kbox echo output mismatch')
+                pixel = image[(168 + y)*WIDTH + left + pos*6 + x]
+                require(pixel == expected, f'terminal output mismatch for {token!r} at {pos}')
 
 
 def exercise(vm, master, frames, dest):
@@ -62,7 +62,7 @@ def exercise(vm, master, frames, dest):
     def frame(name=None):
         while len(buf) < PIXELS:
             receive()
-            require(not uart.endswith(PROMPT), 'kwm exited before present')
+            require(len(buf) >= PIXELS or not uart.endswith(PROMPT), 'kwm exited before present')
         image = bytes(buf[:PIXELS])
         del buf[:PIXELS]
         require(max(image) < 27, 'bad RGB index')
@@ -70,6 +70,12 @@ def exercise(vm, master, frames, dest):
             (dest/(name + '.rgb3')).write_bytes(image)
             shots[name] = hashlib.sha256(image).hexdigest()
         return image
+
+    def run(line, name):
+        send(line + b'\r')
+        for _ in line:
+            frame()
+        return frame(name)
 
     while not uart.endswith(PROMPT):
         receive()
@@ -86,32 +92,38 @@ def exercise(vm, master, frames, dest):
     require(set(first) == set(range(27)) and first[24 * WIDTH + 7] == 8,
             'missing palette or focused window')
     token = secrets.token_hex(3)
-    line = b'echo ' + token.encode()
-    send(line + b'\r')
-    for _ in line:
-        frame()
-    output = frame('command')
+    output = run(b'echo ' + token.encode(), 'command')
     require(output != first, 'command produced no visible changes')
-    check_echo(output, token)
+    check_output(output, token)
+    check_output(run(b'uname -sr', 'kernel'), 'Linux 6.18.67')
     send(b'\x1b\r')
     tiled = frame('tiles')
     require(tiled[24 * WIDTH + 165] == 8 and tiled[24 * WIDTH + 7] == 13,
             'new window not active')
+    run(b'cd /etc', None)
+    check_output(run(b'pwd', 'directory'), '/etc', left=172)
     send(b'\x1b\t')
     focused = frame('focused')
     require(focused[24 * WIDTH + 165] == 13 and focused[24 * WIDTH + 7] == 8,
             'focus did not change')
+    check_output(run(b'pwd', 'paths'), '/ ')
     send(b'\x1bf')
     floating = frame('float')
     require(floating[29 * WIDTH + 13] == 8, 'layout switch failed')
-    send(b'\x1bM023036\x1bR055060')
+    send(b'\x1bM023032\x1bR055056')
     frame()
     moved = frame('drag')
     require(moved[53 * WIDTH + 45] == 8 and moved[29 * WIDTH + 13] == 4,
             'title drag did not move window')
     send(b'\x1bq')
     frame()
-    send(b'\x1bq')
+    # A cancelled click must leave the window up. The final release
+    # must reach KWM before the parent gets the console back.
+    send(b'\x1bM296062\x1bR224102')
+    frame()
+    require(frame()[57 * WIDTH + 91] == 8, 'release outside close button closed the window')
+    send(b'\x1bM296062\x1bR296062')
+    frame()
     require(not any(frame('closed')), 'closing left stale pixels')
     while not uart.endswith(PROMPT):
         receive()
@@ -123,6 +135,32 @@ def exercise(vm, master, frames, dest):
     send(b'\x1d')
     require(vm.wait(timeout=10) == 130, 'unexpected VM exit')
     return dict(frames=shots, token=token)
+
+
+def verify_trace(trace, pcs):
+    """User PCs can also be fetched in the PID 1 or kbox address space."""
+    hits = {}
+    for name, pc in pcs.items():
+        mode = 'user' if name == 'fn_kwm_run' else 'kernel'
+        pattern = rf'^fetched=(\d+) pc={pc} .*after_asid=(\d+) after_mode={mode}'
+        events = [(int(step), int(asid)) for step, asid in re.findall(pattern, trace, re.M)]
+        require(events and all((asid > 0) == (mode == 'user') for _, asid in events), name)
+        hits[name] = events
+    execs = hits['fn_sys_execve']
+    require(len(execs) >= 4 and len(hits['fn_release_task']) >= 4,
+            'missing KWM or kbox child lifecycle')
+    # The first exec is --check. After the second exec KWM queries the
+    # geometry, enters kwm_run and submits its first rectangle batch.
+    start, end = execs[1][0], execs[2][0]
+    queries = [step for step, _ in hits['fn_k3fb_ioctl'] if start < step < end]
+    draws = [step for step, _ in hits['fn_k3fb_rects'] if start < step < end]
+    require(len(queries) >= 2 and draws and queries[1] < draws[0],
+            'missing desktop probe or first draw')
+    entry = [(step, asid) for step, asid in hits['fn_kwm_run'] if queries[0] < step < queries[1]]
+    require(len(entry) == 1, 'missing or ambiguous KWM user entry')
+    hits['fn_kwm_run'] = entry
+    return dict(visits={name: len(events) for name, events in hits.items()},
+                kwm_first_fetch=entry[0][0], kwm_asid=entry[0][1])
 
 
 def main():
@@ -179,17 +217,9 @@ def main():
     finally:
         for fd in (master, slave, frames, sink):
             os.close(fd)
-    visits = {}
-    for name, pc in pcs.items():
-        mode = 'user' if name == 'fn_kwm_run' else 'kernel'
-        pattern = rf' pc={pc} .*after_asid=(\d+) after_mode={mode}'
-        hits = re.findall(pattern, trace.read_text())
-        require(hits and all((int(i) > 0) == (mode == 'user') for i in hits), name)
-        visits[name] = len(hits)
-    require(visits['fn_sys_execve'] >= 3 and visits['fn_release_task'] >= 3,
-            'missing KWM or kbox child lifecycle')
+    result.update(verify_trace(trace.read_text(), pcs))
     require(hashes() == original, 'inputs changed during execution')
-    result.update(sha256=original, trace_pcs=pcs, visits=visits)
+    result.update(sha256=original, trace_pcs=pcs)
     (dest/'execution.json').write_text(json.dumps(result, indent=2)+'\n')
     print('PASS: T27 framebuffer, child command, tiling, focus, drag and shell return')
 

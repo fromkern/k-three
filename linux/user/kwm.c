@@ -209,7 +209,7 @@ static void layout(int floating)
 {
     int i;
     desk.floating = floating;
-    desk.drag = 0;
+    desk.pressed = 0;
     if (floating) {
         for (i = 0; i < 2; i++) {
             struct terminal_window *t = &desk.term[i];
@@ -228,7 +228,9 @@ static void open_window(void)
     if (desk.count == 2)
         return;
     tr_memset((char *)t, 0, sizeof(*t));
-    if (tr_getcwd(t->path, sizeof(t->path)) < 0)
+    if (desk.count)
+        tr_strcpy_checked(t->path, sizeof(t->path), desk.term[desk.focus].path);
+    else if (tr_getcwd(t->path, sizeof(t->path)) < 0)
         tr_strcpy_checked(t->path, sizeof(t->path), "/");
     t->visible = 1;
     desk.focus = id;
@@ -242,7 +244,7 @@ static void close_window(void)
 {
     desk.term[desk.focus].visible = 0;
     desk.focus = 1 - desk.focus;
-    desk.drag = 0;
+    desk.pressed = 0;
     desk.count--;
 }
 
@@ -268,18 +270,29 @@ static int coordinate(void)
     return n;
 }
 
+static int close_hit(struct terminal_window *t, int x, int y)
+{
+    return x >= t->x + t->w - 17 && x < t->x + t->w &&
+           y >= t->y && y < t->y + 15;
+}
+
 static void mouse(int release)
 {
     int x = coordinate(), y = coordinate(), i;
+    int pressed = desk.pressed;
+    desk.pressed = 0;
     if (x < 0 || x >= 324 || y < 0 || y >= 216)
         return;
     if (release) {
-        if (desk.drag) {
-            struct terminal_window *t = &desk.term[desk.focus];
-            int nx = x - desk.drag + 1;
+        struct terminal_window *t = &desk.term[desk.focus];
+        /* Consume the entire click before returning the UART to ksh. */
+        if (pressed == -1 && close_hit(t, x, y))
+            close_window();
+        else if (pressed == 1) {
+            int nx = x - desk.grab_x;
+            int ny = y - desk.grab_y;
             t->x = nx < 0 ? 0 : nx > 322 - t->w ? 322 - t->w : nx;
-            t->y = y < 24 ? 17 : y > 206 - t->h ? 199 - t->h : y - 7;
-            desk.drag = 0;
+            t->y = ny < 17 ? 17 : ny > 199 - t->h ? 199 - t->h : ny;
         }
         return;
     }
@@ -290,10 +303,13 @@ static void mouse(int release)
             y >= t->y && y < t->y + t->h) {
             desk.focus = id;
             if (y < t->y + 15) {
-                if (x >= t->x + t->w - 17)
-                    close_window();
-                else if (desk.floating)
-                    desk.drag = x - t->x + 1;
+                if (close_hit(t, x, y))
+                    desk.pressed = -1;
+                else if (desk.floating) {
+                    desk.pressed = 1;
+                    desk.grab_x = x - t->x;
+                    desk.grab_y = y - t->y;
+                }
             }
             break;
         }
@@ -311,6 +327,8 @@ int kwm_run(char **envp)
             break;
         if (c == 27) {
             c = key();
+            if (c != 'R')
+                desk.pressed = 0;
             if (c == 'q')
                 close_window();
             else if (c == 'f')

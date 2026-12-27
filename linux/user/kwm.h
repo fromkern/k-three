@@ -17,7 +17,8 @@ struct terminal_window {
     char path[256];
 };
 struct desktop {
-    int fd, failed, focus, floating, count, drag;
+    int fd, failed, focus, floating, count;
+    int pressed, grab_x, grab_y;
     struct k3fb_batch batch;
     struct terminal_window term[2];
 };
