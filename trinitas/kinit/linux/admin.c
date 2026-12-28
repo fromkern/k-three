@@ -244,14 +244,12 @@ int km_unsupported(const char *verb)
         same(verb, "hybrid-sleep") || same(verb, "suspend-then-hibernate"))
         return km_error("K3 has no sleep or hibernation backend");
     if (same(verb, "service-log-level") || same(verb, "service-log-target") ||
-        same(verb, "service-watchdogs") || same(verb, "reload"))
-        return km_error("no service reload, logging or watchdog protocol");
+        same(verb, "service-watchdogs"))
+        return km_error("no service logging or watchdog protocol");
     if (same(verb, "kexec") || same(verb, "exit") || same(verb, "soft-reboot") ||
         same(verb, "daemon-reexec"))
         return km_error("cannot replace the running system manager or kernel");
     if (same(verb, "list-machines")) return km_error("no machine registry");
-    if (same(verb, "edit") || same(verb, "revert"))
-        return km_error("no unit editor or drop-in overlay");
     if (same(verb, "enqueue-marked")) return km_error("no marking interface");
     return -1;
 }
@@ -261,12 +259,12 @@ void km_help(void)
     km_text("Trinitas kinit | systemctl or kctl [--now] VERB [UNIT]\n"
             "list-units list-unit-files list-dependencies list-jobs cancel whoami\n"
             "status show cat is-active is-failed is-enabled is-system-running\n"
-            "start stop restart try-restart reload-or-restart try-reload-or-restart\n"
+            "start stop restart reload try-restart reload-or-restart try-reload-or-restart\n"
             "kill freeze thaw reset-failed enable disable reenable preset preset-all\n"
-            "mask unmask link add-wants add-requires daemon-reload set-property clean\n"
+            "mask unmask link edit revert add-wants add-requires daemon-reload set-property clean\n"
             "get-default set-default default isolate rescue emergency\n"
             "show-environment set-environment unset-environment import-environment\n"
             "log-level log-target logs halt poweroff reboot\n"
             "journalctl [-u UNIT] | systemd-cat < FILE | systemd-analyze [time|verify]\n"
-            "systemd-run --unit=NAME /path [args] | hostnamectl | timedatectl\n");
+            "systemd-run --unit=NAME /path [args] | hostnamectl | timedatectl | shutdown\n");
 }

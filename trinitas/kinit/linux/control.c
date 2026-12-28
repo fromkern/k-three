@@ -65,7 +65,9 @@ static void status(int i, int detailed)
             km_text("\nTimeoutStopMS="); km_number(u->life.policy.stop_timeout);
         }
         km_text("\nFragmentPath="); km_text(manager.path[i]);
+        if (km_override[i][0]) km_text("\nRuntimeOverride=yes");
         km_text("\nExecStart="); km_text(km_units[i].exec);
+        if (km_reload[i][0]) { km_text("\nExecReload="); km_text(km_reload[i]); }
     } else {
         name(i); km_text(" "); km_text(active_state(i));
         if (u->life.pid) { km_text(" PID="); km_number(u->life.pid); }
@@ -99,7 +101,7 @@ static int unit_action(const char *verb, int i)
     if (same(verb, "show")) { status(i, 1); return 0; }
     if (same(verb, "cat")) {
         if (!manager.path[i][0]) return km_error("no unit file for a transient service");
-        if (km_read(manager.path[i]) < 0) return km_error("cannot read unit");
+        if (km_read_unit(i) < 0) return km_error("cannot read unit");
         km_text(km_file); return 0;
     }
     if (same(verb, "is-active") || same(verb, "is-failed")) {
@@ -125,10 +127,14 @@ static int unit_action(const char *verb, int i)
     }
     if (same(verb, "start")) return km_start(i, 0);
     if (same(verb, "stop")) return km_stop(i);
+    if (same(verb, "reload")) return km_reload_unit(i);
     if (same(verb, "restart") || same(verb, "try-restart") ||
         same(verb, "reload-or-restart") || same(verb, "try-reload-or-restart")) {
         if (state->masked) return km_error("unit masked");
         if (!tr_strncmp(verb, "try-", 4) && !km_active(i)) return 0;
+        if (km_active(i) && km_reload[i][0] &&
+            (same(verb, "reload-or-restart") || same(verb, "try-reload-or-restart")))
+            return km_reload_unit(i);
         if (km_stop(i)) return 2;
         return km_start(i, 0);
     }
@@ -182,6 +188,15 @@ int km_dispatch(void)
         if (argc == 3 && (same(verb, "-u") || same(verb, "--unit"))) return journal(arg);
         return km_error("usage: journalctl [-b | -u UNIT]");
     }
+    if (same(tool, "shutdown")) {
+        if (argc == 2 && same(verb, "now")) manager.power = KM_POWEROFF;
+        else if (argc == 3 && same(arg, "now") && same(verb, "-r")) manager.power = KM_REBOOT;
+        else if (argc == 3 && same(arg, "now") && same(verb, "-H")) manager.power = KM_HALT;
+        else if (argc == 3 && same(arg, "now") && (same(verb, "-P") || same(verb, "-h")))
+            manager.power = KM_POWEROFF;
+        else return km_error("usage: shutdown [-r|-H|-P|-h] now");
+        return 0;
+    }
     if (same(tool, "systemctl") || same(tool, "kctl")) {
         if (argc == 1) { verb = "list-units"; argc = 2; }
     } else if (argc == 1 && (same(tool, "halt") || same(tool, "poweroff") || same(tool, "reboot"))) {
@@ -215,6 +230,8 @@ int km_dispatch(void)
         km_help(); return 0;
     }
     if (argc == 2 && same(verb, "--version")) { km_text("Trinitas kinit T27\n"); return 0; }
+    if (argc == KC_ARGS && same(verb, "edit")) return km_edit(km_lookup(arg), 0);
+    if (argc == 3 && same(verb, "revert")) return km_edit(km_lookup(arg), 1);
     if (argc == 3 && same(verb, "link")) return km_link(arg);
     if (argc == 4 && (same(verb, "add-wants") || same(verb, "add-requires")))
         return km_edge(km_lookup(arg), km_lookup(q->argv[3]), same(verb, "add-requires"));

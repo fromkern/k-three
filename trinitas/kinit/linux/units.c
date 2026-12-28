@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include "manager.h"
 
-int km_read(const char *path)
+static int km_read(const char *path)
 {
     long fd = tr_open(path, TR_O_NOFOLLOW, 0);
     long n = 0, got;
@@ -15,6 +15,39 @@ int km_read(const char *path)
     if (got < 0 || n >= (long)sizeof(km_file)) return -1;
     km_file[n] = 0;
     return n;
+}
+
+int km_read_unit(int index)
+{
+    const char *override = km_override[index];
+    if (!*override) return km_read(manager.path[index]);
+    if (tr_strcpy_checked(km_file, sizeof(km_file), override)) return -1;
+    return tr_strlen(km_file);
+}
+
+/* The installed file remains immutable. Only publish an override if the
+ * complete graph validates. A rejected edit also preserves the prior text. */
+int km_edit(int i, int revert)
+{
+    char saved[KM_OVERRIDE];
+    char *dest;
+    int n = 0, j;
+    if (i < 0 || i == manager.console || !manager.path[i][0])
+        return km_error("expected an installed, non-console unit");
+    dest = km_override[i];
+    tr_strcpy_checked(saved, sizeof(saved), dest);
+    if (!revert) {
+        for (j = 3; j < KC_ARGS; j++) {
+            int count = tr_strlen(manager.input.argv[j]);
+            tr_memcpy(dest + n, manager.input.argv[j], count);
+            n += count;
+        }
+        if (!n) return km_error("empty override");
+    }
+    dest[n] = 0;
+    if (!km_load(0)) return 0;
+    tr_strcpy_checked(dest, KM_OVERRIDE, saved);
+    return 2;
 }
 
 static int catalog(void)
@@ -79,9 +112,9 @@ int km_load(int initial)
             unit->enabled = 1;
             continue;
         }
-        n = km_read(manager.path[i]);
+        n = km_read_unit(i);
         if (n < 0) return km_error(manager.path[i]);
-        if (km_parse(manager.path[i], km_file, n, unit, km_pending[i], &error)) {
+        if (km_parse(manager.path[i], km_file, n, unit, km_pending[i], km_pending_reload[i], &error)) {
             km_text(manager.path[i]); km_text(":"); km_number(error.line); km_text(" ");
             return km_error(error.message);
         }
@@ -111,7 +144,10 @@ int km_load(int initial)
         struct km_state *state = &manager.state[i];
         struct ki_service *unit = &km_units[i];
         manager.order[i] = order[i];
-        tr_strcpy_checked(km_description[i], KM_DESCRIPTION, km_pending[i]);
+        if (manager.path[i][0]) {
+            tr_strcpy_checked(km_description[i], KM_DESCRIPTION, km_pending[i]);
+            tr_strcpy_checked(km_reload[i], KC_TEXT, km_pending_reload[i]);
+        }
         *unit = km_staging[i];
         unit->enabled = defaults[i];
         policy(&checked, unit);

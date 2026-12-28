@@ -13,6 +13,7 @@
 #define KM_ENV 16
 #define KM_UNIT_TEXT 2187
 #define KM_DESCRIPTION 128
+#define KM_OVERRIDE ((KC_ARGS - 3) * (KC_TEXT - 1) + 1)
 #define KM_PATH 96
 #define KM_EINTR 4
 #define KM_EAGAIN 11
@@ -49,9 +50,13 @@ extern struct ki_service km_units[], km_staging[];
 extern struct ki_logger km_journal;
 extern struct kc_reply km_output;
 extern char km_file[6561];
+extern char km_override[KM_MAX][KM_OVERRIDE];
+extern char km_reload[KM_MAX][KC_TEXT], km_pending_reload[KM_MAX][KC_TEXT];
+int km_hook(const char *exec, struct ki_service *hook, struct ki_config_error *err);
+int km_reload_unit(int index);
 extern char km_description[KM_MAX][KM_DESCRIPTION], km_pending[KM_MAX][KM_DESCRIPTION];
 int km_parse(const char *path, char *text, int size, struct ki_service *unit,
-             char *description, struct ki_config_error *err);
+             char *description, char *reload, struct ki_config_error *err);
 
 long km_now(void);
 void km_console(const char *text);
@@ -59,7 +64,8 @@ void km_log(int index, int severity, const char *event, long value);
 void km_text(const char *s);
 void km_number(long n);
 int km_error(const char *s);
-int km_read(const char *path);
+int km_read_unit(int index);
+int km_edit(int index, int revert);
 int km_load(int initial);
 int km_link(const char *path);
 int km_run(const struct kc_request *q);

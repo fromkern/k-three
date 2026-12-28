@@ -38,13 +38,22 @@ static int dependencies(char *dest, int *n, char *value)
     return 0;
 }
 
+int km_hook(const char *exec, struct ki_service *hook, struct ki_config_error *err)
+{
+    char text[KM_UNIT_TEXT];
+    int at = 0;
+    if (append(text, &at, "[Service]\nName=reload\nExec=") || append(text, &at, exec))
+        return syntax(err, 0, "reload command too long");
+    return ki_parse_service(text, at, hook, err);
+}
+
 int km_parse(const char *path, char *text, int size, struct ki_service *unit,
-             char *description, struct ki_config_error *err)
+             char *description, char *reload, struct ki_config_error *err)
 {
     char normalized[KM_UNIT_TEXT], name[KI_NAME_CAP];
     int pos = 0, section = 0, n = 0, line = 0, installed = 0, length;
     const char *base = path;
-    description[0] = 0;
+    description[0] = reload[0] = 0;
     for (int i = 0; i < size; i++)
         if (!text[i]) return syntax(err, 0, "embedded NUL");
     while (pos < size) {
@@ -85,6 +94,10 @@ int km_parse(const char *path, char *text, int size, struct ki_service *unit,
         } else if (section == 1 && (same(key, "After") || same(key, "Requires") || same(key, "Wants"))) {
             if (append(normalized, &n, key) || append(normalized, &n, "=") ||
                 dependencies(normalized, &n, value) || append(normalized, &n, "\n")) goto large;
+        } else if (section == 2 && same(key, "ExecReload")) {
+            if (reload[0] || !*value || tr_strcpy_checked(reload, KC_TEXT, value) ||
+                km_hook(reload, unit, err))
+                return syntax(err, line, "invalid or duplicate ExecReload");
         } else if (section == 2 && (same(key, "ExecStart") || same(key, "Type") || same(key, "Restart"))) {
             if (append(normalized, &n, same(key, "ExecStart") ? "Exec" : key) ||
                 append(normalized, &n, "=") || append(normalized, &n, value) ||
@@ -96,6 +109,8 @@ int km_parse(const char *path, char *text, int size, struct ki_service *unit,
     if (!section) return ki_parse_service(text, size, unit, err);
     if (!installed) return syntax(err, line, "expected WantedBy=multi-user.target");
     if (ki_parse_service(normalized, n, unit, err)) return -1;
+    if (reload[0] && unit->type != KI_SIMPLE)
+        return syntax(err, line, "ExecReload requires a simple service");
     if (unit->type == KI_TARGET) return syntax(err, line, "invalid service type");
     return 0;
 large:

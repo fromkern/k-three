@@ -7,7 +7,7 @@ int kc_command(const char *word)
 {
     return is(word, "kctl") || is(word, "systemctl") || is(word, "journalctl") ||
            is(word, "systemd-analyze") || is(word, "systemd-cat") || is(word, "systemd-run") ||
-           is(word, "poweroff") || is(word, "halt") || is(word, "reboot") ||
+           is(word, "shutdown") || is(word, "poweroff") || is(word, "halt") || is(word, "reboot") ||
            is(word, "hostnamectl") || is(word, "timedatectl");
 }
 
@@ -59,10 +59,45 @@ static int exchange(int argc, char **argv, char **envp, const struct tr_io *io)
     return error ? 1 : head[0];
 }
 
+static int edit(int argc, char **argv, char **envp, const struct tr_io *io)
+{
+    char body[KC_ARGS - 3][KC_TEXT], *args[KC_ARGS];
+    int i, n = 0, full = 0, input = 0;
+    args[0] = argv[0];
+    args[1] = argv[1];
+    args[2] = 0;
+    for (i = 2; i < argc; i++) {
+        if (is(argv[i], "--full")) full++;
+        else if (is(argv[i], "--stdin")) input++;
+        else args[2] = argv[i];
+    }
+    if (argc != 5 || full != 1 || input != 1 || !args[2])
+        return fail(io, "usage: systemctl edit --full --stdin UNIT < FILE\n");
+    for (i = 0; i < KC_ARGS - 3; i++) {
+        body[i][0] = 0;
+        args[i + 3] = body[i];
+    }
+    for (;;) {
+        char c;
+        long got = tr_read(io, 0, &c, 1);
+        if (got < 0) return fail(io, "edit: error reading unit\n");
+        if (!got) break;
+        if (!c || n >= (KC_ARGS - 3) * (KC_TEXT - 1))
+            return fail(io, "edit: NUL or oversized unit\n");
+        i = n / (KC_TEXT - 1);
+        body[i][n % (KC_TEXT - 1)] = c;
+        body[i][n % (KC_TEXT - 1) + 1] = 0;
+        n++;
+    }
+    return exchange(KC_ARGS, args, envp, io);
+}
+
 int kc_run(int argc, char **argv, char **envp, const struct tr_io *io)
 {
     char line[KC_TEXT], *args[2];
     int n = 0;
+    if (argc > 1 && (is(argv[0], "kctl") || is(argv[0], "systemctl")) && is(argv[1], "edit"))
+        return edit(argc, argv, envp, io);
     if (!is(argv[0], "systemd-cat")) return exchange(argc, argv, envp, io);
     if (argc != 1) return fail(io, "usage: systemd-cat < FILE\n");
     args[0] = argv[0];

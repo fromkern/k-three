@@ -60,10 +60,9 @@ struct launch {
     int gate[2], error[2], request[2], reply[2];
 };
 
-static void child(int i, struct launch *f)
+static void child(int i, struct launch *f, struct ki_service *unit)
 {
     char *argv[KI_MAX_ARGS + 1], *envp[KM_ENV + 1];
-    struct ki_service *unit = &km_units[i];
     long result;
     int j, gate;
     close_fd(f->error[0]);
@@ -102,7 +101,7 @@ static void restore_console(void)
 /* With the initial standard descriptors only, the console pipe ends are
  * 7..10, gate 5..6 and error 3..4. Duplicate the request writer onto
  * the unused reply writer in the child before installing its reader. */
-static long launch(int i)
+static long launch(int i, struct ki_service *unit)
 {
     struct launch f;
     long pid, r, error;
@@ -120,7 +119,7 @@ static long launch(int i)
         if (r < 0) goto done;
     }
     pid = tr_syscall(__NR_fork, 0, 0, 0);
-    if (!pid) child(i, &f);
+    if (!pid) child(i, &f, unit);
     r = pid;
     if (pid < 0) goto done;
     close_fd(f.error[1]); f.error[1] = -1;
@@ -153,6 +152,35 @@ done:
     return r;
 }
 
+/* ExecReload is a separate, synchronous process. It cannot inherit the
+ * control pipes, own the UART, or replace the supervised process group. */
+int km_reload_unit(int i)
+{
+    struct ki_service hook;
+    struct ki_config_error error;
+    long pid, r, began;
+    int status;
+    if (!km_active(i) || !km_reload[i][0]) return km_error("active ExecReload hook required");
+    if (km_hook(km_reload[i], &hook, &error)) return km_error(error.message);
+    pid = launch(-1, &hook);
+    if (pid < 0) return km_error("cannot launch ExecReload");
+    began = km_now();
+    for (;;) {
+        r = wait_child(pid, &status, NOHANG);
+        if (r == pid) break;
+        if (r < 0) return km_error("ExecReload wait failed");
+        if (km_units[i].start_timeout && km_now() - began >= km_units[i].start_timeout) {
+            tr_syscall(__NR_kill, -pid, KM_KILL, 0);
+            wait_child(pid, &status, 0);
+            return km_error("ExecReload timed out");
+        }
+        tr_syscall(__NR_sched_yield, 0, 0, 0);
+    }
+    km_log(i, status ? KI_LOG_WARN : KI_LOG_INFO, "reload wait status", status);
+    if (status) return km_error("ExecReload failed");
+    return 0;
+}
+
 int km_signal(int i, int sig)
 {
     long pid = manager.state[i].life.pid;
@@ -167,7 +195,7 @@ static int perform(int i, int action)
     struct km_state *state = &manager.state[i];
     long result;
     if (action == KI_ACTION_SPAWN) {
-        result = launch(i);
+        result = launch(i, &km_units[i]);
         if (ki_life_spawn_result(&state->life, result, km_now()) < 0) return -1;
         km_log(i, result > 0 ? KI_LOG_INFO : KI_LOG_ERROR,
                result > 0 ? "started PID" : "launch failed", result);
