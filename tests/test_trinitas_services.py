@@ -24,12 +24,12 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def exercise(vm, master, log, overrides):
+def exercise(vm, master, log, profile):
     deadline = time.monotonic() + 600
 
-    def receive(shutdown=False):
+    def receive(shutdown=False, suffix=PROMPT):
         text = bytearray()
-        while shutdown or not text.endswith(PROMPT):
+        while shutdown or not text.endswith(suffix):
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([vm.stdout], [], [], remaining)[0]:
                 raise TimeoutError(f'UART stalled at {text[-200:]!r}')
@@ -42,7 +42,7 @@ def exercise(vm, master, log, overrides):
             log.flush()
             for bad in (b'Kernel panic', b'WARNING: CPU:', b'BUG:', b'supervisor failure'):
                 require(bad not in text, str(text[-500:]))
-        return bytes(text) if shutdown else bytes(text[:-len(PROMPT)])
+        return bytes(text) if shutdown else bytes(text[:-len(suffix)])
 
     def run(line, pattern=None):
         os.write(master, line.encode() + b'\r')
@@ -63,41 +63,159 @@ def exercise(vm, master, log, overrides):
     shell = int(run('pid'))
     require(shell > 1 and f'Trinitas ksh (PID {shell})'.encode() in boot, 'no child shell')
     run('kctl status console', f'console.service active PID={shell}\n'.encode())
-    run('run pid', rb'pid=\d+ ppid=' + str(shell).encode() + b'\n')
-    run('kctl whoami', b'console.service\n')
-    run('kctl get-default', b'multi-user.target\n')
-    run('kctl list-dependencies graphical.target', rb'.*console\.service\n.*kwm\.service\n.*graphical\.target\n')
-    run('kctl is-system-running', b'running\n')
-    run('kanalyze time', rb'kinit entered at \d+ ms, default target reached at \d+ ms, userspace \d+ ms\n')
-    ok('kanalyze verify')
-    print('Linux, PID 1, child shell, delegated job control and IPC verified', flush=True)
 
-    # Burst reads must leave the next input in the UART for the actual
-    # foreground consumer, even when host input arrives in a single write.
-    for burst, expected in (
-            (b'echo editX\x7fed\r', b'edited\n'),
-            (b'wc\r\na b\r\n\x04', b'1 2 4\n'),
-            (b'cat\r\x03', b'^C\n')):
-        require(os.write(master, burst) == len(burst), 'short input burst')
-        require(receive().partition(b'\n')[2] == expected, f'wrong output for {burst!r}')
-    run('echo $?', b'130\n')
-    burst_line = 'a' * 63 + ' ' + 'b' * 63
-    run('echo ' + burst_line, burst_line.encode() + b'\n')
-    if overrides:
-        os.write(master, b'run cat\rchild input\n\x04')
-        require(receive() == b'run cat\nchild input\n', 'foreground process lost UART input')
-        check_commands(run)
-        check_overrides(run, ok)
+    if profile == 'activation':
+        check_activation(run, ok)
+    elif profile == 'watchdog':
+        check_watchdog(run, ok, receive)
+    elif profile in ('reexec', 'soft-reboot'):
+        ok('kctl set-environment SESSION=before')
+        if profile == 'reexec':
+            ok('kctl start kstatd')
+            status = run('kctl status kstatd', rb'kstatd\.service active PID=\d+\n')
+            ok('kctl daemon-reexec')
+            run('kctl show-environment', b'SESSION=before\n')
+            require(int(run('pid')) == shell and run('kctl status kstatd') == status,
+                    'a supervised PID changed across manager exec')
+            run('kctl service-log-level kstatd', b'info\n')
+            require(b'kinit: reexecuted PID 1\n' in run('journalctl'), 'missing reexec event')
+            ok('kctl stop kstatd')
+        else:
+            run('kctl soft-reboot', rb'Trinitas kinit \(PID 1\)\nTrinitas ksh \(PID \d+\)\n')
+            require(int(run('pid')) != shell, 'soft reboot kept the same shell')
+            run('kctl show-environment', b'')
+        run('kctl whoami', b'console.service\n')
     else:
-        check_services(run, ok)
-    run('exit', rb'Trinitas ksh \(PID \d+\)\n')
-    new_shell = int(run('pid'))
-    require(new_shell > 1 and new_shell != shell, 'missing supervised shell restart')
-    run('kctl status console', f'console.service active PID={new_shell}\n'.encode())
-    os.write(master, b'kctl halt\r')
+        run('run pid', rb'pid=\d+ ppid=' + str(shell).encode() + b'\n')
+        run('kctl whoami', b'console.service\n')
+        run('kctl get-default', b'multi-user.target\n')
+        run('kctl list-dependencies graphical.target', rb'.*console\.service\n.*kwm\.service\n.*graphical\.target\n')
+        run('kctl is-system-running', b'running\n')
+        run('kanalyze time', rb'kinit entered at \d+ ms, default target reached at \d+ ms, userspace \d+ ms\n')
+        ok('kanalyze verify')
+        print('Linux, PID 1, child shell, delegated job control and IPC verified', flush=True)
+
+        # Burst reads must leave the next input in the UART for the actual
+        # foreground consumer, even when host input arrives in a single write.
+        for burst, expected in (
+                (b'echo editX\x7fed\r', b'edited\n'),
+                (b'wc\r\na b\r\n\x04', b'1 2 4\n'),
+                (b'cat\r\x03', b'^C\n')):
+            require(os.write(master, burst) == len(burst), 'short input burst')
+            require(receive().partition(b'\n')[2] == expected, f'wrong output for {burst!r}')
+        run('echo $?', b'130\n')
+        burst_line = 'a' * 63 + ' ' + 'b' * 63
+        run('echo ' + burst_line, burst_line.encode() + b'\n')
+        if profile == 'management':
+            check_management(run, ok)
+        elif profile == 'overrides':
+            os.write(master, b'run cat\rchild input\n\x04')
+            require(receive() == b'run cat\nchild input\n', 'foreground process lost UART input')
+            check_commands(run)
+            check_overrides(run, ok)
+        else:
+            check_services(run, ok)
+
+    if profile not in ('reexec', 'soft-reboot'):
+        run('exit', rb'Trinitas ksh \(PID \d+\)\n')
+        new_shell = int(run('pid'))
+        require(new_shell > 1 and new_shell != shell, 'missing supervised shell restart')
+        run('kctl status console', f'console.service active PID={new_shell}\n'.encode())
+    os.write(master, b'kctl exit\r' if profile == 'management' else b'kctl halt\r')
     shutdown = receive(True)
     require(vm.wait(timeout=10) == 0 and b'status=halted' in shutdown,
             f'halt failed: {shutdown[-200:]!r}')
+
+
+def check_activation(run, ok):
+    def clock_ms():
+        reply = run('ktimectl status', rb'.*Monotonic \(ms\): \d+\n')
+        return int(reply.rsplit(b' ', 1)[1])
+
+    def wait_until(due):
+        # Commands take a variable number of guest ticks. Let an actual child
+        # run until the poll is due, without relying on host sleep or VM speed.
+        while clock_ms() < due:
+            run('run pid', rb'pid=\d+ ppid=\d+\n')
+
+    ok("echo '[Timer]' > /tmp/environment.timer")
+    ok('echo OnActiveSec=100ms >> /tmp/environment.timer')
+    ok('kctl link /tmp/environment.timer')
+    run('kctl list-timers --all', rb'environment\.timer inactive -> environment\.service\n')
+    ok('kctl start environment.timer')
+    waiting = run('kctl list-timers', rb'environment\.timer waiting due ms=\d+ -> environment\.service\n')
+    deadline = int(waiting.split(b'=')[1].split()[0])
+    ok("echo '[Path]' > /tmp/environment.path")
+    ok('echo PathExists=/tmp/trigger >> /tmp/environment.path')
+    ok('kctl link /tmp/environment.path')
+    wait_until(deadline)
+    elapsed = run('kctl list-timers', rb'environment\.timer elapsed last ms=\d+ -> environment\.service\n')
+    require(int(elapsed.split(b'=')[1].split()[0]) >= deadline, 'timer fired early')
+    run('kctl is-active environment', b'active\n')
+    ok('kctl stop environment')
+    ok('kctl start environment.path')
+    run('kctl list-paths', rb'environment\.path waiting PathExists=/tmp/trigger -> environment\.service\n')
+    run('kctl is-active environment', b'inactive\n')
+    ok('touch /tmp/trigger')
+    wait_until(clock_ms() + 100)
+    run('kctl is-active environment', b'active\n')
+    run('kctl list-paths', rb'environment\.path waiting PathExists=/tmp/trigger last ms=\d+ -> environment\.service\n')
+    require(run('journalctl -u environment').count(b'exit status 0\n') == 2, 'wrong activation count')
+    ok('kctl stop environment.path')
+    run('kctl list-paths', b'')
+    print('Monotonic timer and statx path activation verified', flush=True)
+
+
+def check_watchdog(run, ok, receive):
+    ok('kctl service-watchdogs no')
+    ok('kctl start kstatd')
+    first = run('kctl status kstatd', rb'kstatd\.service active PID=\d+\n')
+    pid = first.split(b'=')[1].strip()
+    ok('kctl set-property kstatd RestartUSec=0')
+    ok('kctl set-property kstatd WatchdogUSec=300000')
+    ok('kctl freeze kstatd')
+    run('kctl status kstatd', rb'kstatd\.service active PID=' + pid + rb' stopped\n')
+    ok('kctl service-watchdogs yes')
+    alarm = b'kstatd: watchdog timeout PID ' + pid + b'\n'
+    require(not receive(suffix=alarm), 'unexpected watchdog output')
+    ok('kctl service-watchdogs no')
+    run('run pid', rb'pid=\d+ ppid=\d+\n')
+    second = run('kctl status kstatd', rb'kstatd\.service active PID=\d+\n')
+    require(first != second, 'watchdog failed to replace service')
+    journal = run('journalctl -u kstatd')
+    require(alarm in journal and b'exit status 137\n' in journal, 'missing watchdog evidence')
+    ok('kctl stop kstatd')
+    print('Missed heartbeat, actual SIGKILL and service restart verified', flush=True)
+
+
+def check_management(run, ok):
+    run('kctl list-machines', rb'[^\n]+ host k3 running units=\d+ failed=0\n')
+    ok('kctl set-property kstatd Markers=needs-restart')
+    ok('kctl enqueue-marked')
+    run('kctl is-active kstatd', b'inactive\n')
+    ok('kctl set-property kstatd Markers=needs-start')
+    require(b'Markers=needs-start\n' in run('kctl show kstatd'), 'start marker missing')
+    ok('kctl mask kstatd')
+    run('kctl enqueue-marked', b'kinit: unit masked\n')
+    ok('kctl unmask kstatd')
+    ok('kctl enqueue-marked')
+    run('kctl status kstatd', rb'kstatd\.service active PID=\d+\n')
+    require(b'Markers=\n' in run('kctl show kstatd'), 'marker not consumed')
+    run('kctl service-watchdogs', b'yes\n')
+    ok('kctl service-watchdogs no')
+    run('kctl service-watchdogs', b'no\n')
+    ok('kctl service-watchdogs yes')
+    run('kctl service-log-level kstatd', b'info\n')
+    ok('kctl service-log-level kstatd 4')
+    run('kctl service-log-level kstatd', b'warning\n')
+    ok('kctl service-log-target kstatd null')
+    run('kctl service-log-target kstatd', b'null\n')
+    run('kctl service-log-target console', rb'kinit: .*log control\n')
+    require(b'kstatd: snapshot published\n' in run('journalctl -u kstatd'), 'no daemon record')
+    ok('kctl set-property kstatd Markers=needs-stop')
+    ok('kctl enqueue-marked')
+    run('kctl is-active kstatd', b'inactive\n')
+    print('Local machine, queued operations and live daemon log control verified', flush=True)
 
 
 def check_commands(run):
@@ -184,7 +302,7 @@ def check_overrides(run, ok):
     print('Runtime edit, reload helper, rollback, revert and cleanup verified', flush=True)
 
 
-def verify_trace(rows, names):
+def verify_trace(rows, names, profile):
     # All T27X programs share a virtual base. A matching PC in the
     # wrong address space is not evidence of execution of that symbol.
     hits = {key: [] for key in names}
@@ -199,6 +317,20 @@ def verify_trace(rows, names):
     kernel = hits['vmlinux.fn_start_kernel'][0][0]
     init, manager = hits['init.fn_tr_linux_start'][0]
     require(manager and kernel < init, 'invalid Linux handoff')
+    if profile in ('reexec', 'soft-reboot'):
+        require(len(hits['vmlinux.fn_start_kernel']) == 1, 'kernel restarted')
+        exec_step, owner = hits['init.fn_km_exec_init'][0]
+        require(owner == manager and exec_step > init, 'wrong exec caller')
+        launches = [(step, space) for step, space in hits['init.fn_tr_linux_start']
+                    if step > exec_step and space and space != manager]
+        require(launches, 'no new manager address space after exec')
+        step, replacement = launches[0]
+        if profile == 'reexec':
+            require(any(when > step and space == replacement
+                        for when, space in hits['init.fn_km_restore']), 'missing state restore')
+        require(any(when > step and space == replacement
+                    for when, space in hits['init.fn_km_dispatch']), 'missing replacement dispatch')
+        return
     sessions = set()
     for call, client in hits['ksh.fn_kc_run']:
         if not client or client == manager:
@@ -216,7 +348,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workdir', type=Path, default=ROOT/'build/trinity/units')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--overrides', action='store_true', help='exercise runtime edits and reload hooks')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--overrides', dest='profile', action='store_const', const='overrides',
+                       help='exercise runtime edits and reload hooks')
+    modes.add_argument('--management', dest='profile', action='store_const', const='management',
+                       help='exercise queued actions, live daemon controls and system exit')
+    modes.add_argument('--activation', dest='profile', action='store_const', const='activation',
+                       help='exercise monotonic timers and path activation')
+    modes.add_argument('--watchdog', dest='profile', action='store_const', const='watchdog',
+                       help='freeze a reporting daemon and verify timeout and restart')
+    modes.add_argument('--reexec', dest='profile', action='store_const', const='reexec',
+                       help='verify PID 1 exec and preservation of live control channels')
+    modes.add_argument('--soft-reboot', dest='profile', action='store_const', const='soft-reboot',
+                       help='verify a fresh userspace without another kernel entry')
     args = parser.parse_args()
     out = args.workdir/'out'
     image = out/'vmlinux.k3b'
@@ -227,6 +371,10 @@ def main():
     for program, labels in (('vmlinux', ('fn_start_kernel',)),
                             ('init', ('fn_tr_linux_start', 'fn_km_dispatch')),
                             ('ksh', ('fn_tr_linux_start', 'fn_kc_run'))):
+        if program == 'init' and args.profile in ('reexec', 'soft-reboot'):
+            labels += ('fn_km_exec_init',)
+            if args.profile == 'reexec':
+                labels += ('fn_km_restore',)
         symbols = json.loads((out/(program+'.map.json')).read_bytes())['exports']
         for label in labels:
             names[program + '.' + label] = symbols[label]
@@ -242,7 +390,7 @@ def main():
                                   start_new_session=True,
                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
                 try:
-                    exercise(vm, master, log, args.overrides)
+                    exercise(vm, master, log, args.profile)
                 finally:
                     if vm.poll() is None:
                         vm.kill()
@@ -250,8 +398,8 @@ def main():
         os.close(master)
         os.close(slave)
     require(hashlib.sha256(image.read_bytes()).hexdigest() == evidence['sha256'], 'image changed')
-    verify_trace(trace.read_text(), names)
-    print('Trinitas service VM test passed, including shell respawn and Linux halt')
+    verify_trace(trace.read_text(), names, args.profile)
+    print(f'Trinitas service VM test passed ({args.profile or "basic"}), including Linux halt')
 
 
 if __name__ == '__main__':

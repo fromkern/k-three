@@ -11,8 +11,10 @@ with a separate ksh. Guest runs exercised the private pipe interface,
 process-group control, restart, journal queries and transient execution.
 The K3VM tests also cover Linux halt, console restart, service readiness,
 failed configuration rollback and ExecReload without a change of main PID.
-The guide lists 55 operations supported in whole or in part by `kctl`
-and 21 unsupported operations. Settings are volatile. Login, cgroups,
+PID 1 also supports marked jobs, service logging and watchdogs, timer
+and path activation, manager reexecution and a userspace-only reboot.
+The guide lists 65 operations supported in whole or in part by `kctl`
+and 11 unsupported operations. Settings are volatile. Login, cgroups,
 D-Bus and persistent logging remain outside this profile.
 
 ## 2026-12-27

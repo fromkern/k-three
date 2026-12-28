@@ -51,7 +51,7 @@ the host. The RAM filesystem and all manager settings last for one boot.
 
 `kctl` is a ksh builtin that sends synchronous requests to kinit.
 Use one unit per invocation, with a bare service name or the
-`.service` suffix. Targets require the `.target` suffix. Control commands
+`.service` suffix. Other unit types require their full suffix. Control commands
 work with file redirection in the parent shell. Pipeline stages and
 background jobs cannot use the private channel.
 
@@ -61,7 +61,7 @@ and `kctl dependencies [UNIT]` to inspect a unit or the default target.
 the unit's reload hook.
 
 The table compares `kctl` with the 76 manager verbs in systemd 262.
-Trinitas handles 55 of them within the limits below. Options and output
+Trinitas handles 65 of them within the limits below. Options and output
 formats differ from systemd. Use `kctl --help` for the native interface.
 
 | Area | Accepted verbs | Semantics |
@@ -69,30 +69,82 @@ formats differ from systemd. Use `kctl --help` for the native interface.
 | Inspect | `list-units`, `list-unit-files`, `status`, `show`, `cat`, `help` | In-memory units, live PID, exit status, launch count and file contents. Help covers the CLI. Use `--failed` to list failures. |
 | State | `is-active`, `is-enabled`, `is-failed`, `is-system-running`, `whoami` | Unit queries support `--quiet`. Inactive returns 3 for is-active. PID lookup covers supervised main processes. |
 | Processes | `start`, `stop`, `restart`, `try-restart`, `reload`, `reload-or-restart`, `try-reload-or-restart`, `reset-failed` | Reload runs a configured ExecReload command and waits for its exit. Reload-or-restart falls back to restart if no active hook is available. The console is protected from explicit stop. |
-| Signals and files | `kill`, `freeze`, `thaw`, `clean` | Send TERM, STOP or CONT to the service process group. Clean removes the stopped kstatd snapshot and temporary file. |
-| Policy | `set-property` | One assignment, either `StartLimitBurst=`, `RestartUSec=` or `TimeoutStopUSec=`. Use whole milliseconds expressed in microseconds. Reload restores file policy. |
+| Signals and files | `kill`, `freeze`, `thaw`, `clean` | Send TERM, STOP or CONT to the service process group. Freeze and thaw wait for the leader to change state. Clean removes the stopped kstatd snapshot and temporary file. |
+| Policy | `set-property` | One assignment from `StartLimitBurst=`, `RestartUSec=`, `TimeoutStopUSec=`, `WatchdogUSec=` or `Markers=`. Use whole milliseconds expressed in microseconds. Reload restores file policy. |
 | Dependencies | `list-dependencies`, `add-wants`, `add-requires` | Runtime graph edits reject cycles. Reload discards these edges. |
 | Installation | `enable`, `disable`, `reenable`, `preset`, `preset-all`, `mask`, `unmask`, `link` | Enabled services join multi-user activation. Preset uses the file's Enabled value. Use `--now` with enable, reenable, disable or mask. Link reads a new absolute file path into the runtime catalog. |
 | Targets | `get-default`, `set-default`, `default`, `isolate`, `rescue`, `emergency` | Select or enter multi-user, graphical, rescue or emergency mode. Recovery uses the existing root console. |
 | Overrides | `edit`, `revert` | Use `kctl edit --full --stdin UNIT < FILE` for a complete in-memory replacement up to 285 cells. Revert restores the installed file. Both operations revalidate the entire graph. The console is protected. |
-| Jobs | `list-jobs`, `cancel` | Pending delayed restarts only. Ordinary commands complete synchronously. |
+| Jobs | `list-jobs`, `cancel`, `enqueue-marked` | List and cancel pending delayed restarts. Apply marked operations synchronously in dependency order. |
+| Activation | `list-timers`, `list-paths` | Show active triggers, their conditions and destination services. Add `--all` to include inactive and failed triggers. |
+| Machine | `list-machines` | Report the guest node, architecture, manager state and unit counts. Only the local machine exists in this profile. |
+| Daemons | `service-log-level`, `service-log-target`, `service-watchdogs` | Query or change a cooperating daemon's logging and enable or disable manager supervision of heartbeats. |
 | Environment | `show-environment`, `set-environment`, `unset-environment`, `import-environment` | One variable at a time for subsequent service execs. The control shell has its own environment. |
-| Manager | `daemon-reload`, `log-level`, `log-target` | Reload validates the whole catalog before replacement. Levels are debug, info, warning and err. Targets are journal and journal+console. |
-| Power | `halt`, `poweroff`, `reboot` | Reverse-order stop, Linux sync and reboot syscall. K3 hardware uses a common stopped state for halt and poweroff. |
+| Manager | `daemon-reload`, `daemon-reexec`, `log-level`, `log-target` | Reload validates the whole catalog before replacement. Levels are debug, info, warning and err. Targets are journal and journal+console. |
+| Power | `halt`, `poweroff`, `reboot`, `exit`, `soft-reboot` | Stop in reverse order and sync. System-manager `exit` requests poweroff. Linux can fall back to halt. Soft reboot replaces userspace only. |
 
-Commands requiring missing providers fail explicitly. The 21 unavailable
-verbs are grouped here so scripts can check their dependencies.
+The remaining 11 operations return errors. This kernel profile lacks
+automount and socket activation (`list-automounts`, `list-sockets`),
+the mount and root management interfaces (`bind`, `mount-image`,
+`switch-root`), kernel replacement (`kexec`) and platform sleep or
+hibernation (`sleep`, `suspend`, `hibernate`, `hybrid-sleep`,
+`suspend-then-hibernate`).
 
-* Unit kinds and scheduling lack `list-automounts`, `list-paths`,
-  `list-sockets`, `list-timers` and `enqueue-marked`.
-* Service communication lacks `service-log-level`, `service-log-target`
-  and `service-watchdogs`.
-* Machine and filesystem management lack `list-machines`, `bind`,
-  `mount-image` and `switch-root`.
-* Manager or kernel replacement lacks `daemon-reexec`, `exit` as a
-  manager verb, `soft-reboot` and `kexec`.
-* The platform lacks `sleep`, `suspend`, `hibernate`, `hybrid-sleep`
-  and `suspend-then-hibernate` as power operations.
+### Marked jobs and manager replacement
+
+```sh
+kctl set-property kstatd Markers=needs-start
+kctl show kstatd
+kctl enqueue-marked
+kctl service-log-level kstatd warning
+kctl service-log-target kstatd journal
+kctl daemon-reexec
+kctl status kstatd
+```
+
+A service can have one marker. An empty `Markers=` clears it.
+Stops (`needs-stop`) run in reverse dependency order, then starts
+(`needs-start`), restarts (`needs-restart`) and reloads (`needs-reload`)
+run in forward order. Restart and reload skip inactive services. Reload
+falls back to restart if no hook exists. A failed operation stops the
+batch and leaves its marker and unattempted markers in place.
+
+`daemon-reexec` reexecutes the same T27X `/init` as PID 1. A forked
+writer transfers native state over a private pipe. The new image restores
+supervision, control descriptors, the journal and runtime configuration
+before acknowledging the command. This snapshot is specific to that build.
+`soft-reboot` instead stops services, kills remaining userspace jobs,
+reaps children and starts a fresh `/init` on the current kernel and ramfs.
+Plain shell `exit` still ends only the shell.
+
+### Timer and path activation
+
+```sh
+echo '[Timer]' > /tmp/uptime.timer
+echo OnActiveSec=2s >> /tmp/uptime.timer
+kctl link /tmp/uptime.timer
+kctl start uptime.timer
+kctl list-timers
+
+echo '[Path]' > /tmp/sysinfo.path
+echo PathExists=/tmp/ready >> /tmp/sysinfo.path
+kctl link /tmp/sysinfo.path
+kctl start sysinfo.path
+touch /tmp/ready
+kctl list-paths
+```
+
+Use one section and one condition per file. The default destination is
+the service with the same stem. Set `Unit=NAME.service` to select another
+registered service. The control console cannot be a destination.
+`OnActiveSec` accepts positive integer seconds, optionally suffixed with
+`s`, or integer milliseconds with `ms`. Timers use the guest monotonic
+clock and remain elapsed until restarted. `PathExists` takes an absolute
+path. kinit checks it at activation and polls with statx at intervals of
+at least 100 guest ms. Later activations require an observed disappearance
+and reappearance. A short-lived file may escape detection. Stop a trigger
+before changing its condition. Starting an already active service is
+idempotent, including completed oneshots.
 
 ### Other guest utilities
 
@@ -147,16 +199,28 @@ do not perform filesystem mounts.
 
 Simple activation waits for exec. Oneshot activation waits for successful
 exit. A Linux-profile `Type=notify` service must additionally publish
-readiness. kinit passes a private pipe writer as descriptor 12 and sets
-`KINIT_NOTIFY_FD=12`. After initialization the service writes one native
-cell with value 1 and closes the descriptor. Only then does kinit report
-the service active. EOF, malformed replies and timeout fail the start.
-The protocol uses T27 cells and has no systemd notification socket.
+readiness. kinit passes a private writer on descriptor 12 and a control
+reader on 13 using `KINIT_NOTIFY_FD` and `KINIT_CONFIG_FD`. A single
+`KC_READY` cell on 12 completes one-shot readiness. A streaming daemon
+sends `KC_STREAM` and keeps both pipes open. EOF before readiness, an
+unknown handshake or a timeout fails the start. The protocol and cell
+values are in [kcontrol.h](../kinit/include/kcontrol.h).
 
-The included `kstatd.service` publishes its first `/run/kstat` snapshot
-by rename before notifying kinit. A successful start therefore makes the
-snapshot available to the very next command. The service replaces it
-once per guest second.
+`kstatd` publishes its first snapshot by rename before announcing readiness.
+Each later publication sends a heartbeat. The installed `WatchdogSec=5`
+sets the deadline in positive integer guest seconds. A missed deadline
+kills the process group and the normal restart policy applies. Use
+`kctl service-watchdogs [yes|no]` for the global switch. Runtime
+`WatchdogUSec=` accepts zero to disable, or at least 100000 in multiples
+of 1000. A watchdog requires a notify stream.
+
+`kctl service-log-level kstatd [LEVEL]` accepts syslog severity names
+or 0 through 7. `kctl service-log-target kstatd [TARGET]` accepts
+`journal`, `console`, `null` and `auto` (journal). Omitting the value
+queries the live daemon. The daemon applies changes before acknowledging
+them. Its snapshot reports have info severity. Heartbeats are independent
+of logging. Other programs must implement the stream protocol to accept
+these commands.
 
 ### Linux contract
 
@@ -193,4 +257,7 @@ supervision, IPC, service execution, denial paths, restart and Linux halt.
 The tests also exercise burst input, CRLF, editing, interrupt and EOF
 delivery. The overrides run verifies a successful reload with an unchanged
 main PID, rejected edits, restoration of the installed unit and cleanup.
-Both tests keep the 4,000,000,000-step and 600-second limits.
+Additional modes use the same invocation with `--management` for marked jobs,
+live log controls and exit, `--activation` for timers and paths, `--watchdog`
+for a frozen service, and `--reexec` or `--soft-reboot` for PID 1 replacement.
+Each run keeps the 4,000,000,000-step and 600-second limits.
