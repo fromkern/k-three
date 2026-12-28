@@ -7,6 +7,10 @@
 static long kinit_console(struct tr_runtime *runtime, void *context)
 {
     (void)context;
+#ifdef K3_SERVICES
+    if (tr_getpid() <= 1 || tr_syscall(__NR_getppid, 0, 0, 0) != 1 ||
+        ksh_console_init(runtime) || ksh_console_open()) return 125;
+#else
     struct ki_boot boot;
     int action = ki_boot_init_console(&boot);
     while (action > 0) {
@@ -22,6 +26,7 @@ static long kinit_console(struct tr_runtime *runtime, void *context)
         action = ki_boot_ack(&boot, action, result, 0);
     }
     if (action != KI_BOOT_NONE || boot.state != KI_BOOT_RUNNING) return 125;
+#endif
     return ksh_console_run();
 }
 

@@ -7,7 +7,7 @@
 +#include "k3_jobs.h"
  #include "trlinux.h"
  #include "kfetch.h"
-@@ -124,10 +125,12 @@
+@@ -124,10 +125,15 @@
  }
 
 -static int run_command(struct ksh_command *cmd)
@@ -19,6 +19,9 @@
      if (!tr_strcmp(name, "help"))
          return emit(1, "ksh: help pid cd pwd ls kfetch export unset NAME=value\n"
 +                       "jobs: run jobs fg bg kill sleep | & < > >> 2>\n"
++#ifdef K3_SERVICES
++                       "services: kctl systemctl journalctl systemd-run systemd-analyze systemd-cat\n"
++#endif
                         "files: mkdir touch rm cp mv\n"
                         "kutils: echo env clear true false cat head tail grep wc uname uptime free\n") != 0;
 @@ -181,13 +184,7 @@

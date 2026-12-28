@@ -2,6 +2,9 @@
 #include "ksh_storage.h"
 #include "trlinux.h"
 #include "k3_jobs.h"
+#ifdef K3_SERVICES
+#include "kcontrol.h"
+#endif
 
 /* Called from the console's applet dispatch. The job launcher has already
  * installed this stage's descriptor table and process group before exec. */
@@ -12,6 +15,10 @@ int k3_launch(int argc, char **argv, char **envp,
     const char *path;
     char code[27];
 
+#ifdef K3_SERVICES
+    if (argc && kc_command(argv[0]))
+        return kc_run(argc, argv, envp, &platform->io);
+#endif
     if (argc && !tr_strcmp(argv[0], "run")) {
         if (argc < 2 || !argv[1][0]) {
             const char *usage = "usage: run APPLET|/path [args...]\n";

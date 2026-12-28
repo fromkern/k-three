@@ -87,7 +87,11 @@ int ksh_console_open(void)
 {
     char pid[27];
     if (tr_format_long(tr_getpid(), pid, 27) < 0 ||
+#ifdef K3_SERVICES
+        emit(1, "Trinitas ksh (PID ") || emit(1, pid) ||
+#else
         emit(1, "Trinitas kinit (PID ") || emit(1, pid) ||
+#endif
         emit(1, ")\n") || emit(2, "ksh$ ")) return -1;
     return 0;
 }
@@ -144,7 +148,12 @@ static int run_command(struct ksh_command *cmd)
         return emit(1, pid) || emit(1, "\n");
     }
     if (!tr_strcmp(name, "exit")) {
+#ifdef K3_SERVICES
+        if (cmd->argc != 1) return 2;
+        tr_syscall(__NR_exit, 0, 0, 0);
+#else
         emit(2, "ksh: cannot exit the PID 1 console\n");
+#endif
         return 1;
     }
     if (!tr_strcmp(name, "unset")) {

@@ -60,14 +60,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workdir', type=Path, required=True)
     parser.add_argument('--processes', action='store_true', help='include fork/exec launcher and /bin/kbox and /bin/kwm')
+    parser.add_argument('--services', action='store_true', help='run kinit as PID 1 and ksh as a supervised child')
     args = parser.parse_args()
     work = args.workdir.resolve()
     if 'CONFIG_K3_INITRAMFS=y' not in (work/'out/.config').read_text().splitlines():
         parser.error('prepare trinitas_defconfig first')
-    if args.processes:
-        from t27_processes import build
-        image, kbox, kwm = build(work)
+    if args.processes or args.services:
+        from t27_processes import build, install_units, supervisor
+        shell, kbox, kwm = build(work, args.services)
+        image = shell
+        if args.services:
+            install_units(work)
+            image = supervisor(work)
         items = list(records(work/'user/rootfs', image))
+        if args.services:
+            items.append(('/bin/ksh', stat.S_IFREG + 0o755, executable(shell)))
         items.append(('/bin/kbox', stat.S_IFREG + 0o755, executable(kbox)))
         items.append(('/bin/kwm', stat.S_IFREG + 0o755, executable(kwm)))
     else:

@@ -4,6 +4,9 @@
 #include "trlinux.h"
 
 extern struct ku_workspace kbox_workspace;
+#ifdef K3_SERVICES
+int kstatd(const struct tr_io *io);
+#endif
 
 static int command(int argc, char **argv, char **envp)
 {
@@ -16,6 +19,10 @@ static int command(int argc, char **argv, char **envp)
     platform.close_input = tr_close_input;
     if (!argc)
         return 2;
+#ifdef K3_SERVICES
+    if (!tr_strcmp(argv[0], "kstatd"))
+        return argc == 1 ? kstatd(&platform.io) : 2;
+#endif
     if (!tr_strcmp(argv[0], "pid") || !tr_strcmp(argv[0], "id")) {
         struct ku_report out;
         out.used = 0;

@@ -4,6 +4,9 @@
 #include "ksh_storage.h"
 #include "trlinux.h"
 #include "k3_jobs.h"
+#ifdef K3_SERVICES
+#include "kcontrol.h"
+#endif
 #include <asm/k3_process.h>
 
 /* The native wait ABI has one Boolean trit per option. */
@@ -411,6 +414,10 @@ static void stage(struct launch *fds, int group, int index)
     struct ksh_command *cmd = &shell_plan.commands[index];
     long ret;
     int byte, i;
+#ifdef K3_SERVICES
+    close_fd(KC_SEND);
+    close_fd(KC_RECV);
+#endif
     for (i = 0; i < K3_JOBS; i++)
         if (jobs.slot[i].exec_fd > 0)
             close_fd(jobs.slot[i].exec_fd);
@@ -547,6 +554,9 @@ abort:
 
 static int job_command(const char *word)
 {
+#ifdef K3_SERVICES
+    if (kc_command(word)) return 1;
+#endif
     return equal(word, "jobs") || equal(word, "fg") ||
            equal(word, "bg") || equal(word, "kill");
 }

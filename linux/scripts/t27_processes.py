@@ -42,7 +42,7 @@ def tr_tool(name, output):
     return module
 
 
-def build(work):
+def build(work, services=False):
     build_dir = work/'user'
     profile = tr_tool('build_linux', build_dir)
     tr_tool('rootfs', build_dir).create(0)
@@ -54,18 +54,23 @@ def build(work):
         shutil.copyfile(TR/'ksh/src'/name, shell/name)
     subprocess.run(['git', 'apply', '--whitespace=error', ROOT/'linux/user/ksh-jobs.patch'],
                    cwd=shell, check=True, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(build_dir)))
+    mode = ['-DK3_SERVICES=1'] if services else []
     objects = {}
     for name in profile.SOURCES:
         if name in ('ksh/src/console.c', 'ksh/src/parser.c', profile.STORAGE):
             defines = ['-Dku_app=k3_launch'] if name == 'ksh/src/console.c' else []
             obj = compile_user(shell/Path(name).name, shell/Path(name).with_suffix('.k3o').name,
-                               *defines, align=name == profile.STORAGE)
+                               *defines, *mode, align=name == profile.STORAGE)
+        elif services and name == 'kinit/src/linux.c':
+            obj = compile_user(TR/name, build_dir/'session.k3o', *mode)
         else:
             obj = profile.compile_source(name)
         objects[name] = obj
+    if services:
+        objects['kctl'] = compile_user(TR/'kctl/src/linux.c', build_dir/'kctl.k3o', *mode)
     storage = objects.pop(profile.STORAGE)
-    launch = compile_user(ROOT/'linux/user/launch.c', build_dir/'launch.k3o')
-    jobs = compile_user(ROOT/'linux/user/jobs.c', build_dir/'jobs.k3o')
+    launch = compile_user(ROOT/'linux/user/launch.c', build_dir/'launch.k3o', *mode)
+    jobs = compile_user(ROOT/'linux/user/jobs.c', build_dir/'jobs.k3o', *mode)
     redirect = compile_user(ROOT/'linux/user/redirect.c', build_dir/'redirect.k3o')
     base = profile.BASE
     cells, entry, symbols = link([*objects.values(), launch, jobs, redirect, storage], base, 'start')
@@ -73,13 +78,16 @@ def build(work):
     if text % PAGE_CELLS or text != symbols['modules'][-1]['base'] - base or any(cells[text:]):
         raise ValueError('invalid writable console segment')
     init = dict(base=base, entry=entry, text_cells=text, cells=cells)
-    (work/'out/init.map.json').write_text(json.dumps(symbols, indent=2)+'\n')
+    console_map = 'ksh.map.json' if services else 'init.map.json'
+    (work/'out'/console_map).write_text(json.dumps(symbols, indent=2)+'\n')
 
     # Keep the command's I/O workspace in its own writable segment.
     inputs = [objects[name] for name in ('klibc/src/start.s', 'klibc/src/io.c',
               'klibc/src/string.c', 'klibc/src/linux.c', 'kutils/src/app.c',
               'kutils/src/text.c', 'kutils/src/system.c')]
-    inputs.append(compile_user(ROOT/'linux/user/kbox.c', build_dir/'kbox.k3o'))
+    inputs.append(compile_user(ROOT/'linux/user/kbox.c', build_dir/'kbox.k3o', *mode))
+    if services:
+        inputs.append(compile_user(TR/'kinit/linux/kstatd.c', build_dir/'kstatd.k3o'))
     inputs.append(compile_user(ROOT/'linux/user/kbox_storage.c', build_dir/'data.k3o', align=True))
     cells, entry, symbols = link(inputs, base, 'start')
     text = symbols['exports']['g_kbox_workspace'] - base
@@ -101,3 +109,34 @@ def build(work):
     kwm = dict(base=base, entry=entry, text_cells=text, cells=cells)
     (work/'out/kwm.map.json').write_text(json.dumps(symbols, indent=2)+'\n')
     return init, kbox, kwm
+
+
+def supervisor(work):
+    base = tr_tool('build_linux', work/'user').BASE
+    inputs = [read_object(work/'user/klibc/src'/(name+'.k3o'))
+              for name in ('start', 'io', 'string', 'linux')]
+    for name in ('src/config', 'src/dependency', 'src/lifecycle', 'src/logging',
+                 'linux/unit_file', 'linux/units', 'linux/process', 'linux/control',
+                 'linux/admin', 'linux/storage'):
+        # Only the final, zero-filled arrays need the large .bss layout.
+        # Keep executable code and literals before the T27X RX/RW split.
+        options = ['--sections'] if name == 'linux/storage' else []
+        inputs.append(compile_user(TR/'kinit'/(name+'.c'), work/'user/kinit'/(name+'.k3o'),
+                                   *options, align=name == 'linux/storage'))
+    cells, entry, symbols = link(inputs, base, 'start')
+    text = symbols['exports']['g_manager'] - base
+    if entry != base or text % PAGE_CELLS or text != symbols['modules'][-1]['base'] - base or any(cells[text:]):
+        raise ValueError('invalid writable manager segment')
+    (work/'out/init.map.json').write_text(json.dumps(symbols, indent=2)+'\n')
+    return dict(base=base, entry=entry, text_cells=text, cells=cells)
+
+
+def install_units(work):
+    root = work/'user/rootfs'
+    config = root/'etc/kinit'
+    for path in (TR/'kinit/linux/units').iterdir():
+        folder = 'targets' if path.suffix == '.target' else 'services'
+        shutil.copyfile(path, config/folder/path.name)
+    paths = sorted([*config.glob('services/*.service'), *config.glob('targets/*.target')])
+    (config/'units').write_text(''.join('/' + path.relative_to(root).as_posix() + '\n'
+                                        for path in paths))

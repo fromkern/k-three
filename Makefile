@@ -537,7 +537,7 @@ native-string-debug: $(BUILD)/k3cc_debug $(BUILD)/k3asm_debug $(BUILD)/k3vm_debu
 native-boot: $(BUILD)/k3cc $(BUILD)/k3asm
 	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) python3 linux/native/boot/build.py --output $(BUILD)/native-boot
 
-.PHONY: boot-vmlinux boot-trinitas boot-kwm
+.PHONY: boot-vmlinux boot-trinitas boot-kwm boot-services
 VMLINUX_WORK ?= $(BUILD)/trinity/final
 # Foreground the VM in its own process group so its Ctrl-] interrupt
 # reaches the guest terminal handler without also interrupting make.
@@ -546,6 +546,12 @@ define run_linux_uart
 	@set -m; $(BUILD)/k3vm --control --memory-limit 134217728 --uart-terminal -s 0 \
 		"$(1)" || { status=$$?; test $$status -eq 130 || exit $$status; }
 endef
+
+SERVICES_WORK ?= $(BUILD)/trinity/units
+boot-services: $(BUILD)/k3vm
+	@test -f "$(SERVICES_WORK)/out/ksh.map.json" && test -f "$(SERVICES_WORK)/out/vmlinux.k3b" || { \
+		echo 'Build first with linux/scripts/build-trinitas.sh --services /path/to/linux-6.18.67 "$(SERVICES_WORK)"' >&2; exit 1; }
+	$(call run_linux_uart,$(SERVICES_WORK)/out/vmlinux.k3b)
 
 boot-vmlinux: $(BUILD)/k3vm
 	@test -f "$(VMLINUX_WORK)/out/vmlinux.k3b" || { \

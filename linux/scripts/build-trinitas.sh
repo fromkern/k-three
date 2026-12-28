@@ -3,12 +3,14 @@
 # Build in a new shadow. No writes to the original upstream source tree.
 set -eu
 target=selected
-if [ "${1:-}" = --vmlinux ]; then
+profile=--processes
+if [ "${1:-}" = --vmlinux ] || [ "${1:-}" = --services ]; then
+    if [ "$1" = --services ]; then profile=--services; fi
     target=vmlinux
     shift
 fi
 if [ "$#" != 2 ]; then
-    echo "usage: $0 [--vmlinux] /path/to/linux-6.18.67 new-build-directory" >&2
+    echo "usage: $0 [--vmlinux|--services] /path/to/linux-6.18.67 new-build-directory" >&2
     exit 2
 fi
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -22,7 +24,7 @@ make -j"${JOBS:-4}" build/k3cc build/k3asm build/k3vm
 python3 linux/scripts/probe-native-prepare.py --config trinitas_defconfig \
     --upstream "$upstream" --workdir "$work"
 if [ "$target" = vmlinux ]; then
-    python3 linux/scripts/make-t27-initramfs.py --workdir "$work" --processes
+    python3 linux/scripts/make-t27-initramfs.py --workdir "$work" "$profile"
     make -j"$JOBS" -C "$work/source" O="$work/out" ARCH=k3 \
         CC="$root/tools/k3-linux-cc" LD="$root/tools/k3-linux-ld" vmlinux
     python3 tools/k3vmlinux.py "$work/out/vmlinux" -o "$work/out/vmlinux.k3b" \
