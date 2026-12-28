@@ -51,7 +51,7 @@ int km_parse(const char *path, char *text, int size, struct ki_service *unit,
              char *description, char *reload, struct ki_config_error *err)
 {
     char normalized[KM_UNIT_TEXT], name[KI_NAME_CAP];
-    int pos = 0, section = 0, n = 0, line = 0, installed = 0, length;
+    int notify = 0, pos = 0, section = 0, n = 0, line = 0, installed = 0, length;
     const char *base = path;
     description[0] = reload[0] = 0;
     for (int i = 0; i < size; i++)
@@ -94,6 +94,11 @@ int km_parse(const char *path, char *text, int size, struct ki_service *unit,
         } else if (section == 1 && (same(key, "After") || same(key, "Requires") || same(key, "Wants"))) {
             if (append(normalized, &n, key) || append(normalized, &n, "=") ||
                 dependencies(normalized, &n, value) || append(normalized, &n, "\n")) goto large;
+        } else if (section == 2 && same(key, "Type") && same(value, "notify")) {
+            /* Keep duplicate Type detection in the shared simple/oneshot
+             * parser. Only the Linux profile owns a readiness transport. */
+            if (append(normalized, &n, "Type=simple\n")) goto large;
+            notify = 1;
         } else if (section == 2 && same(key, "ExecReload")) {
             if (reload[0] || !*value || tr_strcpy_checked(reload, KC_TEXT, value) ||
                 km_hook(reload, unit, err))
@@ -110,8 +115,9 @@ int km_parse(const char *path, char *text, int size, struct ki_service *unit,
     if (!installed) return syntax(err, line, "expected WantedBy=multi-user.target");
     if (ki_parse_service(normalized, n, unit, err)) return -1;
     if (reload[0] && unit->type != KI_SIMPLE)
-        return syntax(err, line, "ExecReload requires a simple service");
+        return syntax(err, line, "ExecReload requires a simple or notify service");
     if (unit->type == KI_TARGET) return syntax(err, line, "invalid service type");
+    if (notify) unit->type = KM_NOTIFY;
     return 0;
 large:
     return syntax(err, line, "normalized service too large");

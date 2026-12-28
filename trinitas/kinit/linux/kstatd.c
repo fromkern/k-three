@@ -1,14 +1,18 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include "ku_system.h"
+#include "kcontrol.h"
 
 /* Publish one coherent snapshot per guest second. Readers opening the
  * destination see either the old inode or a completed replacement. */
-int kstatd(const struct tr_io *io)
+int kstatd(const struct tr_io *io, char **envp)
 {
     struct interval { long low, high, ns; } delay;
     struct tr_sysinfo info;
     struct ku_report out;
     const char *tmp = "/run/kstat.new";
+    int notify = 0;
+    for (int i = 0; envp[i]; i++)
+        if (!tr_strcmp(envp[i], KC_NOTIFY_ENV)) notify = 1;
     delay.low = 1;
     delay.high = delay.ns = 0;
     for (;;) {
@@ -28,6 +32,12 @@ int kstatd(const struct tr_io *io)
         if (tr_close_input(0, fd) || failed || tr_rename(tmp, "/run/kstat")) {
             tr_unlink(tmp);
             return 1;
+        }
+        if (notify) {
+            long ready = 1;
+            if (tr_write_all(io, KC_NOTIFY, (const char *)&ready, 1) != 1 ||
+                tr_close_input(0, KC_NOTIFY)) return 1;
+            notify = 0;
         }
         do { r = tr_syscall(__NR_nanosleep, (long)&delay, 0, 0); } while (r == -4);
         if (r < 0) return 1;

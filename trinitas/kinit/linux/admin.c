@@ -18,6 +18,8 @@ static int environment(const char *verb, int argc, const char *arg)
             !(n && c >= '0' && c <= '9')) return km_error("invalid variable name");
         n++;
     }
+    if (n == 15 && !tr_strncmp(arg, "KINIT_NOTIFY_FD", n))
+        return km_error("reserved readiness descriptor");
     if (!n || (remove ? arg[n] != 0 : arg[n] != '=')) return km_error("invalid assignment");
     for (i = 0; i < manager.envc; i++)
         if (!tr_strncmp(arg, manager.env[i], n) && manager.env[i][n] == '=') break;

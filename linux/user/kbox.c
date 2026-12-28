@@ -5,7 +5,7 @@
 
 extern struct ku_workspace kbox_workspace;
 #ifdef K3_SERVICES
-int kstatd(const struct tr_io *io);
+int kstatd(const struct tr_io *io, char **envp);
 #endif
 
 static int command(int argc, char **argv, char **envp)
@@ -21,7 +21,7 @@ static int command(int argc, char **argv, char **envp)
         return 2;
 #ifdef K3_SERVICES
     if (!tr_strcmp(argv[0], "kstatd"))
-        return argc == 1 ? kstatd(&platform.io) : 2;
+        return argc == 1 ? kstatd(&platform.io, envp) : 2;
 #endif
     if (!tr_strcmp(argv[0], "pid") || !tr_strcmp(argv[0], "id")) {
         struct ku_report out;

@@ -62,7 +62,7 @@ struct launch {
 
 static void child(int i, struct launch *f, struct ki_service *unit)
 {
-    char *argv[KI_MAX_ARGS + 1], *envp[KM_ENV + 1];
+    char *argv[KI_MAX_ARGS + 1], *envp[KM_ENV + 2];
     long result;
     int j, gate;
     close_fd(f->error[0]);
@@ -75,11 +75,14 @@ static void child(int i, struct launch *f, struct ki_service *unit)
         result = tr_syscall(__NR_dup3, f->request[1], KC_SEND, 0);
         if (result >= 0) result = tr_syscall(__NR_dup3, f->reply[0], KC_RECV, 0);
     }
+    if (!result && unit->type == KM_NOTIFY)
+        result = tr_syscall(__NR_dup3, f->reply[1], KC_NOTIFY, 0);
     if (result >= 0) {
         for (j = 0; j < unit->argc; j++) argv[j] = unit->args[j];
         argv[j] = 0;
         /* The recovery console has its own bounded startup environment. */
         for (j = 0; i != manager.console && j < manager.envc; j++) envp[j] = manager.env[j];
+        if (unit->type == KM_NOTIFY) envp[j++] = KC_NOTIFY_ENV;
         envp[j] = 0;
         result = tr_syscall(__NR_execve, (long)argv[0], (long)argv, (long)envp);
     }
@@ -95,6 +98,22 @@ static void restore_console(void)
         long r = foreground(pid, 0);
         if (!r) r = tr_syscall(__NR_kill, -pid, KM_CONT, 0);
         if (r) km_log(manager.console, KI_LOG_ERROR, "restore UART", r);
+    }
+}
+
+/* Each launch gets a fresh response pipe. The only writer belongs to
+ * this service after exec. EOF or malformed input is a failed start. */
+static long readiness(int fd, long timeout)
+{
+    long start = km_now(), ready;
+    if (start < 0) return start;
+    for (;;) {
+        long r = read_fd(fd, &ready, 1);
+        if (r == 1) return ready == 1 ? 0 : -TR_LINUX_EIO;
+        if (!r) return -TR_LINUX_EIO;
+        if (r != -KM_EAGAIN) return r;
+        if (km_now() - start >= timeout) return -KM_ETIMEDOUT;
+        tr_syscall(__NR_sched_yield, 0, 0, 0);
     }
 }
 
@@ -117,6 +136,9 @@ static long launch(int i, struct ki_service *unit)
         if (r < 0) goto done;
         r = tr_syscall(__NR_pipe2, (long)f.reply, CLOEXEC, 0);
         if (r < 0) goto done;
+    } else if (unit->type == KM_NOTIFY) {
+        r = tr_syscall(__NR_pipe2, (long)f.reply, CLOEXEC + TR_O_NONBLOCK, 0);
+        if (r < 0) goto done;
     }
     pid = tr_syscall(__NR_fork, 0, 0, 0);
     if (!pid) child(i, &f, unit);
@@ -137,6 +159,10 @@ static long launch(int i, struct ki_service *unit)
     if (i == manager.console) {
         manager.request = f.request[0]; f.request[0] = -1;
         manager.response = f.reply[1]; f.reply[1] = -1;
+    } else if (unit->type == KM_NOTIFY) {
+        close_fd(f.reply[1]); f.reply[1] = -1;
+        r = readiness(f.reply[0], unit->start_timeout);
+        if (r < 0) goto abort_child;
     }
     r = pid;
     goto done;
@@ -202,6 +228,10 @@ static int perform(int i, int action)
         state->result = result < 0 ? result : 0;
         if (result < 0) return -1;
         state->launches++;
+        if (km_units[i].type == KM_NOTIFY) {
+            if (ki_life_ready(&state->life, result, km_now()) < 0) return -1;
+            km_log(i, KI_LOG_INFO, "ready PID", result);
+        }
     } else if (action == KI_ACTION_TERM || action == KI_ACTION_KILL) {
         result = km_signal(i, action == KI_ACTION_TERM ? KM_TERM : KM_KILL);
         if (!result && action == KI_ACTION_TERM) km_signal(i, KM_CONT);
@@ -244,7 +274,7 @@ int km_active(int i)
 {
     int state = manager.state[i].life.state;
     return state == KI_LIFE_RUNNING ||
-           (state == KI_LIFE_COMPLETED && km_units[i].type != KI_SIMPLE);
+           (state == KI_LIFE_COMPLETED && (km_units[i].type == KI_TARGET || km_units[i].type == KI_ONESHOT));
 }
 
 static int settle(int i)

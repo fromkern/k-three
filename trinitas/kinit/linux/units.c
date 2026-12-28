@@ -82,7 +82,8 @@ int km_lookup(const char *name)
 static int policy(struct ki_life *life, const struct ki_service *unit)
 {
     struct ki_life_policy p;
-    p.mode = unit->type == KI_ONESHOT ? KI_MODE_ONESHOT : KI_MODE_SIMPLE;
+    p.mode = unit->type == KI_ONESHOT ? KI_MODE_ONESHOT :
+             unit->type == KM_NOTIFY ? KI_MODE_NOTIFY : KI_MODE_SIMPLE;
     p.restart = unit->restart == KI_CONFIG_RESTART_ALWAYS ? KI_RESTART_ALWAYS :
                 unit->restart == KI_CONFIG_RESTART_FAILURE ? KI_RESTART_FAILURE : KI_RESTART_NO;
     p.restart_delay = unit->restart_delay;

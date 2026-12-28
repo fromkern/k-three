@@ -7,6 +7,9 @@
  * The console job launcher closes both capabilities before running a job. */
 #define KC_SEND 10
 #define KC_RECV 11
+/* A separate, one-use pipe, inherited by Type=notify services only. */
+#define KC_NOTIFY 12
+#define KC_NOTIFY_ENV "KINIT_NOTIFY_FD=12"
 #define KC_ARGS 6
 #define KC_TEXT 96
 #define KC_REPLY 6558

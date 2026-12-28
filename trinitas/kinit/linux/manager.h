@@ -10,6 +10,8 @@
 #include <asm/k3_console.h>
 
 #define KM_MAX 21
+#define KM_NOTIFY 3
+#define KM_ETIMEDOUT 110
 #define KM_ENV 16
 #define KM_UNIT_TEXT 2187
 #define KM_DESCRIPTION 128

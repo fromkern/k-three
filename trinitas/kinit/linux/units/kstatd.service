@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: EUPL-1.2
-[Service]
-Name=kstatd
-Exec=/bin/kbox kstatd
+[Unit]
+Description=Publish live guest statistics
 After=basic.target
+
+[Service]
+Type=notify
+ExecStart=/bin/kbox kstatd
 Restart=on-failure
-RestartDelay=100
-Enabled=false
+
+[Install]
+WantedBy=multi-user.target

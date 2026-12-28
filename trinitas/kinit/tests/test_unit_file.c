@@ -32,6 +32,11 @@ int main(void)
     assert(service.requires_count == 1 && !strcmp(service.requires[0], "console"));
     assert(service.restart == KI_CONFIG_RESTART_FAILURE);
     assert(parse("check.target", good));
+    assert(!parse("check.service", "[Unit]\n[Service]\nExecStart=/a\nType=notify\n"
+                  "[Install]\nWantedBy=multi-user.target"));
+    assert(service.type == KM_NOTIFY);
+    assert(parse("check.service", "[Unit]\n[Service]\nExecStart=/a\nType=notify\n"
+                 "Type=oneshot\n[Install]\nWantedBy=multi-user.target"));
     assert(parse("check.service", "[Unit]\n[Service]\nExecStart=/a\n"
                  "ExecReload=relative\n[Install]\nWantedBy=multi-user.target"));
     assert(parse("check.service", "[Unit]\n[Service]\nExecStart=/bin/ksh\n"));
