@@ -205,9 +205,30 @@ static void execute(int length)
 int ksh_console_run(void)
 {
     int n = 0, overflow = 0;
+#ifdef K3_SERVICES
+    char keys[81];
+    int at = 0, used = 0;
+#endif
     for (;;) {
         char c;
+#ifdef K3_SERVICES
+        /* The delegated Linux UART returns at most one submitted line.
+         * Never read ahead across a handoff to an applet or child job. */
+        if (at == used) {
+            used = tr_read(&terminal.raw, 0, keys, sizeof(keys));
+            if (used <= 0) return 1;
+            at = 0;
+        }
+        c = keys[at++];
+        if (terminal.after_cr && c == '\n') {
+            terminal.after_cr = 0;
+            continue;
+        }
+        terminal.after_cr = c == '\r';
+        if (terminal.after_cr) c = '\n';
+#else
         if (read_key(&c) != 1) return 1;
+#endif
         if (c == '\n' || c == 3 || c == 4) {
             if (emit(1, "\n")) return 1;
             if (c == 3 || c == 4) shell_env.status = 130;
@@ -226,8 +247,18 @@ int ksh_console_run(void)
         } else if ((c >= ' ' || c == '\t') && !overflow) {
             if (n == KSH_CONSOLE_INPUT) overflow = 1;
             else {
+#ifdef K3_SERVICES
+                int first = n;
+                shell_line[n++] = c;
+                while (at < used && n < KSH_CONSOLE_INPUT &&
+                       ((keys[at] >= ' ' && keys[at] != 127) || keys[at] == '\t'))
+                    shell_line[n++] = keys[at++];
+                if (tr_write_all(&terminal.raw, 1, shell_line + first, n - first) != n - first)
+                    return 1;
+#else
                 shell_line[n++] = c;
                 if (tr_write_all(&terminal.raw, 1, &c, 1) != 1) return 1;
+#endif
             }
         }
     }

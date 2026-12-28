@@ -138,6 +138,12 @@ static ssize_t k3_console_read(struct file *file, char __user *buf,
         if (put_user(ch, buf + done))
             return done ? (ssize_t)done : -EFAULT;
         ++done;
+        /* The delegated shell can drain a burst of keys in one read.
+         * End at the first submit, interrupt or EOF so subsequent input
+         * stays in the UART queue for the next foreground consumer. */
+        if (owner && task_tgid(current) == owner &&
+            (ch == '\r' || ch == '\n' || ch == 3 || ch == 4))
+            break;
     }
     return done;
 }
