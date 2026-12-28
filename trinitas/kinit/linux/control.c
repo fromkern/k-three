@@ -45,7 +45,7 @@ static const char *file_state(int i)
 static void name(int i)
 {
     km_text(km_units[i].name);
-    if (km_units[i].type != KI_TARGET) km_text(".service");
+    if (KM_SERVICE(km_units[i].type)) km_text(".service");
 }
 
 static void status(int i, int detailed)
@@ -59,7 +59,18 @@ static void status(int i, int detailed)
         km_text("\nMainPID="); km_number(u->life.pid);
         km_text("\nExecMainStatus="); km_number(u->result);
         km_text("\nLaunches="); km_number(u->launches);
-        if (km_units[i].type != KI_TARGET) {
+        km_text("\nMarkers=");
+        if (u->mark == KM_MARK_START) km_text("needs-start");
+        if (u->mark == KM_MARK_STOP) km_text("needs-stop");
+        if (u->mark == KM_MARK_RESTART) km_text("needs-restart");
+        if (u->mark == KM_MARK_RELOAD) km_text("needs-reload");
+        if (KM_TRIGGER(km_units[i].type)) {
+            km_text("\nTriggers="); km_text(km_triggers[i].service); km_text(".service");
+            km_text("\nLastTriggerMS="); km_number(u->last_trigger);
+        }
+        if (KM_SERVICE(km_units[i].type)) {
+            km_text("\nWatchdogMS="); km_number(u->watchdog);
+            km_text("\nWatchdogLastPingMS="); km_number(u->heartbeat);
             km_text("\nStartLimitBurst="); km_number(u->life.policy.restart_limit);
             km_text("\nRestartDelayMS="); km_number(u->life.policy.restart_delay);
             km_text("\nTimeoutStopMS="); km_number(u->life.policy.stop_timeout);
@@ -151,8 +162,8 @@ static int unit_action(const char *verb, int i)
     }
     if (i == manager.console) return km_error("control console is protected");
     if (same(verb, "kill") || same(verb, "freeze") || same(verb, "thaw")) {
-        int sig = same(verb, "kill") ? KM_TERM : same(verb, "freeze") ? KM_STOP : KM_CONT;
-        if (km_signal(i, sig)) return km_error("cannot signal process group");
+        if (!same(verb, "kill")) return km_freeze(i, same(verb, "freeze"));
+        if (km_signal(i, KM_TERM)) return km_error("cannot signal process group");
         return 0;
     }
     if (same(verb, "mask") || same(verb, "unmask")) {
@@ -165,6 +176,28 @@ static int unit_action(const char *verb, int i)
         return 0;
     }
     return km_error("unsupported unit operation");
+}
+
+/* Markers describe independent requests. Stop dependents first, then
+ * activate dependencies first. Keep failed and unattempted work marked. */
+static int enqueue_marked(void)
+{
+    int pass, at;
+    for (pass = 0; pass < 2; pass++) {
+        for (at = 0; at < manager.count; at++) {
+            int i = manager.order[pass ? at : manager.count - 1 - at];
+            int mark = manager.state[i].mark;
+            const char *verb;
+            if (!mark || (pass ? mark == KM_MARK_STOP : mark != KM_MARK_STOP)) continue;
+            if (mark == KM_MARK_STOP) verb = "stop";
+            else if (mark == KM_MARK_START) verb = "start";
+            else if (mark == KM_MARK_RESTART) verb = "try-restart";
+            else verb = "try-reload-or-restart";
+            if (unit_action(verb, i)) return 2;
+            manager.state[i].mark = 0;
+        }
+    }
+    return 0;
 }
 
 int km_dispatch(void)
@@ -245,6 +278,10 @@ int km_dispatch(void)
         if (result) return result;
         return same(operation, "enable") || same(operation, "reenable") ? km_start(i, 0) : km_stop(i);
     }
+    if (same(verb, "list-timers") || same(verb, "list-paths")) {
+        if (argc != 2 && !(argc == 3 && same(arg, "--all"))) return km_error("expected [--all]");
+        return km_list_triggers(same(verb, "list-timers") ? KM_TIMER : KM_PATH_UNIT, argc == 3);
+    }
     i = km_unsupported(verb);
     if (i >= 0) return i;
     i = km_admin(verb, argc, arg);
@@ -263,6 +300,11 @@ int km_dispatch(void)
         if (same(verb, "default")) return km_start(manager.default_target, 1);
         if (same(verb, "rescue")) return km_start(km_lookup("rescue.target"), 1);
         if (same(verb, "emergency")) return km_start(km_lookup("emergency.target"), 1);
+        if (same(verb, "enqueue-marked")) return enqueue_marked();
+        /* This is the system manager, never a per-user manager. */
+        if (same(verb, "exit")) { manager.power = KM_POWEROFF; return 0; }
+        if (same(verb, "daemon-reexec")) return km_reexec();
+        if (same(verb, "soft-reboot")) { manager.power = KM_SOFT_REBOOT; return 0; }
         if (same(verb, "daemon-reload")) return km_load(0);
         if (same(verb, "reboot") || same(verb, "poweroff") || same(verb, "halt")) {
             manager.power = same(verb, "reboot") ? KM_REBOOT : same(verb, "halt") ? KM_HALT : KM_POWEROFF;

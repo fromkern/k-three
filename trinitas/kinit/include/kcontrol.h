@@ -7,9 +7,23 @@
  * The console job launcher closes both capabilities before running a job. */
 #define KC_SEND 10
 #define KC_RECV 11
-/* A separate, one-use pipe, inherited by Type=notify services only. */
+/* Two private pipes inherited only by Type=notify services. A one-cell
+ * READY closes the old handshake. STREAM keeps both directions live. */
 #define KC_NOTIFY 12
 #define KC_NOTIFY_ENV "KINIT_NOTIFY_FD=12"
+#define KC_CONFIG 13
+#define KC_CONFIG_ENV "KINIT_CONFIG_FD=13"
+#define KC_READY 1
+#define KC_STREAM 2
+#define KC_HEARTBEAT 3
+#define KC_SNAPSHOT 4
+#define KC_GET_LEVEL 5
+#define KC_GET_TARGET 6
+#define KC_LEVEL 10
+#define KC_JOURNAL 20
+#define KC_CONSOLE 21
+#define KC_NULL 22
+#define KC_AUTO 23
 #define KC_ARGS 6
 #define KC_TEXT 96
 #define KC_REPLY 6558

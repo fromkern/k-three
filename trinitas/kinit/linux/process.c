@@ -62,7 +62,7 @@ struct launch {
 
 static void child(int i, struct launch *f, struct ki_service *unit)
 {
-    char *argv[KI_MAX_ARGS + 1], *envp[KM_ENV + 2];
+    char *argv[KI_MAX_ARGS + 1], *envp[KM_ENV + 3];
     long result;
     int j, gate;
     close_fd(f->error[0]);
@@ -71,18 +71,33 @@ static void child(int i, struct launch *f, struct ki_service *unit)
     close_fd(manager.response);
     result = read_fd(f->gate[0], &gate, 1);
     close_fd(f->gate[0]);
-    if (!result && i == manager.console) {
-        result = tr_syscall(__NR_dup3, f->request[1], KC_SEND, 0);
-        if (result >= 0) result = tr_syscall(__NR_dup3, f->reply[0], KC_RECV, 0);
+    /* A live notify service changes pipe allocation order. Save both
+     * sources before mapping either destination, including source == dest.
+     * The manager holds at most two fds per unit plus stdio and this launch. */
+    if (!result && (i == manager.console || unit->type == KM_NOTIFY)) {
+        int console = i == manager.console;
+        int first = console ? f->request[1] : f->reply[1];
+        int second = console ? f->reply[0] : f->request[0];
+        int dest = console ? KC_SEND : KC_NOTIFY;
+        int tmp = 2 * KM_MAX + 12;
+        if (f->error[1] == dest || f->error[1] == dest + 1) {
+            result = tr_syscall(__NR_dup3, f->error[1], tmp + 2, CLOEXEC);
+            if (result >= 0) f->error[1] = tmp + 2;
+        }
+        if (result >= 0) result = tr_syscall(__NR_dup3, first, tmp, CLOEXEC);
+        if (result >= 0) result = tr_syscall(__NR_dup3, second, tmp + 1, CLOEXEC);
+        if (result >= 0) result = tr_syscall(__NR_dup3, tmp, dest, 0);
+        if (result >= 0) result = tr_syscall(__NR_dup3, tmp + 1, console ? KC_RECV : KC_CONFIG, 0);
     }
-    if (!result && unit->type == KM_NOTIFY)
-        result = tr_syscall(__NR_dup3, f->reply[1], KC_NOTIFY, 0);
     if (result >= 0) {
         for (j = 0; j < unit->argc; j++) argv[j] = unit->args[j];
         argv[j] = 0;
         /* The recovery console has its own bounded startup environment. */
         for (j = 0; i != manager.console && j < manager.envc; j++) envp[j] = manager.env[j];
-        if (unit->type == KM_NOTIFY) envp[j++] = KC_NOTIFY_ENV;
+        if (unit->type == KM_NOTIFY) {
+            envp[j++] = KC_NOTIFY_ENV;
+            envp[j++] = KC_CONFIG_ENV;
+        }
         envp[j] = 0;
         result = tr_syscall(__NR_execve, (long)argv[0], (long)argv, (long)envp);
     }
@@ -101,15 +116,14 @@ static void restore_console(void)
     }
 }
 
-/* Each launch gets a fresh response pipe. The only writer belongs to
- * this service after exec. EOF or malformed input is a failed start. */
+/* Each launch must explicitly negotiate one-shot or streaming readiness. */
 static long readiness(int fd, long timeout)
 {
     long start = km_now(), ready;
     if (start < 0) return start;
     for (;;) {
         long r = read_fd(fd, &ready, 1);
-        if (r == 1) return ready == 1 ? 0 : -TR_LINUX_EIO;
+        if (r == 1) return ready == KC_READY || ready == KC_STREAM ? ready : -TR_LINUX_EIO;
         if (!r) return -TR_LINUX_EIO;
         if (r != -KM_EAGAIN) return r;
         if (km_now() - start >= timeout) return -KM_ETIMEDOUT;
@@ -117,9 +131,6 @@ static long readiness(int fd, long timeout)
     }
 }
 
-/* With the initial standard descriptors only, the console pipe ends are
- * 7..10, gate 5..6 and error 3..4. Duplicate the request writer onto
- * the unused reply writer in the child before installing its reader. */
 static long launch(int i, struct ki_service *unit)
 {
     struct launch f;
@@ -137,6 +148,8 @@ static long launch(int i, struct ki_service *unit)
         r = tr_syscall(__NR_pipe2, (long)f.reply, CLOEXEC, 0);
         if (r < 0) goto done;
     } else if (unit->type == KM_NOTIFY) {
+        r = tr_syscall(__NR_pipe2, (long)f.request, CLOEXEC + TR_O_NONBLOCK, 0);
+        if (r < 0) goto done;
         r = tr_syscall(__NR_pipe2, (long)f.reply, CLOEXEC + TR_O_NONBLOCK, 0);
         if (r < 0) goto done;
     }
@@ -162,7 +175,16 @@ static long launch(int i, struct ki_service *unit)
     } else if (unit->type == KM_NOTIFY) {
         close_fd(f.reply[1]); f.reply[1] = -1;
         r = readiness(f.reply[0], unit->start_timeout);
+        if (r == KC_READY && manager.state[i].watchdog) r = -TR_LINUX_EIO;
         if (r < 0) goto abort_child;
+        if (r == KC_STREAM) {
+            struct km_state *s = &manager.state[i];
+            s->events = f.reply[0]; f.reply[0] = -1;
+            s->commands = f.request[1]; f.request[1] = -1;
+            s->heartbeat = km_now();
+            s->armed = s->heartbeat;
+            s->checked = 0;
+        }
     }
     r = pid;
     goto done;
@@ -255,6 +277,7 @@ static int collect(void)
             if (state->frozen && i == manager.desktop) restore_console();
             return 1;
         }
+        km_disconnect(i);
         state->frozen = 0;
         state->result = status % 128 ? 128 + status % 128 : status / 256 % 256;
         km_log(i, status ? KI_LOG_WARN : KI_LOG_INFO, "exit status", state->result);
@@ -270,11 +293,28 @@ static int collect(void)
     return 1;
 }
 
+/* A successful kill(2) only queues the signal. Publish the new state
+ * after waitpid reports the transition for the supervised leader. */
+int km_freeze(int i, int frozen)
+{
+    struct km_state *s = &manager.state[i];
+    long pid = s->life.pid, began = km_now();
+    if (pid <= 1 || km_signal(i, frozen ? KM_STOP : KM_CONT))
+        return km_error("cannot signal process group");
+    while (s->frozen != frozen) {
+        if (collect() < 0 || s->life.pid != pid) return km_error("service exited during transition");
+        if (s->frozen == frozen) break;
+        if (km_now() - began >= s->life.policy.stop_timeout) return km_error("signal transition timed out");
+        tr_syscall(__NR_sched_yield, 0, 0, 0);
+    }
+    return 0;
+}
+
 int km_active(int i)
 {
     int state = manager.state[i].life.state;
     return state == KI_LIFE_RUNNING ||
-           (state == KI_LIFE_COMPLETED && (km_units[i].type == KI_TARGET || km_units[i].type == KI_ONESHOT));
+           (state == KI_LIFE_COMPLETED && (!KM_SERVICE(km_units[i].type) || km_units[i].type == KI_ONESHOT));
 }
 
 static int settle(int i)
@@ -323,6 +363,16 @@ static int start_one(int i)
         if (dep < 0 || !km_active(dep)) return -1;
     }
     if (km_active(i)) return 0;
+    if (KM_TRIGGER(km_units[i].type)) {
+        long now = km_now();
+        if (now < 0 || km_triggers[i].delay > KI_T27_MAX - now) return -1;
+        manager.state[i].present = 0;
+        manager.state[i].checked = -1;
+        manager.state[i].last_trigger = -1;
+        life->state = KI_LIFE_COMPLETED;
+        life->since = now;
+        return 0;
+    }
     if (km_units[i].type == KI_TARGET) {
         life->state = KI_LIFE_COMPLETED;
         life->since = km_now();
@@ -392,6 +442,18 @@ int km_power(long command)
     for (j = manager.count - 1; j >= 0; j--)
         if (stop_one(manager.order[j])) return -1;
     if (tr_syscall(__NR_sync, 0, 0, 0)) return -1;
+    if (command == KM_SOFT_REBOOT) {
+        /* kill(-1) from global init also covers orphaned background jobs.
+         * Reap them before a fresh userspace takes ownership of the UART. */
+        int status;
+        long r;
+        if (tr_getpid() != 1) return -1;
+        r = tr_syscall(__NR_kill, -1, KM_KILL, 0);
+        if (r < 0 && r != -3) return -1;
+        do { r = wait_child(-1, &status, 0); } while (r > 0);
+        if (r != -KM_ECHILD) return -1;
+        return km_exec_init(0);
+    }
     tail.command = command;
     tail.argument = 0;
     return tr_syscall(__NR_reboot, 0xfee1dead, 672274793, (long)&tail);
@@ -409,9 +471,11 @@ static int event_loop(void)
         for (i = 0; i < manager.count; i++) {
             struct ki_life *life = &manager.state[i].life;
             if (life->state == KI_LIFE_INACTIVE || life->state == KI_LIFE_COMPLETED) continue;
+            if (km_units[i].type == KM_NOTIFY) km_monitor(i, now);
             if (perform(i, ki_life_tick(life, now)) && life->state != KI_LIFE_BACKOFF)
                 km_log(i, KI_LOG_ERROR, "lifecycle error in state", life->state);
         }
+        if (manager.trigger_count) km_poll_triggers();
         /* A burst of shell exits must not take down PID 1. Wait until
          * the configured rate-limit window has actually elapsed. */
         struct ki_life *shell = &manager.state[manager.console].life;
@@ -443,12 +507,18 @@ static int event_loop(void)
 void tr_linux_start(int argc, char **argv, char **envp)
 {
     long result;
-    (void)argc; (void)argv; (void)envp;
+    (void)envp;
     if (tr_native_io(&manager.io) || tr_getpid() != 1) {
         tr_syscall(__NR_exit, 125, 0, 0);
         __builtin_trap();
     }
+    if (argc == 2 && same(argv[1], "--restore")) {
+        if (!km_restore()) result = event_loop();
+        else result = -1;
+        goto failure;
+    }
     manager.request = manager.response = -1;
+    manager.watchdogs = 1;
     manager.began = km_now();
     ki_log_init(&km_journal, KI_LOG_INFO);
     km_console("Trinitas kinit (PID 1)\n");
@@ -458,6 +528,7 @@ void tr_linux_start(int argc, char **argv, char **envp)
         manager.ready = km_now();
         result = event_loop();
     }
+failure:
     km_console("kinit: supervisor failure\n");
     if (km_output.length) tr_write_all(&manager.io, 2, km_output.text, km_output.length);
     km_log(-1, KI_LOG_ERROR, "result", result);

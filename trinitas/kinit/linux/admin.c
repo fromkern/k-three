@@ -18,7 +18,7 @@ static int environment(const char *verb, int argc, const char *arg)
             !(n && c >= '0' && c <= '9')) return km_error("invalid variable name");
         n++;
     }
-    if (n == 15 && !tr_strncmp(arg, "KINIT_NOTIFY_FD", n))
+    if (n == 15 && (!tr_strncmp(arg, "KINIT_NOTIFY_FD", n) || !tr_strncmp(arg, "KINIT_CONFIG_FD", n)))
         return km_error("reserved readiness descriptor");
     if (!n || (remove ? arg[n] != 0 : arg[n] != '=')) return km_error("invalid assignment");
     for (i = 0; i < manager.envc; i++)
@@ -54,10 +54,27 @@ static int property(int i, const char *assignment)
 {
     struct ki_life_policy *p;
     long value;
-    if (i < 0 || km_units[i].type == KI_TARGET || i == manager.console)
+    if (i < 0 || !KM_SERVICE(km_units[i].type) || i == manager.console)
         return km_error("expected a managed service");
     p = &manager.state[i].life.policy;
-    if (!tr_strncmp(assignment, "RestartUSec=", 12)) {
+    if (!tr_strncmp(assignment, "Markers=", 8)) {
+        const char *mark = assignment + 8;
+        if (!*mark) manager.state[i].mark = 0;
+        else if (same(mark, "needs-start")) manager.state[i].mark = KM_MARK_START;
+        else if (same(mark, "needs-stop")) manager.state[i].mark = KM_MARK_STOP;
+        else if (same(mark, "needs-restart")) manager.state[i].mark = KM_MARK_RESTART;
+        else if (same(mark, "needs-reload")) manager.state[i].mark = KM_MARK_RELOAD;
+        else return km_error("expected one needs-start, needs-stop, needs-restart or needs-reload marker");
+    } else if (!tr_strncmp(assignment, "WatchdogUSec=", 13)) {
+        struct km_state *state = &manager.state[i];
+        value = number(assignment + 13);
+        if (km_units[i].type != KM_NOTIFY || (state->life.pid && !state->events))
+            return km_error("watchdog requires notify stream");
+        if (value < 0 || value % 1000 || (value && value < 100000))
+            return km_error("watchdog requires whole milliseconds, minimum 100 ms or zero");
+        state->watchdog = value / 1000;
+        state->armed = km_now();
+    } else if (!tr_strncmp(assignment, "RestartUSec=", 12)) {
         value = number(assignment + 12);
         if (value < 0 || value % 1000) return km_error("expected whole milliseconds in usec");
         p->restart_delay = value / 1000;
@@ -70,7 +87,7 @@ static int property(int i, const char *assignment)
         value = number(assignment + 16);
         if (value <= 0 || value % 1000) return km_error("expected positive whole milliseconds in usec");
         p->stop_timeout = value / 1000;
-    } else return km_error("expected RestartUSec, TimeoutStopUSec or StartLimitBurst");
+    } else return km_error("expected Markers, WatchdogUSec, RestartUSec, TimeoutStopUSec or StartLimitBurst");
     return 0;
 }
 
@@ -102,7 +119,7 @@ static int dependencies(int i)
         int k = manager.order[j];
         if (!selected[k]) continue;
         km_text(km_units[k].name);
-        if (km_units[k].type != KI_TARGET) km_text(".service");
+        if (KM_SERVICE(km_units[k].type)) km_text(".service");
         km_text("\n");
     }
     return 0;
@@ -138,6 +155,15 @@ static int state_of_system(const char *verb)
         if (state == KI_LIFE_FAILED) failed++;
         if (state == KI_LIFE_BACKOFF || state == KI_LIFE_STARTING) pending++;
     }
+    if (same(verb, "list-machines")) {
+        struct tr_utsname u;
+        if (tr_uname(&u)) return km_error("uname failed");
+        km_text(u.nodename); km_text(" host "); km_text(u.machine); km_text(" ");
+        km_text(failed ? "degraded" : pending ? "starting" : "running");
+        km_text(" units="); km_number(manager.count);
+        km_text(" failed="); km_number(failed); km_text("\n");
+        return 0;
+    }
     if (same(verb, "is-failed")) {
         km_text(failed ? "failed\n" : "no failed units\n");
         return !failed;
@@ -155,6 +181,8 @@ static int state_of_system(const char *verb)
 int km_admin(const char *verb, int argc, const char *arg)
 {
     int i;
+    if (same(verb, "service-log-level") || same(verb, "service-log-target") ||
+        same(verb, "service-watchdogs")) return km_service_control(verb, argc, arg);
     if (same(verb, "set-property") && argc == 4)
         return property(km_lookup(arg), manager.input.argv[3]);
     if (same(verb, "show-environment") || same(verb, "set-environment") ||
@@ -173,7 +201,7 @@ int km_admin(const char *verb, int argc, const char *arg)
             }
         return km_error("not a supervised main PID");
     }
-    if (argc == 2 && (same(verb, "is-system-running") || same(verb, "show") || same(verb, "is-failed")))
+    if (argc == 2 && (same(verb, "list-machines") || same(verb, "is-system-running") || same(verb, "show") || same(verb, "is-failed")))
         return state_of_system(verb);
     if (argc == 2 && same(verb, "preset-all")) {
         for (i = 0; i < manager.count; i++)
@@ -237,22 +265,14 @@ int km_info(const char *tool, int argc, const char *verb)
 /* A missing Linux subsystem is an error, never an empty successful list. */
 int km_unsupported(const char *verb)
 {
-    if (same(verb, "list-automounts") || same(verb, "list-paths") ||
-        same(verb, "list-sockets") || same(verb, "list-timers"))
-        return km_error("only service and target units are supported");
+    if (same(verb, "list-automounts")) return km_error("no automount provider");
+    if (same(verb, "list-sockets")) return km_error("no socket activation provider");
     if (same(verb, "bind") || same(verb, "mount-image") || same(verb, "switch-root"))
         return km_error("mount and root switching unavailable");
     if (same(verb, "sleep") || same(verb, "suspend") || same(verb, "hibernate") ||
         same(verb, "hybrid-sleep") || same(verb, "suspend-then-hibernate"))
         return km_error("K3 has no sleep or hibernation backend");
-    if (same(verb, "service-log-level") || same(verb, "service-log-target") ||
-        same(verb, "service-watchdogs"))
-        return km_error("no service logging or watchdog protocol");
-    if (same(verb, "kexec") || same(verb, "exit") || same(verb, "soft-reboot") ||
-        same(verb, "daemon-reexec"))
-        return km_error("cannot replace the running system manager or kernel");
-    if (same(verb, "list-machines")) return km_error("no machine registry");
-    if (same(verb, "enqueue-marked")) return km_error("no marking interface");
+    if (same(verb, "kexec")) return km_error("K3 has no kernel replacement syscall");
     return -1;
 }
 
@@ -260,13 +280,15 @@ void km_help(void)
 {
     km_text("Trinitas kinit | kctl [--now] VERB [UNIT]\n"
             "list failed dependencies | list-units list-unit-files list-dependencies list-jobs cancel whoami\n"
+            "list-machines list-timers list-paths\n"
             "status show cat is-active is-failed is-enabled is-system-running\n"
             "start stop restart reload try-restart reload-or-restart try-reload-or-restart\n"
             "kill freeze thaw reset-failed enable disable reenable preset preset-all\n"
-            "mask unmask link edit revert add-wants add-requires daemon-reload set-property clean\n"
+            "mask unmask link edit revert add-wants add-requires daemon-reload daemon-reexec set-property enqueue-marked clean\n"
             "get-default set-default default isolate rescue emergency\n"
             "show-environment set-environment unset-environment import-environment\n"
-            "log-level log-target logs halt poweroff reboot\n"
+            "service-log-level service-log-target service-watchdogs\n"
+            "log-level log-target logs halt poweroff reboot soft-reboot exit\n"
             "journalctl [-u UNIT] | klog < FILE | kanalyze [time|verify]\n"
             "krun --unit=NAME /path [args] | khostctl | ktimectl | shutdown\n");
 }

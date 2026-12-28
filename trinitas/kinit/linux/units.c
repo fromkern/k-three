@@ -76,7 +76,7 @@ int km_lookup(const char *name)
     tr_memcpy(shortname, name, n - 8);
     shortname[n - 8] = 0;
     i = ki_service_index(km_units, manager.count, shortname);
-    return i >= 0 && km_units[i].type != KI_TARGET ? i : -1;
+    return i >= 0 && KM_SERVICE(km_units[i].type) ? i : -1;
 }
 
 static int policy(struct ki_life *life, const struct ki_service *unit)
@@ -115,13 +115,20 @@ int km_load(int initial)
         }
         n = km_read_unit(i);
         if (n < 0) return km_error(manager.path[i]);
-        if (km_parse(manager.path[i], km_file, n, unit, km_pending[i], km_pending_reload[i], &error)) {
+        int parsed = km_parse_trigger(manager.path[i], km_file, n, unit, &km_pending_trigger[i], &error);
+        if (parsed > 0) {
+            km_pending[i][0] = km_pending_reload[i][0] = 0;
+            km_pending_watchdog[i] = 0;
+        } else if (parsed < 0 || km_parse(manager.path[i], km_file, n, unit, km_pending[i],
+                                         km_pending_reload[i], &km_pending_watchdog[i], &error)) {
             km_text(manager.path[i]); km_text(":"); km_number(error.line); km_text(" ");
             return km_error(error.message);
         }
         if (initial != 1 && km_units[i].name[0] && (!same(unit->name, km_units[i].name) ||
                          unit->type != km_units[i].type))
             return km_error("cannot change unit identity during reload");
+        if (km_pending_watchdog[i] && manager.state[i].life.pid && !manager.state[i].events)
+            return km_error("active service lacks watchdog channel");
         if (policy(&checked, unit)) return km_error("invalid restart policy");
         defaults[i] = unit->enabled;
         unit->enabled = 1;
@@ -137,7 +144,19 @@ int km_load(int initial)
         km_staging[console].restart != KI_CONFIG_RESTART_ALWAYS ||
         km_staging[target].type != KI_TARGET)
         return km_error("missing required boot or console policy");
+    for (i = 0; i < count; i++) {
+        if (!KM_TRIGGER(km_staging[i].type)) continue;
+        struct km_trigger *spec = &km_pending_trigger[i];
+        struct km_trigger *old = &km_triggers[i];
+        int dep = ki_service_index(km_staging, count, spec->service);
+        if (dep < 0 || dep == console || !KM_SERVICE(km_staging[dep].type))
+            return km_error("trigger requires a known non-console service");
+        if (km_active(i) && (!same(spec->service, old->service) || !same(spec->path, old->path) ||
+                             spec->delay != old->delay))
+            return km_error("stop trigger before changing it");
+    }
     if (initial == 2) return 0;
+    manager.trigger_count = 0;
     manager.console = console;
     manager.desktop = desktop;
     if (initial) manager.default_target = target;
@@ -146,6 +165,11 @@ int km_load(int initial)
         struct ki_service *unit = &km_units[i];
         manager.order[i] = order[i];
         if (manager.path[i][0]) {
+            if (KM_TRIGGER(km_staging[i].type)) {
+                manager.triggers[manager.trigger_count++] = i;
+                km_triggers[i] = km_pending_trigger[i];
+            }
+            state->watchdog = km_pending_watchdog[i];
             tr_strcpy_checked(km_description[i], KM_DESCRIPTION, km_pending[i]);
             tr_strcpy_checked(km_reload[i], KC_TEXT, km_pending_reload[i]);
         }
