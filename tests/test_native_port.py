@@ -93,6 +93,20 @@ int main() {
             assert got == want, (index, cases[index // 10] if index // 10 < len(cases) else 'metadata', got, want)
         raise AssertionError(('output length', len(actual), len(expected)))
     assert f'r7 = {STACK}\n' in result.stdout, result.stdout[-300:]
+    # Zero-fill storage for T27X service tables is larger than the
+    # initializer pool. Check the actual relocatable object's section.
+    import json
+    table = scratch / 'table.c'
+    table.write_text('struct record { long cells[729]; }; struct record table[18];\n')
+    obj = scratch / 'table.k3o'
+    subprocess.run([sys.executable, str(ROOT / 'tools/k3native.py'), str(table),
+                    '--compiler', CC, '--sections', '--library', '--link-symbols',
+                    '-o', str(assembly)], check=True, timeout=20)
+    subprocess.run([ASM, '-r', str(assembly), '-o', str(obj)], check=True, timeout=20)
+    record = json.loads(obj.read_text())
+    assert record['sections'][-1] == dict(name='.bss', offset=0, size=729 * 18)
+    assert record['words'] == [0] * (729 * 18)
+
     # Failed frontend/preprocessor stages preserve an existing output file.
     protected = scratch / 'protected.s'
     protected.write_text('preserved\n')

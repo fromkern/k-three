@@ -18,6 +18,7 @@ def main():
     parser.add_argument('-D', dest='defines', action='append', default=[])
     parser.add_argument('--library', action='store_true', help='omit implicit main/stack setup')
     parser.add_argument('--link-symbols', action='store_true', help='emit native object linkage declarations')
+    parser.add_argument('--sections', action='store_true', help='emit native text, literals and zero-fill sections')
     parser.add_argument('--stack')
     parser.add_argument('--u32-runtime')
     parser.add_argument('--cpp', default=os.environ.get('K3CPP', 'cc'), help='host preprocessor executable')
@@ -41,6 +42,8 @@ def main():
                 command += ['--no-startup']
             if args.link_symbols:
                 command += ['--link-symbols']
+            if args.sections:
+                command += ['--sections']
             if args.stack is not None:
                 command += ['--stack', args.stack]
             if args.u32_runtime is not None:
