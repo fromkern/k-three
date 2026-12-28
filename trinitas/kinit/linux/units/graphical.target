@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Target]
+Name=graphical.target
+Requires=multi-user.target kwm
+Enabled=false

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Service]
+Name=uptime
+Type=oneshot
+Exec=/bin/kbox uptime
+After=basic.target
+Enabled=false

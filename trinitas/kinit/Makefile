@@ -5,7 +5,7 @@ WARN = -std=c11 -Wall -Wextra -Wpedantic -Werror
 CPPFLAGS += -Iinclude
 export TMPDIR := $(abspath build/tmp)
 CORE = src/config.c src/dependency.c src/lifecycle.c src/engine.c
-TESTS = config lifecycle logging_ipc process engine
+TESTS = config unit_file lifecycle logging_ipc process engine
 .PHONY: all test debug native clean prepare
 all: build/kinit-check build/kctl
 prepare:

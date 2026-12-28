@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Target]
+Name=multi-user.target
+Requires=basic.target console
+Enabled=false

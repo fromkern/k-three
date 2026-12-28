@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Service]
+Name=kstatd
+Exec=/bin/kbox kstatd
+After=basic.target
+Restart=on-failure
+RestartDelay=100
+Enabled=false

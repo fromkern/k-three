@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Unit]
+Description=Report guest memory
+After=basic.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/kbox free
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

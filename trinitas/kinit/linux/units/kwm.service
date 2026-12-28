@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: EUPL-1.2
+[Service]
+Name=kwm
+Exec=/bin/kwm
+Requires=console
+Restart=on-failure
+Enabled=false

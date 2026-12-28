@@ -8,6 +8,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = {
     'config': ['src/config.c', 'src/dependency.c'],
+    'unit_file': ['-I../klibc/include', '-I../../linux/arch/k3/include/uapi',
+                  'linux/unit_file.c', 'src/config.c', '../klibc/src/string.c'],
     'lifecycle': ['src/lifecycle.c'],
     'logging_ipc': ['src/logging.c', 'src/ipc.c'],
     'process': ['src/platform/host_process.c'],
