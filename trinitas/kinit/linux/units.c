@@ -172,7 +172,7 @@ int km_run(const struct kc_request *q)
     const char *unit_name;
     if (count == KM_MAX) return km_error("unit table full");
     if (q->argc < 3 || tr_strncmp(q->argv[1], "--unit=", 7) || q->argv[2][0] != '/')
-        return km_error("usage: systemd-run --unit=NAME /path [args]");
+        return km_error("usage: krun --unit=NAME /path [args]");
     unit_name = q->argv[1] + 7;
     if (!*unit_name || km_lookup(unit_name) >= 0 || tr_strlen(unit_name) >= KI_NAME_CAP)
         return km_error("invalid or duplicate unit");

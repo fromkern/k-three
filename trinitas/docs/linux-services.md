@@ -16,7 +16,7 @@ make boot-services
 ```
 
 For graphics use `make boot-kwm VMLINUX_WORK=build/trinity/units`. At the
-guest prompt use `systemctl isolate graphical.target`. KWM owns the UART
+guest prompt use `kctl isolate graphical.target`. KWM owns the UART
 until it closes. The viewer needs a graphical host session.
 
 The original `--vmlinux` image still uses the in-process console.
@@ -28,37 +28,41 @@ systemd, D-Bus, a host process manager or a binary userspace ABI.
 ```sh
 pid
 run pid
-systemctl status console
-systemctl list-dependencies graphical.target
-systemctl enable --now kstatd
+kctl status console
+kctl list-dependencies graphical.target
+kctl enable --now kstatd
 cat /run/kstat
-systemctl freeze kstatd
+kctl freeze kstatd
 kctl status kstatd
-systemctl thaw kstatd
-systemctl restart kstatd
-systemctl disable --now kstatd
+kctl thaw kstatd
+kctl restart kstatd
+kctl disable --now kstatd
 journalctl -u kstatd
-systemctl clean kstatd
-systemd-run --unit=probe /bin/kbox pid
-systemctl show probe
+kctl clean kstatd
+krun --unit=probe /bin/kbox pid
+kctl show probe
 ```
 
 `exit` ends the shell. kinit reaps it and applies its restart policy.
-`systemctl halt` requests shutdown of the guest. Ctrl-] interrupts K3VM on
+`kctl halt` requests shutdown of the guest. Ctrl-] interrupts K3VM on
 the host. The RAM filesystem and all manager settings last for one boot.
 
 ## Commands and limits
 
-`kctl` and `systemctl` are ksh builtins. They issue synchronous requests
-to kinit. Use one unit per invocation, with a bare service name or the
+`kctl` is a ksh builtin that sends synchronous requests to kinit.
+Use one unit per invocation, with a bare service name or the
 `.service` suffix. Targets require the `.target` suffix. Control commands
 work with file redirection in the parent shell. Pipeline stages and
 background jobs cannot use the private channel.
 
-The following table tracks the 76 verbs in the local systemctl 262 help
-inventory. Trinitas handles 55 of these verbs with the scope described
-below. Options and output formats
-differ from systemd. Use `systemctl --help` to see the native interface.
+Run `kctl` or `kctl list` to list units. Use `kctl failed` for failures
+and `kctl dependencies [UNIT]` to inspect a unit or the default target.
+`kctl reload` reloads the manager configuration. `kctl reload UNIT` runs
+the unit's reload hook.
+
+The table compares `kctl` with the 76 manager verbs in systemd 262.
+Trinitas handles 55 of them within the limits below. Options and output
+formats differ from systemd. Use `kctl --help` for the native interface.
 
 | Area | Accepted verbs | Semantics |
 | --- | --- | --- |
@@ -70,7 +74,7 @@ differ from systemd. Use `systemctl --help` to see the native interface.
 | Dependencies | `list-dependencies`, `add-wants`, `add-requires` | Runtime graph edits reject cycles. Reload discards these edges. |
 | Installation | `enable`, `disable`, `reenable`, `preset`, `preset-all`, `mask`, `unmask`, `link` | Enabled services join multi-user activation. Preset uses the file's Enabled value. Use `--now` with enable, reenable, disable or mask. Link reads a new absolute file path into the runtime catalog. |
 | Targets | `get-default`, `set-default`, `default`, `isolate`, `rescue`, `emergency` | Select or enter multi-user, graphical, rescue or emergency mode. Recovery uses the existing root console. |
-| Overrides | `edit`, `revert` | Use `systemctl edit --full --stdin UNIT < FILE` for a complete in-memory replacement up to 285 cells. Revert restores the installed file. Both operations revalidate the entire graph. The console is protected. |
+| Overrides | `edit`, `revert` | Use `kctl edit --full --stdin UNIT < FILE` for a complete in-memory replacement up to 285 cells. Revert restores the installed file. Both operations revalidate the entire graph. The console is protected. |
 | Jobs | `list-jobs`, `cancel` | Pending delayed restarts only. Ordinary commands complete synchronously. |
 | Environment | `show-environment`, `set-environment`, `unset-environment`, `import-environment` | One variable at a time for subsequent service execs. The control shell has its own environment. |
 | Manager | `daemon-reload`, `log-level`, `log-target` | Reload validates the whole catalog before replacement. Levels are debug, info, warning and err. Targets are journal and journal+console. |
@@ -86,21 +90,21 @@ verbs are grouped here so scripts can check their dependencies.
 * Machine and filesystem management lack `list-machines`, `bind`,
   `mount-image` and `switch-root`.
 * Manager or kernel replacement lacks `daemon-reexec`, `exit` as a
-  systemctl verb, `soft-reboot` and `kexec`.
+  manager verb, `soft-reboot` and `kexec`.
 * The platform lacks `sleep`, `suspend`, `hibernate`, `hybrid-sleep`
   and `suspend-then-hibernate` as power operations.
 
 ### Other guest utilities
 
 * `journalctl [-b | -u UNIT]` and `kctl logs [UNIT]` read the current
-  27-record lifecycle ring. `systemd-cat < FILE` submits printable input
+  27-record lifecycle ring. `klog < FILE` submits printable input
   lines up to 95 cells each under the console identity. Ordinary service
   stdout and stderr go to the UART.
-* `systemd-analyze time` reports guest monotonic boot timestamps.
-  `systemd-analyze verify` validates registered files without applying them.
-* `systemd-run --unit=NAME /absolute/path [args]` starts a transient service
+* `kanalyze time` reports guest monotonic boot timestamps.
+  `kanalyze verify` validates registered files without applying them.
+* `krun --unit=NAME /absolute/path [args]` starts a transient service
   with copied argv. Its state remains available through `show` until reboot.
-* `hostnamectl [status|hostname]` reads uname. `timedatectl [status]`
+* `khostctl [status|hostname]` reads uname. `ktimectl [status]`
   reports the guest realtime clock and monotonic uptime. The VM clock can
   start at the epoch and does not imply network time synchronization.
 * `halt`, `poweroff` and `reboot` also work as direct commands.

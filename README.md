@@ -126,7 +126,7 @@ for the guest trace, UART output and verification commands.
 For a supervised shell and service management, build the
 [Trinitas services image](trinitas/docs/linux-services.md) with
 `--services` in `build/trinity/units`, then run `make boot-services`.
-At the guest prompt try `systemctl status console` and
+At the guest prompt try `kctl status console` and
 `journalctl -u console`. These commands talk to native kinit.
 
 For a graphical session on the original console image, start it with `make boot-kwm` and

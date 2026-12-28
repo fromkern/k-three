@@ -11,9 +11,9 @@ with a separate ksh. Guest runs exercised the private pipe interface,
 process-group control, restart, journal queries and transient execution.
 The K3VM tests also cover Linux halt, console restart, service readiness,
 failed configuration rollback and ExecReload without a change of main PID.
-The 55 native or partially supported systemctl verbs and 21 unavailable verbs
-are listed in the guide. Settings are volatile. Login, cgroups, D-Bus and
-persistent logging remain outside this profile.
+The guide lists 55 operations supported in whole or in part by `kctl`
+and 21 unsupported operations. Settings are volatile. Login, cgroups,
+D-Bus and persistent logging remain outside this profile.
 
 ## 2026-12-27
 

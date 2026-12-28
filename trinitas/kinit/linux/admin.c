@@ -202,7 +202,7 @@ int km_admin(const char *verb, int argc, const char *arg)
 
 int km_info(const char *tool, int argc, const char *verb)
 {
-    if (same(tool, "systemd-analyze")) {
+    if (same(tool, "kanalyze")) {
         if (argc == 2 && same(verb, "verify")) return km_load(2);
         if (argc > 2 || (argc == 2 && !same(verb, "time"))) return km_error("expected time or verify");
         km_text("kinit entered at "); km_number(manager.began);
@@ -210,7 +210,7 @@ int km_info(const char *tool, int argc, const char *verb)
         km_text(" ms, userspace "); km_number(manager.ready - manager.began); km_text(" ms\n");
         return 0;
     }
-    if (same(tool, "hostnamectl")) {
+    if (same(tool, "khostctl")) {
         struct tr_utsname u;
         if (argc > 2 || (argc == 2 && !same(verb, "status") && !same(verb, "hostname")))
             return km_error("hostname changes require sethostname");
@@ -221,7 +221,7 @@ int km_info(const char *tool, int argc, const char *verb)
         km_text("\nArchitecture: "); km_text(u.machine); km_text("\n");
         return 0;
     }
-    if (same(tool, "timedatectl")) {
+    if (same(tool, "ktimectl")) {
         struct km_time { long low, high, ns; } now;
         if (argc > 2 || (argc == 2 && !same(verb, "status"))) return km_error("only status available");
         if (tr_syscall(__NR_clock_gettime, 0, (long)&now, 0) || now.high)
@@ -258,8 +258,8 @@ int km_unsupported(const char *verb)
 
 void km_help(void)
 {
-    km_text("Trinitas kinit | systemctl or kctl [--now] VERB [UNIT]\n"
-            "list-units list-unit-files list-dependencies list-jobs cancel whoami\n"
+    km_text("Trinitas kinit | kctl [--now] VERB [UNIT]\n"
+            "list failed dependencies | list-units list-unit-files list-dependencies list-jobs cancel whoami\n"
             "status show cat is-active is-failed is-enabled is-system-running\n"
             "start stop restart reload try-restart reload-or-restart try-reload-or-restart\n"
             "kill freeze thaw reset-failed enable disable reenable preset preset-all\n"
@@ -267,6 +267,6 @@ void km_help(void)
             "get-default set-default default isolate rescue emergency\n"
             "show-environment set-environment unset-environment import-environment\n"
             "log-level log-target logs halt poweroff reboot\n"
-            "journalctl [-u UNIT] | systemd-cat < FILE | systemd-analyze [time|verify]\n"
-            "systemd-run --unit=NAME /path [args] | hostnamectl | timedatectl | shutdown\n");
+            "journalctl [-u UNIT] | klog < FILE | kanalyze [time|verify]\n"
+            "krun --unit=NAME /path [args] | khostctl | ktimectl | shutdown\n");
 }

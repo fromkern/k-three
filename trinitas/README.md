@@ -8,7 +8,7 @@ BusyBox, glibc or systemd dependency in the native runtime design.
 The [Linux services profile](docs/linux-services.md) boots a native
 kinit supervisor, a separate ksh process and a private control channel.
 Run `make boot-services` from the K-THREE root after building this image.
-Use `systemctl --help` or `kctl --help` for the supported subset.
+Use `kctl --help` for service commands and `journalctl -u console` for console logs.
 
 The [Linux console profile](docs/linux-console.md) links kinit, klibc, ksh,
 kutils and kfetch into a native T27 `/init`. Its privileged development console

@@ -5,10 +5,10 @@
 #define is(a,b) (tr_strcmp((a),(b)) == 0)
 int kc_command(const char *word)
 {
-    return is(word, "kctl") || is(word, "systemctl") || is(word, "journalctl") ||
-           is(word, "systemd-analyze") || is(word, "systemd-cat") || is(word, "systemd-run") ||
+    return is(word, "kctl") || is(word, "journalctl") || is(word, "kanalyze") ||
+           is(word, "klog") || is(word, "krun") ||
            is(word, "shutdown") || is(word, "poweroff") || is(word, "halt") || is(word, "reboot") ||
-           is(word, "hostnamectl") || is(word, "timedatectl");
+           is(word, "khostctl") || is(word, "ktimectl");
 }
 
 static int fail(const struct tr_io *io, const char *s)
@@ -72,7 +72,7 @@ static int edit(int argc, char **argv, char **envp, const struct tr_io *io)
         else args[2] = argv[i];
     }
     if (argc != 5 || full != 1 || input != 1 || !args[2])
-        return fail(io, "usage: systemctl edit --full --stdin UNIT < FILE\n");
+        return fail(io, "usage: kctl edit --full --stdin UNIT < FILE\n");
     for (i = 0; i < KC_ARGS - 3; i++) {
         body[i][0] = 0;
         args[i + 3] = body[i];
@@ -96,16 +96,16 @@ int kc_run(int argc, char **argv, char **envp, const struct tr_io *io)
 {
     char line[KC_TEXT], *args[2];
     int n = 0;
-    if (argc > 1 && (is(argv[0], "kctl") || is(argv[0], "systemctl")) && is(argv[1], "edit"))
+    if (argc > 1 && is(argv[0], "kctl") && is(argv[1], "edit"))
         return edit(argc, argv, envp, io);
-    if (!is(argv[0], "systemd-cat")) return exchange(argc, argv, envp, io);
-    if (argc != 1) return fail(io, "usage: systemd-cat < FILE\n");
+    if (!is(argv[0], "klog")) return exchange(argc, argv, envp, io);
+    if (argc != 1) return fail(io, "usage: klog < FILE\n");
     args[0] = argv[0];
     args[1] = line;
     for (;;) {
         char c;
         long got = tr_read(io, 0, &c, 1);
-        if (got < 0) return fail(io, "systemd-cat: input error\n");
+        if (got < 0) return fail(io, "klog: input error\n");
         if (!got || c == '\n') {
             int result;
             if (!got && !n) return 0;
@@ -114,7 +114,7 @@ int kc_run(int argc, char **argv, char **envp, const struct tr_io *io)
             if (result || !got) return result;
             n = 0;
         } else {
-            if (!c || n >= KC_TEXT - 1) return fail(io, "systemd-cat: invalid or long line\n");
+            if (!c || n >= KC_TEXT - 1) return fail(io, "klog: invalid or long line\n");
             line[n++] = c;
         }
     }

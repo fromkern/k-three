@@ -175,8 +175,8 @@ int km_dispatch(void)
     if (argc < 1 || argc > KC_ARGS) return km_error("invalid request");
     for (i = 0; i < argc; i++)
         if (tr_strnlen(q->argv[i], KC_TEXT) >= KC_TEXT) return km_error("invalid argument");
-    if (same(tool, "systemd-run")) return km_run(q);
-    if (same(tool, "systemd-cat") && argc == 2) {
+    if (same(tool, "krun")) return km_run(q);
+    if (same(tool, "klog") && argc == 2) {
         if (ki_log_write(&km_journal, km_now(), KI_LOG_INFO, "console", verb) < 0)
             return km_error("invalid journal line");
         return 0;
@@ -197,17 +197,15 @@ int km_dispatch(void)
         else return km_error("usage: shutdown [-r|-H|-P|-h] now");
         return 0;
     }
-    if (same(tool, "systemctl") || same(tool, "kctl")) {
-        if (argc == 1) { verb = "list-units"; argc = 2; }
-    } else if (argc == 1 && (same(tool, "halt") || same(tool, "poweroff") || same(tool, "reboot"))) {
-        verb = tool; argc = 2;
-    } else return km_error("unsupported command");
     if (same(tool, "kctl")) {
+        if (argc == 1) { verb = "list-units"; argc = 2; }
         if (same(verb, "list")) verb = "list-units";
         if (same(verb, "dependencies")) verb = "list-dependencies";
         if (same(verb, "reload") && argc == 2) verb = "daemon-reload";
         if (same(verb, "failed")) verb = "--failed";
-    }
+    } else if (argc == 1 && (same(tool, "halt") || same(tool, "poweroff") || same(tool, "reboot"))) {
+        verb = tool; argc = 2;
+    } else return km_error("unsupported command");
     if ((argc == 2 && same(verb, "--failed")) ||
         (argc == 3 && same(verb, "list-units") && same(arg, "--failed"))) {
         for (i = 0; i < manager.count; i++)
