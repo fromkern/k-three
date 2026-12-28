@@ -8,11 +8,17 @@
 #include <asm/k3_boot_uart.h>
 #include <asm/k3_open.h>
 #include <uapi/asm/k3_process.h>
+#include <uapi/asm/k3_console.h>
 
 #ifndef CONFIG_TTY
 /* Single UART, UP. Hold a pid reference across exits and PID reuse.
  * Only the init console can hand input to a group in its own session. */
-static struct pid *foreground;
+static struct pid *foreground, *owner;
+
+static bool console_controller(void)
+{
+    return is_global_init(current) || task_tgid(current) == owner;
+}
 static int pending[243];
 static unsigned int head, used;
 
@@ -20,16 +26,16 @@ static long k3_console_ioctl(struct file *file, unsigned int cmd, unsigned long 
 {
     int __user *address = (int __user *)arg;
     struct task_struct *member;
-    struct pid *group, *previous;
+    struct pid *group, *previous, *old_owner = NULL;
     int nr;
 
     if (cmd == K3_TIOCGPGRP) {
         nr = foreground ? pid_vnr(foreground) : 0;
         return put_user(nr, address);
     }
-    if (cmd != K3_TIOCSPGRP)
+    if (cmd != K3_TIOCSPGRP && cmd != K3_TIOCSOWNER)
         return -ENOIOCTLCMD;
-    if (!is_global_init(current))
+    if (!console_controller() || (cmd == K3_TIOCSOWNER && !is_global_init(current)))
         return -EPERM;
     if (get_user(nr, address))
         return -EFAULT;
@@ -39,7 +45,14 @@ static long k3_console_ioctl(struct file *file, unsigned int cmd, unsigned long 
     if (!group)
         return -ESRCH;
     rcu_read_lock();
-    member = pid_task(group, PIDTYPE_PGID);
+    if (cmd == K3_TIOCSOWNER) {
+        member = pid_task(group, PIDTYPE_PID);
+        if (member && (task_pgrp(member) != group ||
+                       (member != current && rcu_dereference(member->real_parent) != current)))
+            member = NULL;
+    } else {
+        member = pid_task(group, PIDTYPE_PGID);
+    }
     if (!member || task_session(member) != task_session(current)) {
         rcu_read_unlock();
         put_pid(group);
@@ -49,8 +62,13 @@ static long k3_console_ioctl(struct file *file, unsigned int cmd, unsigned long 
     local_irq_disable();
     previous = foreground;
     foreground = group;
+    if (cmd == K3_TIOCSOWNER) {
+        old_owner = owner;
+        owner = nr == 1 ? NULL : get_pid(group);
+    }
     local_irq_enable();
     put_pid(previous);
+    put_pid(old_owner);
     return 0;
 }
 
@@ -60,7 +78,7 @@ static long k3_console_ioctl(struct file *file, unsigned int cmd, unsigned long 
 void k3_console_poll(void);
 void k3_console_poll(void)
 {
-    if (!foreground || pid_vnr(foreground) == 1)
+    if (!foreground || foreground == owner || pid_vnr(foreground) == 1)
         return;
     while (used < ARRAY_SIZE(pending)) {
         int ch = k3_ioread_word(K3_BOOT_UART_DATA);
@@ -92,19 +110,19 @@ static ssize_t k3_console_read(struct file *file, char __user *buf,
             return done ? (ssize_t)done : (ret ? ret : -ERESTARTSYS);
         }
         local_irq_disable();
-        if (foreground && !is_global_init(current))
+        if (foreground && !console_controller())
             k3_console_poll();
         if (used) {
             ch = pending[head];
             head = (head + 1) % ARRAY_SIZE(pending);
             used--;
-        } else if (foreground && !is_global_init(current)) {
+        } else if (foreground && !console_controller()) {
             ch = -1;
         } else {
             ch = k3_ioread_word(K3_BOOT_UART_DATA);
         }
         local_irq_enable();
-        if (foreground && !is_global_init(current) && ch == 4)
+        if (foreground && !console_controller() && ch == 4)
             break;
 
         if (ch < 0) {
