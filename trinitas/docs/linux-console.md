@@ -7,6 +7,9 @@ the guest UART can issue commands. There is no login prompt, authentication,
 service startup or separate shell process in this profile. Use only trusted
 images and input. K3VM is not a host security sandbox.
 
+For a separate shell, process supervision and kctl, use the
+[Linux services profile](linux-services.md).
+
 ## Build and packaging
 
 From the project root, build the K3 tools and run `make -C trinitas linux-init`.

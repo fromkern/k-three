@@ -5,6 +5,11 @@
 A lightweight, self-contained Unix-like userspace with no mandatory GNU,
 BusyBox, glibc or systemd dependency in the native runtime design.
 
+The [Linux services profile](docs/linux-services.md) boots a native
+kinit supervisor, a separate ksh process and a private control channel.
+Run `make boot-services` from the K-THREE root after building this image.
+Use `systemctl --help` or `kctl --help` for the supported subset.
+
 The [Linux console profile](docs/linux-console.md) links kinit, klibc, ksh,
 kutils and kfetch into a native T27 `/init`. Its privileged development console
 runs in PID 1 and uses Linux syscalls for terminal and file I/O. Standalone
@@ -12,10 +17,10 @@ algorithm tests and POSIX host frontends have separate build targets.
 
 | Component | Implemented | Current execution boundary |
 | --- | --- | --- |
-| kinit | Service graph/lifecycle/logging/IPC, transaction engine and acknowledged PID1 boot/shutdown coordinator | Linux PID 1 console profile, host reference service adapter |
-| kctl | Request validation and trusted-peer authorization policy | Host frontend explicitly reports unavailable transport |
+| kinit | Service graph/lifecycle/logging/IPC, transaction engine and acknowledged PID1 boot/shutdown coordinator | Linux PID 1 supervisor or in-process console, host reference adapter |
+| kctl | Service control and journal queries | Native ksh builtins with private pipes, separate offline host frontend |
 | klibc | Character-cell memory/strings, bounded allocator, T27 numbers, runtime/finalizers and C ABI argc/argv/envp entry | Linux startup, I/O, directory, system query, PID and exit traps |
-| ksh | Bounded parser/environment, quotes, expansion, cd, pwd, ls, mkdir, touch, rm, cp and mv | In-process Linux console, POSIX host process adapter |
+| ksh | Bounded parser/environment, quotes, expansion, cd, pwd, ls, mkdir, touch, rm, cp and mv | Supervised or in-process Linux console, POSIX host process adapter |
 | kutils | Stream operations, bounded counts and system reports | Ten Linux multicall applets plus uname, uptime and free in the console, 19 host applets |
 | [kfetch](kfetch/README.md) | Guest CPU, ABI, OS, kernel, shell, uptime, tasks, memory and load | Native Linux console and separate host reference |
 | klogin | Account parsing, name validation and login denial | Native account core; secure authentication/session backend pending |
@@ -50,8 +55,8 @@ Neither host reference execution nor the VM is a security sandbox. Use trusted
 programs, scripts and configurations.
 
 The existing kinit moved with Git rename tracking; its source, tests and prior
-commits remain available. kctl's shared source remains under kinit/kctl to keep
-its protocol coupled to the manager.
+commits remain available. The Linux control client lives in kctl/src. The offline
+frontend remains under kinit/kctl.
 
 Read [the Linux handoff](docs/linux-console.md), [full service requirements](docs/kernel-handoff.md),
 [architecture and boundaries](docs/architecture.md),

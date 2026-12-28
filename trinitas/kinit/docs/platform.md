@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # Linux integration contract and audit
 
+See the [Linux service contract](../../docs/linux-services.md) for the
+supervisor, delegated UART, control transport and current limitations.
+
 The [Linux console profile](../../docs/linux-console.md) now implements
 PID 1 startup, interactive I/O and in-process command execution. The
 following baseline predates the native loader and syscall dispatcher.

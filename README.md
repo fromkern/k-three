@@ -123,7 +123,13 @@ use `fg` and press Ctrl-C to interrupt it. Ctrl-] stops K3VM.
 See the [execution record](Documentation/k3/36-trinitas-linux.md#verified-execution)
 for the guest trace, UART output and verification commands.
 
-For a graphical session, start the same image with `make boot-kwm` and
+For a supervised shell and service management, build the
+[Trinitas services image](trinitas/docs/linux-services.md) with
+`--services` in `build/trinity/units`, then run `make boot-services`.
+At the guest prompt try `systemctl status console` and
+`journalctl -u console`. These commands talk to native kinit.
+
+For a graphical session on the original console image, start it with `make boot-kwm` and
 enter `kwm` at the guest prompt. The [KWM guide](Documentation/k3/37-framebuffer-kwm.md)
 covers the optional Python Tk viewer, guest window controls and driver tests.
 

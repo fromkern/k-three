@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # kinit — zero has two sides
 
-The [Linux PID 1 console profile](../docs/linux-console.md) uses the portable
-boot coordinator and inherited console descriptors. The complete service
-manager still needs the process and supervision features described in
-[the integration audit](docs/platform.md).
+The [Linux services profile](../docs/linux-services.md) uses the native
+supervisor under `linux/`. The [in-process console](../docs/linux-console.md)
+continues to use the portable boot coordinator and inherited descriptors.
 
 ```
 make                 # host offline plan validator + kctl diagnostic frontend
@@ -42,8 +41,8 @@ Simple-service spawn acknowledgment means the executable loaded successfully.
 Oneshot services become ready after successful exit. Log and health reporting
 reflect recorded events, not hardware guesses.
 
-Enable/disable persistence, reload transactions, native IPC transport, actual
-filesystem setup, console recovery, rescue sessions, shutdown syscalls and a
-complete init event loop remain unimplemented. Target names describe dependency
-plans; they do not perform mounts, reboot or poweroff. See
-[KINIT_PROGRESS.md](KINIT_PROGRESS.md) for verification and next steps.
+Service activation, reload, shell recovery and restart policy run in
+the Linux services profile. Runtime settings and logs live in RAM.
+Filesystem mounts, login and persistent service installation remain open.
+See the [Linux service contract](../docs/linux-services.md) for the
+supported commands and limits.

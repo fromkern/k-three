@@ -4,6 +4,17 @@
 See [the current Linux console profile](docs/linux-console.md) for the
 native /init build, kernel handoff and end-to-end validation procedure.
 
+## 2026-12-28
+
+The [Linux services profile](docs/linux-services.md) boots native kinit
+with a separate ksh. Guest runs exercised the private pipe interface,
+process-group control, restart, journal queries and transient execution.
+The K3VM tests also cover Linux halt, console restart, service readiness,
+failed configuration rollback and ExecReload without a change of main PID.
+The 55 native or partially supported systemctl verbs and 21 unavailable verbs
+are listed in the guide. Settings are volatile. Login, cgroups, D-Bus and
+persistent logging remain outside this profile.
+
 ## 2026-12-27
 
 The writable ramfs console now supports mkdir, touch, rm, cp, mv and

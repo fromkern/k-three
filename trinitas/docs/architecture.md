@@ -31,6 +31,6 @@ The UART converts character cells to external octets in the kernel driver.
 
 The kernel trap vector, VM host services and host reference frontends are
 separate execution paths. The Linux console requires a real Linux exec
-and user mode, and the PTY test disables VM host syscalls. The remaining
-service manager, authenticated login and system query requirements are
-tracked in [the handoff audit](kernel-handoff.md).
+and user mode, and the PTY test disables VM host syscalls. The [services profile](linux-services.md) adds
+a supervised shell and private control channel. The earlier
+[handoff audit](kernel-handoff.md) records the original platform gaps.
