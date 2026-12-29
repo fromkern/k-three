@@ -23,6 +23,20 @@ The original `--vmlinux` image still uses the in-process console.
 `make boot-services` selects a separate image. Neither profile installs
 systemd, D-Bus, a host process manager or a binary userspace ABI.
 
+### Startup time
+
+Normal launches use K3VM's cached interpreter. Rebuild just the host VM
+with `make build/k3vm` if the services image is already built. Full
+instruction tracing and `--trace-pc` use the single-step interpreter and
+take longer. No kernel rebuild or disk reset is needed for the speedup.
+
+To time a boot, run `python3 tests/bench_linux_boot.py --runs 3`. Each
+sample starts a new process with a fresh temporary disk and stops the
+clock when the first `ksh$` prompt arrives. The test then requests
+`kctl halt` and checks for a clean stop. The instruction count includes
+shutdown. Timing includes loading the image and preparing the disk.
+The benchmark leaves `k-three.k3d` alone.
+
 ## Try it in ksh
 
 ```sh
