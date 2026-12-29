@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: EUPL-1.2
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from t27fs_media import legacy_disk, pressure_disk, sector, record
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import k3disk as disk
+
+
+class DiskTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / 'test.k3d'
+        self.content = bytes(range(135))
+        legacy_disk(self.path, self.content)
+        self.image = self.path.read_bytes()
+        self.payload = disk.unpack(self.image)
+
+    def test_transport(self):
+        self.assertEqual(len(self.payload), 256 * 432)
+        other = self.path.with_name('full')
+        pressure_disk(other)
+        self.assertEqual(len(disk.unpack(other.read_bytes())), 6561 * 432)
+        for bad in (b'', self.image[:-1], self.image + b'x',
+                    self.image[:3] + b'\x02' + self.image[4:],
+                    self.image[:12] + b'\xff' + self.image[13:]):
+            with self.assertRaises(disk.DiskError):
+                disk.unpack(bad)
+
+
+if __name__ == '__main__':
+    unittest.main()
