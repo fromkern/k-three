@@ -172,6 +172,21 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(disk.fragmentation(disk.Volume(self.image)),
                          dict(free_runs=2, largest_free_run=155, split_files=['/data/legacy/saved']))
 
+    def test_executable(self):
+        import t27fs_media as media
+        blocks = [bytes(432)] * 256
+        blocks[1] = record('app', 739, 32, mode=0o100755)
+        base = 2 * 3**26
+        blocks[32] = sector([*b'T27X', 1, base - 3**27, base + 7 - 3**27, 729, 729, 900])
+        path = self.path.with_name('app')
+        links = [0] * 32 + list(range(33, 44)) + [0] + [-1] * 212
+        media.write_image(path, 1, 27, blocks, links)
+        header = disk.t27x(disk.Volume(path.read_bytes()), 'app')
+        self.assertEqual(header['entry'], base + 7)
+        self.assertTrue(header['execute_bits'])
+        with self.assertRaises(disk.DiskError):
+            disk.t27x(disk.Volume(self.image), 'legacy/saved')
+
 
 if __name__ == '__main__':
     unittest.main()

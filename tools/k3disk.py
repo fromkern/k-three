@@ -331,6 +331,24 @@ def fragmentation(v):
     return dict(free_runs=runs, largest_free_run=longest, split_files=sorted(split))
 
 
+@command('path')
+def t27x(v, path):
+    """Check T27X layout and display the native load addresses."""
+    item = regular(v, path)
+    if item.size < 10:
+        raise DiskError('truncated T27X header')
+    header = words(v, path, 0, 10)
+    if header[:5] != [*b'T27X', 1]:
+        raise DiskError('unknown T27X header')
+    base, entry_pc, code, stored, memory = [cell % (3**27) for cell in header[5:]]
+    if (not 0 < base <= 3**27 - 1 - 3**13 or base % 729 or code % 729
+            or not 0 < code <= stored <= memory <= 729 * 729
+            or not base <= entry_pc < base + code or item.size != stored + 10):
+        raise DiskError('invalid T27X layout')
+    return dict(base=base, entry=entry_pc, text=code, stored=stored,
+                memory=memory, execute_bits=bool(item.mode & 0o111))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')
