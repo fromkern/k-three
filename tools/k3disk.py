@@ -201,6 +201,26 @@ def info(v):
                 file_cells=sum(item.size for item in v.entries.values()))
 
 
+def resolve(v, path):
+    path = path.rstrip('/')
+    if path in ('', '.', '/data'):
+        return '/data', None
+    if not path.startswith('/'):
+        path = '/data/' + path.removeprefix('./')
+    if path not in v.paths:
+        raise DiskError(f'no such guest path: {path}')
+    return path, v.paths[path]
+
+
+@command('path')
+def ls(v, path):
+    """List the names in a directory. Use . for the volume root."""
+    root, item = resolve(v, path)
+    if item and not stat.S_ISDIR(item.mode):
+        raise DiskError(f'not a directory: {root}')
+    return sorted(child.name for p, child in v.paths.items() if p.rsplit('/', 1)[0] == root)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

@@ -117,6 +117,13 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(info['free_cells'], 221 * 64)
         self.assertEqual(info['file_cells'], 135)
 
+    def test_ls(self):
+        v = disk.Volume(self.image)
+        self.assertEqual(disk.ls(v, '.'), ['legacy'])
+        self.assertEqual(disk.ls(v, '/data/legacy/'), ['saved'])
+        with self.assertRaises(disk.DiskError):
+            disk.ls(v, 'legacy/saved')
+
 
 if __name__ == '__main__':
     unittest.main()
