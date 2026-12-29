@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 import zlib
 from dataclasses import dataclass
 
@@ -378,11 +379,18 @@ def diff(v, other):
 
 
 def save_new(destination, data):
-    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, 'wb') as out:
-        out.write(data)
-        out.flush()
-        os.fsync(fd)
+    # Publish only complete, synced files. link() fails on an existing
+    # destination, including a symlink created while we were writing.
+    folder = os.path.dirname(destination) or '.'
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix='.k3disk-')
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data)
+            out.flush()
+            os.fsync(fd)
+        os.link(tmp, destination)
+    finally:
+        os.unlink(tmp)
     return dict(destination=destination, octets=len(data))
 
 

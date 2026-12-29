@@ -243,6 +243,14 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(disk.diff(disk.Volume(self.image), other),
                          dict(added=[], removed=[], changed=[]))
 
+    def test_sync_failure(self):
+        from unittest.mock import patch
+        dest = self.path.with_name('out')
+        with patch('os.fsync', side_effect=OSError('failed sync')):
+            with self.assertRaisesRegex(OSError, 'failed sync'):
+                disk.backup(disk.Volume(self.image), str(dest))
+        self.assertEqual(list(dest.parent.iterdir()), [self.path])
+
 
 if __name__ == '__main__':
     unittest.main()
