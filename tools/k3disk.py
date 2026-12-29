@@ -392,6 +392,15 @@ def backup(v, destination):
     return save_new(destination, v.image)
 
 
+@command('path', 'destination')
+def extract(v, path, destination):
+    """Save an octet-valued file under an explicit new host path."""
+    values = words(v, path, 0, regular(v, path).size)
+    if any(c < 0 or c > 255 for c in values):
+        raise DiskError('file contains non-octet cells, use words')
+    return save_new(destination, bytes(values))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

@@ -212,6 +212,15 @@ class DiskTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             disk.backup(v, str(dest))
 
+    def test_extract(self):
+        dest = self.path.with_name('out')
+        bad = disk.Volume(self.changed(32, sector([256])))
+        with self.assertRaises(disk.DiskError):
+            disk.extract(bad, 'legacy/saved', str(dest))
+        self.assertFalse(dest.exists())
+        disk.extract(disk.Volume(self.image), 'legacy/saved', str(dest))
+        self.assertEqual(dest.read_bytes(), self.content)
+
 
 if __name__ == '__main__':
     unittest.main()
