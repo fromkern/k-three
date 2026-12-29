@@ -135,6 +135,11 @@ automatic one-way upgrade. Try `cp /bin/kbox /data/native` and
 and check `/data/native pid` and `kctl status kstatd`. To start without
 a disk, use `make boot-services SERVICES_DISK=`.
 
+With the VM stopped, run `python3 tools/k3disk.py k-three.k3d info` to
+check free space or replace `info` with `tree` to list files. See the
+[offline disk guide](Documentation/k3/38-t27fs.md#offline-inspection-and-backup)
+for backup, comparison and recovery commands.
+
 For a graphical session on the original console image, start it with `make boot-kwm` and
 enter `kwm` at the guest prompt. The [KWM guide](Documentation/k3/37-framebuffer-kwm.md)
 covers the optional Python Tk viewer, guest window controls and driver tests.
