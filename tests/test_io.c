@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/file.h>
 
 #include "io.h"
 #include "ternary.h"
@@ -518,6 +521,81 @@ static void test_instruction_timer(void)
     k3_vm_destroy(&vm);
 }
 
+static void disk_op(k3_vm *vm, int command, int status)
+{
+    CHECK(register_write(vm, K3_MMIO_DISK_CMD, command));
+    CHECK_EQ_I64(register_read(vm, K3_MMIO_DISK_STATUS), status);
+}
+
+static void test_disk_persistence(void)
+{
+    char dir[] = "/tmp/k3-disk-test.XXXXXX";
+    char name[128], other[128];
+    k3_vm vm;
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(name, sizeof(name), "%s/data.k3d", dir);
+    snprintf(other, sizeof(other), "%s/other", dir);
+    k3_vm_init(&vm, NULL);
+    k3_io_init();
+    k3_io_attach(&vm);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_DISK_PERSISTENT), 0);
+    CHECK(k3_io_disk_attach(name));
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_DISK_PERSISTENT), 1);
+    CHECK(register_write(&vm, K3_MMIO_DISK_SECTOR, K3_DISK_MAX_SECTORS - 1));
+    CHECK(register_write(&vm, K3_MMIO_DISK_DMA_ADDR, 400));
+    CHECK(register_write(&vm, K3_MMIO_DISK_COUNT, 3));
+    CHECK(register_write(&vm, 400, -3812798742493LL));
+    CHECK(register_write(&vm, 401, 0));
+    CHECK(register_write(&vm, 402, 3812798742493LL));
+    disk_op(&vm, K3_DISK_CMD_WRITE, 0);
+    disk_op(&vm, K3_DISK_CMD_BEGIN, 0);
+    disk_op(&vm, K3_DISK_CMD_BEGIN, -1);
+    CHECK(register_write(&vm, 401, -2026));
+    disk_op(&vm, K3_DISK_CMD_WRITE, 0);
+    disk_op(&vm, K3_DISK_CMD_ABORT, 0);
+    disk_op(&vm, K3_DISK_CMD_READ, 0);
+    CHECK_EQ_I64(register_read(&vm, 401), 0);
+    disk_op(&vm, K3_DISK_CMD_BEGIN, 0);
+    CHECK(register_write(&vm, 401, -729));
+    disk_op(&vm, K3_DISK_CMD_WRITE, 0);
+    disk_op(&vm, K3_DISK_CMD_SYNC, 0);
+    int fd = open(name, O_RDWR);
+    CHECK(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0);
+    CHECK(close(fd) == 0);
+    disk_op(&vm, K3_DISK_CMD_BEGIN, 0);
+    CHECK(register_write(&vm, 401, 42));
+    disk_op(&vm, K3_DISK_CMD_WRITE, 0);
+    CHECK(k3_io_disk_attach(NULL));
+    CHECK(k3_io_disk_attach(name));
+    disk_op(&vm, K3_DISK_CMD_READ, 0);
+    CHECK_EQ_I64(register_read(&vm, 400), -3812798742493LL);
+    CHECK_EQ_I64(register_read(&vm, 401), -729);
+    CHECK_EQ_I64(register_read(&vm, 402), 3812798742493LL);
+    /* A replaced path must never be overwritten on a later sync. */
+    CHECK(rename(name, other) == 0);
+    CHECK(symlink(other, name) == 0);
+    CHECK(register_write(&vm, 401, 123));
+    disk_op(&vm, K3_DISK_CMD_WRITE, -1);
+    disk_op(&vm, K3_DISK_CMD_READ, 0);
+    CHECK_EQ_I64(register_read(&vm, 401), -729);
+    CHECK(k3_io_disk_attach(NULL));
+    CHECK(!k3_io_disk_attach(name));
+    CHECK(unlink(name) == 0);
+    fd = open(other, O_RDWR);
+    CHECK(fd >= 0);
+    unsigned char byte = 0;
+    CHECK(pread(fd, &byte, 1, 321) == 1);
+    byte ^= 1;
+    CHECK(pwrite(fd, &byte, 1, 321) == 1);
+    CHECK(close(fd) == 0);
+    CHECK(!k3_io_disk_attach(other));
+    CHECK(truncate(other, 1) == 0);
+    CHECK(!k3_io_disk_attach(other));
+    CHECK(unlink(other) == 0);
+    CHECK(rmdir(dir) == 0);
+    k3_vm_destroy(&vm);
+}
+
 static void test_disk_controller(void)
 {
     k3_vm vm = {0};
@@ -724,6 +802,7 @@ int main(void)
     test_instruction_timer();
     test_framebuffer();
     test_disk_controller();
+    test_disk_persistence();
     test_memory_protection();
     test_fallback_to_memory();
 

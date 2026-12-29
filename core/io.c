@@ -10,6 +10,7 @@
 #include <sys/select.h>
 
 #include "io.h"
+#include "disk.h"
 #include "ternary.h"
 #include "vm.h"
 
@@ -31,12 +32,10 @@ static bool s_time_initialized = false;
 static uint64_t s_rng_state = 0x123456789ABCDEFULL;
 
 /* Block Storage Device State */
-static bt_word s_disk[K3_DISK_MAX_SECTORS * K3_DISK_SECTOR_WORDS];
 static int64_t s_disk_sector = 0;
 static k3_addr s_disk_dma_addr = 0;
 static int64_t s_disk_count = K3_DISK_SECTOR_WORDS;
 static int64_t s_disk_status = K3_DISK_STATUS_IDLE;
-static char s_disk_path[512] = { 0 };
 
 /* Video RAM & Display Controller State */
 static bt_word s_vram[K3_MMIO_VRAM_SIZE];
@@ -224,6 +223,10 @@ static bool standard_peripheral_read(k3_vm *vm, k3_addr address, bt_word *out)
         val = s_disk_status;
         break;
 
+    case K3_MMIO_DISK_PERSISTENT:
+        val = k3_disk_persistent();
+        break;
+
     case K3_MMIO_DISK_CAPACITY:
         val = K3_DISK_MAX_SECTORS;
         break;
@@ -337,35 +340,8 @@ static bool standard_peripheral_write(k3_vm *vm, k3_addr address, const bt_word 
         return true;
 
     case K3_MMIO_DISK_CMD:
-        if (vm == NULL) {
-            s_disk_status = K3_DISK_STATUS_ERROR;
-            return true;
-        }
-        if (val == K3_DISK_CMD_READ) {
-            if (s_disk_sector < 0 || s_disk_sector >= K3_DISK_MAX_SECTORS ||
-                s_disk_count <= 0 || s_disk_count > K3_DISK_SECTOR_WORDS ||
-                !k3_address_range(s_disk_dma_addr, (uint64_t)s_disk_count)) {
-                s_disk_status = K3_DISK_STATUS_ERROR;
-            } else {
-                size_t disk_offset = (size_t)s_disk_sector * K3_DISK_SECTOR_WORDS;
-                s_disk_status = k3_vm_dma_write(vm, s_disk_dma_addr, &s_disk[disk_offset],
-                    (size_t)s_disk_count) ? K3_DISK_STATUS_IDLE : K3_DISK_STATUS_ERROR;
-            }
-        } else if (val == K3_DISK_CMD_WRITE) {
-            if (s_disk_sector < 0 || s_disk_sector >= K3_DISK_MAX_SECTORS ||
-                s_disk_count <= 0 || s_disk_count > K3_DISK_SECTOR_WORDS ||
-                !k3_address_range(s_disk_dma_addr, (uint64_t)s_disk_count)) {
-                s_disk_status = K3_DISK_STATUS_ERROR;
-            } else {
-                size_t disk_offset = (size_t)s_disk_sector * K3_DISK_SECTOR_WORDS;
-                s_disk_status = k3_vm_dma_read(vm, s_disk_dma_addr, &s_disk[disk_offset],
-                    (size_t)s_disk_count) ? K3_DISK_STATUS_IDLE : K3_DISK_STATUS_ERROR;
-            }
-        } else if (val == K3_DISK_CMD_SYNC) {
-            s_disk_status = K3_DISK_STATUS_IDLE;
-        } else {
-            s_disk_status = K3_DISK_STATUS_ERROR;
-        }
+        s_disk_status = k3_disk_command(vm, val, s_disk_sector, s_disk_dma_addr, s_disk_count)
+            ? K3_DISK_STATUS_IDLE : K3_DISK_STATUS_ERROR;
         return true;
 
     case K3_MMIO_VRAM_CTRL:
@@ -486,24 +462,11 @@ void k3_io_init(void)
     s_disk_dma_addr = 0;
     s_disk_count = K3_DISK_SECTOR_WORDS;
     s_disk_status = K3_DISK_STATUS_IDLE;
-    for (size_t i = 0; i < K3_DISK_MAX_SECTORS * K3_DISK_SECTOR_WORDS; ++i) {
-        bt_word_zero(&s_disk[i]);
-    }
+    k3_disk_reset();
     for (size_t i = 0; i < K3_MMIO_VRAM_SIZE; ++i) {
         bt_word_zero(&s_vram[i]);
     }
     init_time_base();
-}
-
-bool k3_io_disk_attach(const char *image_path)
-{
-    if (image_path == NULL) {
-        s_disk_path[0] = '\0';
-        return true;
-    }
-    strncpy(s_disk_path, image_path, sizeof(s_disk_path) - 1);
-    s_disk_path[sizeof(s_disk_path) - 1] = '\0';
-    return true;
 }
 
 void k3_io_reset(void)

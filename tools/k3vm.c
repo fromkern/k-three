@@ -235,7 +235,7 @@ static bool send_frame(void *user, const uint8_t *pixels, size_t count)
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--stack ADDRESS] [--memory-limit BYTES] [-s max_steps] program.k3\n"
+            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--stack ADDRESS] [--disk PATH] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
             "      --trace-pc N report fetches at address N (repeat for up to 1024 addresses)\n"
             "  -d, --dump       print registers after the program stops\n"
@@ -245,6 +245,7 @@ static void usage(const char *prog)
             "      --no-syscalls disable host syscalls and keep MMIO devices\n"
             "      --uart-terminal use unbuffered terminal input, no host syscalls (Ctrl-] stops VM)\n"
             "      --framebuffer-fd N send indexed frames to an inherited descriptor (N >= 3)\n"
+            "      --disk PATH  create or open a persistent T27 disk image\n"
             "      --control    enable supervisor MMU/trap control device\n"
             "  -s, --steps N    step limit (default 1000000)\n",
             prog);
@@ -263,7 +264,7 @@ int main(int argc, char **argv)
     bool enable_control = false;
     int frame_fd = -1;
     unsigned long long max_steps = 1000000;
-    const char *path = NULL;
+    const char *path = NULL, *disk_path = NULL;
     static bt_word default_image[K3_IMAGE_MAX_WORDS];
     size_t count = 0;
     k3_vm vm;
@@ -294,6 +295,8 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "-q") == 0 ||
                    strcmp(argv[i], "--quiet") == 0) {
             quiet = true;
+        } else if (strcmp(argv[i], "--disk") == 0 && i + 1 < argc && !disk_path) {
+            disk_path = argv[++i];
         } else if (strcmp(argv[i], "--memory-limit") == 0 && i + 1 < argc) {
             char *end; const char *arg = argv[++i];
             unsigned long long value = strtoull(arg, &end, 10);
@@ -353,7 +356,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (path == NULL || (sparse_trace && trace) || (terminal && !enable_io)) {
+    if (path == NULL || (sparse_trace && trace) || ((terminal || disk_path) && !enable_io)) {
         usage(argv[0]);
         return 1;
     }
@@ -384,6 +387,11 @@ int main(int argc, char **argv)
 
     if (enable_io) {
         k3_io_init();
+        if (disk_path && !k3_io_disk_attach(disk_path)) {
+            fprintf(stderr, "k3vm: disk unavailable, locked or invalid: %s\n", disk_path);
+            if (large) free(words);
+            return 1;
+        }
         if (frame_fd >= 0) {
             signal(SIGPIPE, SIG_IGN);
             k3_io_set_frame_sink(send_frame, &frame_fd);

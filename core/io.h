@@ -60,6 +60,7 @@
 #define K3_MMIO_DISK_CMD        6023
 #define K3_MMIO_DISK_STATUS     6024
 #define K3_MMIO_DISK_CAPACITY   6025
+#define K3_MMIO_DISK_PERSISTENT 6019
 
 #define K3_DISK_SECTOR_WORDS    64
 #define K3_DISK_MAX_SECTORS     256
@@ -68,6 +69,8 @@
 #define K3_DISK_CMD_READ        1
 #define K3_DISK_CMD_WRITE       2
 #define K3_DISK_CMD_SYNC        3
+#define K3_DISK_CMD_BEGIN       4
+#define K3_DISK_CMD_ABORT       5
 
 #define K3_DISK_STATUS_IDLE     0
 #define K3_DISK_STATUS_BUSY     1
@@ -120,7 +123,7 @@ bool k3_io_mmio_write(void *user, k3_vm *vm, k3_addr address, const bt_word *val
 /* Attach standard MMIO handlers to a VM callback structure */
 void k3_io_attach(k3_vm *vm);
 
-/* Remember a disk path (persistence is unimplemented; disk remains RAM-backed) */
+/* Attach a locked packed T27 image, or detach with NULL. Reset aborts pending writes. */
 bool k3_io_disk_attach(const char *image_path);
 
 /* Register custom MMIO peripheral device */
