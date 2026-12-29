@@ -12,7 +12,8 @@ operations reject device ranges rather than bypassing device protection.
 | 6008..6009 | Xorshift PRNG word/trit, not hardware entropy |
 | 6010..6012 | CPU reset, halt, diagnostic LEDs |
 | 6013..6018 | Instruction counter limbs, memory size, IRQ control, user bounds |
-| 6020..6025 | RAM disk sector/DMA/count/command/status/capacity |
+| 6019 | Persistent disk attached (1) or RAM only (0) |
+| 6020..6025 | Disk sector/DMA/count/command/status/capacity |
 | 6026..6029 | Text display control, dimensions, GUI request stub |
 | 6030..6129 | 20-by-5 text VRAM |
 | 6130..6132 | Pixel width 324, height 216 and 27 colors, read only |
@@ -89,10 +90,14 @@ and stops in the supervisor handler after five automatic IRQs. The handler
 preserves the user registers and uses the trusted kernel stack. It verifies
 user progress between interrupts; this is firmware, not a Linux scheduler.
 
-The disk has 256 sectors of up to 64 guest words. READ/WRITE copy between a
-process-global RAM array and guest base memory. `k3_io_disk_attach` only remembers
-a path; it does not load or persist it, and SYNC does not write a host disk.
-The demo ROMFS uses 16-word sectors and is not wired to this RAM disk backend.
+The controller accepts sectors 0 through 255 and lengths of 1 to 64 native
+words. Command 1 reads into guest RAM and 2 writes from RAM. Status is zero
+on completion or -1 on failure. A standalone write commits immediately.
+Command 4 begins a transaction. Reads see staged writes until command 3
+commits the entire transaction or 5 aborts it. Nested transactions fail.
+Reset drops uncommitted writes. `k3vm --disk PATH` retains committed data
+across resets and processes. Without it the disk resets to zero.
+See [T27FS and K3D](38-t27fs.md). The demo ROMFS has a separate 16-word format.
 User mode cannot access supervisor devices, including through physical aliases.
 DMA is translated and checked against RAM R/W permissions before any transfer. Devices and custom registrations are
 process global. IRQ_CTRL also has a legacy bit-8 mask/IRQ-7-clear overlap that

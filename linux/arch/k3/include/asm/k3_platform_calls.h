@@ -49,6 +49,9 @@ static inline long k3_disk_transfer(unsigned long sector, long __user *data, int
 
     if (!capable(CAP_SYS_RAWIO))
         return -EPERM;
+    /* Persistent media is owned by the T27FS mount, including during DMA. */
+    if (k3_ioread_word((const volatile void *)6019UL))
+        return -EBUSY;
     if ((cmd != 1 && cmd != 2) ||
         sector >= (unsigned long)k3_ioread_word((const volatile void *)6025UL))
         return -EINVAL;

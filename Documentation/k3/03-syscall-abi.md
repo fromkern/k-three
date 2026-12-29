@@ -192,6 +192,8 @@ signal frame remain unsupported.
   disk transfers require CAP_SYS_RAWIO. Disk transfers take a sector in
   r1, a pointer to 16 cells in r2 and read (1) or write (2) in r4.
   Only the kernel's transfer buffer is passed to the device.
+  Raw transfers return `-EBUSY` while a persistent disk is attached.
+  Use ordinary Linux file operations under [`/data`](38-t27fs.md) instead.
 * With the current configuration mbind, get_mempolicy and set_mempolicy
   lack a NUMA provider. The block subsystem providing ioprio_get and
   ioprio_set is disabled. k3_entropy has no hardware entropy source.
