@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "isa.h"
 #define K3_BOOT_LAST_WORD (K3_VM_MEMORY_WORDS - 1)
@@ -1659,8 +1660,195 @@ static void test_audit_regressions(void)
     k3_vm_destroy(&vm);
 }
 
+/* Compare the batched interpreter to individual reference steps. Keep the
+ * guest code identical, including instruction timer and trap handlers. */
+static void compare_run(k3_vm *fast, k3_vm *reference, uint64_t budget)
+{
+    uint64_t before = reference->instruction_count, count = 0;
+    while (reference->instruction_count - before < budget &&
+           reference->status == K3_VM_RUNNING)
+        k3_vm_step(reference);
+    CHECK_EQ_I64(k3_vm_run(fast, budget, &count), reference->status);
+    CHECK_EQ_I64(count, reference->instruction_count - before);
+    CHECK_EQ_I64(fast->instruction_count, reference->instruction_count);
+    CHECK_EQ_I64(fast->pc, reference->pc);
+    CHECK_EQ_I64(fast->last_pc, reference->last_pc);
+    CHECK_EQ_I64(fast->stop_pc, reference->stop_pc);
+    CHECK_EQ_I64(fast->trap_reason, reference->trap_reason);
+    CHECK_EQ_I64(fast->trap_code, reference->trap_code);
+    CHECK_EQ_I64(fast->mode, reference->mode);
+    CHECK_EQ_I64(fast->asid, reference->asid);
+    CHECK_EQ_I64(fast->trap_context_valid, reference->trap_context_valid);
+    CHECK_EQ_I64(fast->saved_pc, reference->saved_pc);
+    CHECK_EQ_I64(fast->saved_asid, reference->saved_asid);
+    CHECK_EQ_I64(fast->saved_mode, reference->saved_mode);
+    CHECK_EQ_I64(fast->irq_enabled, reference->irq_enabled);
+    CHECK_EQ_I64(fast->active_irq, reference->active_irq);
+    CHECK_EQ_I64(fast->irq_pending, reference->irq_pending);
+    CHECK_EQ_I64(fast->timer.remaining, reference->timer.remaining);
+    CHECK_EQ_I64(fast->fault.cause, reference->fault.cause);
+    CHECK_EQ_I64(fast->fault.address, reference->fault.address);
+    CHECK_EQ_I64(fast->fault.access, reference->fault.access);
+    CHECK_EQ_I64(fast->fault.physical, reference->fault.physical);
+    for (unsigned i = 0; i < K3_VM_REGISTER_COUNT; ++i)
+        CHECK(!memcmp(fast->regs[i].t, reference->regs[i].t, K3_TRITS));
+}
+
+static bool remap_on_read(void *user, k3_vm *vm, k3_addr address, bt_word *out)
+{
+    int *calls = user;
+    ++*calls;
+    CHECK_EQ_I64(address, 2200);
+    CHECK_EQ_I64(vm->instruction_count, 4);
+    CHECK_EQ_I64(vm->timer.remaining, 12);
+    check_reg(vm, 1, 42);
+    *out = make_word(17);
+    /* Reclaim a frame used by the previous LOAD while in the device.
+     * The next LOAD must retranslate and the STORE must check W. */
+    return k3_memory_remap(&vm->memory, 0, 729, 1458, K3_MEM_R);
+}
+
+static void test_batched_execution(void)
+{
+    k3_vm fast = {0}, ref = {0};
+    k3_vm *both[] = {&fast, &ref};
+    bt_word program[] = {
+        encode_imm(OP_LDI, 0, -9401), encode_imm(OP_LDI, 1, 1),
+        encode_imm(OP_LDI, 2, -1), encode_imm(OP_LDI, 3, 26),
+        encode_r2(OP_STORE, 0, 2), encode_r2(OP_LOAD, 4, 2),
+        encode_r3(OP_SHR, 4, 4, 3), encode_r3(OP_SHL, 4, 4, 3),
+        encode_r3(OP_CMP, 5, 0, 4), encode_r2(OP_NEG, 5, 5),
+        encode_r3(OP_MUL, 4, 5, 0), encode_r3(OP_ADD, 0, 0, 1),
+        encode_imm(OP_SUBI, 3, 1), encode_imm(OP_BRN, 3, -11),
+        encode_imm(OP_BRNZ, 1, -11),
+    };
+    /* User code and stack switch through ASID zero on periodic interrupts.
+     * The last word is reached with the signed T27 pointer -1. */
+    for (int i = 0; i < 2; ++i) {
+        k3_vm *vm = both[i];
+        k3_vm_init(vm, NULL);
+        bt_word handler[] = { encode_imm(OP_ADDI, 6, 1), encode_none(OP_ERET) };
+        CHECK(k3_vm_load(vm, handler, 2, 0));
+        k3_vm_set_trap_vector(vm, 0);
+        vm->control.kernel_stack = 2916;
+        vm->control.stack_switch = true;
+        CHECK(k3_vm_create_space(vm, 7));
+        CHECK(k3_vm_map_page(vm, 7, 0, 729, K3_MEM_RWX | K3_MEM_USER));
+        CHECK(k3_vm_map_page(vm, 7, K3_ADDRESS_SPACE_WORDS - K3_PAGE_WORDS,
+                             1458, K3_MEM_R | K3_MEM_W | K3_MEM_USER));
+        CHECK(k3_vm_switch_space(vm, 7));
+        CHECK(k3_vm_load(vm, program, sizeof(program) / sizeof(*program), 0));
+        vm->regs[7] = make_word(K3_WORD_MIN);
+        vm->timer = (k3_instruction_timer){.enabled = true, .interval = 37, .remaining = 0};
+        k3_vm_set_mode(vm, K3_MODE_USER);
+    }
+    for (unsigned n = 0; n < 43; n++) {
+        compare_run(&fast, &ref, 1024 + 13 * n);
+        bt_word a, b;
+        CHECK(k3_memory_read_physical(&fast.memory, 2186, &a));
+        CHECK(k3_memory_read_physical(&ref.memory, 2186, &b));
+        CHECK(!memcmp(a.t, b.t, K3_TRITS));
+    }
+    CHECK(word_i64(&fast.regs[6]) > 0);
+    CHECK_EQ_I64(fast.status, K3_VM_RUNNING);
+    k3_vm_destroy(&fast);
+    k3_vm_destroy(&ref);
+
+    /* Re-enter code after rewriting both its opcode and LI literal through
+     * a different virtual mapping of the same physical page. */
+    bt_word alias[] = {
+        encode_imm(OP_LDI, 0, 0), encode_a(OP_LI, 1), make_word(K3_WORD_MIN),
+        encode_imm(OP_BRNZ, 0, 7), encode_a(OP_LI, 2), encode_imm(OP_LDI, 0, 1),
+        encode_imm(OP_LDI, 3, 729), encode_r2(OP_STORE, 2, 3),
+        encode_imm(OP_ADDI, 3, 2), encode_r2(OP_STORE, 4, 3),
+        encode_imm(OP_BRNZ, 3, -11), encode_none(OP_HALT)
+    };
+    for (int i = 0; i < 2; ++i) {
+        k3_vm *vm = both[i];
+        load_program(vm, alias, sizeof(alias) / sizeof(*alias));
+        CHECK(k3_vm_unmap_page(vm, 0, 729));
+        CHECK(k3_vm_map_page(vm, 0, 729, 0, K3_MEM_R | K3_MEM_W));
+        vm->regs[4] = make_word(K3_WORD_MAX);
+    }
+    compare_run(&fast, &ref, 1000);
+    CHECK_EQ_I64(fast.status, K3_VM_HALTED);
+    check_reg(&fast, 1, K3_WORD_MAX);
+
+    /* The branch itself faults if the target crosses into a page with
+     * no execute permission. */
+    bt_word boundary[] = { encode_imm(OP_LDI, 0, 1), encode_imm(OP_BRNZ, 0, 727) };
+    for (int i = 0; i < 2; ++i) {
+        load_program(both[i], boundary, 2);
+        CHECK(k3_vm_protect_page(both[i], 0, 729, K3_MEM_R));
+    }
+    compare_run(&fast, &ref, 1000);
+    CHECK_EQ_I64(fast.fault.cause, K3_FAULT_PERMISSION);
+    CHECK_EQ_I64(fast.stop_pc, 1);
+
+    /* A user window ending inside a page still checks each access. */
+    bt_word clipped[] = { encode_imm(OP_LDI, 0, 731), encode_r2(OP_LOAD, 1, 0),
+                          encode_imm(OP_ADDI, 0, 1), encode_r2(OP_LOAD, 1, 0) };
+    for (int i = 0; i < 2; ++i) {
+        load_program(both[i], clipped, 4);
+        bt_word v = make_word(-4321);
+        CHECK(k3_vm_set_mem(both[i], 731, &v));
+        k3_vm_set_user_bounds(both[i], 0, 731);
+        k3_vm_set_mode(both[i], K3_MODE_USER);
+    }
+    compare_run(&fast, &ref, 1000);
+    CHECK_EQ_I64(fast.fault.address, 732);
+    check_reg(&fast, 1, -4321);
+
+    int calls[2] = {0};
+    bt_word mmio[] = {
+        encode_imm(OP_LDI, 0, 729), encode_r2(OP_LOAD, 1, 0),
+        encode_imm(OP_LDI, 2, 2200), encode_r2(OP_LOAD, 3, 2),
+        encode_r2(OP_LOAD, 4, 0), encode_r2(OP_STORE, 3, 0)
+    };
+    for (int i = 0; i < 2; ++i) {
+        k3_vm *vm = both[i];
+        load_program(vm, mmio, 6);
+        k3_vm_callbacks cb = {.user = &calls[i], .on_mmio_read = remap_on_read};
+        k3_vm_set_callbacks(vm, &cb);
+        bt_word v = make_word(42);
+        CHECK(k3_vm_set_mem(vm, 729, &v));
+        v = make_word(-42);
+        CHECK(k3_vm_set_mem(vm, 1458, &v));
+        CHECK(k3_vm_set_mem(vm, 2187, &v));
+        CHECK(k3_vm_add_device(vm, 2200, 1, K3_MEM_R));
+        vm->timer = (k3_instruction_timer){.enabled = true, .interval = 15, .remaining = 15};
+    }
+    compare_run(&fast, &ref, 1000);
+    CHECK_EQ_I64(calls[0], 1);
+    CHECK_EQ_I64(calls[1], 1);
+    CHECK_EQ_I64(fast.fault.cause, K3_FAULT_PERMISSION);
+    CHECK_EQ_I64(fast.fault.access, K3_MEM_W);
+    check_reg(&fast, 3, 17);
+    check_reg(&fast, 4, -42);
+
+    /* An interrupted terminal executes nothing. A failed fetch consumes
+     * one terminal attempt but neither an instruction nor a timer tick. */
+    load_program(&fast, program, sizeof(program) / sizeof(*program));
+    k3_vm_set_trap_vector(&fast, 0);
+    fast.pc = K3_ADDRESS_SPACE_WORDS;
+    fast.timer = (k3_instruction_timer){.enabled = true, .interval = 8, .remaining = 8};
+    volatile sig_atomic_t stop = 1;
+    uint64_t count;
+    CHECK_EQ_I64(k3_vm_run_terminal(&fast, 1000, &count, &stop), K3_VM_RUNNING);
+    CHECK_EQ_I64(count, 0);
+    CHECK_EQ_I64(fast.pc, K3_ADDRESS_SPACE_WORDS);
+    stop = 0;
+    CHECK_EQ_I64(k3_vm_run_terminal(&fast, 1, &count, &stop), K3_VM_RUNNING);
+    CHECK_EQ_I64(count, 0);
+    CHECK_EQ_I64(fast.pc, 0);
+    CHECK_EQ_I64(fast.timer.remaining, 8);
+    k3_vm_destroy(&fast);
+    k3_vm_destroy(&ref);
+}
+
 int main(void)
 {
+    test_batched_execution();
     test_audit_regressions();
     test_encoding_examples();
     test_init_and_accessors();

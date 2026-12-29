@@ -179,21 +179,18 @@ static bool branch_taken(unsigned opcode, int64_t value)
     }
 }
 
+static bool decode_instruction(const bt_word *ins, k3_isa_insn *in)
+{
+    if (!bt_valid(ins->t, K3_TRITS)) return false;
+    k3_isa_decode(ins, in);
+    return k3_isa_known(in->opcode) && fields_valid(in->opcode, in->a, in->b, in->c);
+}
+
 static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
                                         k3_addr pc)
 {
-    if (!bt_valid(ins->t, K3_TRITS)) {
-        return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
-    }
-
     k3_isa_insn in;
-
-    k3_isa_decode(ins, &in);
-
-    if (!k3_isa_known(in.opcode)) {
-        return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
-    }
-    if (!fields_valid(in.opcode, in.a, in.b, in.c)) {
+    if (!decode_instruction(ins, &in)) {
         return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
     }
 
@@ -789,6 +786,25 @@ uint64_t k3_vm_instruction_count(const k3_vm *vm)
     return vm->instruction_count;
 }
 
+static bool irq_due(const k3_vm *vm)
+{
+    return !vm->trap_context_valid && vm->irq_enabled && vm->irq_pending != 0 &&
+           vm->trap_vector >= 0 && vm->trap_vector <= (int64_t)K3_VM_MAX_ADDRESS;
+}
+
+/* Call only for fetched, running instructions, up to the next expiry.
+ * The enabling STORE counts. A zero countdown expires on the next tick. */
+static void tick(k3_vm *vm, uint64_t count)
+{
+    if (!vm->timer.enabled || !vm->timer.interval) return;
+    if (vm->timer.remaining > count) {
+        vm->timer.remaining -= count;
+    } else {
+        k3_vm_raise_irq(vm, 0);
+        vm->timer.remaining = vm->timer.interval;
+    }
+}
+
 k3_vm_status k3_vm_step(k3_vm *vm)
 {
     if (vm->status != K3_VM_RUNNING) {
@@ -796,8 +812,7 @@ k3_vm_status k3_vm_step(k3_vm *vm)
     }
 
     /* Check for pending hardware interrupts if enabled and vector is set */
-    if (!vm->trap_context_valid && vm->irq_enabled && vm->irq_pending != 0 &&
-        vm->trap_vector >= 0 && vm->trap_vector <= (int64_t)K3_VM_MAX_ADDRESS) {
+    if (irq_due(vm)) {
         for (uint8_t line = 0; line < 8; ++line) {
             if (vm->irq_pending & (1u << line)) {
                 vm->irq_pending &= (uint8_t)~(1u << line);
@@ -837,13 +852,7 @@ k3_vm_status k3_vm_step(k3_vm *vm)
     /* Tick after the fetched instruction, including the enabling STORE and
      * handler instructions. Unfetched page faults consume no timer tick. IRQ
      * delivery happens at the next step boundary and pending ticks coalesce. */
-    if (status == K3_VM_RUNNING && vm->timer.enabled && vm->timer.interval) {
-        if (vm->timer.remaining > 0) --vm->timer.remaining;
-        if (vm->timer.remaining == 0) {
-            k3_vm_raise_irq(vm, 0);
-            vm->timer.remaining = vm->timer.interval;
-        }
-    }
+    if (status == K3_VM_RUNNING) tick(vm, 1);
 
     notify_step(vm);
     if (status != K3_VM_RUNNING) {
@@ -852,26 +861,295 @@ k3_vm_status k3_vm_step(k3_vm *vm)
     return status;
 }
 
-k3_vm_status k3_vm_run(k3_vm *vm, uint64_t max_steps, uint64_t *executed)
+/* A decode cache stores no guest pointers. The complete instruction must
+ * still match after a store, DMA, address-space change or page replacement.
+ * A literal following LI is data and is read afresh on every execution. */
+#define DECODE_SLOTS 16384
+#define VALUE_SLOTS 1024
+#define DATA_PAGES 16
+typedef struct {
+    bt_word source;
+    uint8_t valid, op, a, b, c;
+    int32_t imm;
+} decoded_cell;
+
+typedef struct {
+    bt_word source;
+    bool valid;
+    int64_t value;
+} decoded_value;
+
+typedef struct {
+    decoded_value values[VALUE_SLOTS];
+    trit_t group[729][6];
+    decoded_cell code[DECODE_SLOTS];
+    int64_t power[K3_TRITS], left_max[K3_TRITS];
+} run_cache;
+
+/* LOAD and LI must see writes through any alias. The slot number is only
+ * a hint; accept it only when every trit in the backing word matches. */
+static inline bool read_value(run_cache *cache, k3_addr address, const bt_word *word,
+                              int64_t *out)
+{
+    decoded_value *slot = &cache->values[address % VALUE_SLOTS];
+    if (!slot->valid || memcmp(word, &slot->source, sizeof(*word))) {
+        int64_t value;
+        if (!bt_word_to_i64(word, &value)) return false;
+        slot->source = *word;
+        slot->value = value;
+        slot->valid = true;
+    }
+    *out = slot->value;
+    return true;
+}
+
+static bool fill_decode(decoded_cell *cell, const bt_word *source)
+{
+    k3_isa_insn in;
+    if (!decode_instruction(source, &in)) return false;
+    cell->source = *source;
+    cell->op = (uint8_t)in.opcode;
+    cell->a = (uint8_t)in.a;
+    cell->b = (uint8_t)in.b;
+    cell->c = (uint8_t)in.c;
+    cell->imm = (int32_t)in.imm;
+    cell->valid = 1;
+    return true;
+}
+
+/* This pointer lives only within an uninterrupted run of plain RAM
+ * instructions. Check the whole page including partial physical devices.
+ * A page clipped by a user bound or device goes through individual checks. */
+static bt_word *whole_page(k3_vm *vm, k3_addr base, unsigned access)
+{
+    bool user = vm->mode == K3_MODE_USER;
+    k3_addr pa;
+    if (base > K3_ADDRESS_MAX || (user &&
+        (base < vm->user_base || base + K3_PAGE_WORDS - 1 > vm->user_limit))) return NULL;
+    bt_word *page = k3_memory_resident(&vm->memory, vm->asid, base, access, user, &pa);
+    if (!page) return NULL;
+    for (size_t i = 0; i < vm->device_count; ++i) {
+        const k3_device_range *d = &vm->devices[i];
+        if (pa < d->base + d->count && d->base < pa + K3_PAGE_WORDS) return NULL;
+    }
+    return page;
+}
+
+/* Expand a checked value in four 6-trit groups and a final triplet.
+ * The 3^6 table holds every possible group in balanced digit order. */
+static inline void expand_word(const run_cache *cache, int64_t value, bt_word *out)
+{
+    uint64_t digits = (uint64_t)(value + K3_WORD_MAX);
+    for (unsigned i = 0; i < 24; i += 6) {
+        memcpy(out->t + i, cache->group[digits % 729], 6);
+        digits /= 729;
+    }
+    memcpy(out->t + 24, cache->group[digits], 3);
+}
+
+typedef struct {
+    k3_addr base;
+    bt_word *words;
+} data_page;
+
+/* Between observable boundaries cache the exact mathematical values of
+ * the eight balanced words. Even the sum of two signed T27 values fits
+ * in int64_t. No host wrap or bit shifts define guest arithmetic.
+ * Every store materializes all 27 trits immediately. Before any callback,
+ * MMIO, trap, IRQ, or uncommon instruction, publish the completed prefix
+ * and let k3_vm_step handle the next instruction from its original PC. */
+static uint64_t run_slice(k3_vm *vm, run_cache *cache, uint64_t limit,
+                          const volatile sig_atomic_t *stop)
+{
+    int64_t regs[K3_VM_REGISTER_COUNT];
+    for (unsigned i = 0; i < K3_VM_REGISTER_COUNT; i++)
+        if (!bt_word_to_i64(&vm->regs[i], &regs[i])) return 0;
+
+    k3_addr pc = vm->pc, last = pc, base = pc - pc % K3_PAGE_WORDS;
+    bt_word *page = whole_page(vm, base, K3_MEM_X);
+    if (!page) return 0;
+    /* Read and write permissions are independent. No page pointer
+     * survives a switch to the single-step engine. */
+    data_page data[2][DATA_PAGES] = {0};
+    uint64_t done = 0;
+    while (done < limit && !(stop && *stop)) {
+        if (pc - base >= K3_PAGE_WORDS) {
+            base = pc - pc % K3_PAGE_WORDS;
+            page = whole_page(vm, base, K3_MEM_X);
+            if (!page) break;
+        }
+        const bt_word *source = &page[pc - base];
+        decoded_cell *in = &cache->code[pc % DECODE_SLOTS];
+        if (!in->valid || memcmp(source, &in->source, sizeof(*source))) {
+            if (!fill_decode(in, source)) break;
+        }
+        k3_addr next = pc + 1;
+        const unsigned a = in->a, b = in->b, c = in->c;
+        int64_t value;
+        switch (in->op) {
+        case K3_OP_NOP: break;
+        case K3_OP_MOV: regs[a] = regs[b]; break;
+        case K3_OP_LDI: regs[a] = in->imm; break;
+        case K3_OP_NEG: regs[a] = -regs[b]; break;
+        case K3_OP_ADD: value = regs[b] + regs[c]; goto checked;
+        case K3_OP_ADDI: value = regs[a] + in->imm; goto checked;
+        case K3_OP_SUB: value = regs[b] - regs[c]; goto checked;
+        case K3_OP_SUBI: value = regs[a] - in->imm;
+        checked:
+            if (value < K3_WORD_MIN || value > K3_WORD_MAX) goto publish;
+            regs[a] = value;
+            break;
+        case K3_OP_MUL: {
+            /* A full product can span 54 trits. Leave that calculation
+             * to the same balanced multiplier as the reference step. */
+            bt_word x, y, low, high;
+            bt_word_set_value(&x, regs[b]);
+            bt_word_set_value(&y, regs[c]);
+            if (bt_mul(x.t, y.t, K3_TRITS, low.t, high.t) == BT_OVERFLOW) goto publish;
+            regs[a] = bt_word_value(&low);
+            break;
+        }
+        case K3_OP_SHL:
+        case K3_OP_SHLI:
+        case K3_OP_SHR:
+        case K3_OP_SHRI: {
+            bool immediate = in->op == K3_OP_SHLI || in->op == K3_OP_SHRI;
+            int64_t n = immediate ? in->imm : regs[c];
+            if (n < 0 || n >= K3_TRITS) goto publish;
+            value = immediate ? regs[a] : regs[b];
+            int64_t scale = cache->power[n];
+            if (in->op == K3_OP_SHL || in->op == K3_OP_SHLI) {
+                int64_t bound = cache->left_max[n];
+                if (value < -bound || value > bound) goto publish;
+                regs[a] = value * scale;
+            } else {
+                /* Dropping n balanced digits rounds to the nearest
+                 * multiple of 3^n. The radix is odd, so there is no tie. */
+                int64_t half = scale / 2;
+                regs[a] = (value + (value < 0 ? -half : half)) / scale;
+            }
+            break;
+        }
+        case K3_OP_CMP:
+            regs[a] = (regs[b] > regs[c]) - (regs[b] < regs[c]);
+            break;
+        case K3_OP_CMPI:
+            regs[a] = (regs[a] > in->imm) - (regs[a] < in->imm);
+            break;
+        case K3_OP_LI:
+            if (next - base >= K3_PAGE_WORDS ||
+                !read_value(cache, next, &page[next - base], &value)) goto publish;
+            regs[a] = value;
+            next++;
+            break;
+        case K3_OP_LOAD:
+        case K3_OP_STORE: {
+            k3_addr address;
+            if (!k3_address_from_value(regs[b], &address)) goto publish;
+            bool write = in->op == K3_OP_STORE;
+            uint64_t vpn = address / K3_PAGE_WORDS;
+            data_page *slot = &data[write][vpn % DATA_PAGES];
+            if (!slot->words || address - slot->base >= K3_PAGE_WORDS) {
+                slot->base = vpn * K3_PAGE_WORDS;
+                slot->words = whole_page(vm, slot->base, write ? K3_MEM_W : K3_MEM_R);
+                if (!slot->words) goto publish;
+            }
+            bt_word *word = slot->words + (address - slot->base);
+            if (write) {
+                expand_word(cache, regs[a], word);
+                decoded_value *saved = &cache->values[address % VALUE_SLOTS];
+                saved->source = *word;
+                saved->value = regs[a];
+                saved->valid = true;
+            } else {
+                if (!read_value(cache, address, word, &value)) goto publish;
+                regs[a] = value;
+            }
+            break;
+        }
+        case K3_OP_BRZ:
+        case K3_OP_BRNZ:
+        case K3_OP_BRN:
+        case K3_OP_BRP:
+            if (!branch_taken(in->op, regs[a])) break;
+            if (!k3_address_add(pc, 1 + in->imm, &next)) goto publish;
+            goto transfer;
+        case K3_OP_JMP:
+            if (!k3_address_from_value(regs[a], &next)) goto publish;
+        transfer:
+            /* A failing transfer traps at the branch, not the next fetch. */
+            if (next - base >= K3_PAGE_WORDS) {
+                base = next - next % K3_PAGE_WORDS;
+                page = whole_page(vm, base, K3_MEM_X);
+                if (!page) goto publish;
+            }
+            break;
+        default:
+            goto publish;
+        }
+        last = pc;
+        pc = next;
+        ++done;
+    }
+publish:
+    if (done) {
+        for (unsigned i = 0; i < K3_VM_REGISTER_COUNT; i++)
+            expand_word(cache, regs[i], &vm->regs[i]);
+        vm->pc = pc;
+        vm->last_pc = last;
+        vm->instruction_count += done;
+        tick(vm, done);
+    }
+    return done;
+}
+
+static k3_vm_status run_until(k3_vm *vm, uint64_t remaining, uint64_t *executed,
+                              const volatile sig_atomic_t *stop)
 {
     uint64_t before = vm->instruction_count;
-
-    if (executed != NULL) {
-        *executed = 0;
+    run_cache *cache = NULL;
+    /* This is optional interpreter scratch, never guest memory. Single
+     * steps, observers, small budgets and allocation failure use the
+     * reference engine. */
+    if (remaining >= 64 && !vm->callbacks.on_step && vm->status == K3_VM_RUNNING)
+        cache = calloc(1, sizeof(*cache));
+    if (cache) {
+        for (int i = 0; i < 729; ++i)
+            bt_from_i64(i - 364, cache->group[i], 6);
+        int64_t scale = 1;
+        for (unsigned i = 0; i < K3_TRITS; i++, scale *= 3) {
+            cache->power[i] = scale;
+            cache->left_max[i] = K3_WORD_MAX / scale;
+        }
     }
-    if (vm->status != K3_VM_RUNNING) {
-        return vm->status;
+    while (remaining && vm->status == K3_VM_RUNNING && !(stop && *stop)) {
+        if (cache && !vm->callbacks.on_step && !irq_due(vm)) {
+            uint64_t limit = remaining;
+            if (vm->timer.enabled && vm->timer.interval && vm->timer.remaining < limit)
+                limit = vm->timer.remaining ? vm->timer.remaining : 1;
+            uint64_t completed = run_slice(vm, cache, limit, stop);
+            remaining -= completed;
+            if (completed == limit || (stop && *stop)) continue;
+        }
+        uint64_t previous = vm->instruction_count;
+        k3_vm_step(vm);
+        if (stop || vm->instruction_count != previous) --remaining;
     }
-
-    while (vm->instruction_count - before < max_steps &&
-           vm->status == K3_VM_RUNNING) {
-        (void)k3_vm_step(vm);
-    }
-
-    if (executed != NULL) {
-        *executed = vm->instruction_count - before;
-    }
+    free(cache);
+    if (executed) *executed = vm->instruction_count - before;
     return vm->status;
+}
+
+k3_vm_status k3_vm_run(k3_vm *vm, uint64_t max_steps, uint64_t *executed)
+{
+    return run_until(vm, max_steps, executed, NULL);
+}
+
+k3_vm_status k3_vm_run_terminal(k3_vm *vm, uint64_t max_steps, uint64_t *executed,
+                                const volatile sig_atomic_t *stop)
+{
+    const volatile sig_atomic_t uninterrupted = 0;
+    return run_until(vm, max_steps, executed, stop ? stop : &uninterrupted);
 }
 
 void k3_vm_set_trap_vector(k3_vm *vm, int64_t addr)

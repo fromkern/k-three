@@ -2,6 +2,7 @@
 #define K3_VM_H
 
 #include "memory.h"
+#include <signal.h>
 
 #define K3_VM_REGISTER_COUNT 8
 /* Bootstrap image/tool buffer size only; never an architectural address limit. */
@@ -120,6 +121,11 @@ k3_addr k3_vm_last_pc(const k3_vm *vm);
 uint64_t k3_vm_instruction_count(const k3_vm *vm);
 k3_vm_status k3_vm_step(k3_vm *vm);
 k3_vm_status k3_vm_run(k3_vm *vm, uint64_t max_steps, uint64_t *executed);
+/* Terminal sessions count step attempts (including fetch faults). A signal
+ * can request a stop at any instruction boundary. The reported count, as
+ * for k3_vm_run, is always the number of fetched instructions. */
+k3_vm_status k3_vm_run_terminal(k3_vm *vm, uint64_t max_steps, uint64_t *executed,
+                                const volatile sig_atomic_t *stop);
 void k3_vm_set_trap_vector(k3_vm *vm, int64_t address);
 int64_t k3_vm_get_trap_vector(const k3_vm *vm);
 void k3_vm_set_mode(k3_vm *vm, k3_vm_mode mode);

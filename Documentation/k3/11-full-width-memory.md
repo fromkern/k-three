@@ -41,3 +41,28 @@ v2 images remain readable at base zero. The C ABI remains experimental and is
 not an upstream Linux ABI. The implemented guest protocol controls the reference
 MMU. A page-table walker, TLB/invalidation and atomic/PTE rules still need
 architecture decisions; no hardware implementation is implied.
+
+## Interpreter caches
+
+`k3_vm_step` executes one instruction with the architectural trit arrays.
+For longer runs without a per-step observer, K3VM can also cache the
+mathematical values of the eight balanced words. It checks results against
+the signed 27-trit range, shifts by powers of three and uses the trit
+multiplier for the full product. Stores publish all 27 trits immediately.
+The decode and value caches compare every source trit before reusing an
+entry, including after writes through aliases and changes of address space.
+LI always checks its second word independently.
+
+An uninterrupted run can reuse a page pointer only after checking the
+current ASID, access permission, user window and physical device ranges.
+Read and write checks are separate. No pointer survives a return to the
+single-step engine. This happens before a device access, fault, interrupt
+or other operation that could change the memory context. Runs end no
+later than the next instruction timer expiry. The VM publishes registers,
+PC and counters before handling the event. A failed fetch still consumes
+no timer tick.
+
+Scratch space belongs to one run and does not change guest RAM or its
+allocation limit. On allocation failure the single-step engine continues.
+`tests/test_vm.c` compares the two execution paths across IRQs, remapping,
+user bounds and self-modifying code.

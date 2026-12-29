@@ -203,12 +203,13 @@ static k3_vm_status run_program(k3_vm *vm, uint64_t max_steps, bool trace, bool 
         max_steps = UINT64_MAX; /* 0 means infinite / run until halt or exit */
     }
 
-    if (!trace && !terminal) {
+    if (!trace) {
+        if (terminal) return k3_vm_run_terminal(vm, max_steps, executed, &terminal_signal);
         return k3_vm_run(vm, max_steps, executed);
     }
 
     while (!terminal_signal && steps < max_steps && k3_vm_get_status(vm) == K3_VM_RUNNING) {
-        if (trace) trace_instruction(vm);
+        trace_instruction(vm);
         (void)k3_vm_step(vm);
         ++steps;
     }
