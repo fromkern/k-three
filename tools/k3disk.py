@@ -248,6 +248,37 @@ def du(v, path):
                 slack_cells=allocated - used)
 
 
+def regular(v, path):
+    name, item = resolve(v, path)
+    if not item or not stat.S_ISREG(item.mode):
+        raise DiskError(f'expected a regular file: {name}')
+    return item
+
+
+def number(value):
+    try:
+        return int(value)
+    except ValueError:
+        raise DiskError(f'expected an integer: {value}') from None
+
+
+@command('path', 'offset', 'count')
+def words(v, path, offset, count):
+    """Read signed T27 cells from a zero-based file offset."""
+    item = regular(v, path)
+    start, size = number(offset), number(count)
+    if start < 0 or size < 0 or start + size > item.size:
+        raise DiskError('range outside file')
+    result = []
+    while size:
+        page, skip = divmod(start, CELLS)
+        n = min(CELLS - skip, size)
+        result.extend(v.block(item.chain[page])[skip:skip + n])
+        start += n
+        size -= n
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

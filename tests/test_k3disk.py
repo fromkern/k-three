@@ -139,6 +139,14 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(disk.du(v, 'legacy')['records'], 2)
         self.assertEqual(disk.du(v, 'legacy')['slack_cells'], 57)
 
+    def test_range(self):
+        v = disk.Volume(self.image)
+        self.assertEqual(disk.words(v, 'legacy/saved', '62', '71'), list(range(62, 133)))
+        self.assertEqual(disk.words(v, 'legacy/saved', 135, 0), [])
+        for args in [(-1, 0), (135, 1), (1, -1), ('x', 2)]:
+            with self.assertRaises(disk.DiskError):
+                disk.words(v, 'legacy/saved', *args)
+
 
 if __name__ == '__main__':
     unittest.main()
