@@ -74,6 +74,13 @@ class DiskTests(unittest.TestCase):
             with self.assertRaises(disk.DiskError):
                 disk.Volume(self.changed(0, header))
 
+    def test_catalog(self):
+        self.assertEqual(disk.Volume(self.image).entries[1].size, 135)
+        for bad in (record('..'), record('a/b'), record('x', -1),
+                    sector([0, 33188, 0, 0] + [65] * 60), sector([1])):
+            with self.assertRaises(disk.DiskError):
+                disk.Volume(self.changed(2, bad))
+
 
 if __name__ == '__main__':
     unittest.main()

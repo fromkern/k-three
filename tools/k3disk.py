@@ -5,6 +5,7 @@ import fcntl
 import os
 import stat
 import zlib
+from dataclasses import dataclass
 
 CELLS = 64
 SECTOR = 432
@@ -69,6 +70,34 @@ def decode(data):
             group >>= 54
 
 
+@dataclass
+class Entry:
+    parent: int
+    mode: int
+    size: int
+    first: int
+    name: str
+
+
+def entry(slot, raw, capacity):
+    parent, mode, size, first, *name = raw
+    if not mode:
+        if parent or size or first or name[0]:
+            raise DiskError(f'dirty empty record {slot}')
+        return None
+    if (not 0 < mode <= 65535 or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode))
+            or not 0 <= size <= capacity or (stat.S_ISDIR(mode) and size)):
+        raise DiskError(f'invalid mode or size at slot {slot}')
+    if 0 not in name:
+        raise DiskError(f'unterminated name at slot {slot}')
+    name = name[:name.index(0)]
+    if not name or name in ([46], [46, 46]) or 47 in name:
+        raise DiskError(f'invalid name at slot {slot}')
+    # Use an unambiguous printable path even for non-octet guest cells.
+    label = ''.join(chr(c) if 32 <= c < 127 and c != 37 else f'%{c};' for c in name)
+    return Entry(parent, mode, size, first, label)
+
+
 class Volume:
     def __init__(self, image):
         self.image = image
@@ -84,6 +113,13 @@ class Volume:
                 or self.count > len(self.payload) // SECTOR
                 or any(self.payload[self.count * SECTOR:])):
             raise DiskError('inconsistent T27FS superblock')
+
+        self.entries = {}
+        capacity = (self.count - self.first) * CELLS
+        for slot in range(1, self.slots + 1):
+            item = entry(slot, self.block(slot), capacity)
+            if item:
+                self.entries[slot] = item
 
     def block(self, index):
         if not 0 <= index < len(self.payload) // SECTOR:
