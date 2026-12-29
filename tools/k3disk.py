@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: EUPL-1.2
 """Offline, read-only inspection of K-THREE disks."""
+import argparse
 import fcntl
+import json
 import os
 import stat
+import sys
 import zlib
 from dataclasses import dataclass
 
@@ -170,3 +173,43 @@ class Volume:
             raise DiskError(f'invalid sector {index}')
         offset = index * SECTOR
         return list(decode(self.payload[offset:offset + SECTOR]))
+
+
+COMMANDS = {}
+
+
+def command(*arguments):
+    def register(fn):
+        COMMANDS[fn.__name__] = (fn, arguments)
+        return fn
+    return register
+
+
+@command()
+def check(v):
+    """Validate the media and list sectors reclaimable at mount."""
+    return dict(version=v.version, entries=len(v.entries), used=len(v.owners), orphans=v.orphans)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('image', help='offline K3D path')
+    actions = parser.add_subparsers(dest='action', required=True)
+    for name, (fn, arguments) in COMMANDS.items():
+        sub = actions.add_parser(name, help=fn.__doc__)
+        for key in arguments:
+            sub.add_argument(key)
+    args = parser.parse_args(argv)
+    fn, arguments = COMMANDS[args.action]
+    try:
+        volume = Volume(snapshot(args.image))
+        result = fn(volume, *(getattr(args, key) for key in arguments))
+        print(json.dumps(result, indent=2, sort_keys=True))
+    except (OSError, DiskError) as error:
+        print(f'k3disk: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

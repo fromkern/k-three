@@ -100,6 +100,17 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(v.orphans, [32, 99, 255])
         self.assertFalse(v.owners)
 
+    def test_check(self):
+        import subprocess
+        import json
+        args = [sys.executable, disk.__file__, str(self.path), 'check']
+        self.assertEqual(json.loads(subprocess.check_output(args))['used'], 3)
+        self.assertEqual(self.path.read_bytes(), self.image)
+        self.path.write_bytes(b'invalid')
+        bad = subprocess.run(args, capture_output=True)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn(b'K3D', bad.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
