@@ -15,6 +15,8 @@ import subprocess
 import termios
 import time
 
+from t27fs_media import check_v2, legacy_disk, pressure_disk
+
 ROOT = Path(__file__).resolve().parents[1]
 PROMPT = b'ksh$ '
 
@@ -65,9 +67,9 @@ def exercise(vm, master, log, profile, token):
     run('kctl status console', f'console.service active PID={shell}\n'.encode())
 
     if token:
-        require(b'T27FS: mounted /data ' in boot and b'kinit: invalid' not in boot,
-                'persistent guest mount or catalog restore failed')
-        check_disk(run, ok, profile, token)
+        require(b'T27FS: mounted /data (6561 sectors of 64 cells, v2)' in boot and
+                b'kinit: invalid' not in boot, 'persistent guest mount or catalog restore failed')
+        check_disk(run, ok, profile, token, shell)
     elif profile == 'activation':
         check_activation(run, ok)
     elif profile == 'watchdog':
@@ -137,18 +139,30 @@ def exercise(vm, master, log, profile, token):
             f'halt failed: {shutdown[-200:]!r}')
 
 
-def check_disk(run, ok, profile, token):
+def disk_content(token):
+    return (token + ' ' + token + '\n' + token + '\n').encode()
+
+
+def check_disk(run, ok, profile, token, shell):
     run('pwd', b'/data\n')
-    content = (token + ' ' + token + '\n' + token + '\n').encode()
-    if profile == 'pressure':
+    content = disk_content(token)
+    if profile == 'upgrade':
+        require(run('cat legacy/saved') == content, 'lost fragmented v1 file')
+        ok('kctl log-level warning')
+        ok('cp /bin/kbox /data/native')
+        run('/data/native pid', rb'pid=[1-9]\d* ppid=' + str(shell).encode() + b'\n')
+    elif profile == 'pressure':
+        run('cat tail', b'last\n')
         ok('kctl log-level warning')
         ok('echo intact > anchor')
-        # The actual native executable exceeds this disk's data capacity.
+        # The real executable exceeds the fixture's remaining free space.
         run('cp /bin/ksh large', rb'cp: large: .*errno 28.*\n')
         run('echo $?', b'1\n')
         run('cat anchor', b'intact\n')
+        run('run /data/large', b'run: execve -8\n')
+        run('echo $?', b'126\n')
         ok('rm large')
-        # Two slots in use. Fill the catalog, then force a failed commit.
+        # 216 pre-existing records plus settings and anchor. Fill all 243.
         for first in range(0, 25, 9):
             ok('touch ' + ' '.join(f'f{i}' for i in range(first, min(25, first + 9))))
         run('kctl enable kstatd', rb'kinit: cannot commit .*\n')
@@ -158,7 +172,10 @@ def check_disk(run, ok, profile, token):
         ok('kctl enable kstatd')
         run('kctl is-enabled kstatd', b'enabled\n')
         run('cat anchor', b'intact\n')
+        run('cat tail', b'last\n')
     elif profile == 'create':
+        # Larger than the entire v1 data area. Keep its executable mode.
+        ok('cp /bin/kbox /data/native')
         ok('mkdir notes')
         ok(f'echo {token} {token} > notes/tmp')
         ok(f'echo {token} >> notes/tmp')
@@ -198,6 +215,12 @@ def check_disk(run, ok, profile, token):
         ok('touch notes/drop')
         ok('rm notes/drop')
     else:
+        # Linux reads the on-disk T27X header and payload after two restarts.
+        run('run /data/native pid', rb'pid=[1-9]\d* ppid=' + str(shell).encode() + b'\n')
+        run('echo $?', b'0\n')
+        run('./native id', b'uid=0 gid=0 euid=0 egid=0\n')
+        run('run ./old', b'run: execve -13\n')
+        run('echo $?', b'126\n')
         run('cat old', b'short\n')
         run('ls notes', b'')
         run('kctl get-default', rb'rescue\.target\n')
@@ -398,7 +421,7 @@ def verify_trace(rows, names, profile):
     kernel = hits['vmlinux.fn_start_kernel'][0][0]
     init, manager = hits['init.fn_tr_linux_start'][0]
     require(manager and kernel < init, 'invalid Linux handoff')
-    if profile in ('create', 'restore', 'verify', 'pressure'):
+    if profile in ('create', 'restore', 'verify', 'pressure', 'upgrade'):
         require(kernel < hits['vmlinux.fn_init_mount'][0][0] <
                 hits['vmlinux.fn_init_chdir'][0][0] < init, 'invalid disk mount order')
         for symbol in ['init.fn_km_preferences'] + (['init.fn_km_save'] if profile != 'verify' else []):
@@ -430,6 +453,23 @@ def verify_trace(rows, names, profile):
             sessions.add(client)
     require(len(sessions) >= 2, 'missing distinct original and restarted shell address spaces')
 
+    if profile == 'verify':
+        # Match two execve -> kernel_read -> start_thread -> user handoffs.
+        # Other programs can hit the same PC, but not in the new ASIDs.
+        launches = {}
+        for step, space in hits['kbox.fn_tr_linux_start']:
+            if not space or space == manager or space in sessions:
+                continue
+            calls = [t for t, _ in hits['vmlinux.fn_sys_execve'] if init < t < step]
+            if not calls:
+                continue
+            last = calls[-1]
+            reads = [t for t, _ in hits['vmlinux.fn_kernel_read'] if last < t < step]
+            if reads and any(reads[-1] < t < step for t, _ in hits['vmlinux.fn_k3_start_thread']):
+                launches[last] = space
+        require(len(launches) == 2 and len(set(launches.values())) == 2,
+                f'expected two distinct native T27X handoffs, saw {launches}')
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -450,14 +490,21 @@ def main():
                        help='verify a fresh userspace without another kernel entry')
     modes.add_argument('--disk', dest='profile', action='store_const', const='disk',
                        help='verify one persistent T27 disk across three independent Linux boots')
+    modes.add_argument('--disk-upgrade', dest='profile', action='store_const', const='upgrade',
+                       help='migrate a fragmented v1 disk and install a native program')
     modes.add_argument('--disk-full', dest='profile', action='store_const', const='pressure',
                        help='exercise data and catalog exhaustion, rollback and reuse')
     args = parser.parse_args()
-    if args.profile in ('disk', 'pressure'):
+    if args.profile in ('disk', 'pressure', 'upgrade'):
         args.output.mkdir(parents=True)
         token = secrets.token_hex(22)
         disk = args.output/'data.k3d'
-        for phase in (('pressure',) if args.profile == 'pressure' else ('create', 'restore', 'verify')):
+        if args.profile == 'pressure':
+            pressure_disk(disk)
+        elif args.profile == 'upgrade':
+            legacy_disk(disk, disk_content(token))
+        phases = ('create', 'restore', 'verify') if args.profile == 'disk' else (args.profile,)
+        for phase in phases:
             boot_vm(args.workdir, args.output/phase, phase, disk, token)
     else:
         boot_vm(args.workdir, args.output, args.profile)
@@ -472,13 +519,18 @@ def boot_vm(workdir, output, profile, disk=None, token=None):
     if disk:
         command += ['--disk', str(disk)]
     names = {}
-    for program, labels in (('vmlinux', ('fn_start_kernel',)),
-                            ('init', ('fn_tr_linux_start', 'fn_km_dispatch')),
-                            ('ksh', ('fn_tr_linux_start', 'fn_kc_run'))):
+    programs = [('vmlinux', ('fn_start_kernel',)),
+                ('init', ('fn_tr_linux_start', 'fn_km_dispatch')),
+                ('ksh', ('fn_tr_linux_start', 'fn_kc_run'))]
+    if profile == 'verify':
+        programs.append(('kbox', ('fn_tr_linux_start',)))
+    for program, labels in programs:
         if disk and program == 'vmlinux':
             labels += ('fn_init_mount', 'fn_init_chdir')
             if profile != 'verify':
                 labels += ('fn_vfs_rename',)
+            else:
+                labels += ('fn_sys_execve', 'fn_kernel_read', 'fn_k3_start_thread')
         if disk and program == 'init':
             labels += ('fn_km_preferences',)
             if profile != 'verify':
@@ -512,7 +564,9 @@ def boot_vm(workdir, output, profile, disk=None, token=None):
     require(hashlib.sha256(image.read_bytes()).hexdigest() == evidence['sha256'], 'image changed')
     verify_trace(trace.read_text(), names, profile)
     if disk:
-        digest = hashlib.sha256(disk.read_bytes()).hexdigest()
+        media = disk.read_bytes()
+        check_v2(media, disk_content(token) if profile == 'upgrade' else None)
+        digest = hashlib.sha256(media).hexdigest()
         (output/'disk.sha256').write_text(digest + '\n')
     stop = 'terminal interrupt' if profile == 'restore' else 'Linux halt'
     print(f'Trinitas service VM test passed ({profile or "basic"}), including {stop}', flush=True)
