@@ -67,3 +67,26 @@ def decode(data):
                 value = 3 * value + (0, 1, -1)[digit]
             yield value
             group >>= 54
+
+
+class Volume:
+    def __init__(self, image):
+        self.image = image
+        self.payload = unpack(image)
+        h = self.block(0)
+        self.version = h[5]
+        if self.version not in SECTORS:
+            raise DiskError('missing or unsupported T27FS version')
+        self.count = SECTORS[self.version]
+        self.slots = {1: 27, 2: 243}[self.version]
+        self.first = 1 + self.slots + (self.count + CELLS - 1) // CELLS
+        if (h != [*b'T27FS', self.version, self.count, CELLS, self.slots] + [0] * 55
+                or self.count > len(self.payload) // SECTOR
+                or any(self.payload[self.count * SECTOR:])):
+            raise DiskError('inconsistent T27FS superblock')
+
+    def block(self, index):
+        if not 0 <= index < len(self.payload) // SECTOR:
+            raise DiskError(f'invalid sector {index}')
+        offset = index * SECTOR
+        return list(decode(self.payload[offset:offset + SECTOR]))

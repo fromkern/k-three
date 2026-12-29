@@ -60,6 +60,20 @@ class DiskTests(unittest.TestCase):
         with self.assertRaisesRegex(disk.DiskError, 'sector 200'):
             disk.unpack(data)
 
+    def changed(self, index, data):
+        import zlib
+        image = bytearray(self.image)
+        start = 12 + index * 432
+        image[start:start + 432] = data
+        image[8:12] = zlib.crc32(image[12:]).to_bytes(4, 'little')
+        return bytes(image)
+
+    def test_superblock(self):
+        self.assertEqual(disk.Volume(self.image).first, 32)
+        for header in (sector([]), sector([*b'T27FS', 1, 256, 64, 28])):
+            with self.assertRaises(disk.DiskError):
+                disk.Volume(self.changed(0, header))
+
 
 if __name__ == '__main__':
     unittest.main()
