@@ -315,6 +315,22 @@ def owner(v, sector):
     return v.owners.get(index, 'orphan' if index in v.orphans else 'free')
 
 
+@command()
+def fragmentation(v):
+    """Measure contiguous free runs and files with split allocations."""
+    longest = current = runs = 0
+    for block in range(v.first, v.count):
+        if block in v.owners:
+            current = 0
+        else:
+            if not current:
+                runs += 1
+            current += 1
+            longest = max(longest, current)
+    split = [p for p, item in v.paths.items() if item.chain and len(extents(v, p)) > 1]
+    return dict(free_runs=runs, largest_free_run=longest, split_files=sorted(split))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

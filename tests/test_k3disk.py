@@ -168,6 +168,10 @@ class DiskTests(unittest.TestCase):
         with self.assertRaises(disk.DiskError):
             disk.owner(v, '256')
 
+    def test_fragmentation(self):
+        self.assertEqual(disk.fragmentation(disk.Volume(self.image)),
+                         dict(free_runs=2, largest_free_run=155, split_files=['/data/legacy/saved']))
+
 
 if __name__ == '__main__':
     unittest.main()
