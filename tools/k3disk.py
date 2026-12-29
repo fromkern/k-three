@@ -77,6 +77,7 @@ class Entry:
     size: int
     first: int
     name: str
+    chain: tuple = ()
 
 
 def entry(slot, raw, capacity):
@@ -139,6 +140,25 @@ class Volume:
             if path in self.paths:
                 raise DiskError(f'duplicate path {path}')
             self.paths[path] = item
+
+        links = []
+        for index in range(1 + self.slots, self.first):
+            links.extend(self.block(index))
+        self.owners = {}
+        for path, item in self.paths.items():
+            block = item.first
+            chain = []
+            for _ in range(0, item.size, CELLS):
+                if not self.first <= block < self.count:
+                    raise DiskError(f'{path}: invalid data sector {block}')
+                if block in self.owners:
+                    raise DiskError(f'{path}: sector {block} already used by {self.owners[block]}')
+                self.owners[block] = path
+                chain.append(block)
+                block = links[block]
+            if block:
+                raise DiskError(f'{path}: excess chain after {item.size} cells')
+            item.chain = tuple(chain)
 
     def block(self, index):
         if not 0 <= index < len(self.payload) // SECTOR:

@@ -88,6 +88,13 @@ class DiskTests(unittest.TestCase):
             with self.assertRaises(disk.DiskError):
                 disk.Volume(self.changed(2, bad))
 
+    def test_chain(self):
+        v = disk.Volume(self.image)
+        self.assertEqual(v.paths['/data/legacy/saved'].chain, (255, 32, 99))
+        for slot, length, head in [(1, 64, 255), (1, 200, 255), (1, 3, 31), (2, 7, 99)]:
+            with self.assertRaises(disk.DiskError):
+                disk.Volume(self.changed(slot, record('x', length, head)))
+
 
 if __name__ == '__main__':
     unittest.main()
