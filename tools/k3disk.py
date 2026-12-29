@@ -377,6 +377,21 @@ def diff(v, other):
                 removed=sorted(before.keys() - after.keys()), changed=changed)
 
 
+def save_new(destination, data):
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as out:
+        out.write(data)
+        out.flush()
+        os.fsync(fd)
+    return dict(destination=destination, octets=len(data))
+
+
+@command('destination')
+def backup(v, destination):
+    """Preserve a validated image exactly, without upgrading old media."""
+    return save_new(destination, v.image)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

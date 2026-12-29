@@ -203,6 +203,15 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(disk.diff(v, other), dict(added=['/data/empty'],
                          removed=['/data/legacy/saved'], changed=[]))
 
+    def test_backup(self):
+        v = disk.Volume(self.image)
+        dest = self.path.with_name('copy')
+        disk.backup(v, str(dest))
+        self.assertEqual(dest.read_bytes(), self.image)
+        self.assertFalse(dest.stat().st_mode & 0o077)
+        with self.assertRaises(FileExistsError):
+            disk.backup(v, str(dest))
+
 
 if __name__ == '__main__':
     unittest.main()
