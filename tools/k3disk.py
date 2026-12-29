@@ -279,6 +279,15 @@ def words(v, path, offset, count):
     return result
 
 
+@command('path')
+def text(v, path):
+    """Read one character per cell as an escaped JSON string."""
+    values = words(v, path, 0, regular(v, path).size)
+    if any(c < 0 or c > 0x10ffff or 0xd800 <= c <= 0xdfff for c in values):
+        raise DiskError('non-character data, use words')
+    return ''.join(map(chr, values))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

@@ -147,6 +147,12 @@ class DiskTests(unittest.TestCase):
             with self.assertRaises(disk.DiskError):
                 disk.words(v, 'legacy/saved', *args)
 
+    def test_text(self):
+        self.assertEqual(disk.text(disk.Volume(self.image), 'legacy/saved'),
+                         self.content.decode('latin1'))
+        with self.assertRaises(disk.DiskError):
+            disk.text(disk.Volume(self.changed(32, sector([-1]))), 'legacy/saved')
+
 
 if __name__ == '__main__':
     unittest.main()
