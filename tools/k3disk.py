@@ -43,3 +43,20 @@ def snapshot(path):
         if not os.path.samestat(st, os.lstat(path)):
             raise DiskError('disk replaced during read')
         return image
+
+
+def decode(data):
+    """A group of four balanced words occupies exactly 27 octets."""
+    if len(data) % 27:
+        raise DiskError('incomplete packed group')
+    for offset in range(0, len(data), 27):
+        group = int.from_bytes(data[offset:offset + 27], 'little')
+        for _ in range(4):
+            value = 0
+            for power in range(26, -1, -1):
+                digit = (group >> (2 * power)) & 3
+                if digit == 3:
+                    raise DiskError('reserved trit encoding')
+                value = 3 * value + (0, 1, -1)[digit]
+            yield value
+            group >>= 54

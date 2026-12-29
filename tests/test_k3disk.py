@@ -44,6 +44,14 @@ class DiskTests(unittest.TestCase):
         with self.assertRaises(OSError):
             disk.snapshot(alias)
 
+    def test_trits(self):
+        edge = (3**27 - 1) // 2
+        cells = [edge, -edge, 0, -1, 1, 3**26, -729, 65536]
+        self.assertEqual(list(disk.decode(sector(cells)[:54])), cells)
+        for data in (b'x', bytes(26) + b'\xc0'):
+            with self.assertRaises(disk.DiskError):
+                list(disk.decode(data))
+
 
 if __name__ == '__main__':
     unittest.main()
