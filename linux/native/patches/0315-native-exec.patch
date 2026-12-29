@@ -55,16 +55,6 @@
 +#endif
  #include <linux/vmalloc.h>
  #include <linux/io_uring.h>
-@@ -119,5 +129,9 @@
- 	VFS_WARN_ON_ONCE(IS_ANON_FILE(d_inode(path->dentry)) &&
- 			 !(path->mnt->mnt_sb->s_iflags & SB_I_NOEXEC));
-+#ifdef __K3_NATIVE_T27__
-+	return (k3_abi_has(path->mnt->mnt_flags, MNT_NOEXEC)) ||
-+#else
- 	return (path->mnt->mnt_flags & MNT_NOEXEC) ||
-+#endif
- 	       (path->mnt->mnt_sb->s_iflags & SB_I_NOEXEC);
- }
 @@ -432,6 +446,14 @@
  	 * See do_execveat_common().
  	 */

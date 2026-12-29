@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-/* T27FS v1. Single-device, synchronous Linux filesystem for native cells.
+/* T27FS v2. Single-device, synchronous Linux filesystem for native cells.
  * Keep the catalog in RAM, transfer file contents directly through DMA.
  * One controller transaction publishes data, allocation and names together. */
 #include <linux/init.h>
@@ -9,15 +9,21 @@
 #include <linux/ramfs.h>
 #include <linux/statfs.h>
 #include <linux/uaccess.h>
+#include <linux/uio.h>
 #include <asm/io.h>
 #include <asm/k3_open.h>
 #include <asm/k3_statx.h>
 
 #define CELLS 64
-#define SECTORS 256
-#define NODES 27
+#define V1_SECTORS 256
+#define V1_NODES 27
+#define V1_DATA 32
+#define SECTORS 6561
+#define NODES 243
 #define MAP_START (NODES + 1)
-#define DATA_START (MAP_START + SECTORS / CELLS)
+#define MAP_SECTORS ((SECTORS + CELLS - 1) / CELLS)
+#define DATA_START (MAP_START + MAP_SECTORS)
+_Static_assert(DATA_START >= V1_SECTORS, "migration destinations outside v1");
 #define MAX_CELLS ((SECTORS - DATA_START) * CELLS)
 #define REG(n) ((volatile void *)(6019UL + (n)))
 #define READ_SECTOR 1
@@ -26,7 +32,7 @@
 #define BEGIN 4
 #define ABORT 5
 
-/* Sector i (1..27) is slot i. Parent zero is the root. Negative parents
+/* Sector i (1..243) is slot i. Parent zero is the root. Negative parents
  * exist only in memory while an unlinked file still has open references. */
 struct t27_record {
     long parent, mode, cells, first;
@@ -36,7 +42,9 @@ _Static_assert(sizeof(struct t27_record) == CELLS, "one catalog sector");
 static struct t27_record records[NODES + 1];
 static unsigned int opens[NODES + 1];
 /* Zero terminates a chain. Free cells in the map contain -1. */
-static long links[SECTORS], pending[SECTORS];
+static long links[MAP_SECTORS * CELLS], backup[MAP_SECTORS * CELLS];
+static bool dirty[MAP_SECTORS];
+static int next_free = DATA_START;
 static DEFINE_MUTEX(t27_lock);
 static const struct inode_operations dir_ops, regular_ops;
 static const struct file_operations data_ops;
@@ -59,43 +67,64 @@ static int command(int op, int block, void *buffer)
 
 static int begin_update(void)
 {
-    memcpy(pending, links, sizeof(links));
     return command(BEGIN, 0, NULL);
+}
+
+/* The mutex excludes readers until commit. Snapshot each modified map
+ * sector once, including any unused cells in the final DMA transfer. */
+static void set_link(int index, long value)
+{
+    int page = index / CELLS;
+    int start = page * CELLS;
+    if (!dirty[page]) {
+        memcpy(backup + start, links + start, CELLS);
+        dirty[page] = true;
+    }
+    links[index] = value;
 }
 
 static int finish_update(int err)
 {
     int i;
-    for (i = 0; !err && i < SECTORS; i += CELLS)
-        if (memcmp(links + i, pending + i, CELLS))
-            err = command(WRITE_SECTOR, MAP_START + i / CELLS, pending + i);
+    for (i = 0; !err && i < MAP_SECTORS; i++)
+        if (dirty[i])
+            err = command(WRITE_SECTOR, MAP_START + i, links + i * CELLS);
     if (!err)
         err = command(COMMIT, 0, NULL);
-    if (err)
+    if (err) {
         command(ABORT, 0, NULL);
-    else
-        memcpy(links, pending, sizeof(links));
+        for (i = 0; i < MAP_SECTORS; i++)
+            if (dirty[i])
+                memcpy(links + i * CELLS, backup + i * CELLS, CELLS);
+    }
+    memset(dirty, 0, sizeof(dirty));
     return err;
 }
 
-static void free_chain(long *map, long head)
+static void free_chain(long head, bool persist)
 {
     while (head) {
-        long next = map[head];
-        map[head] = -1;
+        long next = links[head];
+        if (persist)
+            set_link(head, -1);
+        else
+            links[head] = -1;
         head = next;
     }
 }
 
 static long allocate_block(void)
 {
-    int i;
-    for (i = DATA_START; i < SECTORS; i++) {
-        if (pending[i] < 0) {
-            pending[i] = 0;
+    int start = next_free;
+    do {
+        int i = next_free++;
+        if (next_free == SECTORS)
+            next_free = DATA_START;
+        if (links[i] < 0) {
+            set_link(i, 0);
             return i;
         }
-    }
+    } while (next_free != start);
     return -ENOSPC;
 }
 
@@ -112,13 +141,16 @@ static void resize_inode(struct inode *inode, long cells)
     inode_set_mtime_to_ts(inode, inode_set_ctime_current(inode));
 }
 
-static ssize_t t27_read(struct file *file, char __user *dst, size_t count, loff_t *pos)
+/* Both userspace reads and kernel_read() for T27X go through this path. */
+static ssize_t t27_read_iter(struct kiocb *iocb, struct iov_iter *to)
 {
-    struct t27_record *node = entry(file_inode(file));
+    struct t27_record *node = entry(file_inode(iocb->ki_filp));
+    loff_t *pos = &iocb->ki_pos;
+    size_t count = iov_iter_count(to);
     long data[CELLS], block, offset, skip, done = 0;
     int err = 0;
 
-    if (!pos || pos->high || pos->low < 0)
+    if (pos->high || pos->low < 0)
         return -EINVAL;
     mutex_lock(&t27_lock);
     if (pos->low >= node->cells)
@@ -134,11 +166,12 @@ static ssize_t t27_read(struct file *file, char __user *dst, size_t count, loff_
         err = command(READ_SECTOR, block, data);
         if (err)
             break;
-        if (copy_to_user(dst + done, data + offset, n)) {
+        size_t copied = copy_to_iter(data + offset, n, to);
+        done += copied;
+        if (copied != n) {
             err = -EFAULT;
             break;
         }
-        done += n;
         offset = 0;
         block = links[block];
     }
@@ -153,7 +186,7 @@ static ssize_t t27_write(struct file *file, const char __user *src, size_t count
     struct inode *inode = file_inode(file);
     struct t27_record *node = entry(inode);
     struct t27_record updated;
-    long data[CELLS], at, end, start, *link;
+    long data[CELLS], at, end, start, block, previous = 0;
     int err = 0;
     if (!count)
         return 0;
@@ -170,22 +203,26 @@ static ssize_t t27_write(struct file *file, const char __user *src, size_t count
     err = begin_update();
     if (err)
         goto out;
-    link = &updated.first;
+    block = updated.first;
     for (at = 0; at < end; at += CELLS) {
         long from = max(at, start), to = min(at + CELLS, end);
-        if (!*link) {
-            long allocated = allocate_block();
-            if (allocated < 0) {
+        if (!block) {
+            block = allocate_block();
+            if (block < 0) {
                 err = -ENOSPC;
                 break;
             }
-            *link = allocated;
+            if (previous)
+                set_link(previous, block);
+            else
+                updated.first = block;
             memset(data, 0, sizeof(data));
         } else if (at + CELLS <= start) {
-            link = &pending[*link];
+            previous = block;
+            block = links[block];
             continue;
         } else {
-            err = command(READ_SECTOR, *link, data);
+            err = command(READ_SECTOR, block, data);
             if (err)
                 break;
         }
@@ -193,10 +230,11 @@ static ssize_t t27_write(struct file *file, const char __user *src, size_t count
             err = -EFAULT;
             break;
         }
-        err = command(WRITE_SECTOR, *link, data);
+        err = command(WRITE_SECTOR, block, data);
         if (err)
             break;
-        link = &pending[*link];
+        previous = block;
+        block = links[block];
     }
     if (updated.cells < end)
         updated.cells = end;
@@ -231,7 +269,7 @@ static int t27_setattr(struct mnt_idmap *idmap, struct dentry *dentry, struct ia
         updated.first = updated.cells = 0;
         err = begin_update();
         if (!err) {
-            free_chain(pending, node->first);
+            free_chain(node->first, true);
             if (node->parent >= 0)
                 err = command(WRITE_SECTOR, node - records, &updated);
             err = finish_update(err);
@@ -261,7 +299,7 @@ static int t27_release(struct inode *inode, struct file *file)
     struct t27_record *node = entry(inode);
     mutex_lock(&t27_lock);
     if (!--opens[node - records] && node->parent < 0) {
-        free_chain(links, node->first);
+        free_chain(node->first, false);
         memset(node, 0, sizeof(*node));
     }
     mutex_unlock(&t27_lock);
@@ -280,7 +318,7 @@ static int t27_sync(struct file *file, loff_t start, loff_t end, int datasync)
 static const struct file_operations data_ops = {
     .open = t27_open,
     .release = t27_release,
-    .read = t27_read,
+    .read_iter = t27_read_iter,
     .write = t27_write,
     .llseek = default_llseek,
     .fsync = t27_sync,
@@ -366,7 +404,7 @@ static int discard(struct t27_record *node)
     struct t27_record empty = { 0 };
     int slot = node - records;
     if (!opens[slot])
-        free_chain(pending, node->first);
+        free_chain(node->first, true);
     return command(WRITE_SECTOR, slot, &empty);
 }
 
@@ -447,45 +485,104 @@ static const struct inode_operations dir_ops = {
     .getattr = simple_getattr,
 };
 
-static int read_volume(void)
+static int require_blank(int start)
 {
-    long header[CELLS], buf[CELLS];
-    int i, j, err;
+    long buf[CELLS];
+    int i, j;
+    for (i = start; i < SECTORS; i++) {
+        if (command(READ_SECTOR, i, buf))
+            return -EIO;
+        for (j = 0; j < CELLS; j++)
+            if (buf[j])
+                return -EINVAL;
+    }
+    return 0;
+}
+
+/* Only called before the superblock becomes visible. Relocate live v1
+ * sectors before reusing the old map and data area as catalog slots. */
+static int install_v2(bool migrate)
+{
+    long header[CELLS] = { 'T', '2', '7', 'F', 'S', 2, SECTORS, CELLS, NODES };
+    long data[CELLS];
+    int i, err;
+    int shift = DATA_START - V1_DATA;
+
+    err = command(BEGIN, 0, NULL);
+    if (err)
+        return err;
+    for (i = DATA_START; i < SECTORS; i++)
+        links[i] = -1;
+    if (migrate) {
+        for (i = V1_DATA; !err && i < V1_SECTORS; i++) {
+            if (links[i] < 0)
+                continue;
+            err = command(READ_SECTOR, i, data);
+            if (!err)
+                err = command(WRITE_SECTOR, i + shift, data);
+            links[i + shift] = links[i] ? links[i] + shift : 0;
+        }
+        for (i = 1; !err && i <= NODES; i++) {
+            if (records[i].first)
+                records[i].first += shift;
+            err = command(WRITE_SECTOR, i, &records[i]);
+        }
+        memset(links, 0, DATA_START);
+    }
+    for (i = 0; !err && i < MAP_SECTORS; i++)
+        err = command(WRITE_SECTOR, MAP_START + i, links + i * CELLS);
+    if (!err)
+        err = command(WRITE_SECTOR, 0, header);
+    if (!err)
+        err = command(COMMIT, 0, NULL);
+    if (err)
+        command(ABORT, 0, NULL);
+    return err;
+}
+
+static int read_volume(bool *migrate)
+{
+    long header[CELLS];
+    int i, j, err, slots = NODES, first = DATA_START, end = SECTORS;
+
     if (!k3_ioread_word(REG(0)) || k3_ioread_word(REG(6)) != SECTORS)
         return -EINVAL;
     memset(records, 0, sizeof(records));
     memset(opens, 0, sizeof(opens));
     memset(links, 0, sizeof(links));
+    next_free = DATA_START;
     if (command(READ_SECTOR, 0, header))
         return -EIO;
     if (!header[0]) {
-        /* Never format media merely because its signature was damaged. */
-        for (i = 0; i < SECTORS; i++) {
-            if (command(READ_SECTOR, i, buf))
-                return -EIO;
-            for (j = 0; j < CELLS; j++)
-                if (buf[j])
-                    return -EINVAL;
-        }
-        header[0] = 'T'; header[1] = '2'; header[2] = '7';
-        header[3] = 'F'; header[4] = 'S'; header[5] = 1;
-        header[6] = SECTORS; header[7] = CELLS; header[8] = NODES;
-        err = begin_update();
-        if (err)
-            return err;
-        for (i = DATA_START; i < SECTORS; i++)
-            pending[i] = -1;
-        return finish_update(command(WRITE_SECTOR, 0, header));
+        err = require_blank(0);
+        return err ? err : install_v2(false);
+    }
+    if (header[5] == 1) {
+        slots = V1_NODES;
+        first = V1_DATA;
+        end = V1_SECTORS;
+        *migrate = true;
+    } else if (header[5] != 2) {
+        return -EINVAL;
     }
     if (header[0] != 'T' || header[1] != '2' || header[2] != '7' ||
-        header[3] != 'F' || header[4] != 'S' || header[5] != 1 ||
-        header[6] != SECTORS || header[7] != CELLS || header[8] != NODES)
+        header[3] != 'F' || header[4] != 'S' || header[6] != end ||
+        header[7] != CELLS || header[8] != slots)
         return -EINVAL;
-    for (i = 0; i < SECTORS; i += CELLS)
-        if (command(READ_SECTOR, MAP_START + i / CELLS, links + i))
+    for (i = 9; i < CELLS; i++)
+        if (header[i])
+            return -EINVAL;
+    if (*migrate) {
+        err = require_blank(end);
+        if (err)
+            return err;
+    }
+    for (i = 0; i < end; i += CELLS)
+        if (command(READ_SECTOR, slots + 1 + i / CELLS, links + i))
             return -EIO;
-    memset(pending, 0, sizeof(pending));
-    for (i = 1; i <= NODES; i++) {
+    /* Reuse the transaction scratch space as an ownership map at mount. */
+    memset(backup, 0, sizeof(backup));
+    for (i = 1; i <= slots; i++) {
         struct t27_record *node = &records[i];
         long block, left;
         if (command(READ_SECTOR, i, node))
@@ -495,9 +592,9 @@ static int read_volume(void)
                 return -EINVAL;
             continue;
         }
-        if (node->parent < 0 || node->parent > NODES || node->mode < 0 ||
+        if (node->parent < 0 || node->parent > slots || node->mode < 0 ||
             node->mode > 65535 || (!S_ISDIR(node->mode) && !S_ISREG(node->mode)) ||
-            node->cells < 0 || node->cells > MAX_CELLS ||
+            node->cells < 0 || node->cells > (end - first) * CELLS ||
             (S_ISDIR(node->mode) && node->cells))
             return -EINVAL;
         if (!node->name[0] || strnlen(node->name, sizeof(node->name)) >= sizeof(node->name) ||
@@ -509,16 +606,16 @@ static int read_volume(void)
                 return -EINVAL;
         block = node->first;
         for (left = node->cells; left > 0; left -= CELLS) {
-            if (block < DATA_START || block >= SECTORS || pending[block])
+            if (block < first || block >= end || backup[block])
                 return -EINVAL;
-            pending[block] = 1;
+            backup[block] = 1;
             block = links[block];
         }
         if (block)
             return -EINVAL;
     }
-    for (i = DATA_START; i < SECTORS; i++)
-        if (!pending[i])
+    for (i = first; i < end; i++)
+        if (!backup[i])
             links[i] = -1;
     return 0;
 }
@@ -559,7 +656,8 @@ static int t27_fill(struct super_block *sb, struct fs_context *fc)
     struct dentry *dirs[NODES + 1] = { 0 };
     struct inode *root;
     int i, added, remaining = 0;
-    int err = read_volume();
+    bool migrate = false;
+    int err = read_volume(&migrate);
     if (err)
         return err;
     sb->s_magic = 27001;
@@ -608,7 +706,8 @@ static int t27_fill(struct super_block *sb, struct fs_context *fc)
         if (!added)
             return -EINVAL;
     }
-    return 0;
+    /* Parent types and cycles have now also been checked. */
+    return migrate ? install_v2(true) : 0;
 }
 
 static int t27_get_tree(struct fs_context *fc)
@@ -646,7 +745,7 @@ static int __init t27_mount(void)
         err = init_chdir("/data");
     if (err)
         panic("T27FS: cannot mount persistent disk (%d)", err);
-    pr_info("T27FS: mounted /data (%d sectors of %d cells)\n", SECTORS, CELLS);
+    pr_info("T27FS: mounted /data (%d sectors of %d cells, v2)\n", SECTORS, CELLS);
     return 0;
 }
 rootfs_initcall(t27_mount);
