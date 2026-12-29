@@ -121,6 +121,25 @@ class Volume:
             if item:
                 self.entries[slot] = item
 
+        self.paths = {}
+        for slot, item in self.entries.items():
+            seen = {slot}
+            parts = [item.name]
+            parent = item.parent
+            while parent:
+                if parent in seen:
+                    raise DiskError(f'parent cycle at slot {parent}')
+                seen.add(parent)
+                directory = self.entries.get(parent)
+                if not directory or not stat.S_ISDIR(directory.mode):
+                    raise DiskError(f'invalid parent of slot {slot}')
+                parts.append(directory.name)
+                parent = directory.parent
+            path = '/data/' + '/'.join(reversed(parts))
+            if path in self.paths:
+                raise DiskError(f'duplicate path {path}')
+            self.paths[path] = item
+
     def block(self, index):
         if not 0 <= index < len(self.payload) // SECTOR:
             raise DiskError(f'invalid sector {index}')

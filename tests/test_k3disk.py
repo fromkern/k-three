@@ -81,6 +81,13 @@ class DiskTests(unittest.TestCase):
             with self.assertRaises(disk.DiskError):
                 disk.Volume(self.changed(2, bad))
 
+    def test_parents(self):
+        self.assertIn('/data/legacy/saved', disk.Volume(self.image).paths)
+        for bad in (record('legacy'), record('file', parent=1), record('lost', parent=4),
+                    record('loop', parent=2, mode=16877)):
+            with self.assertRaises(disk.DiskError):
+                disk.Volume(self.changed(2, bad))
+
 
 if __name__ == '__main__':
     unittest.main()
