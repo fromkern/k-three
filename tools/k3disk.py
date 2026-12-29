@@ -288,6 +288,18 @@ def text(v, path):
     return ''.join(map(chr, values))
 
 
+@command('path')
+def extents(v, path):
+    """Report ordered runs of adjacent physical sectors."""
+    runs = []
+    for block in regular(v, path).chain:
+        if runs and runs[-1]['start'] + runs[-1]['count'] == block:
+            runs[-1]['count'] += 1
+        else:
+            runs.append(dict(start=block, count=1))
+    return runs
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

@@ -153,6 +153,14 @@ class DiskTests(unittest.TestCase):
         with self.assertRaises(disk.DiskError):
             disk.text(disk.Volume(self.changed(32, sector([-1]))), 'legacy/saved')
 
+    def test_extents(self):
+        legacy = disk.extents(disk.Volume(self.image), 'legacy/saved')
+        self.assertEqual([r['start'] for r in legacy], [255, 32, 99])
+        other = self.path.with_name('pressure')
+        pressure_disk(other)
+        self.assertEqual(disk.extents(disk.Volume(other.read_bytes()), 'ballast'),
+                         [dict(start=347, count=5989)])
+
 
 if __name__ == '__main__':
     unittest.main()
