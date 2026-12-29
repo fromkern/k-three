@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # K-THREE
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25696106.svg)](https://doi.org/10.5281/zenodo.25696106)
+
 **zero has two sides**
 
 K-THREE is an experimental balanced ternary computer architecture developed by
