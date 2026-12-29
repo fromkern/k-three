@@ -161,6 +161,13 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(disk.extents(disk.Volume(other.read_bytes()), 'ballast'),
                          [dict(start=347, count=5989)])
 
+    def test_owner(self):
+        v = disk.Volume(self.image)
+        self.assertEqual([disk.owner(v, i) for i in (0, 2, 28, 33, 255)],
+                         ['superblock', 'catalog', 'allocation map', 'free', '/data/legacy/saved'])
+        with self.assertRaises(disk.DiskError):
+            disk.owner(v, '256')
+
 
 if __name__ == '__main__':
     unittest.main()

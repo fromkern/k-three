@@ -300,6 +300,21 @@ def extents(v, path):
     return runs
 
 
+@command('sector')
+def owner(v, sector):
+    """Identify the owner or reserved role of a physical sector."""
+    index = number(sector)
+    if not 0 <= index < v.count:
+        raise DiskError('sector outside volume')
+    if not index:
+        return 'superblock'
+    if index <= v.slots:
+        return 'catalog'
+    if index < v.first:
+        return 'allocation map'
+    return v.owners.get(index, 'orphan' if index in v.orphans else 'free')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')
