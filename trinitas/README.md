@@ -8,6 +8,8 @@ BusyBox, glibc or systemd dependency in the native runtime design.
 The [Linux services profile](docs/linux-services.md) boots a native
 kinit supervisor, a separate ksh process and a private control channel.
 Run `make boot-services` from the K-THREE root after building this image.
+The default disk `k-three.k3d` keeps files under `/data` and supervisor
+settings across VM restarts. Use `SERVICES_DISK=` for a temporary session.
 Use `kctl --help` for service commands and `journalctl -u console` for console logs.
 
 The [Linux console profile](docs/linux-console.md) links kinit, klibc, ksh,

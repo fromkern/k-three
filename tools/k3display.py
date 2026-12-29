@@ -81,6 +81,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
+    parser.add_argument('--disk', type=Path, help='attach the persistent T27 guest disk')
     parser.add_argument('--scale', type=int, choices=range(1, 7))
     args = parser.parse_args()
     if not os.isatty(0):
@@ -90,7 +91,10 @@ def main():
     root.withdraw()
     frames, sink = os.pipe()
     command = [str(vm), '--no-syscalls', '--control', '--memory-limit', '134217728',
-               '--framebuffer-fd', str(sink), '-s', '0', str(args.image)]
+               '--framebuffer-fd', str(sink), '-s', '0']
+    if args.disk:
+        command.extend(['--disk', str(args.disk)])
+    command.append(str(args.image))
     saved = termios.tcgetattr(0)
     errors = []
     quitting = False

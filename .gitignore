@@ -18,6 +18,8 @@ k3linux
 *.k3
 *.lst
 *.k3b
+*.k3d
+*.k3d.tmp.*
 
 # Temporary and test artifacts
 *.tmp

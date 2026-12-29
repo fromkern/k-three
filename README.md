@@ -48,7 +48,7 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 | `k3cc` | Experimental C subset with word pointers, arrays, simple structs and native word-sized storage |
 | Native compiler driver and K3O linker | Build the patched kernel with Kbuild and use ELF to transport T27 cells and relocations |
 | Forth and K3-OS | Experimental Forth tooling and an assembly monitor with host services |
-| Devices | Simulated UART, instruction timer, IRQs, PRNG, LEDs, RAM disk, text display and 324×216 RGB framebuffer |
+| Devices | Simulated UART, instruction timer, IRQs, PRNG, LEDs, RAM or file-backed T27 disk, text display and 324×216 RGB framebuffer |
 | Native kernel prerequisites | Tested guest faults/retry, privilege separation, user copies, local atomics and two-task timer preemption |
 | [Linux port](linux/README.md) | Patched Linux 6.18.67 UP NOMMU boots in K3VM and runs a multi-process Trinitas shell |
 | RTL and FPGA | Planned; no verified implementation in this repository |
@@ -126,8 +126,11 @@ for the guest trace, UART output and verification commands.
 For a supervised shell and service management, build the
 [Trinitas services image](trinitas/docs/linux-services.md) with
 `--services` in `build/trinity/units`, then run `make boot-services`.
-At the guest prompt try `kctl status console` and
-`journalctl -u console`. These commands talk to native kinit.
+The shell starts in [`/data`](Documentation/k3/38-t27fs.md) on a persistent
+T27FS disk backed by `k-three.k3d`. Try `echo hello > note` and
+`kctl enable kstatd`, then `kctl halt`. Run `make boot-services` again
+and check `cat note` and `kctl status kstatd`. To start without a disk,
+use `make boot-services SERVICES_DISK=`.
 
 For a graphical session on the original console image, start it with `make boot-kwm` and
 enter `kwm` at the guest prompt. The [KWM guide](Documentation/k3/37-framebuffer-kwm.md)

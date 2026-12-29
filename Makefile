@@ -550,14 +550,16 @@ VMLINUX_WORK ?= $(BUILD)/trinity/final
 define run_linux_uart
 	@echo 'Starting Linux on K3VM. Wait for ksh$$ and press Ctrl-] to stop the VM.'
 	@set -m; $(BUILD)/k3vm --control --memory-limit 134217728 --uart-terminal -s 0 \
-		"$(1)" || { status=$$?; test $$status -eq 130 || exit $$status; }
+		$(if $(2),--disk "$(2)") "$(1)" || { status=$$?; test $$status -eq 130 || exit $$status; }
 endef
 
 SERVICES_WORK ?= $(BUILD)/trinity/units
+# Keep user data outside the disposable kernel build tree.
+SERVICES_DISK ?= k-three.k3d
 boot-services: $(BUILD)/k3vm
 	@test -f "$(SERVICES_WORK)/out/ksh.map.json" && test -f "$(SERVICES_WORK)/out/vmlinux.k3b" || { \
 		echo 'Build first with linux/scripts/build-trinitas.sh --services /path/to/linux-6.18.67 "$(SERVICES_WORK)"' >&2; exit 1; }
-	$(call run_linux_uart,$(SERVICES_WORK)/out/vmlinux.k3b)
+	$(call run_linux_uart,$(SERVICES_WORK)/out/vmlinux.k3b,$(SERVICES_DISK))
 
 boot-vmlinux: $(BUILD)/k3vm
 	@test -f "$(VMLINUX_WORK)/out/vmlinux.k3b" || { \
@@ -568,7 +570,7 @@ boot-kwm: $(BUILD)/k3vm
 	@test -f "$(VMLINUX_WORK)/out/kwm.map.json" && test -f "$(VMLINUX_WORK)/out/vmlinux.k3b" || { \
 		echo 'Build the KWM image with linux/scripts/build-trinitas.sh --vmlinux first.' >&2; exit 1; }
 	@echo 'Type kwm at ksh$$ to open the desktop. Ctrl-] stops K3VM.'
-	python3 tools/k3display.py "$(VMLINUX_WORK)/out/vmlinux.k3b"
+	python3 tools/k3display.py $(if $(and $(wildcard $(VMLINUX_WORK)/out/ksh.map.json),$(SERVICES_DISK)),--disk "$(SERVICES_DISK)") "$(VMLINUX_WORK)/out/vmlinux.k3b"
 
 TRINITAS_WORK ?= $(BUILD)/linux-trinitas
 boot-trinitas: $(BUILD)/k3vm
