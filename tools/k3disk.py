@@ -160,6 +160,11 @@ class Volume:
                 raise DiskError(f'{path}: excess chain after {item.size} cells')
             item.chain = tuple(chain)
 
+        # Linux reclaims unreachable sectors at mount, including open files
+        # unlinked just before an unclean shutdown.
+        self.orphans = [i for i in range(self.first, self.count)
+                        if i not in self.owners and links[i] != -1]
+
     def block(self, index):
         if not 0 <= index < len(self.payload) // SECTOR:
             raise DiskError(f'invalid sector {index}')

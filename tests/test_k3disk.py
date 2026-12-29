@@ -95,6 +95,11 @@ class DiskTests(unittest.TestCase):
             with self.assertRaises(disk.DiskError):
                 disk.Volume(self.changed(slot, record('x', length, head)))
 
+    def test_unlinked(self):
+        v = disk.Volume(self.changed(1, sector([])))
+        self.assertEqual(v.orphans, [32, 99, 255])
+        self.assertFalse(v.owners)
+
 
 if __name__ == '__main__':
     unittest.main()
