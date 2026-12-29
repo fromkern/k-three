@@ -527,6 +527,64 @@ static void disk_op(k3_vm *vm, int command, int status)
     CHECK_EQ_I64(register_read(vm, K3_MMIO_DISK_STATUS), status);
 }
 
+/* Independent K3D1 fixture. A prefix write must preserve the remainder of
+ * a packed group and the old file must survive attach and abort unchanged. */
+static void legacy_fixture(const char *name, unsigned char pair)
+{
+    static unsigned char data[12 + 256 * 432] = {'K','3','D',1,27,64,0,1};
+    data[12 + 255 * 432] = pair;
+    data[12 + 255 * 432 + 6] = 0x80; /* cell 1, trit 0 = -1 */
+    uint32_t crc = UINT32_MAX;
+    for (size_t i = 12; i < sizeof(data); i++) {
+        crc ^= data[i];
+        for (int b = 0; b < 8; b++)
+            crc = (crc >> 1) ^ ((crc & 1) ? UINT32_C(0xedb88320) : 0);
+    }
+    for (int i = 0; i < 4; i++) data[8+i] = (unsigned char)(~crc >> (i * 8));
+    int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    CHECK(fd >= 0 && write(fd, data, sizeof(data)) == (ssize_t)sizeof(data));
+    CHECK(close(fd) == 0);
+}
+
+static void test_disk_upgrade(k3_vm *vm, const char *name)
+{
+    legacy_fixture(name, 3);
+    CHECK(!k3_io_disk_attach(name)); /* invalid trit with a valid CRC */
+    legacy_fixture(name, 1);
+    CHECK(k3_io_disk_attach(name));
+    CHECK_EQ_I64(register_read(vm, K3_MMIO_DISK_CAPACITY), 6561);
+    CHECK(register_write(vm, K3_MMIO_DISK_DMA_ADDR, 400));
+    CHECK(register_write(vm, K3_MMIO_DISK_COUNT, 2));
+    CHECK(register_write(vm, K3_MMIO_DISK_SECTOR, 6561));
+    disk_op(vm, K3_DISK_CMD_READ, -1);
+    CHECK(register_write(vm, K3_MMIO_DISK_SECTOR, 6560));
+    disk_op(vm, K3_DISK_CMD_READ, 0);
+    CHECK_EQ_I64(register_read(vm, 400), 0);
+    CHECK_EQ_I64(register_read(vm, 401), 0);
+    CHECK(register_write(vm, K3_MMIO_DISK_SECTOR, 255));
+    disk_op(vm, K3_DISK_CMD_READ, 0);
+    CHECK_EQ_I64(register_read(vm, 400), 1);
+    CHECK_EQ_I64(register_read(vm, 401), -1);
+    CHECK(register_write(vm, K3_MMIO_DISK_COUNT, 1));
+    CHECK(register_write(vm, 400, -729));
+    disk_op(vm, K3_DISK_CMD_BEGIN, 0);
+    disk_op(vm, K3_DISK_CMD_WRITE, 0);
+    disk_op(vm, K3_DISK_CMD_ABORT, 0);
+    int fd = open(name, O_RDONLY);
+    CHECK(fd >= 0 && lseek(fd, 0, SEEK_END) == 12 + 256 * 432);
+    CHECK(close(fd) == 0);
+    disk_op(vm, K3_DISK_CMD_WRITE, 0);
+    CHECK(k3_io_disk_attach(NULL));
+    CHECK(k3_io_disk_attach(name));
+    CHECK(register_write(vm, K3_MMIO_DISK_COUNT, 2));
+    CHECK(register_write(vm, 401, 0));
+    disk_op(vm, K3_DISK_CMD_READ, 0);
+    CHECK_EQ_I64(register_read(vm, 400), -729);
+    CHECK_EQ_I64(register_read(vm, 401), -1);
+    CHECK(k3_io_disk_attach(NULL));
+    CHECK(unlink(name) == 0);
+}
+
 static void test_disk_persistence(void)
 {
     char dir[] = "/tmp/k3-disk-test.XXXXXX";
@@ -592,6 +650,7 @@ static void test_disk_persistence(void)
     CHECK(truncate(other, 1) == 0);
     CHECK(!k3_io_disk_attach(other));
     CHECK(unlink(other) == 0);
+    test_disk_upgrade(&vm, other);
     CHECK(rmdir(dir) == 0);
     k3_vm_destroy(&vm);
 }

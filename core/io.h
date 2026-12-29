@@ -63,7 +63,7 @@
 #define K3_MMIO_DISK_PERSISTENT 6019
 
 #define K3_DISK_SECTOR_WORDS    64
-#define K3_DISK_MAX_SECTORS     256
+#define K3_DISK_MAX_SECTORS     6561
 
 #define K3_DISK_CMD_NONE        0
 #define K3_DISK_CMD_READ        1
