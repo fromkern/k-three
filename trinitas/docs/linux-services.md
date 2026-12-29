@@ -45,7 +45,47 @@ kctl show probe
 
 `exit` ends the shell. kinit reaps it and applies its restart policy.
 `kctl halt` requests shutdown of the guest. Ctrl-] interrupts K3VM on
-the host. The RAM filesystem and all manager settings last for one boot.
+the host.
+
+## Persistent storage
+
+`make boot-services` creates or opens `k-three.k3d` in the repository
+root. The graphical launcher uses the same disk when pointed at the
+services build. Use one VM per disk. Select another image with
+`SERVICES_DISK=/path/to/work.k3d` or set `SERVICES_DISK=` to run
+entirely in RAM. Older kernels need rebuilding to include the driver.
+Check for `T27FS: mounted /data` during boot and verify `pwd` prints
+`/data` before saving anything.
+
+```sh
+mkdir notes
+echo hello > notes/message
+kctl enable kstatd
+kctl halt
+```
+
+Start the same launcher again. Check `cat notes/message` and
+`kctl status kstatd`. Use `kctl disable --now kstatd` to undo the
+autostart. The disk has 27 file and directory slots and 14,336 data
+cells, including the settings file. See the [format and limits](../../Documentation/k3/38-t27fs.md).
+
+* kinit saves enablement, masks, the default target, edited units,
+  lifecycle properties, manager log level and destination, and the
+  global watchdog switch. It restores the catalog before activation.
+  For persistent links use a canonical absolute path under `/data/`
+  and retain that file. The unit graph must still validate on boot.
+* Other paths, including `/tmp` and `/run`, are in RAM. The journal,
+  live per-daemon logging, temporary links, runtime dependency edges,
+  environment, transient units and marked actions do not survive a cold boot.
+* Reserve `/data/.kinit` and `/data/.kinit.new` for PID 1. A save needs
+  room for a second copy and a spare slot. kinit writes a versioned
+  record of up to 6,560 cells and renames it over the previous copy.
+  The control command reports a failed save before applying `--now`.
+  Activation failure after a successful save can leave a unit enabled.
+* If the saved configuration cannot be read or validated, kinit warns,
+  loads only the installed units and blocks updates to the damaged file.
+  Restore a missing linked unit or move `.kinit` aside and reboot to
+  return to the installed defaults. Keep a backup of the stopped VM's disk.
 
 ## Commands and limits
 
@@ -72,9 +112,9 @@ formats differ from systemd. Use `kctl --help` for the native interface.
 | Signals and files | `kill`, `freeze`, `thaw`, `clean` | Send TERM, STOP or CONT to the service process group. Freeze and thaw wait for the leader to change state. Clean removes the stopped kstatd snapshot and temporary file. |
 | Policy | `set-property` | One assignment from `StartLimitBurst=`, `RestartUSec=`, `TimeoutStopUSec=`, `WatchdogUSec=` or `Markers=`. Use whole milliseconds expressed in microseconds. Reload restores file policy. |
 | Dependencies | `list-dependencies`, `add-wants`, `add-requires` | Runtime graph edits reject cycles. Reload discards these edges. |
-| Installation | `enable`, `disable`, `reenable`, `preset`, `preset-all`, `mask`, `unmask`, `link` | Enabled services join multi-user activation. Preset uses the file's Enabled value. Use `--now` with enable, reenable, disable or mask. Link reads a new absolute file path into the runtime catalog. |
+| Installation | `enable`, `disable`, `reenable`, `preset`, `preset-all`, `mask`, `unmask`, `link` | Enabled services join multi-user activation. Preset uses the file's Enabled value. Use `--now` with enable, reenable, disable or mask. Links under `/data/` survive reboot on a persistent disk. |
 | Targets | `get-default`, `set-default`, `default`, `isolate`, `rescue`, `emergency` | Select or enter multi-user, graphical, rescue or emergency mode. Recovery uses the existing root console. |
-| Overrides | `edit`, `revert` | Use `kctl edit --full --stdin UNIT < FILE` for a complete in-memory replacement up to 285 cells. Revert restores the installed file. Both operations revalidate the entire graph. The console is protected. |
+| Overrides | `edit`, `revert` | Use `kctl edit --full --stdin UNIT < FILE` for a complete replacement up to 285 cells. Revert restores the installed file. Both operations revalidate the entire graph. The console is protected. |
 | Jobs | `list-jobs`, `cancel`, `enqueue-marked` | List and cancel pending delayed restarts. Apply marked operations synchronously in dependency order. |
 | Activation | `list-timers`, `list-paths` | Show active triggers, their conditions and destination services. Add `--all` to include inactive and failed triggers. |
 | Machine | `list-machines` | Report the guest node, architecture, manager state and unit counts. Only the local machine exists in this profile. |
@@ -249,6 +289,10 @@ python3 tests/test_trinitas_services.py --workdir build/trinity/units \
     --output build/validation/service-boot
 python3 tests/test_trinitas_services.py --workdir build/trinity/units \
     --overrides --output build/validation/service-overrides
+python3 tests/test_trinitas_services.py --workdir build/trinity/units \
+    --disk --output build/validation/service-disk
+python3 tests/test_trinitas_services.py --workdir build/trinity/units \
+    --disk-full --output build/validation/service-full
 ```
 
 Use a fresh output directory. The test records the image hash, symbol
@@ -260,4 +304,8 @@ main PID, rejected edits, restoration of the installed unit and cleanup.
 Additional modes use the same invocation with `--management` for marked jobs,
 live log controls and exit, `--activation` for timers and paths, `--watchdog`
 for a frozen service, and `--reexec` or `--soft-reboot` for PID 1 replacement.
-Each run keeps the 4,000,000,000-step and 600-second limits.
+`--disk` uses one disposable disk across three separate K3VM processes.
+It checks file contents, service activation and policy, an orderly halt,
+a terminal interrupt and the resulting changes on the next boot.
+`--disk-full` exercises both data and catalog exhaustion and a failed
+settings commit. Each VM keeps the 4,000,000,000-step and 600-second limits.

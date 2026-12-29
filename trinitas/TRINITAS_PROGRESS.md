@@ -4,6 +4,20 @@
 See [the current Linux console profile](docs/linux-console.md) for the
 native /init build, kernel handoff and end-to-end validation procedure.
 
+## 2026-12-29
+
+The [services launcher](docs/linux-services.md#persistent-storage) starts
+in `/data` on T27FS. PID 1 saves policy by unit path and restores validated
+overrides, links, masks and enablement before activating the selected
+target. The disk test restarted the VM and found kstatd running, its
+StartLimitBurst still 123456, a masked unit and its edited definition.
+After Ctrl-] a third VM entered rescue.target with the daemon disabled
+and confirmed the saved rename, truncation, deletion and unit revert.
+The disk-full test filled both the data area and the 27-slot catalog.
+A failed enable left the unit disabled. Freeing a slot allowed retry.
+Use `--disk` and `--disk-full` with `tests/test_trinitas_services.py`.
+The RAM-only launcher and basic service tests still work.
+
 ## 2026-12-28
 
 The [Linux services profile](docs/linux-services.md) boots native kinit
@@ -14,7 +28,7 @@ failed configuration rollback and ExecReload without a change of main PID.
 PID 1 also supports marked jobs, service logging and watchdogs, timer
 and path activation, manager reexecution and a userspace-only reboot.
 The guide lists 65 operations supported in whole or in part by `kctl`
-and 11 unsupported operations. Settings are volatile. Login, cgroups,
+and 11 unsupported operations. This build used RAM only. Login, cgroups,
 D-Bus and persistent logging remain outside this profile.
 
 ## 2026-12-27

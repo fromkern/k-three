@@ -24,7 +24,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def exercise(vm, master, log, profile):
+def exercise(vm, master, log, profile, token):
     deadline = time.monotonic() + 600
 
     def receive(shutdown=False, suffix=PROMPT):
@@ -64,7 +64,11 @@ def exercise(vm, master, log, profile):
     require(shell > 1 and f'Trinitas ksh (PID {shell})'.encode() in boot, 'no child shell')
     run('kctl status console', f'console.service active PID={shell}\n'.encode())
 
-    if profile == 'activation':
+    if token:
+        require(b'T27FS: mounted /data ' in boot and b'kinit: invalid' not in boot,
+                'persistent guest mount or catalog restore failed')
+        check_disk(run, ok, profile, token)
+    elif profile == 'activation':
         check_activation(run, ok)
     elif profile == 'watchdog':
         check_watchdog(run, ok, receive)
@@ -121,10 +125,87 @@ def exercise(vm, master, log, profile):
         new_shell = int(run('pid'))
         require(new_shell > 1 and new_shell != shell, 'missing supervised shell restart')
         run('kctl status console', f'console.service active PID={new_shell}\n'.encode())
+    if profile == 'restore':
+        # Stop the emulator from the terminal, without Linux sync or halt.
+        os.write(master, b'\x1d')
+        receive(True)
+        require(vm.wait(timeout=10) == 130, 'Ctrl-] did not interrupt K3VM')
+        return
     os.write(master, b'kctl exit\r' if profile == 'management' else b'kctl halt\r')
     shutdown = receive(True)
     require(vm.wait(timeout=10) == 0 and b'status=halted' in shutdown,
             f'halt failed: {shutdown[-200:]!r}')
+
+
+def check_disk(run, ok, profile, token):
+    run('pwd', b'/data\n')
+    content = (token + ' ' + token + '\n' + token + '\n').encode()
+    if profile == 'pressure':
+        ok('kctl log-level warning')
+        ok('echo intact > anchor')
+        # The actual native executable exceeds this disk's data capacity.
+        run('cp /bin/ksh large', rb'cp: large: .*errno 28.*\n')
+        run('echo $?', b'1\n')
+        run('cat anchor', b'intact\n')
+        ok('rm large')
+        # Two slots in use. Fill the catalog, then force a failed commit.
+        for first in range(0, 25, 9):
+            ok('touch ' + ' '.join(f'f{i}' for i in range(first, min(25, first + 9))))
+        run('kctl enable kstatd', rb'kinit: cannot commit .*\n')
+        run('echo $?', b'2\n')
+        run('kctl is-enabled kstatd', b'disabled\n')
+        ok('rm f0')
+        ok('kctl enable kstatd')
+        run('kctl is-enabled kstatd', b'enabled\n')
+        run('cat anchor', b'intact\n')
+    elif profile == 'create':
+        ok('mkdir notes')
+        ok(f'echo {token} {token} > notes/tmp')
+        ok(f'echo {token} >> notes/tmp')
+        ok('mv notes/tmp notes/saved')
+        require(run('cat notes/saved') == content, 'cross-sector write')
+        ok('touch /tmp/session')
+        ok("echo '[Timer]' > /data/environment.timer")
+        ok('echo OnActiveSec=2s >> /data/environment.timer')
+        ok('kctl link /data/environment.timer')
+        ok('cp /etc/kinit/services/uptime.service /tmp/override')
+        ok("echo '# saved' >> /tmp/override")
+        ok('kctl edit --full --stdin uptime < /tmp/override')
+        ok('kctl mask uptime')
+        ok('kctl set-property kstatd StartLimitBurst=123456')
+        ok('kctl log-level warning')
+        ok('kctl service-watchdogs no')
+        ok('kctl enable kstatd')
+        run('kctl is-active kstatd', b'inactive\n')
+    elif profile == 'restore':
+        require(run('cat notes/saved') == content, 'cold read lost native cells')
+        require(b'session' not in run('ls /tmp'), 'tmpfs survived a cold boot')
+        run('kctl is-enabled kstatd', b'enabled\n')
+        run('kctl status kstatd', rb'kstatd\.service active PID=[1-9]\d*\n')
+        require(b'StartLimitBurst=123456\n' in run('kctl show kstatd'), 'lost full-width property')
+        run('kctl is-enabled uptime', b'masked\n')
+        require(b'# saved' in run('kctl cat uptime'), 'missing saved edit')
+        run('kctl service-watchdogs', b'no\n')
+        run('kctl log-level', b'warning\n')
+        run('kctl list-timers --all', rb'environment\.timer inactive -> environment\.service\n')
+        ok('kctl disable --now kstatd')
+        ok('kctl unmask uptime')
+        ok('kctl revert uptime')
+        ok('kctl set-default rescue.target')
+        ok('echo short > notes/saved')
+        ok('touch old')
+        ok('mv notes/saved old')
+        ok('touch notes/drop')
+        ok('rm notes/drop')
+    else:
+        run('cat old', b'short\n')
+        run('ls notes', b'')
+        run('kctl get-default', rb'rescue\.target\n')
+        run('kctl is-active rescue.target', b'active\n')
+        run('kctl is-enabled kstatd', b'disabled\n')
+        run('kctl is-active kstatd', b'inactive\n')
+        run('kctl is-enabled uptime', b'disabled\n')
+        require(b'# saved' not in run('kctl cat uptime'), 'reverted edit came back')
 
 
 def check_activation(run, ok):
@@ -317,6 +398,12 @@ def verify_trace(rows, names, profile):
     kernel = hits['vmlinux.fn_start_kernel'][0][0]
     init, manager = hits['init.fn_tr_linux_start'][0]
     require(manager and kernel < init, 'invalid Linux handoff')
+    if profile in ('create', 'restore', 'verify', 'pressure'):
+        require(kernel < hits['vmlinux.fn_init_mount'][0][0] <
+                hits['vmlinux.fn_init_chdir'][0][0] < init, 'invalid disk mount order')
+        for symbol in ['init.fn_km_preferences'] + (['init.fn_km_save'] if profile != 'verify' else []):
+            require(any(step > init and owner == manager for step, owner in hits[symbol]),
+                    f'missing PID 1 fetch for {symbol}')
     if profile in ('reexec', 'soft-reboot'):
         require(len(hits['vmlinux.fn_start_kernel']) == 1, 'kernel restarted')
         exec_step, owner = hits['init.fn_km_exec_init'][0]
@@ -361,19 +448,44 @@ def main():
                        help='verify PID 1 exec and preservation of live control channels')
     modes.add_argument('--soft-reboot', dest='profile', action='store_const', const='soft-reboot',
                        help='verify a fresh userspace without another kernel entry')
+    modes.add_argument('--disk', dest='profile', action='store_const', const='disk',
+                       help='verify one persistent T27 disk across three independent Linux boots')
+    modes.add_argument('--disk-full', dest='profile', action='store_const', const='pressure',
+                       help='exercise data and catalog exhaustion, rollback and reuse')
     args = parser.parse_args()
-    out = args.workdir/'out'
+    if args.profile in ('disk', 'pressure'):
+        args.output.mkdir(parents=True)
+        token = secrets.token_hex(22)
+        disk = args.output/'data.k3d'
+        for phase in (('pressure',) if args.profile == 'pressure' else ('create', 'restore', 'verify')):
+            boot_vm(args.workdir, args.output/phase, phase, disk, token)
+    else:
+        boot_vm(args.workdir, args.output, args.profile)
+
+
+def boot_vm(workdir, output, profile, disk=None, token=None):
+    out = workdir/'out'
     image = out/'vmlinux.k3b'
-    args.output.mkdir(parents=True)
+    output.mkdir(parents=True)
     command = [str(ROOT/'build/k3vm'), '--control', '--uart-terminal',
                '--memory-limit', '134217728', '-s', '4000000000']
+    if disk:
+        command += ['--disk', str(disk)]
     names = {}
     for program, labels in (('vmlinux', ('fn_start_kernel',)),
                             ('init', ('fn_tr_linux_start', 'fn_km_dispatch')),
                             ('ksh', ('fn_tr_linux_start', 'fn_kc_run'))):
-        if program == 'init' and args.profile in ('reexec', 'soft-reboot'):
+        if disk and program == 'vmlinux':
+            labels += ('fn_init_mount', 'fn_init_chdir')
+            if profile != 'verify':
+                labels += ('fn_vfs_rename',)
+        if disk and program == 'init':
+            labels += ('fn_km_preferences',)
+            if profile != 'verify':
+                labels += ('fn_km_save',)
+        if program == 'init' and profile in ('reexec', 'soft-reboot'):
             labels += ('fn_km_exec_init',)
-            if args.profile == 'reexec':
+            if profile == 'reexec':
                 labels += ('fn_km_restore',)
         symbols = json.loads((out/(program+'.map.json')).read_bytes())['exports']
         for label in labels:
@@ -381,16 +493,16 @@ def main():
             command += ['--trace-pc', str(symbols[label])]
     command.append(str(image))
     evidence = dict(sha256=hashlib.sha256(image.read_bytes()).hexdigest(), addresses=names)
-    (args.output/'inputs.json').write_text(json.dumps(evidence, indent=2) + '\n')
+    (output/'inputs.json').write_text(json.dumps(evidence, indent=2) + '\n')
     master, slave = pty.openpty()
-    trace = args.output/'trace.log'
+    trace = output/'trace.log'
     try:
-        with trace.open('wb') as err, (args.output/'uart.log').open('wb') as log:
+        with trace.open('wb') as err, (output/'uart.log').open('wb') as log:
             with subprocess.Popen(command, stdin=slave, stdout=subprocess.PIPE, stderr=err,
                                   start_new_session=True,
                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
                 try:
-                    exercise(vm, master, log, args.profile)
+                    exercise(vm, master, log, profile, token)
                 finally:
                     if vm.poll() is None:
                         vm.kill()
@@ -398,8 +510,12 @@ def main():
         os.close(master)
         os.close(slave)
     require(hashlib.sha256(image.read_bytes()).hexdigest() == evidence['sha256'], 'image changed')
-    verify_trace(trace.read_text(), names, args.profile)
-    print(f'Trinitas service VM test passed ({args.profile or "basic"}), including Linux halt')
+    verify_trace(trace.read_text(), names, profile)
+    if disk:
+        digest = hashlib.sha256(disk.read_bytes()).hexdigest()
+        (output/'disk.sha256').write_text(digest + '\n')
+    stop = 'terminal interrupt' if profile == 'restore' else 'Linux halt'
+    print(f'Trinitas service VM test passed ({profile or "basic"}), including {stop}', flush=True)
 
 
 if __name__ == '__main__':
