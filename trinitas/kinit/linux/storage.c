@@ -4,7 +4,7 @@ struct km_manager manager;
 struct ki_service km_units[KM_MAX], km_staging[KM_MAX];
 struct ki_logger km_journal;
 struct kc_reply km_output;
-char km_file[6561];
+union km_buffer km_buffer;
 char km_description[KM_MAX][KM_DESCRIPTION], km_pending[KM_MAX][KM_DESCRIPTION];
 char km_override[KM_MAX][KM_OVERRIDE];
 char km_reload[KM_MAX][KC_TEXT], km_pending_reload[KM_MAX][KC_TEXT];

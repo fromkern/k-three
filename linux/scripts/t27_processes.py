@@ -117,7 +117,8 @@ def supervisor(work):
               for name in ('start', 'io', 'string', 'linux', 'stat')]
     for name in ('src/config', 'src/dependency', 'src/lifecycle', 'src/logging',
                  'linux/unit_file', 'linux/units', 'linux/process', 'linux/control',
-                 'linux/admin', 'linux/monitor', 'linux/reexec', 'linux/storage'):
+                 'linux/admin', 'linux/monitor', 'linux/reexec', 'linux/preferences',
+                 'linux/storage'):
         # Only the final, zero-filled arrays need the large .bss layout.
         # Keep executable code and literals before the T27X RX/RW split.
         options = ['--sections'] if name == 'linux/storage' else []

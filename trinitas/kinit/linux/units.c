@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include "manager.h"
 
-static int km_read(const char *path)
+int km_read(const char *path)
 {
     long fd = tr_open(path, TR_O_NOFOLLOW, 0);
     long n = 0, got;
@@ -45,7 +45,12 @@ int km_edit(int i, int revert)
         if (!n) return km_error("empty override");
     }
     dest[n] = 0;
-    if (!km_load(0)) return 0;
+    if (!km_load(0)) {
+        if (!km_save()) return 0;
+        tr_strcpy_checked(dest, KM_OVERRIDE, saved);
+        km_load(0);
+        return 2;
+    }
     tr_strcpy_checked(dest, KM_OVERRIDE, saved);
     return 2;
 }
@@ -129,6 +134,10 @@ int km_load(int initial)
             return km_error("cannot change unit identity during reload");
         if (km_pending_watchdog[i] && manager.state[i].life.pid && !manager.state[i].events)
             return km_error("active service lacks watchdog channel");
+        struct km_custom *custom = &manager.custom[i];
+        if ((custom->watchdog && unit->type != KM_NOTIFY) ||
+            ((custom->restart || custom->burst || custom->stop) && !KM_SERVICE(unit->type)))
+            return km_error("invalid saved service properties");
         if (policy(&checked, unit)) return km_error("invalid restart policy");
         defaults[i] = unit->enabled;
         unit->enabled = 1;
@@ -176,6 +185,15 @@ int km_load(int initial)
         *unit = km_staging[i];
         unit->enabled = defaults[i];
         policy(&checked, unit);
+        struct km_custom *c = &manager.custom[i];
+        if (c->restart) {
+            checked.policy.restart_delay = c->restart - 1;
+            if (checked.policy.restart_max_delay < checked.policy.restart_delay)
+                checked.policy.restart_max_delay = checked.policy.restart_delay;
+        }
+        if (c->stop) checked.policy.stop_timeout = c->stop;
+        if (c->burst) checked.policy.restart_limit = c->burst;
+        if (c->watchdog) state->watchdog = c->watchdog - 1;
         if (initial || !state->life.policy.stop_timeout) {
             state->life = checked;
             state->enabled = unit->enabled == 1;
@@ -245,9 +263,12 @@ int km_link(const char *path)
     if (i >= KM_MAX || path[0] != '/' || tr_strcpy_checked(manager.path[i], KM_PATH, path))
         return km_error("unit table full or invalid path");
     manager.count++;
-    if (km_load(0)) {
+    if (km_load(0) || km_save()) {
         manager.count--;
         manager.path[i][0] = 0;
+        tr_memset((char *)&km_units[i], 0, sizeof(km_units[i]));
+        tr_memset((char *)&manager.state[i], 0, sizeof(manager.state[i]));
+        km_load(0);
         return 2;
     }
     return 0;

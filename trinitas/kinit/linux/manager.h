@@ -53,10 +53,17 @@ struct km_state {
     long last_trigger;
     int present;
 };
+/* Zero inherits the unit file. Delay and watchdog use milliseconds + 1
+ * so that an explicit zero survives a subsequent reload. */
+struct km_custom {
+    long restart, watchdog, burst, stop;
+};
 struct km_manager {
     struct km_state state[KM_MAX];
     char path[KM_MAX][KM_PATH];
     int count, console, desktop, default_target;
+    int installed, persistent;
+    struct km_custom custom[KM_MAX];
     int order[KM_MAX];
     int triggers[KM_MAX], trigger_count;
     int request, response, log_console;
@@ -71,7 +78,14 @@ extern struct km_manager manager;
 extern struct ki_service km_units[], km_staging[];
 extern struct ki_logger km_journal;
 extern struct kc_reply km_output;
-extern char km_file[6561];
+/* Linux read/write transfer cells. Text parsing uses the narrow character
+ * view, while KIP numeric fields need every trit of a native word. */
+union km_buffer {
+    char text[6561];
+    long words[6561];
+};
+extern union km_buffer km_buffer;
+#define km_file km_buffer.text
 extern char km_override[KM_MAX][KM_OVERRIDE];
 extern struct km_trigger km_pending_trigger[KM_MAX], km_triggers[KM_MAX];
 int km_parse_trigger(const char *path, char *text, int size, struct ki_service *unit,
@@ -96,6 +110,10 @@ void km_text(const char *s);
 void km_number(long n);
 int km_error(const char *s);
 int km_read_unit(int index);
+int km_read(const char *path);
+int km_boot_target(int i);
+int km_save(void);
+void km_preferences(void);
 int km_edit(int index, int revert);
 int km_load(int initial);
 int km_link(const char *path);

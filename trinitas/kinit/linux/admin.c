@@ -57,6 +57,9 @@ static int property(int i, const char *assignment)
     if (i < 0 || !KM_SERVICE(km_units[i].type) || i == manager.console)
         return km_error("expected a managed service");
     p = &manager.state[i].life.policy;
+    struct km_custom old = manager.custom[i];
+    struct ki_life_policy prior = *p;
+    long watchdog = manager.state[i].watchdog, armed = manager.state[i].armed;
     if (!tr_strncmp(assignment, "Markers=", 8)) {
         const char *mark = assignment + 8;
         if (!*mark) manager.state[i].mark = 0;
@@ -65,6 +68,7 @@ static int property(int i, const char *assignment)
         else if (same(mark, "needs-restart")) manager.state[i].mark = KM_MARK_RESTART;
         else if (same(mark, "needs-reload")) manager.state[i].mark = KM_MARK_RELOAD;
         else return km_error("expected one needs-start, needs-stop, needs-restart or needs-reload marker");
+        return 0;
     } else if (!tr_strncmp(assignment, "WatchdogUSec=", 13)) {
         struct km_state *state = &manager.state[i];
         value = number(assignment + 13);
@@ -73,21 +77,32 @@ static int property(int i, const char *assignment)
         if (value < 0 || value % 1000 || (value && value < 100000))
             return km_error("watchdog requires whole milliseconds, minimum 100 ms or zero");
         state->watchdog = value / 1000;
+        if (manager.persistent) manager.custom[i].watchdog = state->watchdog + 1;
         state->armed = km_now();
     } else if (!tr_strncmp(assignment, "RestartUSec=", 12)) {
         value = number(assignment + 12);
         if (value < 0 || value % 1000) return km_error("expected whole milliseconds in usec");
         p->restart_delay = value / 1000;
+        if (manager.persistent) manager.custom[i].restart = p->restart_delay + 1;
         if (p->restart_max_delay < p->restart_delay) p->restart_max_delay = p->restart_delay;
     } else if (!tr_strncmp(assignment, "StartLimitBurst=", 16)) {
         value = number(assignment + 16);
         if (value <= 0 || value > 1000000) return km_error("invalid start limit");
         p->restart_limit = value;
+        if (manager.persistent) manager.custom[i].burst = value;
     } else if (!tr_strncmp(assignment, "TimeoutStopUSec=", 16)) {
         value = number(assignment + 16);
         if (value <= 0 || value % 1000) return km_error("expected positive whole milliseconds in usec");
         p->stop_timeout = value / 1000;
+        if (manager.persistent) manager.custom[i].stop = p->stop_timeout;
     } else return km_error("expected Markers, WatchdogUSec, RestartUSec, TimeoutStopUSec or StartLimitBurst");
+    if (km_save()) {
+        *p = prior;
+        manager.state[i].watchdog = watchdog;
+        manager.state[i].armed = armed;
+        manager.custom[i] = old;
+        return 2;
+    }
     return 0;
 }
 
@@ -130,10 +145,15 @@ static int logging(const char *verb, int argc, const char *arg)
     int level = km_journal.threshold;
     if (argc > 3) return km_error("unexpected arguments");
     if (same(verb, "log-target")) {
+        int old = manager.log_console;
         if (argc == 2) km_text(manager.log_console ? "journal+console\n" : "journal\n");
         else if (same(arg, "journal+console")) manager.log_console = 1;
         else if (same(arg, "journal")) manager.log_console = 0;
         else return km_error("expected journal or journal+console");
+        if (argc == 3 && km_save()) {
+            manager.log_console = old;
+            return 2;
+        }
         return 0;
     }
     if (argc == 2) {
@@ -144,6 +164,10 @@ static int logging(const char *verb, int argc, const char *arg)
     else if (same(arg, "warning")) km_journal.threshold = KI_LOG_WARN;
     else if (same(arg, "err")) km_journal.threshold = KI_LOG_ERROR;
     else return km_error("expected debug, info, warning or err");
+    if (argc == 3 && km_save()) {
+        km_journal.threshold = level;
+        return 2;
+    }
     return 0;
 }
 
@@ -204,9 +228,15 @@ int km_admin(const char *verb, int argc, const char *arg)
     if (argc == 2 && (same(verb, "list-machines") || same(verb, "is-system-running") || same(verb, "show") || same(verb, "is-failed")))
         return state_of_system(verb);
     if (argc == 2 && same(verb, "preset-all")) {
+        int old[KM_MAX];
+        for (i = 0; i < manager.count; i++) old[i] = manager.state[i].enabled;
         for (i = 0; i < manager.count; i++)
             if (i != manager.console && km_units[i].type != KI_TARGET && !manager.state[i].masked)
                 manager.state[i].enabled = km_units[i].enabled == 1;
+        if (km_save()) {
+            for (i = 0; i < manager.count; i++) manager.state[i].enabled = old[i];
+            return 2;
+        }
         return 0;
     }
     if (argc <= 3 && same(verb, "reset-failed")) {

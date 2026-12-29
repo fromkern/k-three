@@ -95,6 +95,7 @@ int km_service_control(const char *verb, int argc, const char *arg)
     int i, level, first, last;
     const char *value = manager.input.argv[3];
     if (same(verb, "service-watchdogs")) {
+        int old = manager.watchdogs;
         if (argc == 2) km_text(manager.watchdogs ? "yes\n" : "no\n");
         else if (argc == 3 && same(arg, "no")) manager.watchdogs = 0;
         else if (argc == 3 && same(arg, "yes")) {
@@ -105,6 +106,10 @@ int km_service_control(const char *verb, int argc, const char *arg)
             }
             manager.watchdogs = 1;
         } else return km_error("expected service-watchdogs [yes|no]");
+        if (argc == 3 && km_save()) {
+            manager.watchdogs = old;
+            return 2;
+        }
         return 0;
     }
     if (argc != 3 && argc != 4) return km_error("expected SERVICE [VALUE]");

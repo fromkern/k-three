@@ -524,7 +524,12 @@ void tr_linux_start(int argc, char **argv, char **envp)
     km_console("Trinitas kinit (PID 1)\n");
     result = tr_syscall(__NR_getpgrp, 0, 0, 0);
     if (result != 1) result = tr_syscall(__NR_setsid, 0, 0, 0);
-    if (result == 1 && manager.began >= 0 && !km_load(1) && !km_start(manager.default_target, 0)) {
+    if (result == 1 && manager.began >= 0 && !km_load(1)) {
+        km_preferences();
+        if (km_start(manager.default_target, 0) || !km_active(manager.console)) {
+            km_console("kinit: default activation failed, starting control console\n");
+            if (km_start(manager.console, 0)) goto failure;
+        }
         manager.ready = km_now();
         result = event_loop();
     }

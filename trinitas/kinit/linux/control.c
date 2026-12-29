@@ -150,14 +150,15 @@ static int unit_action(const char *verb, int i)
         return km_start(i, 0);
     }
     if (same(verb, "isolate") || same(verb, "set-default")) {
-        if (km_units[i].type != KI_TARGET || state->masked ||
-            !(same(km_units[i].name, "multi-user.target") ||
-              same(km_units[i].name, "graphical.target") ||
-              same(km_units[i].name, "rescue.target") ||
-              same(km_units[i].name, "emergency.target")))
+        if (!km_boot_target(i) || state->masked)
             return km_error("not an available boot target");
         if (same(verb, "isolate")) return km_start(i, 1);
+        int old = manager.default_target;
         manager.default_target = i;
+        if (km_save()) {
+            manager.default_target = old;
+            return 2;
+        }
         return 0;
     }
     if (i == manager.console) return km_error("control console is protected");
@@ -167,12 +168,23 @@ static int unit_action(const char *verb, int i)
         return 0;
     }
     if (same(verb, "mask") || same(verb, "unmask")) {
-        state->masked = same(verb, "mask"); return 0;
+        int old = state->masked;
+        state->masked = same(verb, "mask");
+        if (km_save()) {
+            state->masked = old;
+            return 2;
+        }
+        return 0;
     }
     if (same(verb, "enable") || same(verb, "disable") ||
         same(verb, "reenable") || same(verb, "preset")) {
         if (km_units[i].type == KI_TARGET || !manager.path[i][0] || state->masked) return km_error("unit static or masked");
+        int old = state->enabled;
         state->enabled = same(verb, "preset") ? km_units[i].enabled == 1 : !same(verb, "disable");
+        if (km_save()) {
+            state->enabled = old;
+            return 2;
+        }
         return 0;
     }
     return km_error("unsupported unit operation");
