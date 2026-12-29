@@ -349,6 +349,19 @@ def t27x(v, path):
                 memory=memory, execute_bits=bool(item.mode & 0o111))
 
 
+@command('path')
+def digest(v, path):
+    """SHA-256 of the canonical ASCII signed cell stream, one per line."""
+    import hashlib
+    result = hashlib.sha256()
+    left = regular(v, path).size
+    for index in regular(v, path).chain:
+        for value in v.block(index)[:left]:
+            result.update(f'{value}\n'.encode('ascii'))
+        left -= CELLS
+    return result.hexdigest()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

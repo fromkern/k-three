@@ -187,6 +187,13 @@ class DiskTests(unittest.TestCase):
         with self.assertRaises(disk.DiskError):
             disk.t27x(disk.Volume(self.image), 'legacy/saved')
 
+    def test_digest_ignores_padding(self):
+        expected = disk.digest(disk.Volume(self.image), 'legacy/saved')
+        v = disk.Volume(self.changed(99, sector([*self.content[128:], 123])))
+        self.assertEqual(disk.digest(v, 'legacy/saved'), expected)
+        v = disk.Volume(self.changed(99, sector([*self.content[128:-1], -123])))
+        self.assertNotEqual(disk.digest(v, 'legacy/saved'), expected)
+
 
 if __name__ == '__main__':
     unittest.main()
