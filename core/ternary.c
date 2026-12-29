@@ -285,12 +285,50 @@ void bt_word_zero(bt_word *w)
 
 bool bt_word_from_i64(int64_t value, bt_word *w)
 {
-    return bt_from_i64(value, w->t, K3_TRITS);
+    if (value < K3_WORD_MIN || value > K3_WORD_MAX) {
+        bt_word_zero(w);
+        return false;
+    }
+    if (value >= -1 && value <= 1) {
+        bt_word_zero(w);
+        w->t[0] = (trit_t)value;
+        return true;
+    }
+    /* Adding 111...111 (base 3) maps each balanced digit to 0..2.
+     * Split into independent trytes so the three division chains overlap. */
+    uint64_t digits = (uint64_t)(value + K3_WORD_MAX);
+    unsigned lo = (unsigned)(digits % 19683);
+    unsigned mid = (unsigned)(digits / 19683 % 19683);
+    unsigned hi = (unsigned)(digits / (19683 * 19683));
+    for (int i = 0; i < K3_TRYTE_TRITS; ++i) {
+        w->t[i] = (trit_t)((int)(lo % 3) - 1);
+        w->t[i + 9] = (trit_t)((int)(mid % 3) - 1);
+        w->t[i + 18] = (trit_t)((int)(hi % 3) - 1);
+        lo /= 3;
+        mid /= 3;
+        hi /= 3;
+    }
+    return true;
 }
 
 bool bt_word_to_i64(const bt_word *w, int64_t *out)
 {
-    return bt_to_i64(w->t, K3_TRITS, out);
+    /* Exactly three trytes always fit, even before rejecting invalid
+     * int8_t digits. Keep the general arbitrary-width overflow checks in
+     * bt_to_i64 for its other callers. */
+    int lo = 0, mid = 0, hi = 0;
+    unsigned bad = 0;
+    for (int i = K3_TRYTE_TRITS - 1; i >= 0; --i) {
+        int a = w->t[i], b = w->t[i + 9], c = w->t[i + 18];
+        bad |= (unsigned)(a + 1) > 2;
+        bad |= (unsigned)(b + 1) > 2;
+        bad |= (unsigned)(c + 1) > 2;
+        lo = 3 * lo + a;
+        mid = 3 * mid + b;
+        hi = 3 * hi + c;
+    }
+    *out = bad ? 0 : ((int64_t)hi * 19683 + mid) * 19683 + lo;
+    return !bad;
 }
 
 int64_t bt_word_value(const bt_word *w)

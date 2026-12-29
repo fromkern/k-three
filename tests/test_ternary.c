@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static unsigned long checks;
 static unsigned long failures;
@@ -643,6 +644,41 @@ static void test_random_27(void)
     }
 }
 
+static void check_word_conversion(int64_t value)
+{
+    bt_word word, reference;
+    int64_t back;
+    CHECK(bt_word_from_i64(value, &word) ==
+          bt_from_i64(value, reference.t, K3_TRITS));
+    CHECK(memcmp(word.t, reference.t, K3_TRITS) == 0);
+    CHECK(bt_word_to_i64(&word, &back));
+    CHECK_EQ_I64(back, value < K3_WORD_MIN || value > K3_WORD_MAX ? 0 : value);
+}
+
+static void test_word_conversion(void)
+{
+    const int64_t edges[] = {INT64_MIN, K3_WORD_MIN - 1, K3_WORD_MIN,
+                             K3_WORD_MAX, K3_WORD_MAX + 1, INT64_MAX};
+    for (size_t i = 0; i < sizeof(edges) / sizeof(edges[0]); ++i)
+        check_word_conversion(edges[i]);
+    for (int64_t v = K3_TRYTE_MIN; v <= K3_TRYTE_MAX; ++v) {
+        check_word_conversion(v);
+        check_word_conversion(v * 19683);
+        check_word_conversion(v * 19683 * 19683);
+        check_word_conversion(random_full_word());
+    }
+    for (size_t i = 0; i < K3_TRITS; ++i) {
+        bt_word word = {{0}};
+        for (int d = INT8_MIN; d <= INT8_MAX; ++d) {
+            if (d >= -1 && d <= 1) continue;
+            int64_t back = 1;
+            word.t[i] = (trit_t)d;
+            CHECK(!bt_word_to_i64(&word, &back));
+            CHECK_EQ_I64(back, 0);
+        }
+    }
+}
+
 int main(void)
 {
     test_conversion_4();
@@ -653,6 +689,7 @@ int main(void)
     test_edges_27();
     test_boundaries_27();
     test_random_27();
+    test_word_conversion();
 
     printf("test_ternary: %lu checks, %lu failures\n", checks, failures);
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
