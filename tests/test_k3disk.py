@@ -124,6 +124,10 @@ class DiskTests(unittest.TestCase):
         with self.assertRaises(disk.DiskError):
             disk.ls(v, 'legacy/saved')
 
+    def test_metadata(self):
+        m = disk.metadata(disk.Volume(self.image), './legacy/saved')
+        self.assertEqual((m['mode'], m['allocated_cells']), ('-rw-r--r--', 192))
+
 
 if __name__ == '__main__':
     unittest.main()

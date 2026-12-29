@@ -221,6 +221,16 @@ def ls(v, path):
     return sorted(child.name for p, child in v.paths.items() if p.rsplit('/', 1)[0] == root)
 
 
+@command('path')
+def metadata(v, path):
+    """Show the guest mode, logical size and allocated space."""
+    name, item = resolve(v, path)
+    if item is None:
+        raise DiskError('the mount root has no disk record')
+    return dict(path=name, mode=stat.filemode(item.mode), cells=item.size,
+                allocated_cells=len(item.chain) * CELLS, first_sector=item.first)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')
