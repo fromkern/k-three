@@ -32,6 +32,18 @@ class DiskTests(unittest.TestCase):
             with self.assertRaises(disk.DiskError):
                 disk.unpack(bad)
 
+    def test_ownership(self):
+        import fcntl
+        with self.path.open('rb') as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(disk.DiskError, 'busy'):
+                disk.snapshot(self.path)
+        self.assertEqual(disk.snapshot(self.path), self.image)
+        alias = self.path.with_name('alias')
+        alias.symlink_to(self.path)
+        with self.assertRaises(OSError):
+            disk.snapshot(alias)
+
 
 if __name__ == '__main__':
     unittest.main()
