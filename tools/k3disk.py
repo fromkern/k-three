@@ -401,6 +401,12 @@ def extract(v, path, destination):
     return save_new(destination, bytes(values))
 
 
+@command('sector')
+def dump(v, sector):
+    """Read all 64 native cells from a physical sector, including slack."""
+    return dict(owner=owner(v, sector), cells=v.block(number(sector)))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

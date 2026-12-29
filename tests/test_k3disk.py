@@ -221,6 +221,13 @@ class DiskTests(unittest.TestCase):
         disk.extract(disk.Volume(self.image), 'legacy/saved', str(dest))
         self.assertEqual(dest.read_bytes(), self.content)
 
+    def test_dump(self):
+        data = disk.dump(disk.Volume(self.image), '99')
+        self.assertEqual(data['owner'], '/data/legacy/saved')
+        self.assertEqual(data['cells'], list(range(128, 135)) + [0] * 57)
+        with self.assertRaises(disk.DiskError):
+            disk.dump(disk.Volume(self.image), '-1')
+
 
 if __name__ == '__main__':
     unittest.main()
