@@ -228,6 +228,21 @@ class DiskTests(unittest.TestCase):
         with self.assertRaises(disk.DiskError):
             disk.dump(disk.Volume(self.image), '-1')
 
+    def test_migrated_volume(self):
+        import t27fs_media as media
+        blocks = [bytes(432)] * 6561
+        blocks[27] = record('legacy', mode=16877)
+        blocks[1] = record('saved', len(self.content), 570, 27)
+        links = [0] * 347 + [-1] * 6214
+        links[570], links[347], links[414] = 347, 414, 0
+        for i, block in enumerate([570, 347, 414]):
+            blocks[block] = sector(self.content[64*i:64*(i+1)])
+        other = self.path.with_name('upgraded')
+        media.write_image(other, 2, 243, blocks, links)
+        media.check_v2(other.read_bytes(), self.content)
+        self.assertEqual(disk.diff(disk.Volume(self.image), other),
+                         dict(added=[], removed=[], changed=[]))
+
 
 if __name__ == '__main__':
     unittest.main()
