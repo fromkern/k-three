@@ -191,6 +191,16 @@ def check(v):
     return dict(version=v.version, entries=len(v.entries), used=len(v.owners), orphans=v.orphans)
 
 
+@command()
+def info(v):
+    """Report native geometry and free space after orphan reclamation."""
+    blocks = v.count - v.first
+    return dict(k3d=v.image[3], t27fs=v.version, sectors=v.count, sector_cells=CELLS,
+                slots=v.slots, free_slots=v.slots - len(v.entries),
+                capacity_cells=blocks * CELLS, free_cells=(blocks - len(v.owners)) * CELLS,
+                file_cells=sum(item.size for item in v.entries.values()))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

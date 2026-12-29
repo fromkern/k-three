@@ -111,6 +111,12 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertIn(b'K3D', bad.stderr)
 
+    def test_space(self):
+        info = disk.info(disk.Volume(self.image))
+        self.assertEqual(info['free_slots'], 25)
+        self.assertEqual(info['free_cells'], 221 * 64)
+        self.assertEqual(info['file_cells'], 135)
+
 
 if __name__ == '__main__':
     unittest.main()
