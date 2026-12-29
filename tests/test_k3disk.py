@@ -128,6 +128,11 @@ class DiskTests(unittest.TestCase):
         m = disk.metadata(disk.Volume(self.image), './legacy/saved')
         self.assertEqual((m['mode'], m['allocated_cells']), ('-rw-r--r--', 192))
 
+    def test_tree(self):
+        rows = disk.tree(disk.Volume(self.image))
+        self.assertEqual([x['path'] for x in rows], ['/data/legacy', '/data/legacy/saved'])
+        self.assertEqual(rows[0]['mode'], 'drwxr-xr-x')
+
 
 if __name__ == '__main__':
     unittest.main()

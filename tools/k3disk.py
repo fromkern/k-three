@@ -231,6 +231,12 @@ def metadata(v, path):
                 allocated_cells=len(item.chain) * CELLS, first_sector=item.first)
 
 
+@command()
+def tree(v):
+    """List all metadata in path order, independent of slot reuse."""
+    return [metadata(v, path) for path in sorted(v.paths)]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')
