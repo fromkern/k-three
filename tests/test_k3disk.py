@@ -52,6 +52,14 @@ class DiskTests(unittest.TestCase):
             with self.assertRaises(disk.DiskError):
                 list(disk.decode(data))
 
+    def test_rechecksummed_invalid_media(self):
+        import zlib
+        data = bytearray(self.image)
+        data[12 + 200 * 432] = 12
+        data[8:12] = zlib.crc32(data[12:]).to_bytes(4, 'little')
+        with self.assertRaisesRegex(disk.DiskError, 'sector 200'):
+            disk.unpack(data)
+
 
 if __name__ == '__main__':
     unittest.main()

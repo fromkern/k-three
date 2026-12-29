@@ -15,6 +15,10 @@ class DiskError(ValueError):
     """Malformed image or invalid request."""
 
 
+# All four pairs in each octet must be valid, even outside live files.
+INVALID = bytes(bool(b & (b >> 1) & 0x55) for b in range(256))
+
+
 def unpack(image):
     if len(image) < 12 or image[:3] != b'K3D' or image[3] not in SECTORS:
         raise DiskError('unknown K3D header')
@@ -25,6 +29,9 @@ def unpack(image):
     payload = image[12:]
     if zlib.crc32(payload) != int.from_bytes(image[8:12], 'little'):
         raise DiskError('K3D checksum mismatch')
+    invalid = payload.translate(INVALID).find(1)
+    if invalid >= 0:
+        raise DiskError(f'invalid trit in sector {invalid // SECTOR}')
     return payload
 
 
