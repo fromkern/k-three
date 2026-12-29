@@ -237,6 +237,17 @@ def tree(v):
     return [metadata(v, path) for path in sorted(v.paths)]
 
 
+@command('path')
+def du(v, path):
+    """Total the space occupied by a file or subtree."""
+    name, _ = resolve(v, path)
+    items = [item for p, item in v.paths.items() if p == name or p.startswith(name + '/')]
+    used = sum(item.size for item in items)
+    allocated = sum(len(item.chain) for item in items) * CELLS
+    return dict(records=len(items), cells=used, allocated_cells=allocated,
+                slack_cells=allocated - used)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

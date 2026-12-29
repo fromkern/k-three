@@ -133,6 +133,12 @@ class DiskTests(unittest.TestCase):
         self.assertEqual([x['path'] for x in rows], ['/data/legacy', '/data/legacy/saved'])
         self.assertEqual(rows[0]['mode'], 'drwxr-xr-x')
 
+    def test_subtree(self):
+        v = disk.Volume(self.changed(2, record('legacy2')))
+        self.assertEqual(disk.du(v, '.')['records'], 3)
+        self.assertEqual(disk.du(v, 'legacy')['records'], 2)
+        self.assertEqual(disk.du(v, 'legacy')['slack_cells'], 57)
+
 
 if __name__ == '__main__':
     unittest.main()
