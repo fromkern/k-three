@@ -10,5 +10,5 @@ assembled sh/echo/cat/kbox demos during `make examples`. Its permissive parser
 and missing-file handling require further work before using arbitrary inputs.
 
 The native Linux port uses a separate [T27FS volume](38-t27fs.md) on the
-256-sector MMIO controller. Its K3D backing file contains packed T27 words.
+6,561-sector MMIO controller. Its K3D backing file contains packed T27 words.
 The text ROMFS images above are incompatible with K3D.

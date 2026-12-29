@@ -90,7 +90,7 @@ and stops in the supervisor handler after five automatic IRQs. The handler
 preserves the user registers and uses the trusted kernel stack. It verifies
 user progress between interrupts; this is firmware, not a Linux scheduler.
 
-The controller accepts sectors 0 through 255 and lengths of 1 to 64 native
+The controller accepts sectors 0 through 6560 and lengths of 1 to 64 native
 words. Command 1 reads into guest RAM and 2 writes from RAM. Status is zero
 on completion or -1 on failure. A standalone write commits immediately.
 Command 4 begins a transaction. Reads see staged writes until command 3

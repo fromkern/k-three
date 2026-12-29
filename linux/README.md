@@ -11,7 +11,8 @@ This is an experimental, out-of-tree port. The tested target is
 `ARCH=k3` with `trinitas_defconfig` and a built-in RAM filesystem.
 The [services profile](../trinitas/docs/linux-services.md) additionally
 mounts [T27FS](../Documentation/k3/38-t27fs.md) on `/data` when K3VM
-attaches a persistent disk. The kernel and PID 1 still load from the image.
+attaches a persistent disk. T27FS v2 supports native T27X execution
+from `/data`. The kernel and PID 1 still load from the image.
 The [execution record](../Documentation/k3/36-trinitas-linux.md#verified-execution)
 identifies the image and the guest instructions behind these results.
 

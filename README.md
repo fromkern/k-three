@@ -127,10 +127,11 @@ For a supervised shell and service management, build the
 [Trinitas services image](trinitas/docs/linux-services.md) with
 `--services` in `build/trinity/units`, then run `make boot-services`.
 The shell starts in [`/data`](Documentation/k3/38-t27fs.md) on a persistent
-T27FS disk backed by `k-three.k3d`. Try `echo hello > note` and
+T27FS v2 disk backed by `k-three.k3d`. Back up v1 disks before the
+automatic one-way upgrade. Try `cp /bin/kbox /data/native` and
 `kctl enable kstatd`, then `kctl halt`. Run `make boot-services` again
-and check `cat note` and `kctl status kstatd`. To start without a disk,
-use `make boot-services SERVICES_DISK=`.
+and check `/data/native pid` and `kctl status kstatd`. To start without
+a disk, use `make boot-services SERVICES_DISK=`.
 
 For a graphical session on the original console image, start it with `make boot-kwm` and
 enter `kwm` at the guest prompt. The [KWM guide](Documentation/k3/37-framebuffer-kwm.md)

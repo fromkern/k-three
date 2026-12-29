@@ -4,7 +4,18 @@
 See [the current Linux console profile](docs/linux-console.md) for the
 native /init build, kernel handoff and end-to-end validation procedure.
 
-## 2026-12-29
+## 2026-12-29, T27FS v2
+
+The services kernel upgrades v1 volumes on first mount. The 243 slots
+and 397,696 data cells are shared by files, directories and PID 1 state.
+The T27X loader accepts executable files on `/data`. The Linux guest
+copied `/bin/kbox` to `/data/kbox`, saved an override with
+`ExecStart=/data/kbox kstatd` and enabled the unit. A new VM started
+kstatd as PID 14 and published that PID in `/run/kstat`. The same
+disk program also ran as a child of the shell. The `--disk-upgrade`
+test covers a fragmented v1 chain with a later parent slot.
+
+## 2026-12-29, T27FS v1
 
 The [services launcher](docs/linux-services.md#persistent-storage) starts
 in `/data` on T27FS. PID 1 saves policy by unit path and restores validated

@@ -28,7 +28,8 @@ systemd, D-Bus, a host process manager or a binary userspace ABI.
 Normal launches use K3VM's cached interpreter. Rebuild just the host VM
 with `make build/k3vm` if the services image is already built. Full
 instruction tracing and `--trace-pc` use the single-step interpreter and
-take longer. No kernel rebuild or disk reset is needed for the speedup.
+take longer. The separate T27FS v2 upgrade requires both a current VM
+and a current services kernel.
 
 To time a boot, run `python3 tests/bench_linux_boot.py --runs 3`. Each
 sample starts a new process with a fresh temporary disk and stops the
@@ -67,21 +68,30 @@ the host.
 root. The graphical launcher uses the same disk when pointed at the
 services build. Use one VM per disk. Select another image with
 `SERVICES_DISK=/path/to/work.k3d` or set `SERVICES_DISK=` to run
-entirely in RAM. Older kernels need rebuilding to include the driver.
-Check for `T27FS: mounted /data` during boot and verify `pwd` prints
-`/data` before saving anything.
+entirely in RAM. On the first mount, the current services kernel
+automatically upgrades a valid v1 volume. **Stop the VM and back up
+the disk first** if you need to retain v1 compatibility. Check for
+`T27FS: mounted /data (6561 sectors of 64 cells, v2)` during boot
+and verify `pwd` prints `/data` before saving anything.
 
 ```sh
 mkdir notes
 echo hello > notes/message
+cp /bin/kbox /data/native
 kctl enable kstatd
 kctl halt
 ```
 
 Start the same launcher again. Check `cat notes/message` and
 `kctl status kstatd`. Use `kctl disable --now kstatd` to undo the
-autostart. The disk has 27 file and directory slots and 14,336 data
+autostart. The disk has 243 file and directory slots and 397,696 data
 cells, including the settings file. See the [format and limits](../../Documentation/k3/38-t27fs.md).
+
+Run `/data/native pid` or `./native id` from `/data`. Use a fresh
+destination for the copy to preserve execute permission. An executable
+T27X file can also be the command in a unit, for example
+`ExecStart=/data/native kstatd`. Keep that file present while the unit
+is enabled. Disk programs run with the same privileges as their caller.
 
 * kinit saves enablement, masks, the default target, edited units,
   lifecycle properties, manager log level and destination, and the
@@ -307,6 +317,8 @@ python3 tests/test_trinitas_services.py --workdir build/trinity/units \
     --disk --output build/validation/service-disk
 python3 tests/test_trinitas_services.py --workdir build/trinity/units \
     --disk-full --output build/validation/service-full
+python3 tests/test_trinitas_services.py --workdir build/trinity/units \
+    --disk-upgrade --output build/validation/service-upgrade
 ```
 
 Use a fresh output directory. The test records the image hash, symbol
@@ -320,6 +332,9 @@ live log controls and exit, `--activation` for timers and paths, `--watchdog`
 for a frozen service, and `--reexec` or `--soft-reboot` for PID 1 replacement.
 `--disk` uses one disposable disk across three separate K3VM processes.
 It checks file contents, service activation and policy, an orderly halt,
-a terminal interrupt and the resulting changes on the next boot.
-`--disk-full` exercises both data and catalog exhaustion and a failed
-settings commit. Each VM keeps the 4,000,000,000-step and 600-second limits.
+a terminal interrupt and two native program launches after restart.
+`--disk-full` starts with a populated v2 fixture and exercises both data
+and catalog exhaustion, truncated program rejection and a failed settings
+commit. `--disk-upgrade` migrates a fragmented v1 file, installs a T27X
+program and verifies the resulting on-disk sector chain. Each VM keeps
+the 4,000,000,000-step and 600-second limits.
