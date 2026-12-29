@@ -362,6 +362,21 @@ def digest(v, path):
     return result.hexdigest()
 
 
+@command('other')
+def diff(v, other):
+    """Compare two offline disks by path, mode and native cell content."""
+    target = Volume(snapshot(other))
+    before, after = v.paths, target.paths
+    changed = []
+    for path in sorted(before.keys() & after.keys()):
+        a, b = before[path], after[path]
+        if (a.mode != b.mode or a.size != b.size or
+                (a.size and digest(v, path) != digest(target, path))):
+            changed.append(path)
+    return dict(added=sorted(after.keys() - before.keys()),
+                removed=sorted(before.keys() - after.keys()), changed=changed)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='offline K3D path')

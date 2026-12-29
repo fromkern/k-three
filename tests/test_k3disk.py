@@ -194,6 +194,15 @@ class DiskTests(unittest.TestCase):
         v = disk.Volume(self.changed(99, sector([*self.content[128:-1], -123])))
         self.assertNotEqual(disk.digest(v, 'legacy/saved'), expected)
 
+    def test_diff(self):
+        v = disk.Volume(self.image)
+        other = self.path.with_name('other')
+        other.write_bytes(self.changed(32, sector([])))
+        self.assertEqual(disk.diff(v, other)['changed'], ['/data/legacy/saved'])
+        other.write_bytes(self.changed(1, record('empty')))
+        self.assertEqual(disk.diff(v, other), dict(added=['/data/empty'],
+                         removed=['/data/legacy/saved'], changed=[]))
+
 
 if __name__ == '__main__':
     unittest.main()
