@@ -17,7 +17,8 @@
  *
  * Returns the number of words consumed: 1 normally, 2 for LI followed by its
  * literal, or 0 when index is out of range.  A reserved opcode is formatted
- * as "RESERVED op=N".  An LI with no following word is formatted as
+ * as "RESERVED op=N" and invalid operands as "ILLEGAL op=N". Both consume
+ * one word. An LI with no following word is formatted as
  * "LI rN, <missing literal>" and consumes one word.
  */
 size_t k3_disasm_format(const bt_word *words, size_t count, size_t index,

@@ -26,6 +26,7 @@
 
 #include "ternary.h"
 
+#define K3_ISA_REGISTER_COUNT 8
 #define K3_ISA_IMM_TRITS 17
 #define K3_ISA_IMM_MAX INT64_C(64570081)
 #define K3_ISA_IMM_MIN INT64_C(-64570081)
@@ -76,6 +77,9 @@ void k3_isa_decode(const bt_word *w, k3_isa_insn *out);
 
 /* True for every implemented opcode, false for reserved encodings. */
 bool k3_isa_known(unsigned opcode);
+
+/* Check the encoding only, independent of execution mode and machine state. */
+bool k3_isa_valid(const k3_isa_insn *in);
 
 /* Canonical uppercase mnemonic, or NULL for a reserved opcode. */
 const char *k3_isa_mnemonic(unsigned opcode);

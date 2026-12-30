@@ -229,6 +229,10 @@ static void mark_labels(const bt_word *words, size_t count, bool *labels)
         k3_isa_insn in;
 
         k3_isa_decode(&words[i], &in);
+        if (!k3_isa_valid(&in)) {
+            ++i;
+            continue;
+        }
         if (is_branch(in.opcode)) {
             int64_t target = (int64_t)i + 1 + (int64_t)in.imm;
 
