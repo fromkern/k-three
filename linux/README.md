@@ -102,6 +102,14 @@ The readback check also works on the UART-only launcher.
   User code invokes Linux via `TRAP #0`. See the [syscall ABI](../Documentation/k3/03-syscall-abi.md#native-linux-entry-and-syscalls)
   and [process entry layout](../Documentation/k3/36-trinitas-linux.md#native-records-and-process-entry).
 
+## Experimental IPv4 support
+
+The [network build and VM checks](NETWORKING.md) use a separate
+`network_defconfig`. The regular Trinitas image has no IP stack.
+Kbuild compiles the Linux ping socket, IPv4 protocol registration and
+loopback driver. The VM tests cover packet construction and checksums.
+The network kernel still fails to build, so the guest cannot send a ping yet.
+
 ## Scope and verification
 
 The [full-image tests](../Documentation/k3/36-trinitas-linux.md#full-kbuild-image)
