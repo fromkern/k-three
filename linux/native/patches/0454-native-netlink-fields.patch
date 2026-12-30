@@ -1,0 +1,484 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/netlink.h
++++ b/include/uapi/linux/netlink.h
+@@ -71,5 +71,5 @@
+ #define NLM_F_MATCH	0x200	/* return all matching	*/
+ #define NLM_F_ATOMIC	0x400	/* atomic GET		*/
+-#define NLM_F_DUMP	(NLM_F_ROOT|NLM_F_MATCH)
++#define NLM_F_DUMP	(NLM_F_ROOT + NLM_F_MATCH)
+ 
+ /* Modifiers to NEW request */
+@@ -106,4 +106,49 @@
+ #define NLMSG_SPACE(len) NLMSG_ALIGN(NLMSG_LENGTH(len))
+ #define NLMSG_DATA(nlh)  ((void *)(((char *)nlh) + NLMSG_HDRLEN))
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_wire.h>
++
++/* Netlink ABI fields are little-endian octets on K3. Only decode header
++ * fields after validating both the available length and the cell range. */
++static inline int k3_nl_header_valid(const void *ptr, int size)
++{
++	const unsigned char *p = ptr;
++	int i;
++
++	for (i = 0; i < size; i++)
++		if (p[i] > 255)
++			return 0;
++	return 1;
++}
++
++static inline unsigned long k3_nl_word(const unsigned char *p, int size)
++{
++	unsigned long word;
++
++	if (!k3_wire_get(p, size, 0, size * 8, &word))
++		__builtin_trap();
++	return word;
++}
++
++static inline unsigned long k3_nl_length(const struct nlmsghdr *nlh)
++{
++	return k3_nl_word(nlh->nlmsg_len.octets, 4);
++}
++
++static inline int k3_nl_ok(const struct nlmsghdr *nlh, long rem)
++{
++	unsigned long len;
++
++	if (rem < NLMSG_HDRLEN || !k3_nl_header_valid(nlh, NLMSG_HDRLEN))
++		return 0;
++	len = k3_nl_length(nlh);
++	return len >= NLMSG_HDRLEN && len <= (unsigned long)rem;
++}
++#define NLMSG_OK(nlh,len) k3_nl_ok(nlh,len)
++#define NLMSG_NEXT(nlh,len) ((len) -= NLMSG_ALIGN(k3_nl_length(nlh)), \
++			 (struct nlmsghdr *)(((char *)(nlh)) + \
++			 NLMSG_ALIGN(k3_nl_length(nlh))))
++#define NLMSG_PAYLOAD(nlh,len) (k3_nl_length(nlh) - NLMSG_SPACE((len)))
++#else
+ #define NLMSG_NEXT(nlh,len)	 ((len) -= NLMSG_ALIGN((nlh)->nlmsg_len), \
+ 				  (struct nlmsghdr *)(((char *)(nlh)) + \
+@@ -113,4 +158,5 @@
+ 			   (nlh)->nlmsg_len <= (len))
+ #define NLMSG_PAYLOAD(nlh,len) ((nlh)->nlmsg_len - NLMSG_SPACE((len)))
++#endif
+ 
+ #define NLMSG_NOOP		0x1	/* Nothing.		*/
+@@ -246,7 +292,25 @@
+  * Note: The N and O flag are mutually exclusive.
+  */
++#ifdef __K3_NATIVE_T27__
++#define NLA_F_NESTED		32768
++#define NLA_F_NET_BYTEORDER	16384
++#define NLA_TYPE_MASK		16383
++static inline unsigned int k3_nla_kind(const struct nlattr *nla)
++{
++	return k3_nl_word(nla->nla_type.octets, 2);
++}
++static inline unsigned int k3_nla_length(const struct nlattr *nla)
++{
++	return k3_nl_word(nla->nla_len.octets, 2);
++}
++static inline unsigned int k3_nla_with_flag(unsigned int type, unsigned int flag)
++{
++	return type / flag % 2 ? type : type + flag;
++}
++#else
+ #define NLA_F_NESTED		(1 << 15)
+ #define NLA_F_NET_BYTEORDER	(1 << 14)
+ #define NLA_TYPE_MASK		~(NLA_F_NESTED | NLA_F_NET_BYTEORDER)
++#endif
+ 
+ #define NLA_ALIGNTO		4
+--- a/include/net/netlink.h
++++ b/include/net/netlink.h
+@@ -7,4 +7,22 @@
+ #include <linux/jiffies.h>
+ #include <linux/in6.h>
++
++static inline u16 k3_nl_encode16(unsigned long n)
++{
++	u16 field = { 0 };
++
++	if (!k3_wire_put(field.octets, 2, 0, 16, n))
++		__builtin_trap();
++	return field;
++}
++
++static inline u32 k3_nl_encode32(unsigned long n)
++{
++	u32 field = { 0 };
++
++	if (!k3_wire_put(field.octets, 4, 0, 32, n))
++		__builtin_trap();
++	return field;
++}
+ 
+ /* ========================================================================
+@@ -345,7 +363,7 @@
+  */
+ struct nla_policy {
+-	u8		type;
+-	u8		validation_type;
+-	u16		len;
++	unsigned char	type;
++	unsigned char	validation_type;
++	unsigned short	len;
+ 	union {
+ 		/**
+@@ -370,5 +388,5 @@
+ 		 * was added to enforce strict validation from thereon.
+ 		 */
+-		u16 strict_start_type;
++		unsigned short strict_start_type;
+ 
+ 		/* private: use NLA_POLICY_*() to set */
+@@ -380,5 +398,5 @@
+ 		const struct netlink_range_validation_signed *range_signed;
+ 		struct {
+-			s16 min, max;
++			short min, max;
+ 		};
+ 		int (*validate)(const struct nlattr *attr,
+@@ -495,6 +513,6 @@
+ 	struct net		*nl_net;
+ 	u32			portid;
+-	u8			skip_notify:1,
+-				skip_notify_kernel:1;
++	bool			skip_notify;
++	bool			skip_notify_kernel;
+ };
+ 
+@@ -617,5 +635,5 @@
+ static inline int nlmsg_len(const struct nlmsghdr *nlh)
+ {
+-	return nlh->nlmsg_len - NLMSG_HDRLEN;
++	return k3_nl_length(nlh) - NLMSG_HDRLEN;
+ }
+ 
+@@ -630,5 +648,5 @@
+ static inline void *nlmsg_payload(const struct nlmsghdr *nlh, size_t len)
+ {
+-	if (nlh->nlmsg_len < nlmsg_msg_size(len))
++	if (k3_nl_length(nlh) < nlmsg_msg_size(len))
+ 		return NULL;
+ 
+@@ -665,7 +683,5 @@
+ static inline int nlmsg_ok(const struct nlmsghdr *nlh, int remaining)
+ {
+-	return (remaining >= (int) sizeof(struct nlmsghdr) &&
+-		nlh->nlmsg_len >= sizeof(struct nlmsghdr) &&
+-		nlh->nlmsg_len <= remaining);
++	return NLMSG_OK(nlh, remaining);
+ }
+ 
+@@ -681,5 +697,5 @@
+ nlmsg_next(const struct nlmsghdr *nlh, int *remaining)
+ {
+-	int totlen = NLMSG_ALIGN(nlh->nlmsg_len);
++	int totlen = NLMSG_ALIGN(k3_nl_length(nlh));
+ 
+ 	*remaining -= totlen;
+@@ -782,5 +798,5 @@
+ 				struct netlink_ext_ack *extack)
+ {
+-	if (nlh->nlmsg_len < nlmsg_msg_size(hdrlen)) {
++	if (k3_nl_length(nlh) < nlmsg_msg_size(hdrlen)) {
+ 		NL_SET_ERR_MSG(extack, "Invalid header length");
+ 		return -EINVAL;
+@@ -926,5 +942,5 @@
+ 					    struct netlink_ext_ack *extack)
+ {
+-	if (nlh->nlmsg_len < nlmsg_msg_size(hdrlen))
++	if (k3_nl_length(nlh) < nlmsg_msg_size(hdrlen))
+ 		return -EINVAL;
+ 
+@@ -944,5 +960,5 @@
+ static inline int nlmsg_report(const struct nlmsghdr *nlh)
+ {
+-	return nlh ? !!(nlh->nlmsg_flags & NLM_F_ECHO) : 0;
++	return nlh && k3_nl_word(nlh->nlmsg_flags.octets, 2) / NLM_F_ECHO % 2;
+ }
+ 
+@@ -955,5 +971,7 @@
+ static inline u32 nlmsg_seq(const struct nlmsghdr *nlh)
+ {
+-	return nlh ? nlh->nlmsg_seq : 0;
++	if (nlh)
++		return nlh->nlmsg_seq;
++	return (u32){ 0 };
+ }
+ 
+@@ -1012,7 +1030,7 @@
+  * the extra payload.
+  */
+-static inline void *nlmsg_append(struct sk_buff *skb, u32 size)
+-{
+-	if (unlikely(skb_tailroom(skb) < NLMSG_ALIGN(size)))
++static inline void *nlmsg_append(struct sk_buff *skb, unsigned int size)
++{
++	if (unlikely(size > 4294967295UL || skb_tailroom(skb) < NLMSG_ALIGN(size)))
+ 		return NULL;
+ 
+@@ -1081,5 +1099,5 @@
+ static inline void nlmsg_end(struct sk_buff *skb, struct nlmsghdr *nlh)
+ {
+-	nlh->nlmsg_len = skb_tail_pointer(skb) - (unsigned char *)nlh;
++	nlh->nlmsg_len = k3_nl_encode32(skb_tail_pointer(skb) - (unsigned char *)nlh);
+ }
+ 
+@@ -1161,7 +1179,7 @@
+ 	int err;
+ 
+-	NETLINK_CB(skb).dst_group = group;
+-
+-	err = netlink_broadcast_filtered(sk, skb, portid, group, flags,
++	NETLINK_CB(skb).dst_group = k3_nl_encode32(group);
++
++	err = netlink_broadcast_filtered(sk, skb, portid, NETLINK_CB(skb).dst_group, flags,
+ 					 filter, filter_data);
+ 	if (err > 0)
+@@ -1234,6 +1252,7 @@
+ 			 struct nlmsghdr *nlh)
+ {
+-	if (cb->prev_seq && cb->seq != cb->prev_seq)
+-		nlh->nlmsg_flags |= NLM_F_DUMP_INTR;
++	if (cb->prev_seq && cb->seq != cb->prev_seq &&
++	    !k3_wire_put(nlh->nlmsg_flags.octets, 2, 4, 1, 1))
++		__builtin_trap();
+ 	cb->prev_seq = cb->seq;
+ }
+@@ -1276,5 +1295,5 @@
+ static inline int nla_type(const struct nlattr *nla)
+ {
+-	return nla->nla_type & NLA_TYPE_MASK;
++	return k3_nla_kind(nla) % NLA_F_NET_BYTEORDER;
+ }
+ 
+@@ -1292,7 +1311,7 @@
+  * @nla: netlink attribute
+  */
+-static inline u16 nla_len(const struct nlattr *nla)
+-{
+-	return nla->nla_len - NLA_HDRLEN;
++static inline unsigned short nla_len(const struct nlattr *nla)
++{
++	return k3_nla_length(nla) - NLA_HDRLEN;
+ }
+ 
+@@ -1305,6 +1324,7 @@
+ {
+ 	return remaining >= (int) sizeof(*nla) &&
+-	       nla->nla_len >= sizeof(*nla) &&
+-	       nla->nla_len <= remaining;
++	       k3_nl_header_valid(nla, sizeof(*nla)) &&
++	       k3_nla_length(nla) >= sizeof(*nla) &&
++	       k3_nla_length(nla) <= remaining;
+ }
+ 
+@@ -1319,5 +1339,5 @@
+ static inline struct nlattr *nla_next(const struct nlattr *nla, int *remaining)
+ {
+-	unsigned int totlen = NLA_ALIGN(nla->nla_len);
++	unsigned int totlen = NLA_ALIGN(k3_nla_length(nla));
+ 
+ 	*remaining -= totlen;
+@@ -1353,5 +1373,5 @@
+ 				   struct netlink_ext_ack *extack)
+ {
+-	if (!(nla->nla_type & NLA_F_NESTED)) {
++	if (k3_nla_kind(nla) < NLA_F_NESTED) {
+ 		NL_SET_ERR_MSG_ATTR(extack, nla, "NLA_F_NESTED is missing");
+ 		return -EINVAL;
+@@ -1431,5 +1451,5 @@
+ 	__be16 tmp = value;
+ 
+-	return nla_put_be16(skb, attrtype | NLA_F_NET_BYTEORDER, tmp);
++	return nla_put_be16(skb, k3_nla_with_flag(attrtype, NLA_F_NET_BYTEORDER), tmp);
+ }
+ 
+@@ -1468,10 +1488,16 @@
+ static inline int nla_put_uint(struct sk_buff *skb, int attrtype, u64 value)
+ {
+-	u64 tmp64 = value;
+-	u32 tmp32 = value;
+-
+-	if (tmp64 == tmp32)
+-		return nla_put_u32(skb, attrtype, tmp32);
+-	return nla_put(skb, attrtype, sizeof(u64), &tmp64);
++	u32 compact;
++	int i;
++	unsigned char extension = 0;
++
++	if (!k3_nl_header_valid(&value, sizeof(value)))
++		return -EINVAL;
++	for (i = 4; i < 8; i++)
++		if (value.octets[i] != extension)
++			return nla_put(skb, attrtype, sizeof(value), &value);
++	for (i = 0; i < 4; i++)
++		compact.octets[i] = value.octets[i];
++	return nla_put_u32(skb, attrtype, compact);
+ }
+ 
+@@ -1499,5 +1525,5 @@
+ 	__be32 tmp = value;
+ 
+-	return nla_put_be32(skb, attrtype | NLA_F_NET_BYTEORDER, tmp);
++	return nla_put_be32(skb, k3_nla_with_flag(attrtype, NLA_F_NET_BYTEORDER), tmp);
+ }
+ 
+@@ -1557,5 +1583,5 @@
+ 	__be64 tmp = value;
+ 
+-	return nla_put_be64(skb, attrtype | NLA_F_NET_BYTEORDER, tmp,
++	return nla_put_be64(skb, k3_nla_with_flag(attrtype, NLA_F_NET_BYTEORDER), tmp,
+ 			    padattr);
+ }
+@@ -1638,10 +1664,16 @@
+ static inline int nla_put_sint(struct sk_buff *skb, int attrtype, s64 value)
+ {
+-	s64 tmp64 = value;
+-	s32 tmp32 = value;
+-
+-	if (tmp64 == tmp32)
+-		return nla_put_s32(skb, attrtype, tmp32);
+-	return nla_put(skb, attrtype, sizeof(s64), &tmp64);
++	s32 compact;
++	int i;
++	unsigned char extension = value.octets[3] >= 128 ? 255 : 0;
++
++	if (!k3_nl_header_valid(&value, sizeof(value)))
++		return -EINVAL;
++	for (i = 4; i < 8; i++)
++		if (value.octets[i] != extension)
++			return nla_put(skb, attrtype, sizeof(value), &value);
++	for (i = 0; i < 4; i++)
++		compact.octets[i] = value.octets[i];
++	return nla_put_s32(skb, attrtype, compact);
+ }
+ 
+@@ -1678,5 +1710,12 @@
+ 				unsigned long njiffies, int padattr)
+ {
+-	u64 tmp = jiffies_to_msecs(njiffies);
++	unsigned long ms = jiffies_to_msecs(njiffies);
++	u64 tmp = { 0 };
++	int i;
++
++	for (i = 0; ms; i++) {
++		tmp.octets[i] = ms % 256;
++		ms /= 256;
++	}
+ 
+ 	return nla_put_64bit(skb, attrtype, sizeof(u64), &tmp, padattr);
+@@ -1891,4 +1930,16 @@
+ }
+ 
++/* Copy an unaligned 64-bit attribute into a wire aggregate. As for
++ * nla_memcpy, short values are padded with zero octets on the right. */
++static inline void k3_nla_copy64(unsigned char *dst, const struct nlattr *nla)
++{
++	const unsigned char *src = nla_data(nla);
++	unsigned int size = nla_len(nla);
++	unsigned int i;
++
++	for (i = 0; i < 8; i++)
++		dst[i] = i < size ? src[i] : 0;
++}
++
+ /**
+  * nla_get_u64 - return payload of u64 attribute
+@@ -1899,5 +1950,5 @@
+ 	u64 tmp;
+ 
+-	nla_memcpy(&tmp, nla, sizeof(tmp));
++	k3_nla_copy64(tmp.octets, nla);
+ 
+ 	return tmp;
+@@ -1924,6 +1975,15 @@
+ static inline u64 nla_get_uint(const struct nlattr *nla)
+ {
+-	if (nla_len(nla) == sizeof(u32))
+-		return nla_get_u32(nla);
++	if (nla_len(nla) == sizeof(u32)) {
++		u32 compact = nla_get_u32(nla);
++		u64 value;
++		int i;
++
++		for (i = 0; i < 4; i++)
++			value.octets[i] = compact.octets[i];
++		for (; i < 8; i++)
++			value.octets[i] = 0;
++		return value;
++	}
+ 	return nla_get_u64(nla);
+ }
+@@ -1951,5 +2011,5 @@
+ 	__be64 tmp;
+ 
+-	nla_memcpy(&tmp, nla, sizeof(tmp));
++	k3_nla_copy64(tmp.octets, nla);
+ 
+ 	return tmp;
+@@ -2072,5 +2132,5 @@
+ 	s64 tmp;
+ 
+-	nla_memcpy(&tmp, nla, sizeof(tmp));
++	k3_nla_copy64(tmp.octets, nla);
+ 
+ 	return tmp;
+@@ -2097,6 +2157,15 @@
+ static inline s64 nla_get_sint(const struct nlattr *nla)
+ {
+-	if (nla_len(nla) == sizeof(s32))
+-		return nla_get_s32(nla);
++	if (nla_len(nla) == sizeof(s32)) {
++		s32 compact = nla_get_s32(nla);
++		s64 value;
++		int i;
++
++		for (i = 0; i < 4; i++)
++			value.octets[i] = compact.octets[i];
++		for (; i < 8; i++)
++			value.octets[i] = compact.octets[3] >= 128 ? 255 : 0;
++		return value;
++	}
+ 	return nla_get_s64(nla);
+ }
+@@ -2135,5 +2204,10 @@
+ 	u64 msecs = nla_get_u64(nla);
+ 
+-	return msecs_to_jiffies((unsigned long) msecs);
++	unsigned long ms = 0;
++	int i;
++
++	for (i = 7; i >= 0; i--)
++		ms = ms * 256UL + k3_octet(msecs.octets[i]);
++	return msecs_to_jiffies(ms);
+ }
+ 
+@@ -2246,5 +2320,5 @@
+ static inline struct nlattr *nla_nest_start(struct sk_buff *skb, int attrtype)
+ {
+-	return nla_nest_start_noflag(skb, attrtype | NLA_F_NESTED);
++	return nla_nest_start_noflag(skb, k3_nla_with_flag(attrtype, NLA_F_NESTED));
+ }
+ 
+@@ -2261,5 +2335,9 @@
+ static inline int nla_nest_end(struct sk_buff *skb, struct nlattr *start)
+ {
+-	start->nla_len = skb_tail_pointer(skb) - (unsigned char *)start;
++	unsigned long len = skb_tail_pointer(skb) - (unsigned char *)start;
++
++	if (len > 65535)
++		return -EMSGSIZE;
++	start->nla_len = k3_nl_encode16(len);
+ 	return skb->len;
+ }
+@@ -2439,5 +2517,5 @@
+ static inline bool nla_is_last(const struct nlattr *nla, int rem)
+ {
+-	return nla->nla_len == rem;
++	return k3_nla_length(nla) == rem;
+ }
+ 
