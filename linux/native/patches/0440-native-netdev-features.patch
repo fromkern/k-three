@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/netdev_features.h
++++ b/include/linux/netdev_features.h
+@@ -10,5 +10,7 @@
+ #include <asm/byteorder.h>
+ 
++#ifndef __K3_NATIVE_T27__
+ typedef u64 netdev_features_t;
++#endif
+ 
+ enum {
+@@ -102,5 +104,10 @@
+ 
+ /* copy'n'paste compression ;) */
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_net_features.h>
++#define __NETIF_F_BIT(bit) k3_net_feature(bit)
++#else
+ #define __NETIF_F_BIT(bit)	((netdev_features_t)1 << (bit))
++#endif
+ #define __NETIF_F(name)		__NETIF_F_BIT(NETIF_F_##name##_BIT)
+ 
+@@ -169,4 +176,5 @@
+ /* Finds the next feature with the highest number of the range of start-1 till 0.
+  */
++#ifndef __K3_NATIVE_T27__
+ static inline int find_next_netdev_feature(u64 feature, unsigned long start)
+ {
+@@ -178,4 +186,5 @@
+ 	return fls64(feature) - 1;
+ }
++#endif
+ 
+ /* This goes for the MSB to the LSB through the set feature bits,
+@@ -193,11 +202,20 @@
+ 
+ /* remember that ((t)1 << t_BITS) is undefined in C99 */
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_ETHTOOL_BITS k3_net_without(k3_net_range(0, NETDEV_FEATURE_COUNT), \
++	NETIF_F_NEVER_CHANGE)
++#else
+ #define NETIF_F_ETHTOOL_BITS	((__NETIF_F_BIT(NETDEV_FEATURE_COUNT - 1) | \
+ 		(__NETIF_F_BIT(NETDEV_FEATURE_COUNT - 1) - 1)) & \
+ 		~NETIF_F_NEVER_CHANGE)
++#endif
+ 
+ /* Segmentation offload feature mask */
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_GSO_MASK k3_net_range(NETIF_F_GSO_SHIFT, NETIF_F_GSO_LAST + 1)
++#else
+ #define NETIF_F_GSO_MASK	(__NETIF_F_BIT(NETIF_F_GSO_LAST + 1) - \
+ 		__NETIF_F_BIT(NETIF_F_GSO_SHIFT))
++#endif
+ 
+ /* List of IP checksum features. Note that NETIF_F_HW_CSUM should not be
+@@ -205,14 +223,29 @@
+  * this would be contradictory
+  */
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_CSUM_MASK k3_net_union(NETIF_F_IP_CSUM, k3_net_union(NETIF_F_IPV6_CSUM, \
++	NETIF_F_HW_CSUM))
++#else
+ #define NETIF_F_CSUM_MASK	(NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | \
+ 				 NETIF_F_HW_CSUM)
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_ALL_TSO k3_net_union(k3_net_union(NETIF_F_TSO, NETIF_F_TSO6), \
++	k3_net_union(NETIF_F_TSO_ECN, NETIF_F_TSO_MANGLEID))
++#else
+ #define NETIF_F_ALL_TSO 	(NETIF_F_TSO | NETIF_F_TSO6 | \
+ 				 NETIF_F_TSO_ECN | NETIF_F_TSO_MANGLEID)
++#endif
+ 
+ /* List of features with software fallbacks. */
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_GSO_SOFTWARE k3_net_union(k3_net_union(NETIF_F_ALL_TSO, NETIF_F_GSO_ACCECN), \
++	k3_net_union(NETIF_F_GSO_SCTP, k3_net_union(NETIF_F_GSO_UDP_L4, NETIF_F_GSO_FRAGLIST)))
++#else
+ #define NETIF_F_GSO_SOFTWARE	(NETIF_F_ALL_TSO | \
+ 				 NETIF_F_GSO_ACCECN | NETIF_F_GSO_SCTP | \
+ 				 NETIF_F_GSO_UDP_L4 | NETIF_F_GSO_FRAGLIST)
++#endif
+ 
+ /*
+@@ -220,7 +253,13 @@
+  * for all in netdev_increment_features.
+  */
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_ONE_FOR_ALL k3_net_union(k3_net_union(NETIF_F_GSO_SOFTWARE, \
++	k3_net_union(NETIF_F_GSO_ROBUST, NETIF_F_SG)), k3_net_union(NETIF_F_HIGHDMA, \
++	k3_net_union(NETIF_F_FRAGLIST, NETIF_F_VLAN_CHALLENGED)))
++#else
+ #define NETIF_F_ONE_FOR_ALL	(NETIF_F_GSO_SOFTWARE | NETIF_F_GSO_ROBUST | \
+ 				 NETIF_F_SG | NETIF_F_HIGHDMA |		\
+ 				 NETIF_F_FRAGLIST | NETIF_F_VLAN_CHALLENGED)
++#endif
+ 
+ /*
+@@ -228,5 +267,9 @@
+  * for all in netdev_increment_features.
+  */
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_ALL_FOR_ALL k3_net_union(NETIF_F_NOCACHE_COPY, NETIF_F_FSO)
++#else
+ #define NETIF_F_ALL_FOR_ALL	(NETIF_F_NOCACHE_COPY | NETIF_F_FSO)
++#endif
+ 
+ /*
+@@ -237,9 +280,23 @@
+ 
+ /* changeable features with no special hardware requirements */
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_SOFT_FEATURES k3_net_union(NETIF_F_GSO, NETIF_F_GRO)
++#else
+ #define NETIF_F_SOFT_FEATURES	(NETIF_F_GSO | NETIF_F_GRO)
++#endif
+ 
+ /* Changeable features with no special hardware requirements that defaults to off. */
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_SOFT_FEATURES_OFF k3_net_union(NETIF_F_GRO_FRAGLIST, NETIF_F_GRO_UDP_FWD)
++#else
+ #define NETIF_F_SOFT_FEATURES_OFF	(NETIF_F_GRO_FRAGLIST | NETIF_F_GRO_UDP_FWD)
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_VLAN_FEATURES k3_net_union(k3_net_union(NETIF_F_HW_VLAN_CTAG_FILTER, \
++	k3_net_union(NETIF_F_HW_VLAN_CTAG_RX, NETIF_F_HW_VLAN_CTAG_TX)), \
++	k3_net_union(NETIF_F_HW_VLAN_STAG_FILTER, k3_net_union(NETIF_F_HW_VLAN_STAG_RX, \
++	NETIF_F_HW_VLAN_STAG_TX)))
++#else
+ #define NETIF_F_VLAN_FEATURES	(NETIF_F_HW_VLAN_CTAG_FILTER | \
+ 				 NETIF_F_HW_VLAN_CTAG_RX | \
+@@ -248,5 +305,11 @@
+ 				 NETIF_F_HW_VLAN_STAG_RX | \
+ 				 NETIF_F_HW_VLAN_STAG_TX)
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define NETIF_F_GSO_ENCAP_ALL k3_net_union(k3_net_union(NETIF_F_GSO_GRE, \
++	k3_net_union(NETIF_F_GSO_GRE_CSUM, NETIF_F_GSO_IPXIP4)), k3_net_union(NETIF_F_GSO_IPXIP6, \
++	k3_net_union(NETIF_F_GSO_UDP_TUNNEL, NETIF_F_GSO_UDP_TUNNEL_CSUM)))
++#else
+ #define NETIF_F_GSO_ENCAP_ALL	(NETIF_F_GSO_GRE |			\
+ 				 NETIF_F_GSO_GRE_CSUM |			\
+@@ -255,20 +318,42 @@
+ 				 NETIF_F_GSO_UDP_TUNNEL |		\
+ 				 NETIF_F_GSO_UDP_TUNNEL_CSUM)
++#endif
+ 
+ /* virtual device features */
++#ifdef __K3_NATIVE_T27__
++#define MASTER_UPPER_DEV_VLAN_FEATURES k3_net_union(k3_net_union(NETIF_F_HW_CSUM, \
++	k3_net_union(NETIF_F_SG, NETIF_F_FRAGLIST)), k3_net_union(k3_net_union(NETIF_F_GSO_SOFTWARE, \
++	NETIF_F_GSO_ENCAP_ALL), k3_net_union(NETIF_F_HIGHDMA, NETIF_F_LRO)))
++#else
+ #define MASTER_UPPER_DEV_VLAN_FEATURES	 (NETIF_F_HW_CSUM | NETIF_F_SG | \
+ 					  NETIF_F_FRAGLIST | NETIF_F_GSO_SOFTWARE | \
+ 					  NETIF_F_GSO_ENCAP_ALL | \
+ 					  NETIF_F_HIGHDMA | NETIF_F_LRO)
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define MASTER_UPPER_DEV_ENC_FEATURES k3_net_union(k3_net_union(NETIF_F_HW_CSUM, NETIF_F_SG), \
++	k3_net_union(NETIF_F_RXCSUM, k3_net_union(NETIF_F_GSO_SOFTWARE, NETIF_F_GSO_PARTIAL)))
++#else
+ #define MASTER_UPPER_DEV_ENC_FEATURES	 (NETIF_F_HW_CSUM | NETIF_F_SG | \
+ 					  NETIF_F_RXCSUM | NETIF_F_GSO_SOFTWARE | \
+ 					  NETIF_F_GSO_PARTIAL)
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define MASTER_UPPER_DEV_MPLS_FEATURES k3_net_union(NETIF_F_HW_CSUM, k3_net_union(NETIF_F_SG, \
++	NETIF_F_GSO_SOFTWARE))
++#else
+ #define MASTER_UPPER_DEV_MPLS_FEATURES	 (NETIF_F_HW_CSUM | NETIF_F_SG | \
+ 					  NETIF_F_GSO_SOFTWARE)
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++#define MASTER_UPPER_DEV_XFRM_FEATURES k3_net_union(NETIF_F_HW_ESP, \
++	k3_net_union(NETIF_F_HW_ESP_TX_CSUM, NETIF_F_GSO_ESP))
++#else
+ #define MASTER_UPPER_DEV_XFRM_FEATURES	 (NETIF_F_HW_ESP | NETIF_F_HW_ESP_TX_CSUM | \
+ 					  NETIF_F_GSO_ESP)
++#endif
+ 
+ #define MASTER_UPPER_DEV_GSO_PARTIAL_FEATURES (NETIF_F_GSO_ESP)
+@@ -276,6 +361,11 @@
+ static inline netdev_features_t netdev_base_features(netdev_features_t features)
+ {
++#ifdef __K3_NATIVE_T27__
++	features = k3_net_without(features, NETIF_F_ONE_FOR_ALL);
++	features = k3_net_union(features, NETIF_F_ALL_FOR_ALL);
++#else
+ 	features &= ~NETIF_F_ONE_FOR_ALL;
+ 	features |= NETIF_F_ALL_FOR_ALL;
++#endif
+ 	return features;
+ }

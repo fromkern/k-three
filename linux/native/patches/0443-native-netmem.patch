@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/netmem.h
++++ b/include/net/netmem.h
+@@ -61,8 +61,25 @@
+ DECLARE_STATIC_KEY_FALSE(page_pool_mem_providers);
+ 
++#ifdef __K3_NATIVE_T27__
++#if !defined(CONFIG_FLATMEM) || defined(CONFIG_MEMORY_HOTPLUG)
++#error K3 untagged netmem requires a fixed FLATMEM descriptor array
++#endif
++/* All live struct page objects reside in mem_map; a separately allocated
++ * net_iov cannot overlap that array. Keep every native pointer trit and
++ * preserve the page-backed skb_frag_t / bio_vec layout contract. */
++static inline bool k3_netmem_is_iov(unsigned long addr, unsigned long base,
++				    unsigned long count)
++{
++	unsigned long delta = addr - base;
++
++	return addr && (delta / sizeof(struct page) >= count ||
++			delta % sizeof(struct page));
++}
++#else
+ /*  We overload the LSB of the struct page pointer to indicate whether it's
+  *  a page or net_iov.
+  */
+ #define NET_IOV 0x01UL
++#endif
+ 
+ enum net_iov_type {
+@@ -72,5 +89,9 @@
+ 	/* Force size to unsigned long to make the NET_IOV_ASSERTS below pass.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	NET_IOV_MAX = LONG_MAX
++#else
+ 	NET_IOV_MAX = ULONG_MAX
++#endif
+ };
+ 
+@@ -172,5 +193,10 @@
+ static inline bool netmem_is_net_iov(const netmem_ref netmem)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_netmem_is_iov((__force unsigned long)netmem,
++			       (unsigned long)mem_map, max_mapnr);
++#else
+ 	return (__force unsigned long)netmem & NET_IOV;
++#endif
+ }
+ 
+@@ -202,6 +228,10 @@
+ {
+ 	if (netmem_is_net_iov(netmem))
++#ifdef __K3_NATIVE_T27__
++		return (struct net_iov *)(__force unsigned long)netmem;
++#else
+ 		return (struct net_iov *)((__force unsigned long)netmem &
+ 					  ~NET_IOV);
++#endif
+ 
+ 	DEBUG_NET_WARN_ON_ONCE(true);
+@@ -211,5 +241,9 @@
+ static inline netmem_ref net_iov_to_netmem(struct net_iov *niov)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (__force netmem_ref)(unsigned long)niov;
++#else
+ 	return (__force netmem_ref)((unsigned long)niov | NET_IOV);
++#endif
+ }
+ 
+@@ -283,5 +317,9 @@
+ static inline struct net_iov *__netmem_clear_lsb(netmem_ref netmem)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (struct net_iov *)(__force unsigned long)netmem;
++#else
+ 	return (struct net_iov *)((__force unsigned long)netmem & ~NET_IOV);
++#endif
+ }
+ 
+--- a/include/trace/events/page_pool.h
++++ b/include/trace/events/page_pool.h
+@@ -11,4 +11,10 @@
+ #include <trace/events/mmflags.h>
+ #include <net/page_pool/types.h>
++
++#ifdef __K3_NATIVE_T27__
++#define trace_net_iov(n) ((unsigned long)netmem_is_net_iov((__force netmem_ref)(n)))
++#else
++#define trace_net_iov(n) ((n) & NET_IOV)
++#endif
+ 
+ TRACE_EVENT(page_pool_release,
+@@ -63,5 +69,5 @@
+ 	TP_printk("page_pool=%p netmem=%p is_net_iov=%lu pfn=0x%lx release=%u",
+ 		  __entry->pool, (void *)__entry->netmem,
+-		  __entry->netmem & NET_IOV, __entry->pfn, __entry->release)
++		  trace_net_iov(__entry->netmem), __entry->pfn, __entry->release)
+ );
+ 
+@@ -89,5 +95,5 @@
+ 	TP_printk("page_pool=%p netmem=%p is_net_iov=%lu, pfn=0x%lx hold=%u",
+ 		  __entry->pool, (void *)__entry->netmem,
+-		  __entry->netmem & NET_IOV, __entry->pfn, __entry->hold)
++		  trace_net_iov(__entry->netmem), __entry->pfn, __entry->hold)
+ );
+ 

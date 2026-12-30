@@ -42,7 +42,15 @@ def main():
         report['source_strategy']='read-only upstream links; isolated include/init/scripts/lib, fork/kthread and RNG provider sources, native arch overlay'
         for path in upstream.iterdir():
             if path.name in ('.git','.config','arch'):continue
-            if path.name=='drivers':
+            if path.name=='net' and args.config=='network_defconfig':
+                (source/'net').mkdir()
+                for item in path.iterdir():
+                    target=source/'net'/item.name
+                    if item.name in ('core','ipv4'):
+                        shutil.copytree(item,target,symlinks=True)
+                    else:
+                        target.symlink_to(item,target_is_directory=item.is_dir())
+            elif path.name=='drivers':
                 # Copy patch targets locally. Never write
                 # through the original upstream drivers symlink.
                 (source/'drivers').mkdir()
@@ -112,6 +120,10 @@ def main():
                 '0437-native-link-headers.patch',
                 '0438-native-sockptr.patch',
                 '0439-native-cacheline-groups.patch',
+                '0440-native-netdev-features.patch',
+                '0441-native-dst-count.patch',
+                '0442-native-flow-keys.patch',
+                '0443-native-netmem.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

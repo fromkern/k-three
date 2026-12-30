@@ -62,20 +62,22 @@ def build(work):
     options = set((out / ".config").read_text().splitlines())
     if not {"CONFIG_NET=y", "CONFIG_INET=y", "CONFIG_GENERIC_CSUM=y"} <= options:
         raise ValueError("missing Linux IPv4 or generic checksum support")
-    unit = source / "arch/k3/lib/k3-net-wire.c"
-    if unit.resolve() != unit or unit.is_symlink():
-        raise ValueError("expected a private architecture directory")
-    shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
-    objects = ["arch/k3/lib/k3-net-wire.o", "lib/checksum.o"]
+    objects = []
+    for name in ("k3-net-wire", "k3-net-metadata"):
+        unit = source / "arch/k3/lib" / (name + ".c")
+        if unit.resolve() != unit or unit.is_symlink():
+            raise ValueError("expected a private architecture directory")
+        shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
+        objects.append(f"arch/k3/lib/{name}.o")
+    objects.append("lib/checksum.o")
     run("make", "-C", source, f"O={out}", "ARCH=k3", f"CC={ROOT}/tools/k3-linux-cc",
         f"LD={ROOT}/tools/k3-linux-ld", *objects)
     return [out / target for target in objects]
 
 
-def execute(objects, tmp):
+def execute(objects, tmp, test, packets):
     entry, start = tmp / "entry.s", tmp / "entry.o"
-    entry.write_text(".global _start\n.extern fn_k3_net_wire\n"
-                     "_start: call fn_k3_net_wire\nhalt\n")
+    entry.write_text(f".global _start\n.extern fn_{test}\n_start: call fn_{test}\nhalt\n")
     run(ASM, "-r", entry, "-o", start)
     image, symbols = tmp / "wire.k3b", tmp / "wire.json"
     for base in (1000000, (3 ** 27 - 1) // 2 + 1000):
@@ -87,11 +89,11 @@ def execute(objects, tmp):
             if line not in dump:
                 raise AssertionError(dump[:140] + dump[-100:])
         memory = {int(k): int(v) for k, v in re.findall(r"mem\[(\d+)\] = (-?\d+)", dump)}
-        for name, expected in expected_packets().items():
+        for name, expected in packets.items():
             actual = bytes(memory.get(exports[name] + i, 0) for i in range(len(expected)))
             if actual != expected:
                 raise AssertionError(f"{name}: {actual.hex()} != {expected.hex()}")
-        print(f"base {base}: IPv4/ICMP and TCP memory match the wire oracle")
+        print(f"base {base}: {test} passed")
 
 
 if __name__ == "__main__":
@@ -99,4 +101,6 @@ if __name__ == "__main__":
     parser.add_argument("--workdir", required=True, type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="k3-net-wire-") as directory:
-        execute(build(args.workdir.resolve()), Path(directory))
+        wire, metadata, csum = build(args.workdir.resolve())
+        execute([wire, csum], Path(directory), "k3_net_wire", expected_packets())
+        execute([metadata], Path(directory), "k3_net_metadata", {})

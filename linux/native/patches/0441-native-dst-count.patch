@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/dst_ops.h
++++ b/include/net/dst_ops.h
+@@ -46,10 +46,22 @@
+ static inline int dst_entries_get_fast(struct dst_ops *dst)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 n = percpu_counter_read_positive(&dst->pcpuc_entries);
++
++	return n.low;
++#else
+ 	return percpu_counter_read_positive(&dst->pcpuc_entries);
++#endif
+ }
+ 
+ static inline int dst_entries_get_slow(struct dst_ops *dst)
+ {
++#ifdef __K3_NATIVE_T27__
++	__k3_s54 n = percpu_counter_sum_positive(&dst->pcpuc_entries);
++
++	return n.low;
++#else
+ 	return percpu_counter_sum_positive(&dst->pcpuc_entries);
++#endif
+ }
+ 
+@@ -57,5 +69,9 @@
+ static inline void dst_entries_add(struct dst_ops *dst, int val)
+ {
++#ifdef __K3_NATIVE_T27__
++	percpu_counter_add_batch(&dst->pcpuc_entries, ((__k3_s54){ val, 0 }),
++#else
+ 	percpu_counter_add_batch(&dst->pcpuc_entries, val,
++#endif
+ 				 DST_PERCPU_COUNTER_BATCH);
+ }
+@@ -63,5 +79,9 @@
+ static inline int dst_entries_init(struct dst_ops *dst)
+ {
++#ifdef __K3_NATIVE_T27__
++	return percpu_counter_init(&dst->pcpuc_entries, ((__k3_s54){ 0, 0 }), GFP_KERNEL);
++#else
+ 	return percpu_counter_init(&dst->pcpuc_entries, 0, GFP_KERNEL);
++#endif
+ }
+ 

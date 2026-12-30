@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/net_namespace.h
++++ b/include/net/net_namespace.h
+@@ -42,5 +42,7 @@
+ #include <net/netns/smc.h>
+ #include <net/netns/bpf.h>
++#if !defined(__K3_NATIVE_T27__) || IS_ENABLED(CONFIG_MCTP)
+ #include <net/netns/mctp.h>
++#endif
+ #include <net/net_trackers.h>
+ #include <linux/ns_common.h>
+--- a/include/net/flow_dissector.h
++++ b/include/net/flow_dissector.h
+@@ -4,4 +4,7 @@
+ 
+ #include <linux/types.h>
++#ifdef __K3_NATIVE_T27__
++#include <uapi/asm/k3_net.h>
++#endif
+ #include <linux/in6.h>
+ #include <linux/siphash.h>
+@@ -67,4 +70,7 @@
+ 
+ struct flow_dissector_key_vlan {
++#ifdef __K3_NATIVE_T27__
++	__be16	vlan_tci;
++#else
+ 	union {
+ 		struct {
+@@ -75,4 +81,5 @@
+ 		__be16	vlan_tci;
+ 	};
++#endif
+ 	__be16	vlan_tpid;
+ 	__be16	vlan_eth_type;
+@@ -81,8 +88,12 @@
+ 
+ struct flow_dissector_mpls_lse {
++#ifdef __K3_NATIVE_T27__
++	unsigned int mpls_ttl, mpls_bos, mpls_tc, mpls_label;
++#else
+ 	u32	mpls_ttl:8,
+ 		mpls_bos:1,
+ 		mpls_tc:3,
+ 		mpls_label:20;
++#endif
+ };
+ 
+@@ -90,5 +101,9 @@
+ struct flow_dissector_key_mpls {
+ 	struct flow_dissector_mpls_lse ls[FLOW_DIS_MPLS_MAX]; /* Label Stack */
++#ifdef __K3_NATIVE_T27__
++	unsigned int used_lses; /* Boolean trits */
++#else
+ 	u8 used_lses; /* One bit set for each Label Stack Entry in use */
++#endif
+ };
+ 
+@@ -96,5 +111,11 @@
+ 					  int lse_index)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (lse_index < 0 || lse_index >= FLOW_DIS_MPLS_MAX)
++		__builtin_trap();
+ 	mpls->used_lses |= 1 << lse_index;
++#else
++	mpls->used_lses |= 1 << lse_index;
++#endif
+ }
+ 
+@@ -393,5 +414,9 @@
+ 
+ struct flow_dissector {
++#ifdef __K3_NATIVE_T27__
++	unsigned long used_keys[(FLOW_DISSECTOR_KEY_MAX + 26) / 27];
++#else
+ 	unsigned long long  used_keys;
++#endif
+ 		/* each bit represents presence of one key id */
+ 	unsigned short int offset[FLOW_DISSECTOR_KEY_MAX];
+@@ -443,5 +468,9 @@
+ static inline bool flow_keys_have_l4(const struct flow_keys *keys)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(keys->ports.ports) || k3_get_be32(keys->tags.flow_label);
++#else
+ 	return (keys->ports.ports || keys->tags.flow_label);
++#endif
+ }
+ 
+@@ -453,8 +482,31 @@
+ 			   const void *data, int thoff, int hlen);
+ 
++#ifdef __K3_NATIVE_T27__
++static inline void k3_dissector_set_key(struct flow_dissector *fd,
++				       enum flow_dissector_key_id id)
++{
++	if (id < 0 || id >= FLOW_DISSECTOR_KEY_MAX)
++		__builtin_trap();
++	fd->used_keys[id / 27] |= 1 << (id % 27);
++}
++
++/* As in the upstream dissector, record the VID and priority, not DEI. */
++static inline void k3_dissector_set_vlan(struct flow_dissector_key_vlan *key,
++					unsigned int tci)
++{
++	key->vlan_tci = k3_put_be16(tci / 8192 * 8192 + tci % 4096);
++}
++#endif
++
+ static inline bool dissector_uses_key(const struct flow_dissector *flow_dissector,
+ 				      enum flow_dissector_key_id key_id)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (key_id < 0 || key_id >= FLOW_DISSECTOR_KEY_MAX)
++		return false;
++	return (flow_dissector->used_keys[key_id / 27] & (1 << (key_id % 27))) != 0;
++#else
+ 	return flow_dissector->used_keys & (1ULL << key_id);
++#endif
+ }
+ 
+--- a/net/core/flow_dissector.c
++++ b/net/core/flow_dissector.c
+@@ -41,5 +41,9 @@
+ 			      enum flow_dissector_key_id key_id)
+ {
++#ifdef __K3_NATIVE_T27__
++	k3_dissector_set_key(flow_dissector, key_id);
++#else
+ 	flow_dissector->used_keys |= (1ULL << key_id);
++#endif
+ }
+ 
+@@ -1351,4 +1355,8 @@
+ 							     target_container);
+ 
++#ifdef __K3_NATIVE_T27__
++			k3_dissector_set_vlan(key_vlan, vlan ?
++				k3_get_be16(vlan->h_vlan_TCI) : skb_vlan_tag_get(skb));
++#else
+ 			if (!vlan) {
+ 				key_vlan->vlan_id = skb_vlan_tag_get_id(skb);
+@@ -1361,4 +1369,5 @@
+ 					 VLAN_PRIO_MASK) >> VLAN_PRIO_SHIFT;
+ 			}
++#endif
+ 			key_vlan->vlan_tpid = saved_vlan_tpid;
+ 			key_vlan->vlan_eth_type = proto;
