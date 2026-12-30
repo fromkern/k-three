@@ -1,0 +1,398 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/dim.h
++++ b/include/linux/dim.h
+@@ -30,13 +30,29 @@
+  * We consider 10% difference as significant.
+  */
+-#define IS_SIGNIFICANT_DIFF(val, ref) \
+-	((ref) && (((100UL * abs((val) - (ref))) / (ref)) > 10))
+-
+-/*
+- * Calculate the gap between two values.
+- * Take wrap-around and variable size into consideration.
+- */
+-#define BIT_GAP(bits, end, start) ((((end) - (start)) + BIT_ULL(bits)) \
+-		& (BIT_ULL(bits) - 1))
++static inline bool k3_dim_significant(unsigned long value, unsigned long ref)
++{
++	unsigned long diff = value > ref ? value - ref : ref - value;
++
++	/* floor(100 * diff / ref) > 10, without overflowing a word. */
++	return ref && diff >= 11 * (ref / 100) + (11 * (ref % 100) + 99) / 100;
++}
++#define IS_SIGNIFICANT_DIFF(val, ref) k3_dim_significant((val), (ref))
++
++/* Hardware sample windows are 16-bit events and 32-bit counters.
++ * The driver's cumulative counts are native 54-trit values. */
++#define DIM_EVENT_PERIOD 65536UL
++#define DIM_COUNT_PERIOD 4294967296UL
++static inline unsigned long k3_dim_gap(unsigned long end, unsigned long start,
++				       unsigned long period)
++{
++	return end >= start ? end - start : period - start + end;
++}
++
++static inline unsigned long k3_dim_count(__k3_u54 value)
++{
++	if (!value.high)
++		return value.low % DIM_COUNT_PERIOD;
++	return k3_u54_div_word(&value, DIM_COUNT_PERIOD);
++}
+ 
+ /**
+@@ -51,8 +67,8 @@
+  */
+ struct dim_cq_moder {
+-	u16 usec;
+-	u16 pkts;
+-	u16 comps;
+-	u8 cq_period_mode;
++	unsigned int usec;
++	unsigned int pkts;
++	unsigned int comps;
++	unsigned char cq_period_mode;
+ 	struct rcu_head rcu;
+ };
+@@ -79,8 +95,8 @@
+  */
+ struct dim_irq_moder {
+-	u8 profile_flags;
+-	u8 coal_flags;
+-	u8 dim_rx_mode;
+-	u8 dim_tx_mode;
++	unsigned char profile_flags;
++	unsigned char coal_flags;
++	unsigned char dim_rx_mode;
++	unsigned char dim_tx_mode;
+ 	struct dim_cq_moder __rcu *rx_profile;
+ 	struct dim_cq_moder __rcu *tx_profile;
+@@ -101,8 +117,8 @@
+ struct dim_sample {
+ 	ktime_t time;
+-	u32 pkt_ctr;
+-	u32 byte_ctr;
+-	u16 event_ctr;
+-	u32 comp_ctr;
++	unsigned long pkt_ctr;
++	unsigned long byte_ctr;
++	unsigned int event_ctr;
++	unsigned long comp_ctr;
+ };
+ 
+@@ -118,9 +134,9 @@
+  */
+ struct dim_stats {
+-	int ppms; /* packets per msec */
+-	int bpms; /* bytes per msec */
+-	int epms; /* events per msec */
+-	int cpms; /* completions per msec */
+-	int cpe_ratio; /* ratio of completions to events */
++	unsigned long ppms; /* packets per msec */
++	unsigned long bpms; /* bytes per msec */
++	unsigned long epms; /* events per msec */
++	unsigned long cpms; /* completions per msec */
++	unsigned long cpe_ratio; /* ratio of completions to events */
+ };
+ 
+@@ -143,5 +159,5 @@
+  */
+ struct dim {
+-	u8 state;
++	unsigned char state;
+ 	struct dim_stats prev_stats;
+ 	struct dim_sample start_sample;
+@@ -149,10 +165,10 @@
+ 	struct work_struct work;
+ 	void *priv;
+-	u8 profile_ix;
+-	u8 mode;
+-	u8 tune_state;
+-	u8 steps_right;
+-	u8 steps_left;
+-	u8 tired;
++	unsigned char profile_ix;
++	unsigned char mode;
++	unsigned char tune_state;
++	unsigned char steps_right;
++	unsigned char steps_left;
++	unsigned char tired;
+ };
+ 
+@@ -246,6 +262,6 @@
+  * Return: 0 on success or a negative error code.
+  */
+-int net_dim_init_irq_moder(struct net_device *dev, u8 profile_flags,
+-			   u8 coal_flags, u8 rx_mode, u8 tx_mode,
++int net_dim_init_irq_moder(struct net_device *dev, unsigned char profile_flags,
++			   unsigned char coal_flags, unsigned char rx_mode, unsigned char tx_mode,
+ 			   void (*rx_dim_work)(struct work_struct *work),
+ 			   void (*tx_dim_work)(struct work_struct *work));
+@@ -296,5 +312,5 @@
+  * @rx_mode: target rx cq mode
+  */
+-void net_dim_set_rx_mode(struct net_device *dev, u8 rx_mode);
++void net_dim_set_rx_mode(struct net_device *dev, unsigned char rx_mode);
+ 
+ /**
+@@ -303,5 +319,5 @@
+  * @tx_mode: target tx cq mode
+  */
+-void net_dim_set_tx_mode(struct net_device *dev, u8 tx_mode);
++void net_dim_set_tx_mode(struct net_device *dev, unsigned char tx_mode);
+ 
+ /**
+@@ -364,10 +380,10 @@
+  */
+ static inline void
+-dim_update_sample(u16 event_ctr, u64 packets, u64 bytes, struct dim_sample *s)
++dim_update_sample(unsigned int event_ctr, __k3_u54 packets, __k3_u54 bytes, struct dim_sample *s)
+ {
+ 	s->time	     = ktime_get();
+-	s->pkt_ctr   = packets;
+-	s->byte_ctr  = bytes;
+-	s->event_ctr = event_ctr;
++	s->pkt_ctr   = k3_dim_count(packets);
++	s->byte_ctr  = k3_dim_count(bytes);
++	s->event_ctr = event_ctr % DIM_EVENT_PERIOD;
+ }
+ 
+@@ -382,9 +398,9 @@
+  */
+ static inline void
+-dim_update_sample_with_comps(u16 event_ctr, u64 packets, u64 bytes, u64 comps,
++dim_update_sample_with_comps(unsigned int event_ctr, __k3_u54 packets, __k3_u54 bytes, __k3_u54 comps,
+ 			     struct dim_sample *s)
+ {
+ 	dim_update_sample(event_ctr, packets, bytes, s);
+-	s->comp_ctr = comps;
++	s->comp_ctr = k3_dim_count(comps);
+ }
+ 
+@@ -396,5 +412,5 @@
+  *	@ix: Profile index
+  */
+-struct dim_cq_moder net_dim_get_rx_moderation(u8 cq_period_mode, int ix);
++struct dim_cq_moder net_dim_get_rx_moderation(unsigned char cq_period_mode, int ix);
+ 
+ /**
+@@ -402,5 +418,5 @@
+  *	@cq_period_mode: CQ period mode
+  */
+-struct dim_cq_moder net_dim_get_def_rx_moderation(u8 cq_period_mode);
++struct dim_cq_moder net_dim_get_def_rx_moderation(unsigned char cq_period_mode);
+ 
+ /**
+@@ -409,5 +425,5 @@
+  *	@ix: Profile index
+  */
+-struct dim_cq_moder net_dim_get_tx_moderation(u8 cq_period_mode, int ix);
++struct dim_cq_moder net_dim_get_tx_moderation(unsigned char cq_period_mode, int ix);
+ 
+ /**
+@@ -415,5 +431,5 @@
+  *	@cq_period_mode: CQ period mode
+  */
+-struct dim_cq_moder net_dim_get_def_tx_moderation(u8 cq_period_mode);
++struct dim_cq_moder net_dim_get_def_tx_moderation(unsigned char cq_period_mode);
+ 
+ /**
+@@ -447,5 +463,5 @@
+  * moderation level.
+  */
+-void rdma_dim(struct dim *dim, u64 completions);
++void rdma_dim(struct dim *dim, __k3_u54 completions);
+ 
+ #endif /* DIM_H */
+--- a/lib/dim/dim.c
++++ b/lib/dim/dim.c
+@@ -55,29 +55,41 @@
+ EXPORT_SYMBOL(dim_park_tired);
+ 
++/* At most (2^32 - 1) * 1000, within unsigned T27. Use quotient
++ * and remainder for ceiling division so a long interval cannot wrap. */
++static unsigned long k3_dim_rate(unsigned long count, const __k3_u54 *us)
++{
++	unsigned long scaled = count * USEC_PER_MSEC;
++
++	if (us->high)
++		return scaled != 0;
++	return scaled / us->low + (scaled % us->low != 0);
++}
++
+ bool dim_calc_stats(const struct dim_sample *start,
+ 		    const struct dim_sample *end,
+ 		    struct dim_stats *curr_stats)
+ {
+-	/* u32 holds up to 71 minutes, should be enough */
+-	u32 delta_us = ktime_us_delta(end->time, start->time);
+-	u32 npkts = BIT_GAP(BITS_PER_TYPE(u32), end->pkt_ctr, start->pkt_ctr);
+-	u32 nbytes = BIT_GAP(BITS_PER_TYPE(u32), end->byte_ctr,
+-			     start->byte_ctr);
+-	u32 ncomps = BIT_GAP(BITS_PER_TYPE(u32), end->comp_ctr,
+-			     start->comp_ctr);
++	ktime_t elapsed;
++	__k3_u54 us;
++	unsigned long npkts, nbytes, ncomps, cpms, epms;
+ 
+-	if (!delta_us)
++	if (!k3_ktime_sub(&end->time, &start->time, &elapsed) ||
++	    k3_s54_magnitude(&elapsed, &us))
++		return false;
++	if (us.high)
++		k3_u54_div_word(&us, NSEC_PER_USEC);
++	else
++		us.low /= NSEC_PER_USEC;
++	if (!us.low && !us.high)
+ 		return false;
+ 
+-	curr_stats->ppms = DIV_ROUND_UP(npkts * USEC_PER_MSEC, delta_us);
+-	curr_stats->bpms = DIV_ROUND_UP(nbytes * USEC_PER_MSEC, delta_us);
+-	curr_stats->epms = DIV_ROUND_UP(DIM_NEVENTS * USEC_PER_MSEC,
+-					delta_us);
+-	curr_stats->cpms = DIV_ROUND_UP(ncomps * USEC_PER_MSEC, delta_us);
+-	if (curr_stats->epms != 0)
+-		curr_stats->cpe_ratio = DIV_ROUND_DOWN_ULL(
+-			curr_stats->cpms * 100, curr_stats->epms);
+-	else
+-		curr_stats->cpe_ratio = 0;
++	npkts = k3_dim_gap(end->pkt_ctr, start->pkt_ctr, DIM_COUNT_PERIOD);
++	nbytes = k3_dim_gap(end->byte_ctr, start->byte_ctr, DIM_COUNT_PERIOD);
++	ncomps = k3_dim_gap(end->comp_ctr, start->comp_ctr, DIM_COUNT_PERIOD);
++	curr_stats->ppms = k3_dim_rate(npkts, &us);
++	curr_stats->bpms = k3_dim_rate(nbytes, &us);
++	curr_stats->epms = epms = k3_dim_rate(DIM_NEVENTS, &us);
++	curr_stats->cpms = cpms = k3_dim_rate(ncomps, &us);
++	curr_stats->cpe_ratio = (cpms / epms) * 100 + (cpms % epms) * 100 / epms;
+ 
+ 	return true;
+--- a/lib/dim/net_dim.c
++++ b/lib/dim/net_dim.c
+@@ -58,5 +58,5 @@
+ 
+ struct dim_cq_moder
+-net_dim_get_rx_moderation(u8 cq_period_mode, int ix)
++net_dim_get_rx_moderation(unsigned char cq_period_mode, int ix)
+ {
+ 	struct dim_cq_moder cq_moder = rx_profile[cq_period_mode][ix];
+@@ -68,7 +68,7 @@
+ 
+ struct dim_cq_moder
+-net_dim_get_def_rx_moderation(u8 cq_period_mode)
+-{
+-	u8 profile_ix = cq_period_mode == DIM_CQ_PERIOD_MODE_START_FROM_CQE ?
++net_dim_get_def_rx_moderation(unsigned char cq_period_mode)
++{
++	unsigned char profile_ix = cq_period_mode == DIM_CQ_PERIOD_MODE_START_FROM_CQE ?
+ 			NET_DIM_DEF_PROFILE_CQE : NET_DIM_DEF_PROFILE_EQE;
+ 
+@@ -78,5 +78,5 @@
+ 
+ struct dim_cq_moder
+-net_dim_get_tx_moderation(u8 cq_period_mode, int ix)
++net_dim_get_tx_moderation(unsigned char cq_period_mode, int ix)
+ {
+ 	struct dim_cq_moder cq_moder = tx_profile[cq_period_mode][ix];
+@@ -88,7 +88,7 @@
+ 
+ struct dim_cq_moder
+-net_dim_get_def_tx_moderation(u8 cq_period_mode)
+-{
+-	u8 profile_ix = cq_period_mode == DIM_CQ_PERIOD_MODE_START_FROM_CQE ?
++net_dim_get_def_tx_moderation(unsigned char cq_period_mode)
++{
++	unsigned char profile_ix = cq_period_mode == DIM_CQ_PERIOD_MODE_START_FROM_CQE ?
+ 			NET_DIM_DEF_PROFILE_CQE : NET_DIM_DEF_PROFILE_EQE;
+ 
+@@ -97,6 +97,6 @@
+ EXPORT_SYMBOL(net_dim_get_def_tx_moderation);
+ 
+-int net_dim_init_irq_moder(struct net_device *dev, u8 profile_flags,
+-			   u8 coal_flags, u8 rx_mode, u8 tx_mode,
++int net_dim_init_irq_moder(struct net_device *dev, unsigned char profile_flags,
++			   unsigned char coal_flags, unsigned char rx_mode, unsigned char tx_mode,
+ 			   void (*rx_dim_work)(struct work_struct *work),
+ 			   void (*tx_dim_work)(struct work_struct *work))
+@@ -222,5 +222,5 @@
+ EXPORT_SYMBOL(net_dim_get_tx_irq_moder);
+ 
+-void net_dim_set_rx_mode(struct net_device *dev, u8 rx_mode)
++void net_dim_set_rx_mode(struct net_device *dev, unsigned char rx_mode)
+ {
+ 	WRITE_ONCE(dev->irq_moder->dim_rx_mode, rx_mode);
+@@ -228,5 +228,5 @@
+ EXPORT_SYMBOL(net_dim_set_rx_mode);
+ 
+-void net_dim_set_tx_mode(struct net_device *dev, u8 tx_mode)
++void net_dim_set_tx_mode(struct net_device *dev, unsigned char tx_mode)
+ {
+ 	WRITE_ONCE(dev->irq_moder->dim_tx_mode, tx_mode);
+@@ -351,11 +351,10 @@
+ {
+ 	struct dim_stats curr_stats;
+-	u16 nevents;
++	unsigned int nevents;
+ 
+ 	switch (dim->state) {
+ 	case DIM_MEASURE_IN_PROGRESS:
+-		nevents = BIT_GAP(BITS_PER_TYPE(u16),
+-				  end_sample->event_ctr,
+-				  dim->start_sample.event_ctr);
++		nevents = k3_dim_gap(end_sample->event_ctr,
++				    dim->start_sample.event_ctr, DIM_EVENT_PERIOD);
+ 		if (nevents < DIM_NEVENTS)
+ 			break;
+@@ -369,6 +368,8 @@
+ 		fallthrough;
+ 	case DIM_START_MEASURE:
+-		dim_update_sample(end_sample->event_ctr, end_sample->pkt_ctr,
+-				  end_sample->byte_ctr, &dim->start_sample);
++		dim_update_sample(end_sample->event_ctr,
++				  (__k3_u54){ end_sample->pkt_ctr, 0 },
++				  (__k3_u54){ end_sample->byte_ctr, 0 },
++				  &dim->start_sample);
+ 		dim->state = DIM_MEASURE_IN_PROGRESS;
+ 		break;
+--- a/lib/dim/rdma_dim.c
++++ b/lib/dim/rdma_dim.c
+@@ -45,5 +45,5 @@
+ {
+ 	int prev_ix = dim->profile_ix;
+-	u8 state = dim->tune_state;
++	unsigned char state = dim->tune_state;
+ 	int stats_res;
+ 	int step_res;
+@@ -74,17 +74,21 @@
+ }
+ 
+-void rdma_dim(struct dim *dim, u64 completions)
++void rdma_dim(struct dim *dim, __k3_u54 completions)
+ {
+ 	struct dim_sample *curr_sample = &dim->measuring_sample;
+ 	struct dim_stats curr_stats;
+-	u32 nevents;
++	unsigned long nevents;
++	__k3_u54 zero = { 0 };
++	__k3_u54 total = { (curr_sample->comp_ctr + k3_dim_count(completions)) %
++			   DIM_COUNT_PERIOD, 0 };
+ 
+-	dim_update_sample_with_comps(curr_sample->event_ctr + 1, 0, 0,
+-				     curr_sample->comp_ctr + completions,
++	dim_update_sample_with_comps(curr_sample->event_ctr + 1, zero, zero,
++				     total,
+ 				     &dim->measuring_sample);
+ 
+ 	switch (dim->state) {
+ 	case DIM_MEASURE_IN_PROGRESS:
+-		nevents = curr_sample->event_ctr - dim->start_sample.event_ctr;
++		nevents = k3_dim_gap(curr_sample->event_ctr,
++				      dim->start_sample.event_ctr, DIM_EVENT_PERIOD);
+ 		if (nevents < DIM_NEVENTS)
+ 			break;
+@@ -99,6 +103,5 @@
+ 	case DIM_START_MEASURE:
+ 		dim->state = DIM_MEASURE_IN_PROGRESS;
+-		dim_update_sample_with_comps(curr_sample->event_ctr, 0, 0,
+-					     curr_sample->comp_ctr,
++		dim_update_sample_with_comps(curr_sample->event_ctr, zero, zero, total,
+ 					     &dim->start_sample);
+ 		break;
