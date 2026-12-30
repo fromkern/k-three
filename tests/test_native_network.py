@@ -72,13 +72,14 @@ def build(work):
                  "k3-net-discovery", "k3-net-route", "k3-net-ipv4", "k3-net-buckets",
                  "k3-net-udp", "k3-net-ping", "k3-net-fields", "k3-net-sha2", "k3-net-xdp",
                  "k3-net-inet", "k3-net-ecn",
-                 "k3-net-selectors"):
+                 "k3-net-selectors", "k3-net-sockflags"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
     objects.extend(["drivers/net/loopback.o", "net/ipv4/protocol.o", "net/ipv4/ping.o",
+                    "net/socket.o",
                     "lib/kobject_uevent.o", "lib/crypto/sha256.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
@@ -140,6 +141,22 @@ def check_network_objects(objects):
             raise AssertionError(f"missing ICMP datagram relocation {edge}")
     print("ping.o socket callbacks and IPv4 data path relocations verified")
 
+    def check_path(unit, names, refs):
+        obj = read_object(objects[unit])
+        missing = set(names) - {s["name"] for s in obj["symbols"]}
+        if missing:
+            raise AssertionError(f"{unit}.o missing definitions {sorted(missing)}")
+        edges = {(r["type"], r["symbol"]) for r in obj["relocations"]}
+        if not set(refs) <= edges:
+            raise AssertionError(f"{unit}.o missing relocations {sorted(set(refs) - edges)}")
+        print(f"{unit}.o definitions and relocations verified")
+
+    check_path("socket", ("fn_sys_socket", "fn_sys_sendto", "fn_sys_recvfrom",
+                          "fn_sock_init", "g_socket_file_ops"),
+               (("WRAP27", "fn_sock_init"), ("ABS27", "g_socket_file_ops"),
+                ("REL17", "fn_sock_create"), ("REL17", "fn_fd_install"),
+                ("REL17", "fn_sock_sendmsg_nosec"), ("REL17", "fn_sock_recvmsg")))
+
 
 def execute(objects, tmp, test, packets, *, vm_args=()):
     entry, start = tmp / "entry.s", tmp / "entry.o"
@@ -197,6 +214,7 @@ if __name__ == "__main__":
         execute([objects["k3-net-xdp"]], tmp, "k3_net_xdp", {})
         execute([objects["k3-net-selectors"], objects["bitmap_native"],
                  objects["preempt"], objects["bitops"], *atomic], tmp, "k3_net_selectors", {})
+        execute([objects["k3-net-sockflags"], objects["wire_bits"]], tmp, "k3_net_sockflags", {})
         execute([objects["k3-net-inet"], objects["alloc_math"], *atomic], tmp, "k3_net_inet", {})
         execute([objects["k3-net-ecn"], objects["checksum"], objects["wire_bits"]],
                 tmp, "k3_net_ecn", {})

@@ -196,6 +196,7 @@ def main():
                 '0510-native-inet-buckets.patch',
                 '0511-native-ip-ecn.patch',
                 '0512-native-xfrm-selectors.patch',
+                '0513-native-socket-flags.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

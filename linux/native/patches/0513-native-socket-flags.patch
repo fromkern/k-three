@@ -1,0 +1,873 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/net/socket.c
++++ b/net/socket.c
+@@ -108,8 +108,10 @@
+ #include <net/busy_poll.h>
+ #include <linux/errqueue.h>
+-#include <linux/ptp_clock_kernel.h>
++#include <linux/ptp_vclock.h>
+ #include <trace/events/sock.h>
+ 
+ #include "core/dev.h"
++#include <asm/k3_socket_flags.h>
++#include <asm/k3_blake2s.h>
+ 
+ #ifdef CONFIG_NET_RX_BUSY_POLL
+@@ -482,5 +484,5 @@
+ 
+ 	file = alloc_file_pseudo(SOCK_INODE(sock), sock_mnt, dname,
+-				O_RDWR | (flags & O_NONBLOCK),
++				O_RDWR + (k3_abi_has(flags, O_NONBLOCK) ? O_NONBLOCK : 0),
+ 				&socket_file_ops);
+ 	if (IS_ERR(file)) {
+@@ -489,5 +491,5 @@
+ 	}
+ 
+-	file->f_mode |= FMODE_NOWAIT;
++	file->f_mode = k3_fmode_join(file->f_mode, FMODE_NOWAIT);
+ 	sock->file = file;
+ 	file->private_data = sock;
+@@ -812,5 +814,5 @@
+ static bool skb_is_swtx_tstamp(const struct sk_buff *skb, int false_tstamp)
+ {
+-	return skb->tstamp && !false_tstamp && skb_is_err_queue(skb);
++	return k3_sock_timestamped(skb->tstamp) && !false_tstamp && skb_is_err_queue(skb);
+ }
+ 
+@@ -853,7 +855,7 @@
+ 		rcu_read_unlock();
+ 	}
+-	ts_pktinfo.if_index = if_index;
+-
+-	ts_pktinfo.pkt_length = skb->len - skb_mac_offset(skb);
++	ts_pktinfo.if_index = k3_sock_cmsg32(if_index);
++
++	ts_pktinfo.pkt_length = k3_sock_cmsg32(skb->len - skb_mac_offset(skb));
+ 	put_cmsg(msg, SOL_SOCKET, SCM_TIMESTAMPING_PKTINFO,
+ 		 sizeof(ts_pktinfo), &ts_pktinfo);
+@@ -863,16 +865,16 @@
+ {
+ 	const struct sock_exterr_skb *serr = SKB_EXT_ERR(skb);
+-	u32 tsflags = READ_ONCE(sk->sk_tsflags);
+-
+-	if (serr->ee.ee_errno != ENOMSG ||
+-	   serr->ee.ee_origin != SO_EE_ORIGIN_TIMESTAMPING)
++	unsigned int tsflags = READ_ONCE(sk->sk_tsflags);
++
++	if (k3_b2_load((const u8 *)&serr->ee.ee_errno) != ENOMSG ||
++	   k3_octet(serr->ee.ee_origin.octets[0]) != SO_EE_ORIGIN_TIMESTAMPING)
+ 		return false;
+ 
+ 	/* software time stamp available and wanted */
+-	if ((tsflags & SOF_TIMESTAMPING_SOFTWARE) && skb->tstamp)
++	if ((tsflags & SOF_TIMESTAMPING_SOFTWARE) && k3_sock_timestamped(skb->tstamp))
+ 		return true;
+ 	/* hardware time stamps available and wanted */
+ 	return (tsflags & SOF_TIMESTAMPING_RAW_HARDWARE) &&
+-		skb_hwtstamps(skb)->hwtstamp;
++		k3_sock_timestamped(skb_hwtstamps(skb)->hwtstamp);
+ }
+ 
+@@ -880,10 +882,10 @@
+ 			  struct timespec64 *ts)
+ {
+-	u32 tsflags = READ_ONCE(sk->sk_tsflags);
++	unsigned int tsflags = READ_ONCE(sk->sk_tsflags);
+ 	ktime_t hwtstamp;
+ 	int if_index = 0;
+ 
+ 	if ((tsflags & SOF_TIMESTAMPING_SOFTWARE) &&
+-	    ktime_to_timespec64_cond(skb->tstamp, ts))
++	    k3_ktime_to_timespec64_cond(&skb->tstamp, ts))
+ 		return SOF_TIMESTAMPING_TX_SOFTWARE;
+ 
+@@ -900,5 +902,5 @@
+ 		hwtstamp = ptp_convert_timestamp(&hwtstamp,
+ 						READ_ONCE(sk->sk_bind_phc));
+-	if (!ktime_to_timespec64_cond(hwtstamp, ts))
++	if (!k3_ktime_to_timespec64_cond(&hwtstamp, ts))
+ 		return -ENOENT;
+ 
+@@ -920,9 +922,9 @@
+ 	int if_index;
+ 	ktime_t hwtstamp;
+-	u32 tsflags;
++	unsigned int tsflags;
+ 
+ 	/* Race occurred between timestamp enabling and packet
+ 	   receiving.  Fill in the current time for now. */
+-	if (need_software_tstamp && skb->tstamp == 0) {
++	if (need_software_tstamp && !k3_sock_timestamped(skb->tstamp)) {
+ 		__net_timestamp(skb);
+ 		false_tstamp = 1;
+@@ -967,5 +969,5 @@
+ 	      skb_is_err_queue(skb) ||
+ 	      !(tsflags & SOF_TIMESTAMPING_OPT_RX_FILTER))) &&
+-	    ktime_to_timespec64_cond(skb->tstamp, tss.ts + 0))
++	    k3_ktime_to_timespec64_cond(&skb->tstamp, tss.ts + 0))
+ 		empty = 0;
+ 	if (shhwtstamps &&
+@@ -985,5 +987,5 @@
+ 							 READ_ONCE(sk->sk_bind_phc));
+ 
+-		if (ktime_to_timespec64_cond(hwtstamp, tss.ts + 2)) {
++		if (k3_ktime_to_timespec64_cond(&hwtstamp, tss.ts + 2)) {
+ 			empty = 0;
+ 
+@@ -1028,7 +1030,10 @@
+ 				   struct sk_buff *skb)
+ {
+-	if (sock_flag(sk, SOCK_RXQ_OVFL) && skb && SOCK_SKB_CB(skb)->dropcount)
++	if (sock_flag(sk, SOCK_RXQ_OVFL) && skb && SOCK_SKB_CB(skb)->dropcount) {
++		__u32 drops = k3_sock_cmsg32(SOCK_SKB_CB(skb)->dropcount);
++
+ 		put_cmsg(msg, SOL_SOCKET, SO_RXQ_OVFL,
+-			sizeof(__u32), &SOCK_SKB_CB(skb)->dropcount);
++			sizeof(drops), &drops);
++	}
+ }
+ 
+@@ -1038,5 +1043,5 @@
+ 	if (sock_flag(sk, SOCK_RCVMARK) && skb) {
+ 		/* We must use a bounce buffer for CONFIG_HARDENED_USERCOPY=y */
+-		__u32 mark = skb->mark;
++		__u32 mark = k3_sock_cmsg32(skb->mark);
+ 
+ 		put_cmsg(msg, SOL_SOCKET, SO_MARK, sizeof(__u32), &mark);
+@@ -1048,5 +1053,5 @@
+ {
+ 	if (sock_flag(sk, SOCK_RCVPRIORITY) && skb) {
+-		__u32 priority = skb->priority;
++		__u32 priority = k3_sock_cmsg32(skb->priority);
+ 
+ 		put_cmsg(msg, SOL_SOCKET, SO_PRIORITY, sizeof(__u32), &priority);
+@@ -1160,8 +1165,8 @@
+ 	ssize_t res;
+ 
+-	if (file->f_flags & O_NONBLOCK || (iocb->ki_flags & IOCB_NOWAIT))
++	if (k3_abi_has(file->f_flags, O_NONBLOCK) || (iocb->ki_flags & IOCB_NOWAIT))
+ 		msg.msg_flags = MSG_DONTWAIT;
+ 
+-	if (iocb->ki_pos != 0)
++	if (iocb->ki_pos.low || iocb->ki_pos.high)
+ 		return -ESPIPE;
+ 
+@@ -1182,15 +1187,15 @@
+ 	ssize_t res;
+ 
+-	if (iocb->ki_pos != 0)
++	if (iocb->ki_pos.low || iocb->ki_pos.high)
+ 		return -ESPIPE;
+ 
+-	if (file->f_flags & O_NONBLOCK || (iocb->ki_flags & IOCB_NOWAIT))
++	if (k3_abi_has(file->f_flags, O_NONBLOCK) || (iocb->ki_flags & IOCB_NOWAIT))
+ 		msg.msg_flags = MSG_DONTWAIT;
+ 
+ 	if (sock->type == SOCK_SEQPACKET)
+-		msg.msg_flags |= MSG_EOR;
++		msg.msg_flags = k3_abi_enable(msg.msg_flags, MSG_EOR);
+ 
+ 	if (iocb->ki_flags & IOCB_NOSIGNAL)
+-		msg.msg_flags |= MSG_NOSIGNAL;
++		msg.msg_flags = k3_abi_enable(msg.msg_flags, MSG_NOSIGNAL);
+ 
+ 	res = __sock_sendmsg(sock, &msg);
+@@ -1689,13 +1694,7 @@
+ 	int retval;
+ 
+-	/* Check the SOCK_* constants for consistency.  */
+-	BUILD_BUG_ON(SOCK_CLOEXEC != O_CLOEXEC);
+-	BUILD_BUG_ON((SOCK_MAX | SOCK_TYPE_MASK) != SOCK_TYPE_MASK);
+-	BUILD_BUG_ON(SOCK_CLOEXEC & SOCK_TYPE_MASK);
+-	BUILD_BUG_ON(SOCK_NONBLOCK & SOCK_TYPE_MASK);
+-
+-	if ((type & ~SOCK_TYPE_MASK) & ~(SOCK_CLOEXEC | SOCK_NONBLOCK))
++	if (!k3_sock_valid_flags(k3_sock_flags(type)))
+ 		return ERR_PTR(-EINVAL);
+-	type &= SOCK_TYPE_MASK;
++	type %= SOCK_TYPE_MASK + 1;
+ 
+ 	retval = sock_create(family, type, protocol, &sock);
+@@ -1715,7 +1714,5 @@
+ 		return ERR_CAST(sock);
+ 
+-	flags = type & ~SOCK_TYPE_MASK;
+-	if (SOCK_NONBLOCK != O_NONBLOCK && (flags & SOCK_NONBLOCK))
+-		flags = (flags & ~SOCK_NONBLOCK) | O_NONBLOCK;
++	flags = k3_sock_flags(type);
+ 
+ 	return sock_alloc_file(sock, flags, NULL);
+@@ -1732,4 +1729,5 @@
+  */
+ 
++int update_socket_protocol(int family, int type, int protocol);
+ __bpf_hook_start();
+ 
+@@ -1751,9 +1749,7 @@
+ 		return PTR_ERR(sock);
+ 
+-	flags = type & ~SOCK_TYPE_MASK;
+-	if (SOCK_NONBLOCK != O_NONBLOCK && (flags & SOCK_NONBLOCK))
+-		flags = (flags & ~SOCK_NONBLOCK) | O_NONBLOCK;
+-
+-	return sock_map_fd(sock, flags & (O_CLOEXEC | O_NONBLOCK));
++	flags = k3_sock_flags(type);
++
++	return sock_map_fd(sock, flags);
+ }
+ 
+@@ -1774,11 +1770,9 @@
+ 	int flags;
+ 
+-	flags = type & ~SOCK_TYPE_MASK;
+-	if (flags & ~(SOCK_CLOEXEC | SOCK_NONBLOCK))
++	flags = k3_sock_flags(type);
++	if (!k3_sock_valid_flags(flags))
+ 		return -EINVAL;
+-	type &= SOCK_TYPE_MASK;
+-
+-	if (SOCK_NONBLOCK != O_NONBLOCK && (flags & SOCK_NONBLOCK))
+-		flags = (flags & ~SOCK_NONBLOCK) | O_NONBLOCK;
++	type %= SOCK_TYPE_MASK + 1;
++
+ 
+ 	/*
+@@ -1986,5 +1980,5 @@
+ 		goto out_fd;
+ 
+-	arg->flags |= sock->file->f_flags;
++	arg->flags = k3_sock_merge_flags(arg->flags, sock->file->f_flags);
+ 	err = ops->accept(sock, newsock, arg);
+ 	if (err < 0)
+@@ -2017,9 +2011,7 @@
+ 	int newfd;
+ 
+-	if (flags & ~(SOCK_CLOEXEC | SOCK_NONBLOCK))
++	if (!k3_sock_valid_flags(flags))
+ 		return -EINVAL;
+ 
+-	if (SOCK_NONBLOCK != O_NONBLOCK && (flags & SOCK_NONBLOCK))
+-		flags = (flags & ~SOCK_NONBLOCK) | O_NONBLOCK;
+ 
+ 	newfd = get_unused_fd_flags(flags);
+@@ -2102,5 +2094,5 @@
+ 
+ 	err = READ_ONCE(sock->ops)->connect(sock, (struct sockaddr *)address,
+-				addrlen, sock->file->f_flags | file_flags);
++				addrlen, k3_sock_merge_flags(sock->file->f_flags, file_flags));
+ out:
+ 	return err;
+@@ -2239,7 +2231,7 @@
+ 		msg.msg_namelen = addr_len;
+ 	}
+-	flags &= ~MSG_INTERNAL_SENDMSG_FLAGS;
+-	if (sock->file->f_flags & O_NONBLOCK)
+-		flags |= MSG_DONTWAIT;
++	flags = k3_msg_user_send(flags);
++	if (k3_abi_has(sock->file->f_flags, O_NONBLOCK))
++		flags = k3_abi_enable(flags, MSG_DONTWAIT);
+ 	msg.msg_flags = flags;
+ 	return __sock_sendmsg(sock, &msg);
+@@ -2291,6 +2283,6 @@
+ 		return -ENOTSOCK;
+ 
+-	if (sock->file->f_flags & O_NONBLOCK)
+-		flags |= MSG_DONTWAIT;
++	if (k3_abi_has(sock->file->f_flags, O_NONBLOCK))
++		flags = k3_abi_enable(flags, MSG_DONTWAIT);
+ 	err = sock_recvmsg(sock, &msg, flags);
+ 
+@@ -2496,5 +2488,9 @@
+  * fields which are the same type (int / unsigned) on our platforms.
+  */
+-#define COMPAT_MSG(msg, member)	((MSG_CMSG_COMPAT & flags) ? &msg##_compat->member : &msg->member)
++#ifdef CONFIG_COMPAT
++#define COMPAT_MSG(msg, member)	((k3_msg_has(flags, MSG_CMSG_COMPAT)) ? &msg##_compat->member : &msg->member)
++#else
++#define COMPAT_MSG(msg, member) (&(msg)->member)
++#endif
+ #define COMPAT_NAMELEN(msg)	COMPAT_MSG(msg, msg_namelen)
+ #define COMPAT_FLAGS(msg)	COMPAT_MSG(msg, msg_flags)
+@@ -2576,6 +2572,7 @@
+ 			   unsigned int allowed_msghdr_flags)
+ {
+-	unsigned char ctl[sizeof(struct cmsghdr) + 20]
+-				__aligned(sizeof(__kernel_size_t));
++	/* T27 control data and cmsghdr both have one-cell alignment. */
++	BUILD_BUG_ON(__alignof__(struct cmsghdr) != 1);
++	unsigned char ctl[sizeof(struct cmsghdr) + 20];
+ 	/* 20 is size of ipv6_pktinfo */
+ 	unsigned char *ctl_buf = ctl;
+@@ -2587,7 +2584,10 @@
+ 	if (msg_sys->msg_controllen > INT_MAX)
+ 		goto out;
+-	flags |= (msg_sys->msg_flags & allowed_msghdr_flags);
++	/* sendmmsg allows MSG_EOR. Other callers pass no selector. */
++	if (k3_msg_has(msg_sys->msg_flags, allowed_msghdr_flags))
++		flags = k3_abi_enable(flags, allowed_msghdr_flags);
+ 	ctl_len = msg_sys->msg_controllen;
+-	if ((MSG_CMSG_COMPAT & flags) && ctl_len) {
++#ifdef CONFIG_COMPAT
++	if ((k3_msg_has(flags, MSG_CMSG_COMPAT)) && ctl_len) {
+ 		err =
+ 		    cmsghdr_from_user_compat_to_kern(msg_sys, sock->sk, ctl,
+@@ -2597,5 +2597,7 @@
+ 		ctl_buf = msg_sys->msg_control;
+ 		ctl_len = msg_sys->msg_controllen;
+-	} else if (ctl_len) {
++	} else
++#endif
++	if (ctl_len) {
+ 		BUILD_BUG_ON(sizeof(struct cmsghdr) !=
+ 			     CMSG_ALIGN(sizeof(struct cmsghdr)));
+@@ -2611,5 +2613,5 @@
+ 		msg_sys->msg_control_is_user = false;
+ 	}
+-	flags &= ~MSG_INTERNAL_SENDMSG_FLAGS;
++	flags = k3_msg_user_send(flags);
+ 	msg_sys->msg_flags = flags;
+ 
+@@ -2652,10 +2654,13 @@
+ 	int err;
+ 
+-	if (flags & MSG_CMSG_COMPAT) {
++#ifdef CONFIG_COMPAT
++	if (k3_msg_has(flags, MSG_CMSG_COMPAT)) {
+ 		struct compat_msghdr __user *msg_compat;
+ 
+ 		msg_compat = (struct compat_msghdr __user *) umsg;
+ 		err = get_compat_msghdr(msg, msg_compat, NULL, iov);
+-	} else {
++	} else
++#endif
++	{
+ 		err = copy_msghdr_from_user(msg, umsg, NULL, iov);
+ 	}
+@@ -2677,6 +2682,6 @@
+ 	msg_sys->msg_name = &address;
+ 
+-	if (sock->file->f_flags & O_NONBLOCK)
+-		flags |= MSG_DONTWAIT;
++	if (k3_abi_has(sock->file->f_flags, O_NONBLOCK))
++		flags = k3_abi_enable(flags, MSG_DONTWAIT);
+ 
+ 	err = sendmsg_copy_msghdr(msg_sys, msg, flags, &iov);
+@@ -2705,5 +2710,5 @@
+ 	struct socket *sock;
+ 
+-	if (forbid_cmsg_compat && (flags & MSG_CMSG_COMPAT))
++	if (forbid_cmsg_compat && (k3_msg_has(flags, MSG_CMSG_COMPAT)))
+ 		return -EINVAL;
+ 
+@@ -2734,10 +2739,12 @@
+ 	struct socket *sock;
+ 	struct mmsghdr __user *entry;
++#ifdef CONFIG_COMPAT
+ 	struct compat_mmsghdr __user *compat_entry;
++#endif
+ 	struct msghdr msg_sys;
+ 	struct used_address used_address;
+ 	unsigned int oflags = flags;
+ 
+-	if (forbid_cmsg_compat && (flags & MSG_CMSG_COMPAT))
++	if (forbid_cmsg_compat && (k3_msg_has(flags, MSG_CMSG_COMPAT)))
+ 		return -EINVAL;
+ 
+@@ -2757,7 +2764,9 @@
+ 	used_address.name_len = UINT_MAX;
+ 	entry = mmsg;
++#ifdef CONFIG_COMPAT
+ 	compat_entry = (struct compat_mmsghdr __user *)mmsg;
++#endif
+ 	err = 0;
+-	flags |= MSG_BATCH;
++	flags = k3_abi_enable(flags, MSG_BATCH);
+ 
+ 	while (datagrams < vlen) {
+@@ -2765,5 +2774,6 @@
+ 			flags = oflags;
+ 
+-		if (MSG_CMSG_COMPAT & flags) {
++#ifdef CONFIG_COMPAT
++		if (k3_msg_has(flags, MSG_CMSG_COMPAT)) {
+ 			err = ___sys_sendmsg(sock, (struct user_msghdr __user *)compat_entry,
+ 					     &msg_sys, flags, &used_address, MSG_EOR);
+@@ -2772,5 +2782,7 @@
+ 			err = __put_user(err, &compat_entry->msg_len);
+ 			++compat_entry;
+-		} else {
++		} else
++#endif
++		{
+ 			err = ___sys_sendmsg(sock,
+ 					     (struct user_msghdr __user *)entry,
+@@ -2810,10 +2822,13 @@
+ 	ssize_t err;
+ 
+-	if (MSG_CMSG_COMPAT & flags) {
++#ifdef CONFIG_COMPAT
++	if (k3_msg_has(flags, MSG_CMSG_COMPAT)) {
+ 		struct compat_msghdr __user *msg_compat;
+ 
+ 		msg_compat = (struct compat_msghdr __user *) umsg;
+ 		err = get_compat_msghdr(msg, msg_compat, uaddr, iov);
+-	} else {
++	} else
++#endif
++	{
+ 		err = copy_msghdr_from_user(msg, umsg, uaddr, iov);
+ 	}
+@@ -2829,6 +2844,8 @@
+ 			   unsigned int flags, int nosec)
+ {
++#ifdef CONFIG_COMPAT
+ 	struct compat_msghdr __user *msg_compat =
+ 					(struct compat_msghdr __user *) msg;
++#endif
+ 	int __user *uaddr_len = COMPAT_NAMELEN(msg);
+ 	struct sockaddr_storage addr;
+@@ -2839,5 +2856,5 @@
+ 	msg_sys->msg_name = &addr;
+ 	cmsg_ptr = (unsigned long)msg_sys->msg_control;
+-	msg_sys->msg_flags = flags & (MSG_CMSG_CLOEXEC|MSG_CMSG_COMPAT);
++	msg_sys->msg_flags = k3_msg_recv_control(flags);
+ 
+ 	/* We assume all kernel code knows the size of sockaddr_storage */
+@@ -2860,13 +2877,15 @@
+ 			goto out;
+ 	}
+-	err = __put_user((msg_sys->msg_flags & ~MSG_CMSG_COMPAT),
++	err = __put_user(k3_msg_drop(msg_sys->msg_flags, MSG_CMSG_COMPAT),
+ 			 COMPAT_FLAGS(msg));
+ 	if (err)
+ 		goto out;
+-	if (MSG_CMSG_COMPAT & flags)
++#ifdef CONFIG_COMPAT
++	if (k3_msg_has(flags, MSG_CMSG_COMPAT))
+ 		err = __put_user((unsigned long)msg_sys->msg_control - cmsg_ptr,
+ 				 &msg_compat->msg_controllen);
+ 	else
+-		err = __put_user((unsigned long)msg_sys->msg_control - cmsg_ptr,
++#endif
++	err = __put_user((unsigned long)msg_sys->msg_control - cmsg_ptr,
+ 				 &msg->msg_controllen);
+ 	if (err)
+@@ -2885,6 +2904,6 @@
+ 	ssize_t err;
+ 
+-	if (sock->file->f_flags & O_NONBLOCK)
+-		flags |= MSG_DONTWAIT;
++	if (k3_abi_has(sock->file->f_flags, O_NONBLOCK))
++		flags = k3_abi_enable(flags, MSG_DONTWAIT);
+ 
+ 	err = recvmsg_copy_msghdr(msg_sys, msg, flags, &uaddr, &iov);
+@@ -2914,5 +2933,5 @@
+ 	struct socket *sock;
+ 
+-	if (forbid_cmsg_compat && (flags & MSG_CMSG_COMPAT))
++	if (forbid_cmsg_compat && (k3_msg_has(flags, MSG_CMSG_COMPAT)))
+ 		return -EINVAL;
+ 
+@@ -2945,5 +2964,7 @@
+ 	struct socket *sock;
+ 	struct mmsghdr __user *entry;
++#ifdef CONFIG_COMPAT
+ 	struct compat_mmsghdr __user *compat_entry;
++#endif
+ 	struct msghdr msg_sys;
+ 	struct timespec64 end_time;
+@@ -2965,5 +2986,5 @@
+ 		return -ENOTSOCK;
+ 
+-	if (likely(!(flags & MSG_ERRQUEUE))) {
++	if (likely(!(k3_msg_has(flags, MSG_ERRQUEUE)))) {
+ 		err = sock_error(sock->sk);
+ 		if (err)
+@@ -2972,5 +2993,7 @@
+ 
+ 	entry = mmsg;
++#ifdef CONFIG_COMPAT
+ 	compat_entry = (struct compat_mmsghdr __user *)mmsg;
++#endif
+ 
+ 	while (datagrams < vlen) {
+@@ -2978,7 +3001,8 @@
+ 		 * No need to ask LSM for more than the first datagram.
+ 		 */
+-		if (MSG_CMSG_COMPAT & flags) {
++#ifdef CONFIG_COMPAT
++		if (k3_msg_has(flags, MSG_CMSG_COMPAT)) {
+ 			err = ___sys_recvmsg(sock, (struct user_msghdr __user *)compat_entry,
+-					     &msg_sys, flags & ~MSG_WAITFORONE,
++					     &msg_sys, k3_abi_drop(flags, MSG_WAITFORONE),
+ 					     datagrams);
+ 			if (err < 0)
+@@ -2986,8 +3010,10 @@
+ 			err = __put_user(err, &compat_entry->msg_len);
+ 			++compat_entry;
+-		} else {
++		} else
++#endif
++		{
+ 			err = ___sys_recvmsg(sock,
+ 					     (struct user_msghdr __user *)entry,
+-					     &msg_sys, flags & ~MSG_WAITFORONE,
++					     &msg_sys, k3_abi_drop(flags, MSG_WAITFORONE),
+ 					     datagrams);
+ 			if (err < 0)
+@@ -3002,22 +3028,22 @@
+ 
+ 		/* MSG_WAITFORONE turns on MSG_DONTWAIT after one packet */
+-		if (flags & MSG_WAITFORONE)
+-			flags |= MSG_DONTWAIT;
++		if (k3_msg_has(flags, MSG_WAITFORONE))
++			flags = k3_abi_enable(flags, MSG_DONTWAIT);
+ 
+ 		if (timeout) {
+ 			ktime_get_ts64(&timeout64);
+-			*timeout = timespec64_sub(end_time, timeout64);
+-			if (timeout->tv_sec < 0) {
+-				timeout->tv_sec = timeout->tv_nsec = 0;
++			if (!k3_timespec64_sub(&end_time, &timeout64, timeout) ||
++			    !timespec64_valid(timeout)) {
++				*timeout = (struct timespec64){ 0 };
+ 				break;
+ 			}
+ 
+ 			/* Timeout, return less than vlen datagrams */
+-			if (timeout->tv_nsec == 0 && timeout->tv_sec == 0)
++			if (!timeout->tv_nsec && !timeout->tv_sec.low && !timeout->tv_sec.high)
+ 				break;
+ 		}
+ 
+ 		/* Out of band data, return right away */
+-		if (msg_sys.msg_flags & MSG_OOB)
++		if (k3_msg_has(msg_sys.msg_flags, MSG_OOB))
+ 			break;
+ 		cond_resched();
+@@ -3081,5 +3107,5 @@
+ 		struct __kernel_timespec __user *, timeout)
+ {
+-	if (flags & MSG_CMSG_COMPAT)
++	if (k3_msg_has(flags, MSG_CMSG_COMPAT))
+ 		return -EINVAL;
+ 
+@@ -3092,5 +3118,5 @@
+ 		struct old_timespec32 __user *, timeout)
+ {
+-	if (flags & MSG_CMSG_COMPAT)
++	if (k3_msg_has(flags, MSG_CMSG_COMPAT))
+ 		return -EINVAL;
+ 
+@@ -3731,9 +3757,9 @@
+  */
+ 
+-u32 kernel_sock_ip_overhead(struct sock *sk)
++unsigned int kernel_sock_ip_overhead(struct sock *sk)
+ {
+ 	struct inet_sock *inet;
+ 	struct ip_options_rcu *opt;
+-	u32 overhead = 0;
++	unsigned int overhead = 0;
+ #if IS_ENABLED(CONFIG_IPV6)
+ 	struct ipv6_pinfo *np;
+--- a/include/linux/netdevice.h
++++ b/include/linux/netdevice.h
+@@ -382,5 +382,5 @@
+ 	struct list_head	rx_list;
+ 	u32			rx_count;
+-	u32			cached_napi_id;
++	unsigned int			cached_napi_id;
+ };
+ 
+@@ -389,7 +389,7 @@
+  */
+ struct napi_config {
+-	u64 gro_flush_timeout;
+-	u64 irq_suspend_timeout;
+-	u32 defer_hard_irqs;
++	unsigned long gro_flush_timeout;
++	unsigned long irq_suspend_timeout;
++	unsigned int defer_hard_irqs;
+ 	cpumask_t affinity_mask;
+ #ifdef __K3_NATIVE_T27__
+@@ -415,5 +415,5 @@
+ 	unsigned long		state;
+ 	int			weight;
+-	u32			defer_hard_irqs_count;
++	unsigned int			defer_hard_irqs_count;
+ 	int			(*poll)(struct napi_struct *, int);
+ #ifdef CONFIG_NETPOLL
+@@ -431,7 +431,7 @@
+ 	unsigned long		gro_flush_timeout;
+ 	unsigned long		irq_suspend_timeout;
+-	u32			defer_hard_irqs;
++	unsigned int			defer_hard_irqs;
+ 	/* control-path-only fields follow */
+-	u32			napi_id;
++	unsigned int			napi_id;
+ 	struct list_head	dev_list;
+ 	struct hlist_node	napi_hash_node;
+@@ -2634,5 +2634,5 @@
+ 	unsigned int			napi_defer_hard_irqs;
+ #else
+-	u32			napi_defer_hard_irqs;
++	unsigned int			napi_defer_hard_irqs;
+ #endif
+ 	unsigned long		gro_flush_timeout;
+--- a/include/linux/errqueue.h
++++ b/include/linux/errqueue.h
+@@ -20,8 +20,7 @@
+ 	} header;
+ 	struct sock_extended_err	ee;
+-	u16				addr_offset;
++	unsigned int			addr_offset;
+ 	__be16				port;
+-	u8				opt_stats:1,
+-					unused:7;
++	bool				opt_stats;
+ };
+ 
+--- a/include/linux/ptp_clock_kernel.h
++++ b/include/linux/ptp_clock_kernel.h
+@@ -472,39 +472,5 @@
+ #endif
+ 
+-#if IS_BUILTIN(CONFIG_PTP_1588_CLOCK)
+-/*
+- * These are called by the network core, and don't work if PTP is in
+- * a loadable module.
+- */
+-
+-/**
+- * ptp_get_vclocks_index() - get all vclocks index on pclock, and
+- *                           caller is responsible to free memory
+- *                           of vclock_index
+- *
+- * @pclock_index: phc index of ptp pclock.
+- * @vclock_index: pointer to pointer of vclock index.
+- *
+- * return number of vclocks.
+- */
+-int ptp_get_vclocks_index(int pclock_index, int **vclock_index);
+-
+-/**
+- * ptp_convert_timestamp() - convert timestamp to a ptp vclock time
+- *
+- * @hwtstamp:     timestamp
+- * @vclock_index: phc index of ptp vclock.
+- *
+- * Returns: converted timestamp, or 0 if @hwtstamp is zero or on error.
+- */
+-ktime_t ptp_convert_timestamp(const ktime_t *hwtstamp, int vclock_index);
+-#else
+-static inline int ptp_get_vclocks_index(int pclock_index, int **vclock_index)
+-{ return 0; }
+-static inline ktime_t ptp_convert_timestamp(const ktime_t *hwtstamp,
+-					    int vclock_index)
+-{ return 0; }
+-
+-#endif
++#include <linux/ptp_vclock.h>
+ 
+ static inline void ptp_read_system_prets(struct ptp_system_timestamp *sts)
+--- /dev/null
++++ b/include/linux/ptp_vclock.h
+@@ -0,0 +1,49 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * PTP 1588 clock support
++ *
++ * Copyright (C) 2010 OMICRON electronics GmbH
++ */
++
++#ifndef _LINUX_PTP_VCLOCK_H
++#define _LINUX_PTP_VCLOCK_H
++#include <linux/types.h>
++
++/* The networking API needs no PPS device or hardware clock layout. */
++#if IS_BUILTIN(CONFIG_PTP_1588_CLOCK)
++/*
++ * These are called by the network core, and don't work if PTP is in
++ * a loadable module.
++ */
++
++/**
++ * ptp_get_vclocks_index() - get all vclocks index on pclock, and
++ *                           caller is responsible to free memory
++ *                           of vclock_index
++ *
++ * @pclock_index: phc index of ptp pclock.
++ * @vclock_index: pointer to pointer of vclock index.
++ *
++ * return number of vclocks.
++ */
++int ptp_get_vclocks_index(int pclock_index, int **vclock_index);
++
++/**
++ * ptp_convert_timestamp() - convert timestamp to a ptp vclock time
++ *
++ * @hwtstamp:     timestamp
++ * @vclock_index: phc index of ptp vclock.
++ *
++ * Returns: converted timestamp, or 0 if @hwtstamp is zero or on error.
++ */
++ktime_t ptp_convert_timestamp(const ktime_t *hwtstamp, int vclock_index);
++#else
++static inline int ptp_get_vclocks_index(int pclock_index, int **vclock_index)
++{ return 0; }
++static inline ktime_t ptp_convert_timestamp(const ktime_t *hwtstamp,
++					    int vclock_index)
++{ return (ktime_t){ 0 }; }
++
++#endif
++
++#endif
+--- a/net/core/dev.h
++++ b/net/core/dev.h
+@@ -212,5 +212,5 @@
+  * Return: the per-NAPI value of the defar_hard_irqs field.
+  */
+-static inline u32 napi_get_defer_hard_irqs(const struct napi_struct *n)
++static inline unsigned int napi_get_defer_hard_irqs(const struct napi_struct *n)
+ {
+ 	return READ_ONCE(n->defer_hard_irqs);
+@@ -222,5 +222,5 @@
+  * @defer: the value the field should be set to
+  */
+-static inline void napi_set_defer_hard_irqs(struct napi_struct *n, u32 defer)
++static inline void napi_set_defer_hard_irqs(struct napi_struct *n, unsigned int defer)
+ {
+ 	WRITE_ONCE(n->defer_hard_irqs, defer);
+@@ -233,5 +233,5 @@
+  */
+ static inline void netdev_set_defer_hard_irqs(struct net_device *netdev,
+-					      u32 defer)
++					      unsigned int defer)
+ {
+ 	unsigned int count = max(netdev->num_rx_queues,
+--- a/include/linux/net.h
++++ b/include/linux/net.h
+@@ -363,5 +363,5 @@
+ 
+ /* Routine returns the IP overhead imposed by a (caller-protected) socket. */
+-u32 kernel_sock_ip_overhead(struct sock *sk);
++unsigned int kernel_sock_ip_overhead(struct sock *sk);
+ 
+ #define MODULE_ALIAS_NETPROTO(proto) \
+--- a/include/uapi/linux/sockios.h
++++ b/include/uapi/linux/sockios.h
+@@ -34,10 +34,10 @@
+  */
+ /* Get stamp (timeval) */
+-#define SIOCGSTAMP_NEW	 _IOR(SOCK_IOC_TYPE, 0x06, long long[2])
++#define SIOCGSTAMP_NEW	 _IOR(SOCK_IOC_TYPE, 0x06, __s64[2])
+ /* Get stamp (timespec) */
+-#define SIOCGSTAMPNS_NEW _IOR(SOCK_IOC_TYPE, 0x07, long long[2])
++#define SIOCGSTAMPNS_NEW _IOR(SOCK_IOC_TYPE, 0x07, __s64[2])
+ 
+-#if __BITS_PER_LONG == 64 || (defined(__x86_64__) && defined(__ILP32__))
+-/* on 64-bit and x32, avoid the ?: operator */
++#if defined(__K3_NATIVE_T27__) || __BITS_PER_LONG == 64 || (defined(__x86_64__) && defined(__ILP32__))
++/* T27 timeval and timespec also have two native words. */
+ #define SIOCGSTAMP	SIOCGSTAMP_OLD
+ #define SIOCGSTAMPNS	SIOCGSTAMPNS_OLD
+--- a/net/core/sock.c
++++ b/net/core/sock.c
+@@ -3809,32 +3809,31 @@
+ 	}
+ 	ts = ktime_to_timespec64(sock_read_timestamp(sk));
+-	if (ts.tv_sec == -1)
++	if (!ts.tv_sec.high && ts.tv_sec.low == -1)
+ 		return -ENOENT;
+-	if (ts.tv_sec == 0) {
++	if (!ts.tv_sec.high && !ts.tv_sec.low) {
+ 		ktime_t kt = ktime_get_real();
++
+ 		sock_write_timestamp(sk, kt);
+ 		ts = ktime_to_timespec64(kt);
+ 	}
+-
+ 	if (timeval)
+ 		ts.tv_nsec /= 1000;
+-
+-#ifdef CONFIG_COMPAT_32BIT_TIME
+-	if (time32)
+-		return put_old_timespec32(&ts, userstamp);
+-#endif
+-#ifdef CONFIG_SPARC64
+-	/* beware of padding in sparc64 timeval */
+-	if (timeval && !in_compat_syscall()) {
+-		struct __kernel_old_timeval __user tv = {
+-			.tv_sec = ts.tv_sec,
+-			.tv_usec = ts.tv_nsec,
+-		};
+-		if (copy_to_user(userstamp, &tv, sizeof(tv)))
+-			return -EFAULT;
+-		return 0;
+-	}
+-#endif
+-	return put_timespec64(&ts, userstamp);
++	if (time32) {
++		/* Both legacy structures contain two native words. */
++		struct __kernel_old_timespec stamp = { ts.tv_sec.low, ts.tv_nsec };
++
++		if (ts.tv_sec.high)
++			return -EOVERFLOW;
++		return copy_to_user(userstamp, &stamp, sizeof(stamp)) ? -EFAULT : 0;
++	} else {
++		/* Explicit SIOCGSTAMP[NS]_NEW uses two signed 64-bit fields. */
++		__s64 stamp[2];
++		time64_t fraction = { ts.tv_nsec, 0 };
++
++		if (!k3_time_encode_le64(&ts.tv_sec, &stamp[0]) ||
++		    !k3_time_encode_le64(&fraction, &stamp[1]))
++			return -EOVERFLOW;
++		return copy_to_user(userstamp, stamp, sizeof(stamp)) ? -EFAULT : 0;
++	}
+ }
+ EXPORT_SYMBOL(sock_gettstamp);
+--- a/include/net/busy_poll.h
++++ b/include/net/busy_poll.h
+@@ -46,9 +46,9 @@
+ void napi_busy_loop(unsigned int napi_id,
+ 		    bool (*loop_end)(void *, unsigned long),
+-		    void *loop_end_arg, bool prefer_busy_poll, u16 budget);
++		    void *loop_end_arg, bool prefer_busy_poll, unsigned int budget);
+ 
+ void napi_busy_loop_rcu(unsigned int napi_id,
+ 			bool (*loop_end)(void *, unsigned long),
+-			void *loop_end_arg, bool prefer_busy_poll, u16 budget);
++			void *loop_end_arg, bool prefer_busy_poll, unsigned int budget);
+ 
+ void napi_suspend_irqs(unsigned int napi_id);
+--- a/net/core/dev.c
++++ b/net/core/dev.c
+@@ -6911,5 +6911,5 @@
+ 
+ static void busy_poll_stop(struct napi_struct *napi, void *have_poll_lock,
+-			   unsigned flags, u16 budget)
++			   unsigned flags, unsigned int budget)
+ {
+ 	struct bpf_net_context __bpf_net_ctx, *bpf_net_ctx;
+@@ -6969,5 +6969,5 @@
+ static void __napi_busy_loop(unsigned int napi_id,
+ 		      bool (*loop_end)(void *, unsigned long),
+-		      void *loop_end_arg, unsigned flags, u16 budget)
++		      void *loop_end_arg, unsigned flags, unsigned int budget)
+ {
+ 	unsigned long start_time = loop_end ? busy_loop_current_time() : 0;
+@@ -7053,5 +7053,5 @@
+ void napi_busy_loop_rcu(unsigned int napi_id,
+ 			bool (*loop_end)(void *, unsigned long),
+-			void *loop_end_arg, bool prefer_busy_poll, u16 budget)
++			void *loop_end_arg, bool prefer_busy_poll, unsigned int budget)
+ {
+ 	unsigned flags = NAPI_F_END_ON_RESCHED;
+@@ -7065,5 +7065,5 @@
+ void napi_busy_loop(unsigned int napi_id,
+ 		    bool (*loop_end)(void *, unsigned long),
+-		    void *loop_end_arg, bool prefer_busy_poll, u16 budget)
++		    void *loop_end_arg, bool prefer_busy_poll, unsigned int budget)
+ {
+ 	unsigned flags = prefer_busy_poll ? NAPI_F_PREFER_BUSY_POLL : 0;
