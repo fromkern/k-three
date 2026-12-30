@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -48,5 +48,5 @@
+ #include <linux/pidfs.h>
+ #include <linux/seqlock.h>
+-#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
++#ifndef __K3_NATIVE_T27__
+ #include <net/sock.h>
+ #endif
+--- a/fs/select.c
++++ b/fs/select.c
+@@ -42,5 +42,5 @@
+ #include <linux/freezer.h>
+ #if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET_RX_BUSY_POLL)
+-#include <net/busy_poll.h>
++#include <net/busy_poll_time.h>
+ #endif
+ #ifdef __K3_NATIVE_T27__
+--- a/include/net/busy_poll.h
++++ b/include/net/busy_poll.h
+@@ -18,4 +18,5 @@
+ #include <net/ip.h>
+ #include <net/xdp.h>
++#include <net/busy_poll_time.h>
+ 
+ /*		0 - Reserved to indicate value not set
+@@ -36,11 +37,4 @@
+ struct napi_struct;
+ extern unsigned int sysctl_net_busy_read __read_mostly;
+-extern unsigned int sysctl_net_busy_poll __read_mostly;
+-
+-static inline bool net_busy_loop_on(void)
+-{
+-	return READ_ONCE(sysctl_net_busy_poll);
+-}
+-
+ static inline bool sk_can_busy_loop(const struct sock *sk)
+ {
+@@ -73,29 +67,4 @@
+ 
+ #endif /* CONFIG_NET_RX_BUSY_POLL */
+-
+-static inline unsigned long busy_loop_current_time(void)
+-{
+-#ifdef CONFIG_NET_RX_BUSY_POLL
+-	return (unsigned long)(ktime_get_ns() >> 10);
+-#else
+-	return 0;
+-#endif
+-}
+-
+-/* in poll/select we use the global sysctl_net_ll_poll value */
+-static inline bool busy_loop_timeout(unsigned long start_time)
+-{
+-#ifdef CONFIG_NET_RX_BUSY_POLL
+-	unsigned long bp_usec = READ_ONCE(sysctl_net_busy_poll);
+-
+-	if (bp_usec) {
+-		unsigned long end_time = start_time + bp_usec;
+-		unsigned long now = busy_loop_current_time();
+-
+-		return time_after(now, end_time);
+-	}
+-#endif
+-	return true;
+-}
+ 
+ static inline bool sk_busy_loop_timeout(struct sock *sk,
+--- /dev/null
++++ b/include/net/busy_poll_time.h
+@@ -0,0 +1,68 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * net busy poll support
++ * Copyright(c) 2013 Intel Corporation.
++ *
++ * Author: Eliezer Tamir
++ *
++ * Contact Information:
++ * e1000-devel Mailing List <e1000-devel@lists.sourceforge.net>
++ */
++
++#ifndef _LINUX_NET_BUSY_POLL_TIME_H
++#define _LINUX_NET_BUSY_POLL_TIME_H
++
++#include <linux/jiffies.h>
++#include <linux/ktime.h>
++
++/* poll/select need global busy-poll deadlines without socket internals. */
++#ifdef CONFIG_NET_RX_BUSY_POLL
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_div54.h>
++/* Preserve the upstream 1024 ns tick. Truncate only after wide division. */
++static inline unsigned long k3_busy_poll_ticks(__k3_u54 ns)
++{
++	k3_u54_div_word(&ns, 1024);
++	return ns.low;
++}
++#endif
++
++extern unsigned int sysctl_net_busy_poll __read_mostly;
++
++static inline bool net_busy_loop_on(void)
++{
++	return READ_ONCE(sysctl_net_busy_poll);
++}
++
++#endif
++
++static inline unsigned long busy_loop_current_time(void)
++{
++#ifdef CONFIG_NET_RX_BUSY_POLL
++#ifdef __K3_NATIVE_T27__
++	return k3_busy_poll_ticks(ktime_get_ns());
++#else
++	return (unsigned long)(ktime_get_ns() >> 10);
++#endif
++#else
++	return 0;
++#endif
++}
++
++/* in poll/select we use the global sysctl_net_ll_poll value */
++static inline bool busy_loop_timeout(unsigned long start_time)
++{
++#ifdef CONFIG_NET_RX_BUSY_POLL
++	unsigned long bp_usec = READ_ONCE(sysctl_net_busy_poll);
++
++	if (bp_usec) {
++		unsigned long end_time = start_time + bp_usec;
++		unsigned long now = busy_loop_current_time();
++
++		return time_after(now, end_time);
++	}
++#endif
++	return true;
++}
++
++#endif
+--- a/fs/file.c
++++ b/fs/file.c
+@@ -28,5 +28,7 @@
+ #include <linux/close_range.h>
+ #include <linux/file_ref.h>
+-#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_NET)
++#if defined(__K3_NATIVE_T27__) && defined(CONFIG_NET)
++#include <linux/net.h>
++#elif !defined(__K3_NATIVE_T27__)
+ #include <net/sock.h>
+ #endif
+--- a/include/net/sock.h
++++ b/include/net/sock.h
+@@ -44,4 +44,5 @@
+ #include <linux/bitops.h>
+ #include <linux/lockdep.h>
++#include <linux/net.h>
+ #include <linux/netdevice.h>
+ #include <linux/skbuff.h>	/* struct sk_buff */
+@@ -1042,5 +1043,4 @@
+ }
+ 
+-void __receive_sock(struct file *file);
+ #else
+ 
+--- a/include/linux/net.h
++++ b/include/linux/net.h
+@@ -263,4 +263,7 @@
+ struct socket *sockfd_lookup(int fd, int *err);
+ struct socket *sock_from_file(struct file *file);
++#ifdef CONFIG_NET
++void __receive_sock(struct file *file);
++#endif
+ #define		     sockfd_put(sock) fput(sock->file)
+ int net_ratelimit(void);

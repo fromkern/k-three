@@ -133,6 +133,7 @@ def main():
                 '0450-native-dql-and-prefetch.patch',
                 '0451-native-xmit-state.patch',
                 '0452-native-netdev-stats.patch',
+                '0453-native-global-poll-time.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

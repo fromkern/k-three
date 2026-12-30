@@ -2,6 +2,7 @@
 #include <linux/netdevice.h>
 #include <linux/net.h>
 #include <net/scm.h>
+#include <net/busy_poll_time.h>
 #include <linux/dynamic_queue_limits.h>
 
 /* Drive the actual upstream enqueue path across the last tick. */
@@ -68,5 +69,11 @@ int k3_net_device(void)
     jiffies = 27 * DQL_HIST_LEN + 1;
     dql_queue_stall(&queue);
     if (queue.history[0] != 3 || queue.history[DQL_HIST_LEN - 1]) return 54;
+    /* Use both limbs. (3^27 * 1024) ns wraps to zero poll ticks. */
+    if (k3_busy_poll_ticks((__k3_u54){ 1023, 0 }) ||
+        k3_busy_poll_ticks((__k3_u54){ 1024, 0 }) != 1 ||
+        k3_busy_poll_ticks((__k3_u54){ 0, 1 }) != 7446872543UL ||
+        k3_busy_poll_ticks((__k3_u54){ ULONG_MAX, 1023 }) != ULONG_MAX ||
+        k3_busy_poll_ticks((__k3_u54){ 0, 1024 })) return 55;
     return 0;
 }
