@@ -14,6 +14,22 @@ ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'))
 VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
 
 class NativeTypes(unittest.TestCase):
+    def test_long_sectioned_enum_names_keep_distinct_suffixes(self):
+        source=self.path/'long.c'
+        asm=self.path/'long.s'
+        stem='ETHTOOL_C33_PSE_EXT_SUBSTATE_POWER_NOT_AVAILABLE_PORT_PW_LIMIT_'
+        a,b=stem+'EXCEEDS_CONTROLLER_BUDGET',stem+'EXCEEDS_PORT_BUDGET'
+        source.write_text(f'enum E {{{a}=19,{b}=23}};\n'
+                          f'_Static_assert({a}+{b}==42,"distinct");\n'
+                          f'int read_pair(void){{return {a}+{b};}}\n')
+        cmd=[CC,'--sections','--link-symbols','--no-startup',str(source),'-o',str(asm)]
+        result=self.run_tool(cmd)
+        self.assertEqual(result.returncode,0,result.stderr)
+        source.write_text('enum E {'+'a'*96+'};\n')
+        result=self.run_tool(cmd)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('identifier exceeds',result.stderr)
+
     def test_sectioned_type_indices_survive_large_header(self):
         # The two record tags and one derived pointer per row need over
         # 4096 type descriptors, still within the kernel record budget.

@@ -53,7 +53,8 @@ static FILE *compiler_temporary_file(void)
 #define MAX_VARS 256
 #define MAX_GLOBALS 2048
 #define MAX_FUNCS 64
-#define MAX_IDENT 64
+#define MAX_IDENT 96 /* Includes kernel-only enum names such as ethtool substates. */
+#define K3_PLAIN_IDENT 64
 #define MAX_FUNCTIONS 1024
 #define MAX_ARGS 16 /* r0/r1/r2/r4, followed by native stack words */
 #define K3_MAX_WORDS 6561 /* aggregate/initializer resource cap, not an address limit */
@@ -872,7 +873,8 @@ static void lex_internal(const char *src, const char *basedir, int depth)
 
         if (isalpha((unsigned char)*p) || *p == '_') {
             size_t i = 0;
-            while ((isalnum((unsigned char)*p) || *p == '_') && i < MAX_IDENT - 1) {
+            size_t limit = g_sections ? MAX_IDENT : K3_PLAIN_IDENT;
+            while ((isalnum((unsigned char)*p) || *p == '_') && i < limit - 1) {
                 tok->text[i++] = *p++;
             }
             tok->text[i] = '\0';
