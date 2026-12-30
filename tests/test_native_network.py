@@ -68,7 +68,7 @@ def build(work):
                  "k3-net-socket", "k3-net-program", "k3-net-ether", "k3-net-compat",
                  "k3-net-queue", "k3-net-filter", "k3-net-formats", "k3-net-address",
                  "k3-net-discovery", "k3-net-route", "k3-net-ipv4", "k3-net-buckets",
-                 "k3-net-udp", "k3-net-ping"):
+                 "k3-net-udp", "k3-net-ping", "k3-net-fields"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -78,7 +78,7 @@ def build(work):
                     "lib/kobject_uevent.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
-                    "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
+                    "arch/k3/lib/swab_native.o", "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
                     "arch/k3/lib/atomic_linux.o", "arch/k3/lib/irqflags.o",
                     "arch/k3/lib/div54.o", "arch/k3/lib/preempt.o",
                     "arch/k3/lib/native/atomic.o", "arch/k3/lib/native/control.o"])
@@ -193,6 +193,8 @@ if __name__ == "__main__":
         execute([objects["k3-net-route"]], tmp, "k3_net_route", {})
         execute([objects["k3-net-buckets"]], tmp, "k3_net_buckets", {})
         execute([objects["k3-net-ping"], *atomic], tmp, "k3_net_ping", {})
+        execute([objects["k3-net-fields"], objects["wire_bits"], objects["swab_native"]],
+                tmp, "k3_net_fields", {})
         counters = [objects["math54"], objects["div54"], objects["preempt"],
                     objects["bitops"], *atomic]
         execute([objects["k3-net-queue"], *counters], tmp, "k3_net_queue", {})

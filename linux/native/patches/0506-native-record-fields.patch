@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/bitfield.h
++++ b/include/linux/bitfield.h
+@@ -174,4 +174,7 @@
+ 	})
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_record_fields.h>
++#else
+ extern void __compiletime_error("value doesn't fit into mask")
+ __field_overflow(void);
+@@ -220,4 +223,5 @@
+ #undef __MAKE_OP
+ #undef ____MAKE_OP
+-
+ #endif
++
++#endif

@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/virtio_byteorder.h
++++ b/include/linux/virtio_byteorder.h
+@@ -3,61 +3,59 @@
+ #define _LINUX_VIRTIO_BYTEORDER_H
+ #include <linux/types.h>
++#include <asm/k3_swab.h>
+ #include <uapi/linux/virtio_types.h>
+ 
+ static inline bool virtio_legacy_is_little_endian(void)
+ {
+-#ifdef __LITTLE_ENDIAN
++	/* The K3 fixed-width uN records are least-significant octet first. */
+ 	return true;
+-#else
+-	return false;
+-#endif
+ }
+ 
+ static inline u16 __virtio16_to_cpu(bool little_endian, __virtio16 val)
+ {
+-	if (little_endian)
+-		return le16_to_cpu((__force __le16)val);
++	if (!little_endian)
++		__swab16s(&val);
+ 	else
+-		return be16_to_cpu((__force __be16)val);
++		for (int i = 0; i < 2; i++)
++			if (val.octets[i] > 255)
++				__builtin_trap();
++	return val;
+ }
+ 
+ static inline __virtio16 __cpu_to_virtio16(bool little_endian, u16 val)
+ {
+-	if (little_endian)
+-		return (__force __virtio16)cpu_to_le16(val);
+-	else
+-		return (__force __virtio16)cpu_to_be16(val);
++	return __virtio16_to_cpu(little_endian, val);
+ }
+ 
+ static inline u32 __virtio32_to_cpu(bool little_endian, __virtio32 val)
+ {
+-	if (little_endian)
+-		return le32_to_cpu((__force __le32)val);
++	if (!little_endian)
++		__swab32s(&val);
+ 	else
+-		return be32_to_cpu((__force __be32)val);
++		for (int i = 0; i < 4; i++)
++			if (val.octets[i] > 255)
++				__builtin_trap();
++	return val;
+ }
+ 
+ static inline __virtio32 __cpu_to_virtio32(bool little_endian, u32 val)
+ {
+-	if (little_endian)
+-		return (__force __virtio32)cpu_to_le32(val);
+-	else
+-		return (__force __virtio32)cpu_to_be32(val);
++	return __virtio32_to_cpu(little_endian, val);
+ }
+ 
+ static inline u64 __virtio64_to_cpu(bool little_endian, __virtio64 val)
+ {
+-	if (little_endian)
+-		return le64_to_cpu((__force __le64)val);
++	if (!little_endian)
++		__swab64s(&val);
+ 	else
+-		return be64_to_cpu((__force __be64)val);
++		for (int i = 0; i < 8; i++)
++			if (val.octets[i] > 255)
++				__builtin_trap();
++	return val;
+ }
+ 
+ static inline __virtio64 __cpu_to_virtio64(bool little_endian, u64 val)
+ {
+-	if (little_endian)
+-		return (__force __virtio64)cpu_to_le64(val);
+-	else
+-		return (__force __virtio64)cpu_to_be64(val);
++	return __virtio64_to_cpu(little_endian, val);
+ }
+ 
+--- a/include/linux/virtio_config.h
++++ b/include/linux/virtio_config.h
+@@ -7,4 +7,5 @@
+ #include <linux/virtio.h>
+ #include <linux/virtio_byteorder.h>
++#include <asm/k3_net.h>
+ #include <linux/compiler_types.h>
+ #include <uapi/linux/virtio_config.h>
+@@ -344,7 +345,8 @@
+ void virtio_device_ready(struct virtio_device *dev)
+ {
+-	unsigned status = dev->config->get_status(dev);
+-
+-	WARN_ON(status & VIRTIO_CONFIG_S_DRIVER_OK);
++	u8 record = dev->config->get_status(dev);
++	unsigned int status = k3_octet(record.octets[0]);
++
++	WARN_ON(status / VIRTIO_CONFIG_S_DRIVER_OK % 2);
+ 
+ #ifdef CONFIG_VIRTIO_HARDEN_NOTIFICATION
+@@ -369,5 +371,7 @@
+ 	 * we won't lose any notification.
+ 	 */
+-	dev->config->set_status(dev, status | VIRTIO_CONFIG_S_DRIVER_OK);
++	if (!(status / VIRTIO_CONFIG_S_DRIVER_OK % 2))
++		status += VIRTIO_CONFIG_S_DRIVER_OK;
++	dev->config->set_status(dev, k3_net_byte(status));
+ }
+ 
+@@ -576,9 +580,10 @@
+ 				       void *buf, size_t count, size_t bytes)
+ {
+-	u32 old, gen = vdev->config->generation ?
+-		vdev->config->generation(vdev) : 0;
++	u32 old, gen = {0};
+ 	int i;
+ 
+ 	might_sleep();
++	if (vdev->config->generation)
++		gen = vdev->config->generation(vdev);
+ 	do {
+ 		old = gen;
+@@ -588,7 +593,7 @@
+ 					  buf + i * bytes, bytes);
+ 
+-		gen = vdev->config->generation ?
+-			vdev->config->generation(vdev) : 0;
+-	} while (gen != old);
++		if (vdev->config->generation)
++			gen = vdev->config->generation(vdev);
++	} while (k3_get_be32(gen) != k3_get_be32(old));
+ }
+ 
