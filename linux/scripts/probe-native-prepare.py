@@ -194,6 +194,7 @@ def main():
                 '0508-native-sha2-octets.patch',
                 '0509-native-xdp-frames.patch',
                 '0510-native-inet-buckets.patch',
+                '0511-native-ip-ecn.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

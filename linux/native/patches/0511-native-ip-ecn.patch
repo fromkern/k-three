@@ -1,0 +1,462 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/dsfield.h
++++ b/include/net/dsfield.h
+@@ -12,4 +12,22 @@
+ #include <linux/ipv6.h>
+ #include <asm/byteorder.h>
++#include <net/checksum.h>
++#include <uapi/asm/k3_net.h>
++
++/* DSCP and ECN share one wire octet. Retain the requested old bits
++ * and merge the replacement even if value overlaps the keep mask.
++ */
++static inline unsigned int k3_ds_merge(__u8 field, unsigned int mask,
++				       unsigned int value)
++{
++	unsigned int result = k3_octet(value);
++	unsigned int old = k3_octet(field.octets[0]);
++	unsigned int bit;
++
++	for (bit = 1; bit <= 128; bit *= 2)
++		if (old / bit % 2 && mask / bit % 2 && !(value / bit % 2))
++			result += bit;
++	return result;
++}
+ 
+ 
+@@ -22,30 +40,29 @@
+ static inline __u8 ipv6_get_dsfield(const struct ipv6hdr *ipv6h)
+ {
+-	return ntohs(*(__force const __be16 *)ipv6h) >> 4;
++	return k3_nibbles(k3_low_nibble(ipv6h->version_priority),
++			  k3_high_nibble(ipv6h->flow_lbl[0]));
+ }
+ 
+ 
+-static inline void ipv4_change_dsfield(struct iphdr *iph,__u8 mask,
+-    __u8 value)
++static inline void ipv4_change_dsfield(struct iphdr *iph, unsigned int mask,
++				       unsigned int value)
+ {
+-        __u32 check = ntohs((__force __be16)iph->check);
+-	__u8 dsfield;
++	unsigned int old = k3_octet(iph->tos.octets[0]);
++	unsigned int next = k3_ds_merge(iph->tos, mask, value);
+ 
+-	dsfield = (iph->tos & mask) | value;
+-	check += iph->tos;
+-	if ((check+1) >> 16) check = (check+1) & 0xffff;
+-	check -= dsfield;
+-	check += check >> 16; /* adjust carry */
+-	iph->check = (__force __sum16)htons(check);
+-	iph->tos = dsfield;
++	/* The version/IHL octet is unchanged in the first 16-bit word. */
++	csum_replace2(&iph->check, k3_put_be16(old), k3_put_be16(next));
++	iph->tos = k3_net_byte(next);
+ }
+ 
+ 
+-static inline void ipv6_change_dsfield(struct ipv6hdr *ipv6h,__u8 mask,
+-    __u8 value)
++static inline void ipv6_change_dsfield(struct ipv6hdr *ipv6h, unsigned int mask,
++				       unsigned int value)
+ {
+-	__be16 *p = (__force __be16 *)ipv6h;
++	unsigned int next = k3_ds_merge(ipv6_get_dsfield(ipv6h), mask, value);
+ 
+-	*p = (*p & htons((((u16)mask << 4) | 0xf00f))) | htons((u16)value << 4);
++	ipv6h->version_priority = k3_nibbles(k3_high_nibble(ipv6h->version_priority),
++					    next / 16);
++	ipv6h->flow_lbl[0] = k3_nibbles(next % 16, k3_low_nibble(ipv6h->flow_lbl[0]));
+ }
+ 
+--- a/include/net/inet_ecn.h
++++ b/include/net/inet_ecn.h
+@@ -21,17 +21,22 @@
+ extern int sysctl_tunnel_ecn_log;
+ 
++static inline unsigned int k3_ecn(__u8 field)
++{
++	return k3_octet(field.octets[0]) % 4;
++}
++
+ static inline int INET_ECN_is_ce(__u8 dsfield)
+ {
+-	return (dsfield & INET_ECN_MASK) == INET_ECN_CE;
++	return k3_ecn(dsfield) == INET_ECN_CE;
+ }
+ 
+ static inline int INET_ECN_is_not_ect(__u8 dsfield)
+ {
+-	return (dsfield & INET_ECN_MASK) == INET_ECN_NOT_ECT;
++	return k3_ecn(dsfield) == INET_ECN_NOT_ECT;
+ }
+ 
+ static inline int INET_ECN_is_capable(__u8 dsfield)
+ {
+-	return dsfield & INET_ECN_ECT_0;
++	return k3_ecn(dsfield) / 2 * 2;
+ }
+ 
+@@ -46,8 +51,7 @@
+ static inline __u8 INET_ECN_encapsulate(__u8 outer, __u8 inner)
+ {
+-	outer &= ~INET_ECN_MASK;
+-	outer |= !INET_ECN_is_ce(inner) ? (inner & INET_ECN_MASK) :
+-					  INET_ECN_ECT_0;
+-	return outer;
++	unsigned int ect = INET_ECN_is_ce(inner) ? INET_ECN_ECT_0 : k3_ecn(inner);
++
++	return k3_net_byte(k3_octet(outer.octets[0]) / 4 * 4 + ect);
+ }
+ 
+@@ -55,15 +59,10 @@
+ static inline void __INET_ECN_xmit(struct sock *sk, bool use_ect_1)
+ {
+-	__u8 ect = use_ect_1 ? INET_ECN_ECT_1 : INET_ECN_ECT_0;
+-
+-	/* Mask the complete byte in case the connection alternates between
+-	 * ECT(0) and ECT(1).
+-	 */
+-	inet_sk(sk)->tos &= ~INET_ECN_MASK;
+-	inet_sk(sk)->tos |= ect;
+-	if (inet6_sk(sk)) {
+-		inet6_sk(sk)->tclass &= ~INET_ECN_MASK;
+-		inet6_sk(sk)->tclass |= ect;
+-	}
++	unsigned int ect = use_ect_1 ? INET_ECN_ECT_1 : INET_ECN_ECT_0;
++	struct inet_sock *inet = inet_sk(sk);
++
++	inet->tos = k3_net_byte(k3_octet(inet->tos.octets[0]) / 4 * 4 + ect);
++	if (inet6_sk(sk))
++		inet6_sk(sk)->tclass = inet6_sk(sk)->tclass / 4 * 4 + ect;
+ }
+ 
+@@ -75,43 +74,37 @@
+ static inline void INET_ECN_dontxmit(struct sock *sk)
+ {
+-	inet_sk(sk)->tos &= ~INET_ECN_MASK;
+-	if (inet6_sk(sk) != NULL)
+-		inet6_sk(sk)->tclass &= ~INET_ECN_MASK;
+-}
+-
+-#define IP6_ECN_flow_init(label) do {		\
+-      (label) &= ~htonl(INET_ECN_MASK << 20);	\
+-    } while (0)
+-
+-#define	IP6_ECN_flow_xmit(sk, label) do {				\
+-	if (INET_ECN_is_capable(inet6_sk(sk)->tclass))			\
+-		(label) |= htonl(INET_ECN_ECT_0 << 20);			\
+-    } while (0)
++	struct inet_sock *inet = inet_sk(sk);
++
++	inet->tos = k3_net_byte(k3_octet(inet->tos.octets[0]) / 4 * 4);
++	if (inet6_sk(sk))
++		inet6_sk(sk)->tclass -= inet6_sk(sk)->tclass % 4;
++}
++
++static inline void k3_ecn_flow(__be32 *label, bool xmit)
++{
++	unsigned long n = k3_get_be32(*label);
++	unsigned int ecn = n / 1048576 % 4;
++
++	if (xmit)
++		n += (ecn < 2 ? 2 : 0) * 1048576;
++	else
++		n -= ecn * 1048576;
++	*label = k3_put_be32(n);
++}
++
++#define IP6_ECN_flow_init(label) k3_ecn_flow(&(label), false)
++#define IP6_ECN_flow_xmit(sk, label) do { \
++	if (inet6_sk(sk)->tclass / 2 % 2) \
++		k3_ecn_flow(&(label), true); \
++} while (0)
+ 
+ static inline int IP_ECN_set_ce(struct iphdr *iph)
+ {
+-	u32 ecn = (iph->tos + 1) & INET_ECN_MASK;
+-	__be16 check_add;
+-
+-	/*
+-	 * After the last operation we have (in binary):
+-	 * INET_ECN_NOT_ECT => 01
+-	 * INET_ECN_ECT_1   => 10
+-	 * INET_ECN_ECT_0   => 11
+-	 * INET_ECN_CE      => 00
+-	 */
+-	if (!(ecn & 2))
+-		return !ecn;
+-
+-	/*
+-	 * The following gives us:
+-	 * INET_ECN_ECT_1 => check += htons(0xFFFD)
+-	 * INET_ECN_ECT_0 => check += htons(0xFFFE)
+-	 */
+-	check_add = (__force __be16)((__force u16)htons(0xFFFB) +
+-				     (__force u16)htons(ecn));
+-
+-	iph->check = csum16_add(iph->check, check_add);
+-	iph->tos |= INET_ECN_CE;
++	unsigned int ecn = k3_ecn(iph->tos);
++
++	if (ecn == INET_ECN_NOT_ECT)
++		return 0;
++	if (ecn != INET_ECN_CE)
++		ipv4_change_dsfield(iph, 252, INET_ECN_CE);
+ 	return 1;
+ }
+@@ -119,9 +112,7 @@
+ static inline int IP_ECN_set_ect1(struct iphdr *iph)
+ {
+-	if ((iph->tos & INET_ECN_MASK) != INET_ECN_ECT_0)
+-		return 0;
+-
+-	iph->check = csum16_add(iph->check, htons(0x1));
+-	iph->tos ^= INET_ECN_MASK;
++	if (k3_ecn(iph->tos) != INET_ECN_ECT_0)
++		return 0;
++	ipv4_change_dsfield(iph, 252, INET_ECN_ECT_1);
+ 	return 1;
+ }
+@@ -129,10 +120,10 @@
+ static inline void IP_ECN_clear(struct iphdr *iph)
+ {
+-	iph->tos &= ~INET_ECN_MASK;
++	iph->tos = k3_net_byte(k3_octet(iph->tos.octets[0]) / 4 * 4);
+ }
+ 
+ static inline void ipv4_copy_dscp(unsigned int dscp, struct iphdr *inner)
+ {
+-	dscp &= ~INET_ECN_MASK;
++	dscp -= dscp % 4;
+ 	ipv4_change_dsfield(inner, INET_ECN_MASK, dscp);
+ }
+@@ -154,9 +145,9 @@
+ 
+ 	from = *(__be32 *)iph;
+-	to = from | htonl(INET_ECN_CE << 20);
+-	*(__be32 *)iph = to;
++	ipv6_change_dsfield(iph, 252, INET_ECN_CE);
++	to = *(__be32 *)iph;
+ 	if (skb->ip_summed == CHECKSUM_COMPLETE)
+-		skb->csum = csum_add(csum_sub(skb->csum, (__force __wsum)from),
+-				     (__force __wsum)to);
++		skb->csum = csum_add(csum_sub(skb->csum, from),
++				     to);
+ 	return 1;
+ }
+@@ -166,13 +157,13 @@
+ 	__be32 from, to;
+ 
+-	if ((ipv6_get_dsfield(iph) & INET_ECN_MASK) != INET_ECN_ECT_0)
++	if (k3_ecn(ipv6_get_dsfield(iph)) != INET_ECN_ECT_0)
+ 		return 0;
+ 
+ 	from = *(__be32 *)iph;
+-	to = from ^ htonl(INET_ECN_MASK << 20);
+-	*(__be32 *)iph = to;
++	ipv6_change_dsfield(iph, 252, INET_ECN_ECT_1);
++	to = *(__be32 *)iph;
+ 	if (skb->ip_summed == CHECKSUM_COMPLETE)
+-		skb->csum = csum_add(csum_sub(skb->csum, (__force __wsum)from),
+-				     (__force __wsum)to);
++		skb->csum = csum_add(csum_sub(skb->csum, from),
++				     to);
+ 	return 1;
+ }
+@@ -180,5 +171,5 @@
+ static inline void ipv6_copy_dscp(unsigned int dscp, struct ipv6hdr *inner)
+ {
+-	dscp &= ~INET_ECN_MASK;
++	dscp -= dscp % 4;
+ 	ipv6_change_dsfield(inner, INET_ECN_MASK, dscp);
+ }
+@@ -186,6 +177,6 @@
+ static inline int INET_ECN_set_ce(struct sk_buff *skb)
+ {
+-	switch (skb_protocol(skb, true)) {
+-	case cpu_to_be16(ETH_P_IP):
++	switch (k3_get_be16(skb_protocol(skb, true))) {
++	case ETH_P_IP:
+ 		if (skb_network_header(skb) + sizeof(struct iphdr) <=
+ 		    skb_tail_pointer(skb))
+@@ -193,5 +184,5 @@
+ 		break;
+ 
+-	case cpu_to_be16(ETH_P_IPV6):
++	case ETH_P_IPV6:
+ 		if (skb_network_header(skb) + sizeof(struct ipv6hdr) <=
+ 		    skb_tail_pointer(skb))
+@@ -205,14 +196,14 @@
+ static inline int skb_get_dsfield(struct sk_buff *skb)
+ {
+-	switch (skb_protocol(skb, true)) {
+-	case cpu_to_be16(ETH_P_IP):
++	switch (k3_get_be16(skb_protocol(skb, true))) {
++	case ETH_P_IP:
+ 		if (!pskb_network_may_pull(skb, sizeof(struct iphdr)))
+ 			break;
+-		return ipv4_get_dsfield(ip_hdr(skb));
+-
+-	case cpu_to_be16(ETH_P_IPV6):
++		return k3_octet(ip_hdr(skb)->tos.octets[0]);
++
++	case ETH_P_IPV6:
+ 		if (!pskb_network_may_pull(skb, sizeof(struct ipv6hdr)))
+ 			break;
+-		return ipv6_get_dsfield(ipv6_hdr(skb));
++		return k3_octet(ipv6_get_dsfield(ipv6_hdr(skb)).octets[0]);
+ 	}
+ 
+@@ -222,6 +213,6 @@
+ static inline int INET_ECN_set_ect1(struct sk_buff *skb)
+ {
+-	switch (skb_protocol(skb, true)) {
+-	case cpu_to_be16(ETH_P_IP):
++	switch (k3_get_be16(skb_protocol(skb, true))) {
++	case ETH_P_IP:
+ 		if (skb_network_header(skb) + sizeof(struct iphdr) <=
+ 		    skb_tail_pointer(skb))
+@@ -229,5 +220,5 @@
+ 		break;
+ 
+-	case cpu_to_be16(ETH_P_IPV6):
++	case ETH_P_IPV6:
+ 		if (skb_network_header(skb) + sizeof(struct ipv6hdr) <=
+ 		    skb_tail_pointer(skb))
+@@ -266,5 +257,5 @@
+ {
+ 	if (INET_ECN_is_not_ect(inner)) {
+-		switch (outer & INET_ECN_MASK) {
++		switch (k3_ecn(outer)) {
+ 		case INET_ECN_NOT_ECT:
+ 			return 0;
+@@ -291,5 +282,5 @@
+ 		if (set_ce)
+ 			INET_ECN_set_ce(skb);
+-		else if ((outer & INET_ECN_MASK) == INET_ECN_ECT_1)
++		else if ((k3_ecn(outer)) == INET_ECN_ECT_1)
+ 			INET_ECN_set_ect1(skb);
+ 	}
+@@ -303,9 +294,9 @@
+ 	__u8 inner;
+ 
+-	switch (skb_protocol(skb, true)) {
+-	case htons(ETH_P_IP):
++	switch (k3_get_be16(skb_protocol(skb, true))) {
++	case ETH_P_IP:
+ 		inner = ip_hdr(skb)->tos;
+ 		break;
+-	case htons(ETH_P_IPV6):
++	case ETH_P_IPV6:
+ 		inner = ipv6_get_dsfield(ipv6_hdr(skb));
+ 		break;
+@@ -322,9 +313,9 @@
+ 	__u8 inner;
+ 
+-	switch (skb_protocol(skb, true)) {
+-	case htons(ETH_P_IP):
++	switch (k3_get_be16(skb_protocol(skb, true))) {
++	case ETH_P_IP:
+ 		inner = ip_hdr(skb)->tos;
+ 		break;
+-	case htons(ETH_P_IPV6):
++	case ETH_P_IPV6:
+ 		inner = ipv6_get_dsfield(ipv6_hdr(skb));
+ 		break;
+--- a/include/net/ip6_fib.h
++++ b/include/net/ip6_fib.h
+@@ -43,7 +43,6 @@
+ 	u32		fc_protocol;
+ 	u16		fc_type;        /* only 8 bits are used */
+-	u16		fc_delete_all_nh : 1,
+-			fc_ignore_dev_down:1,
+-			__unused : 14;
++	bool		fc_delete_all_nh;
++	bool		fc_ignore_dev_down;
+ 	u32		fc_nh_id;
+ 
+@@ -193,9 +192,8 @@
+ 	u8				offload_failed;
+ 
+-	u8				should_flush:1,
+-					dst_nocount:1,
+-					dst_nopolicy:1,
+-					fib6_destroying:1,
+-					unused:4;
++	bool				should_flush;
++	bool				dst_nocount;
++	bool				dst_nopolicy;
++	bool				fib6_destroying;
+ 
+ 	struct list_head		purge_link;
+@@ -248,4 +246,16 @@
+ }
+ 
++/* RTF_EXPIRES is bit 22 in the Linux route flags record. */
++#include <asm/k3_wire.h>
++static_assert(RTF_EXPIRES == 0x00400000);
++static inline bool k3_fib6_expires(const struct fib6_info *f6i)
++{
++	unsigned long expires;
++
++	if (!k3_wire_get(f6i->fib6_flags.octets, 4, 22, 1, &expires))
++		__builtin_trap();
++	return expires;
++}
++
+ /* The callers should hold f6i->fib6_table->tb6_lock if a route has ever
+  * been added to a table before.
+@@ -253,5 +263,6 @@
+ static inline void fib6_clean_expires(struct fib6_info *f6i)
+ {
+-	f6i->fib6_flags &= ~RTF_EXPIRES;
++	if (!k3_wire_put(f6i->fib6_flags.octets, 4, 22, 1, 0))
++		__builtin_trap();
+ 	f6i->expires = 0;
+ }
+@@ -264,10 +275,11 @@
+ {
+ 	f6i->expires = expires;
+-	f6i->fib6_flags |= RTF_EXPIRES;
++	if (!k3_wire_put(f6i->fib6_flags.octets, 4, 22, 1, 1))
++		__builtin_trap();
+ }
+ 
+ static inline bool fib6_check_expired(const struct fib6_info *f6i)
+ {
+-	if (f6i->fib6_flags & RTF_EXPIRES)
++	if (k3_fib6_expires(f6i))
+ 		return time_after(jiffies, f6i->expires);
+ 	return false;
+@@ -280,5 +292,5 @@
+  */
+ static inline bool fib6_get_cookie_safe(const struct fib6_info *f6i,
+-					u32 *cookie)
++					unsigned int *cookie)
+ {
+ 	struct fib6_node *fn;
+@@ -297,8 +309,8 @@
+ }
+ 
+-static inline u32 rt6_get_cookie(const struct rt6_info *rt)
++static inline unsigned int rt6_get_cookie(const struct rt6_info *rt)
+ {
+ 	struct fib6_info *from;
+-	u32 cookie = 0;
++	unsigned int cookie = 0;
+ 
+ 	if (rt->sernum)
+@@ -595,5 +607,10 @@
+ static inline bool fib6_metric_locked(struct fib6_info *f6i, int metric)
+ {
+-	return !!(f6i->fib6_metrics->metrics[RTAX_LOCK - 1] & (1 << metric));
++	unsigned long locked;
++
++	if (!k3_wire_get(f6i->fib6_metrics->metrics[RTAX_LOCK - 1].octets,
++			 4, metric, 1, &locked))
++		__builtin_trap();
++	return locked;
+ }
+ void fib6_info_hw_flags_set(struct net *net, struct fib6_info *f6i,
