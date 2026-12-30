@@ -64,18 +64,19 @@ def build(work):
         raise ValueError("missing Linux IPv4 or generic checksum support")
     objects = []
     for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device", "k3-net-netlink",
-                 "k3-net-lookup"):
+                 "k3-net-lookup", "k3-net-neighbour"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
-    objects.extend(["lib/checksum.o", "arch/k3/lib/wire_bits.o",
+    objects.extend(["lib/checksum.o", "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
+                    "arch/k3/lib/wire_bits.o",
                     "arch/k3/lib/atomic_linux.o", "arch/k3/lib/irqflags.o",
                     "arch/k3/lib/div54.o", "arch/k3/lib/native/atomic.o", "arch/k3/lib/native/control.o"])
     run("make", "-C", source, f"O={out}", "ARCH=k3", f"CC={ROOT}/tools/k3-linux-cc",
         f"LD={ROOT}/tools/k3-linux-ld", *objects)
-    return [out / target for target in objects]
+    return {Path(target).stem: out / target for target in objects}
 
 
 def execute(objects, tmp, test, packets):
@@ -104,10 +105,15 @@ if __name__ == "__main__":
     parser.add_argument("--workdir", required=True, type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="k3-net-wire-") as directory:
-        wire, metadata, device, netlink, lookup, csum, bits, *support = build(args.workdir.resolve())
-        execute([wire, csum], Path(directory), "k3_net_wire", expected_packets())
-        execute([metadata], Path(directory), "k3_net_metadata", {})
-        execute([device, *support], Path(directory), "k3_net_device", {})
-        execute([netlink, bits], Path(directory), "k3_net_netlink", {})
-        execute([lookup], Path(directory), "k3_net_lookup", {})
-        execute([lookup], Path(directory), "k3_net_mask", {})
+        objects = build(args.workdir.resolve())
+        tmp = Path(directory)
+        atomic = [objects[key] for key in ("atomic_linux", "irqflags", "atomic", "control")]
+        execute([objects["k3-net-wire"], objects["checksum"]], tmp,
+                "k3_net_wire", expected_packets())
+        execute([objects["k3-net-metadata"]], tmp, "k3_net_metadata", {})
+        execute([objects["k3-net-device"], objects["div54"], *atomic], tmp, "k3_net_device", {})
+        execute([objects["k3-net-netlink"], objects["wire_bits"]], tmp, "k3_net_netlink", {})
+        execute([objects["k3-net-lookup"]], tmp, "k3_net_lookup", {})
+        execute([objects["k3-net-lookup"]], tmp, "k3_net_mask", {})
+        execute([objects["k3-net-neighbour"], objects["alloc_math"], objects["bitops"], *atomic],
+                tmp, "k3_net_neighbour", {})

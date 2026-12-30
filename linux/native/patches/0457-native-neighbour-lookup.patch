@@ -1,0 +1,236 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/neighbour.h
++++ b/include/net/neighbour.h
+@@ -19,4 +19,6 @@
+ 
+ #include <linux/atomic.h>
++#include <linux/hash.h>
++#include <asm/k3_lookup3.h>
+ #include <linux/refcount.h>
+ #include <linux/netdevice.h>
+@@ -36,7 +38,23 @@
+  */
+ 
+-#define NUD_IN_TIMER	(NUD_INCOMPLETE|NUD_REACHABLE|NUD_DELAY|NUD_PROBE)
+-#define NUD_VALID	(NUD_PERMANENT|NUD_NOARP|NUD_REACHABLE|NUD_PROBE|NUD_STALE|NUD_DELAY)
+-#define NUD_CONNECTED	(NUD_PERMANENT|NUD_NOARP|NUD_REACHABLE)
++#define NUD_IN_TIMER	(NUD_INCOMPLETE + NUD_REACHABLE + NUD_DELAY + NUD_PROBE)
++#define NUD_VALID	(NUD_PERMANENT + NUD_NOARP + NUD_REACHABLE + NUD_PROBE + NUD_STALE + NUD_DELAY)
++#define NUD_CONNECTED	(NUD_PERMANENT + NUD_NOARP + NUD_REACHABLE)
++
++/* NUD codes are an octet in neighbour messages, distinct from the
++ * native one-trit NEIGH_UPDATE_F_* flags used by the update path.
++ */
++static inline bool k3_nud_has(unsigned int state, unsigned int mask)
++{
++	if (state > 255)
++		__builtin_trap();
++	while (state && mask) {
++		if (state % 2 && mask % 2)
++			return true;
++		state /= 2;
++		mask /= 2;
++	}
++	return false;
++}
+ 
+ struct neighbour;
+@@ -154,9 +172,9 @@
+ 	u8			nud_state;
+ 	u8			type;
+-	u8			dead;
++	bool			dead;
+ 	u8			protocol;
+-	u32			flags;
++	unsigned int		flags;
+ 	seqlock_t		ha_lock;
+-	unsigned char		ha[ALIGN(MAX_ADDR_LEN, sizeof(unsigned long))] __aligned(8);
++	unsigned char		ha[MAX_ADDR_LEN];
+ 	struct hh_cache		hh;
+ 	int			(*output)(struct neighbour *, struct sk_buff *);
+@@ -252,5 +270,5 @@
+ }
+ 
+-#define NEIGH_PRIV_ALIGN	sizeof(long long)
++#define NEIGH_PRIV_ALIGN	sizeof(unsigned long)
+ #define NEIGH_ENTRY_SIZE(size)	ALIGN((size), NEIGH_PRIV_ALIGN)
+ 
+@@ -287,16 +305,30 @@
+ 	hlist_for_each_entry_safe(pos, tmp, head, hash)
+ 
++static inline bool k3_neigh_equal(const struct neighbour *n, const void *key,
++				  unsigned int length)
++{
++	const unsigned char *p = key;
++	unsigned int i;
++
++	for (i = 0; i < length; i++)
++		if (p[i] != n->primary_key[i].octets[0])
++			return false;
++	return true;
++}
++
+ static inline bool neigh_key_eq32(const struct neighbour *n, const void *pkey)
+ {
+-	return *(const u32 *)n->primary_key == *(const u32 *)pkey;
++	return k3_neigh_equal(n, pkey, 4);
+ }
+ 
+ static inline bool neigh_key_eq128(const struct neighbour *n, const void *pkey)
+ {
+-	const u32 *n32 = (const u32 *)n->primary_key;
+-	const u32 *p32 = pkey;
+-
+-	return ((n32[0] ^ p32[0]) | (n32[1] ^ p32[1]) |
+-		(n32[2] ^ p32[2]) | (n32[3] ^ p32[3])) == 0;
++	return k3_neigh_equal(n, pkey, 16);
++}
++
++/* Allocation, traversal and resize use 3^order buckets. */
++static inline unsigned int k3_neigh_bucket(u32 hash, unsigned int order)
++{
++	return hash_long(k3_b2_load((const u8 *)&hash), order);
+ }
+ 
+@@ -312,7 +344,8 @@
+ 	struct neigh_hash_table *nht = rcu_dereference(tbl->nht);
+ 	struct neighbour *n;
+-	u32 hash_val;
+-
+-	hash_val = hash(pkey, dev, nht->hash_rnd) >> (32 - nht->hash_shift);
++	unsigned int hash_val;
++
++	hash_val = k3_neigh_bucket(hash(pkey, dev, nht->hash_rnd),
++				   nht->hash_shift);
+ 	neigh_for_each_in_bucket_rcu(n, &nht->hash_heads[hash_val])
+ 		if (n->dev == dev && key_eq(n, pkey))
+@@ -355,5 +388,5 @@
+ int __neigh_event_send(struct neighbour *neigh, struct sk_buff *skb,
+ 		       const bool immediate_ok);
+-int neigh_update(struct neighbour *neigh, const u8 *lladdr, u8 new, u32 flags,
++int neigh_update(struct neighbour *neigh, const u8 *lladdr, u8 new, unsigned int flags,
+ 		 u32 nlmsg_pid);
+ void __neigh_set_probe_once(struct neighbour *neigh);
+@@ -477,5 +510,6 @@
+ 	if (READ_ONCE(neigh->used) != now)
+ 		WRITE_ONCE(neigh->used, now);
+-	if (!(READ_ONCE(neigh->nud_state) & (NUD_CONNECTED | NUD_DELAY | NUD_PROBE)))
++	if (!k3_nud_has(READ_ONCE(neigh->nud_state.octets[0]),
++			NUD_CONNECTED + NUD_DELAY + NUD_PROBE))
+ 		return __neigh_event_send(neigh, skb, immediate_ok);
+ 	return 0;
+@@ -554,5 +588,5 @@
+ 	 */
+ 	if (!skip_cache &&
+-	    (READ_ONCE(n->nud_state) & NUD_CONNECTED) &&
++	    k3_nud_has(READ_ONCE(n->nud_state.octets[0]), NUD_CONNECTED) &&
+ 	    READ_ONCE(hh->hh_len))
+ 		return neigh_hh_output(hh, skb);
+@@ -605,15 +639,14 @@
+ }
+ 
+-static inline void neigh_update_is_router(struct neighbour *neigh, u32 flags,
++static inline void neigh_update_is_router(struct neighbour *neigh, unsigned int flags,
+ 					  int *notify)
+ {
+-	u8 ndm_flags = 0;
+-
+-	ndm_flags |= (flags & NEIGH_UPDATE_F_ISROUTER) ? NTF_ROUTER : 0;
+-	if ((neigh->flags ^ ndm_flags) & NTF_ROUTER) {
+-		if (ndm_flags & NTF_ROUTER)
++	bool router = (flags & NEIGH_UPDATE_F_ISROUTER) != 0;
++
++	if (!!(neigh->flags & NTF_ROUTER) != router) {
++		if (router)
+ 			neigh->flags |= NTF_ROUTER;
+ 		else
+-			neigh->flags &= ~NTF_ROUTER;
++			neigh->flags -= NTF_ROUTER;
+ 		*notify = 1;
+ 	}
+--- a/net/core/neighbour.c
++++ b/net/core/neighbour.c
+@@ -197,8 +197,8 @@
+ }
+ 
+-static void neigh_update_flags(struct neighbour *neigh, u32 flags, int *notify,
++static void neigh_update_flags(struct neighbour *neigh, unsigned int flags, int *notify,
+ 			       bool *gc_update, bool *managed_update)
+ {
+-	u32 ndm_flags, old_flags = neigh->flags;
++	unsigned int ndm_flags, old_flags = neigh->flags;
+ 
+ 	if (!(flags & NEIGH_UPDATE_F_ADMIN))
+@@ -209,25 +209,25 @@
+ 	ndm_flags |= (flags & NEIGH_UPDATE_F_EXT_VALIDATED) ? NTF_EXT_VALIDATED : 0;
+ 
+-	if ((old_flags ^ ndm_flags) & NTF_EXT_LEARNED) {
++	if ((old_flags & NTF_EXT_LEARNED) != (ndm_flags & NTF_EXT_LEARNED)) {
+ 		if (ndm_flags & NTF_EXT_LEARNED)
+ 			neigh->flags |= NTF_EXT_LEARNED;
+ 		else
+-			neigh->flags &= ~NTF_EXT_LEARNED;
++			neigh->flags -= NTF_EXT_LEARNED;
+ 		*notify = 1;
+ 		*gc_update = true;
+ 	}
+-	if ((old_flags ^ ndm_flags) & NTF_MANAGED) {
++	if ((old_flags & NTF_MANAGED) != (ndm_flags & NTF_MANAGED)) {
+ 		if (ndm_flags & NTF_MANAGED)
+ 			neigh->flags |= NTF_MANAGED;
+ 		else
+-			neigh->flags &= ~NTF_MANAGED;
++			neigh->flags -= NTF_MANAGED;
+ 		*notify = 1;
+ 		*managed_update = true;
+ 	}
+-	if ((old_flags ^ ndm_flags) & NTF_EXT_VALIDATED) {
++	if ((old_flags & NTF_EXT_VALIDATED) != (ndm_flags & NTF_EXT_VALIDATED)) {
+ 		if (ndm_flags & NTF_EXT_VALIDATED)
+ 			neigh->flags |= NTF_EXT_VALIDATED;
+ 		else
+-			neigh->flags &= ~NTF_EXT_VALIDATED;
++			neigh->flags -= NTF_EXT_VALIDATED;
+ 		*notify = 1;
+ 		*gc_update = true;
+@@ -609,8 +609,7 @@
+ 
+ 		neigh_for_each_in_bucket_safe(n, tmp, &old_nht->hash_heads[i]) {
+-			hash = tbl->hash(n->primary_key, n->dev,
+-					 new_nht->hash_rnd);
+-
+-			hash >>= (32 - new_nht->hash_shift);
++			hash = k3_neigh_bucket(tbl->hash(n->primary_key, n->dev,
++							 new_nht->hash_rnd),
++					       new_nht->hash_shift);
+ 
+ 			hlist_del_rcu(&n->hash);
+@@ -649,5 +648,5 @@
+ 		bool exempt_from_gc, bool want_ref)
+ {
+-	u32 hash_val, key_len = tbl->key_len;
++	unsigned int hash_val, key_len = tbl->key_len;
+ 	struct neighbour *n1, *rc, *n;
+ 	struct neigh_hash_table *nht;
+@@ -695,5 +694,6 @@
+ 		nht = neigh_hash_grow(tbl, nht->hash_shift + 1);
+ 
+-	hash_val = tbl->hash(n->primary_key, dev, nht->hash_rnd) >> (32 - nht->hash_shift);
++	hash_val = k3_neigh_bucket(tbl->hash(n->primary_key, dev, nht->hash_rnd),
++				   nht->hash_shift);
+ 
+ 	if (n->parms->dead) {
+@@ -1327,5 +1327,5 @@
+  */
+ static int __neigh_update(struct neighbour *neigh, const u8 *lladdr,
+-			  u8 new, u32 flags, u32 nlmsg_pid,
++			  u8 new, unsigned int flags, u32 nlmsg_pid,
+ 			  struct netlink_ext_ack *extack)
+ {
+@@ -1516,5 +1516,5 @@
+ 
+ int neigh_update(struct neighbour *neigh, const u8 *lladdr, u8 new,
+-		 u32 flags, u32 nlmsg_pid)
++		 unsigned int flags, u32 nlmsg_pid)
+ {
+ 	return __neigh_update(neigh, lladdr, new, flags, nlmsg_pid, NULL);

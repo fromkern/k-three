@@ -137,6 +137,7 @@ def main():
                 '0454-native-netlink-fields.patch',
                 '0455-native-jhash-keys.patch',
                 '0456-native-inet-masks.patch',
+                '0457-native-neighbour-lookup.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
