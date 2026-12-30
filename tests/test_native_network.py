@@ -67,7 +67,7 @@ def build(work):
                  "k3-net-lookup", "k3-net-neighbour", "k3-net-dst", "k3-net-bpf",
                  "k3-net-socket", "k3-net-program", "k3-net-ether", "k3-net-compat",
                  "k3-net-queue", "k3-net-filter", "k3-net-formats", "k3-net-address",
-                 "k3-net-discovery"):
+                 "k3-net-discovery", "k3-net-route"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -156,6 +156,7 @@ if __name__ == "__main__":
         execute([objects["k3-net-formats"]], tmp, "k3_net_formats", {})
         execute([objects["k3-net-address"]], tmp, "k3_net_address", {})
         execute([objects["k3-net-discovery"]], tmp, "k3_net_discovery", {})
+        execute([objects["k3-net-route"]], tmp, "k3_net_route", {})
         counters = [objects["math54"], objects["div54"], objects["preempt"],
                     objects["bitops"], *atomic]
         execute([objects["k3-net-queue"], *counters], tmp, "k3_net_queue", {})

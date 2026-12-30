@@ -183,6 +183,7 @@ def main():
                 '0497-native-uevent-group.patch',
                 '0498-native-inet6-addresses.patch',
                 '0499-native-neighbour-hashes.patch',
+                '0500-native-route-keys.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
