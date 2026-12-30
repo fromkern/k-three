@@ -72,7 +72,7 @@ def build(work):
                  "k3-net-discovery", "k3-net-route", "k3-net-ipv4", "k3-net-buckets",
                  "k3-net-udp", "k3-net-ping", "k3-net-fields", "k3-net-sha2", "k3-net-xdp",
                  "k3-net-inet", "k3-net-ecn",
-                 "k3-net-selectors", "k3-net-sockflags", "k3-net-fixup"):
+                 "k3-net-selectors", "k3-net-sockflags", "k3-net-fixup", "k3-net-icmp"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -80,6 +80,7 @@ def build(work):
         objects.append(f"arch/k3/lib/{name}.o")
     objects.extend(["drivers/net/loopback.o", "net/ipv4/protocol.o", "net/ipv4/ping.o",
                     "net/socket.o",
+                    "net/ipv4/ip_input.o", "net/ipv4/icmp.o",
                     "lib/kobject_uevent.o", "lib/crypto/sha256.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
@@ -156,6 +157,15 @@ def check_network_objects(objects):
                (("WRAP27", "fn_sock_init"), ("ABS27", "g_socket_file_ops"),
                 ("REL17", "fn_sock_create"), ("REL17", "fn_fd_install"),
                 ("REL17", "fn_sock_sendmsg_nosec"), ("REL17", "fn_sock_recvmsg")))
+    check_path("ip_input", ("fn_ip_rcv", "fn_ip_local_deliver", "fn_ip_protocol_deliver_rcu"),
+               (("ABS27", "g_inet_protos"), ("ABS27", "fn_ip_local_deliver_finish"),
+                ("REL17", "fn_raw_local_deliver"), ("REL17", "fn___icmp_send")))
+    check_path("icmp", ("fn_icmp_rcv", "fn_icmp_echo", "fn_icmp_reply",
+                        "fn_icmp_push_reply", "fn_icmp_init", "g_icmp_pointers"),
+               (("WRAP27", "fn_icmp_echo"), ("WRAP27", "fn_ping_rcv"),
+                ("REL17", "fn_icmp_reply"), ("REL17", "fn_icmp_push_reply"),
+                ("REL17", "fn_ip_append_data"), ("REL17", "fn_ip_push_pending_frames"),
+                ("REL17", "fn_k3_get_random_below")))
 
 
 def execute(objects, tmp, test, packets, *, vm_args=()):
@@ -216,6 +226,7 @@ if __name__ == "__main__":
                  objects["preempt"], objects["bitops"], *atomic], tmp, "k3_net_selectors", {})
         execute([objects["k3-net-sockflags"], objects["wire_bits"]], tmp, "k3_net_sockflags", {})
         execute([objects["k3-net-fixup"]], tmp, "k3_net_fixup", {})
+        execute([objects["k3-net-icmp"]], tmp, "k3_net_icmp", {})
         execute([objects["k3-net-inet"], objects["alloc_math"], *atomic], tmp, "k3_net_inet", {})
         execute([objects["k3-net-ecn"], objects["checksum"], objects["wire_bits"]],
                 tmp, "k3_net_ecn", {})

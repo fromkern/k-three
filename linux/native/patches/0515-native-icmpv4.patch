@@ -1,0 +1,802 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/net/ipv4/icmp.c
++++ b/net/ipv4/icmp.c
+@@ -80,5 +80,5 @@
+ #include <net/protocol.h>
+ #include <net/icmp.h>
+-#include <net/tcp.h>
++#include <asm/k3_icmp.h>
+ #include <net/udp.h>
+ #include <net/raw.h>
+@@ -234,5 +234,5 @@
+ bool icmp_global_allow(struct net *net)
+ {
+-	u32 delta, now, oldstamp;
++	unsigned long delta, now, oldstamp;
+ 	int incr, new, old;
+ 
+@@ -246,10 +246,10 @@
+ 	now = jiffies;
+ 	oldstamp = READ_ONCE(net->ipv4.icmp_global_stamp);
+-	delta = min_t(u32, now - oldstamp, HZ);
++	delta = min_t(unsigned long, now - oldstamp, HZ);
+ 	if (delta < HZ / 50)
+ 		return false;
+ 
+ 	incr = READ_ONCE(net->ipv4.sysctl_icmp_msgs_per_sec);
+-	incr = div_u64((u64)incr * delta, HZ);
++	incr = k3_icmp_refill(incr, delta);
+ 	if (!incr)
+ 		return false;
+@@ -258,5 +258,6 @@
+ 		old = atomic_read(&net->ipv4.icmp_global_credit);
+ 		do {
+-			new = min(old + incr, READ_ONCE(net->ipv4.sysctl_icmp_msgs_burst));
++			new = k3_icmp_credit(old, incr,
++					     READ_ONCE(net->ipv4.sysctl_icmp_msgs_burst));
+ 		} while (!atomic_try_cmpxchg(&net->ipv4.icmp_global_credit, &old, new));
+ 	}
+@@ -267,5 +268,5 @@
+ void icmp_global_consume(struct net *net)
+ {
+-	int credits = get_random_u32_below(3);
++	int credits = k3_get_random_below(3);
+ 
+ 	/* Note: this might make icmp_global.credit negative. */
+@@ -277,16 +278,6 @@
+ static bool icmpv4_mask_allow(struct net *net, int type, int code)
+ {
+-	if (type > NR_ICMP_TYPES)
+-		return true;
+-
+-	/* Don't limit PMTU discovery. */
+-	if (type == ICMP_DEST_UNREACH && code == ICMP_FRAG_NEEDED)
+-		return true;
+-
+-	/* Limit if icmp type is enabled in ratemask. */
+-	if (!((1 << type) & READ_ONCE(net->ipv4.sysctl_icmp_ratemask)))
+-		return true;
+-
+-	return false;
++	return k3_icmp_mask_allow(READ_ONCE(net->ipv4.sysctl_icmp_ratemask),
++				  type, code);
+ }
+ 
+@@ -361,9 +352,9 @@
+ 	csum = skb_copy_and_csum_bits(icmp_param->skb,
+ 				      icmp_param->offset + offset,
+-				      to, len);
++				      (u8 *)to, len);
+ 
+ 	skb->csum = csum_block_add(skb->csum, csum, odd);
+-	if (icmp_param->data.icmph.type <= NR_ICMP_TYPES &&
+-	    icmp_pointers[array_index_nospec(icmp_param->data.icmph.type,
++	if (k3_octet(icmp_param->data.icmph.type.octets[0]) <= NR_ICMP_TYPES &&
++	    icmp_pointers[array_index_nospec(k3_octet(icmp_param->data.icmph.type.octets[0]),
+ 					     NR_ICMP_TYPES + 1)].error)
+ 		nf_ct_attach(skb, icmp_param->skb);
+@@ -414,7 +405,7 @@
+ 	struct sock *sk;
+ 	__be32 daddr, saddr;
+-	u32 mark = IP4_REPLY_MARK(net, skb->mark);
+-	int type = icmp_param->data.icmph.type;
+-	int code = icmp_param->data.icmph.code;
++	unsigned int mark = IP4_REPLY_MARK(net, skb->mark);
++	int type = k3_octet(icmp_param->data.icmph.type.octets[0]);
++	int code = k3_octet(icmp_param->data.icmph.code.octets[0]);
+ 
+ 	if (ip_options_echo(net, &icmp_param->replyopts.opt.opt, skb))
+@@ -432,8 +423,8 @@
+ 		goto out_bh_enable;
+ 
+-	icmp_param->data.icmph.checksum = 0;
++	icmp_param->data.icmph.checksum = k3_put_be16(0);
+ 
+ 	ipcm_init(&ipc);
+-	ipc.tos = ip_hdr(skb)->tos;
++	ipc.tos = k3_octet(ip_hdr(skb)->tos.octets[0]);
+ 	ipc.sockc.mark = mark;
+ 	daddr = ipc.addr = ip_hdr(skb)->saddr;
+@@ -448,8 +439,8 @@
+ 	fl4.daddr = daddr;
+ 	fl4.saddr = saddr;
+-	fl4.flowi4_mark = mark;
++	fl4.flowi4_mark = k3_jhash_result(mark);
+ 	fl4.flowi4_uid = sock_net_uid(net, NULL);
+ 	fl4.flowi4_dscp = ip4h_dscp(ip_hdr(skb));
+-	fl4.flowi4_proto = IPPROTO_ICMP;
++	fl4.flowi4_proto = k3_net_byte(IPPROTO_ICMP);
+ 	fl4.flowi4_oif = l3mdev_master_ifindex(skb->dev);
+ 	security_skb_classify_flow(skb, flowi4_to_flowi_common(&fl4));
+@@ -486,5 +477,5 @@
+ 					struct sk_buff *skb_in,
+ 					const struct iphdr *iph, __be32 saddr,
+-					dscp_t dscp, u32 mark, int type,
++					dscp_t dscp, unsigned int mark, int type,
+ 					int code, struct icmp_bxm *param)
+ {
+@@ -496,13 +487,14 @@
+ 
+ 	memset(fl4, 0, sizeof(*fl4));
+-	fl4->daddr = (param->replyopts.opt.opt.srr ?
+-		      param->replyopts.opt.opt.faddr : iph->saddr);
++	fl4->daddr = iph->saddr;
++	if (param->replyopts.opt.opt.srr)
++		fl4->daddr = param->replyopts.opt.opt.faddr;
+ 	fl4->saddr = saddr;
+-	fl4->flowi4_mark = mark;
++	fl4->flowi4_mark = k3_jhash_result(mark);
+ 	fl4->flowi4_uid = sock_net_uid(net, NULL);
+ 	fl4->flowi4_dscp = dscp;
+-	fl4->flowi4_proto = IPPROTO_ICMP;
+-	fl4->fl4_icmp_type = type;
+-	fl4->fl4_icmp_code = code;
++	fl4->flowi4_proto = k3_net_byte(IPPROTO_ICMP);
++	fl4->fl4_icmp_type = k3_net_byte(type);
++	fl4->fl4_icmp_code = k3_net_byte(code);
+ 	route_lookup_dev = icmp_get_route_lookup_dev(skb_in);
+ 	fl4->flowi4_oif = l3mdev_master_ifindex(route_lookup_dev);
+@@ -544,5 +536,5 @@
+ 
+ 		swap(fl4_2.daddr, fl4_2.saddr);
+-		switch (fl4_2.flowi4_proto) {
++		switch (k3_octet(fl4_2.flowi4_proto.octets[0])) {
+ 		case IPPROTO_TCP:
+ 		case IPPROTO_UDP:
+@@ -554,5 +546,6 @@
+ 
+ 		fl4_2.flowi4_oif = l3mdev_master_ifindex(route_lookup_dev);
+-		fl4_2.flowi4_flags |= FLOWI_FLAG_ANYSRC;
++		if (!(k3_octet(fl4_2.flowi4_flags.octets[0]) % 2))
++			fl4_2.flowi4_flags.octets[0] += FLOWI_FLAG_ANYSRC;
+ 
+ 		rt2 = __ip_route_output_key(net, &fl4_2);
+@@ -640,5 +633,5 @@
+ 	__be32 saddr;
+ 	u8  tos;
+-	u32 mark;
++	unsigned int mark;
+ 	struct net *net;
+ 	struct sock *sk;
+@@ -677,5 +670,5 @@
+ 	 *	Now check at the protocol level
+ 	 */
+-	if (rt->rt_flags & (RTCF_BROADCAST | RTCF_MULTICAST))
++	if (rt->rt_flags / RTCF_BROADCAST % 2 || rt->rt_flags / RTCF_MULTICAST % 2)
+ 		goto out;
+ 
+@@ -684,5 +677,5 @@
+ 	 *	mask for efficiency.
+ 	 */
+-	if (iph->frag_off & htons(IP_OFFSET))
++	if (k3_get_be16(iph->frag_off) % (IP_OFFSET + 1))
+ 		goto out;
+ 
+@@ -695,10 +688,10 @@
+ 		 *	ICMP error
+ 		 */
+-		if (iph->protocol == IPPROTO_ICMP) {
++		if (k3_octet(iph->protocol.octets[0]) == IPPROTO_ICMP) {
+ 			u8 _inner_type, *itp;
+ 
+ 			itp = skb_header_pointer(skb_in,
+ 						 skb_network_header(skb_in) +
+-						 (iph->ihl << 2) +
++						 (k3_low_nibble(iph->version_ihl) * 4) +
+ 						 offsetof(struct icmphdr,
+ 							  type) -
+@@ -713,6 +706,6 @@
+ 			 *	isn't specified by the RFC, but think about it..
+ 			 */
+-			if (*itp > NR_ICMP_TYPES ||
+-			    icmp_pointers[*itp].error)
++			if (k3_octet(itp->octets[0]) > NR_ICMP_TYPES ||
++			    icmp_pointers[itp->octets[0]].error)
+ 				goto out;
+ 		}
+@@ -739,5 +732,5 @@
+ 
+ 	saddr = iph->daddr;
+-	if (!(rt->rt_flags & RTCF_LOCAL)) {
++	if (!(rt->rt_flags / RTCF_LOCAL % 2)) {
+ 		struct net_device *dev = NULL;
+ 
+@@ -752,11 +745,12 @@
+ 						 RT_SCOPE_LINK);
+ 		else
+-			saddr = 0;
++			saddr = k3_put_be32(0);
+ 		rcu_read_unlock();
+ 	}
+ 
+-	tos = icmp_pointers[type].error ? (RT_TOS(iph->tos) |
+-					   IPTOS_PREC_INTERNETCONTROL) :
+-					   iph->tos;
++	tos = iph->tos;
++	if (icmp_pointers[type].error)
++		tos = k3_net_byte(k3_ds_merge(iph->tos, IPTOS_TOS_MASK,
++					IPTOS_PREC_INTERNETCONTROL));
+ 	mark = IP4_REPLY_MARK(net, skb_in->mark);
+ 
+@@ -770,12 +764,12 @@
+ 	 */
+ 
+-	icmp_param.data.icmph.type	 = type;
+-	icmp_param.data.icmph.code	 = code;
++	icmp_param.data.icmph.type = k3_net_byte(type);
++	icmp_param.data.icmph.code = k3_net_byte(code);
+ 	icmp_param.data.icmph.un.gateway = info;
+-	icmp_param.data.icmph.checksum	 = 0;
++	icmp_param.data.icmph.checksum = k3_put_be16(0);
+ 	icmp_param.skb	  = skb_in;
+ 	icmp_param.offset = skb_network_offset(skb_in);
+ 	ipcm_init(&ipc);
+-	ipc.tos = tos;
++	ipc.tos = k3_octet(tos.octets[0]);
+ 	ipc.addr = iph->saddr;
+ 	ipc.opt = &icmp_param.replyopts.opt;
+@@ -814,6 +808,6 @@
+ 	 * of 0.0.0.0
+ 	 */
+-	if (!fl4.saddr)
+-		fl4.saddr = htonl(INADDR_DUMMY);
++	if (!k3_get_be32(fl4.saddr))
++		fl4.saddr = k3_put_be32(INADDR_DUMMY);
+ 
+ 	trace_icmp_send(skb_in, type, code);
+@@ -873,10 +867,10 @@
+ 	const struct iphdr *iph = (const struct iphdr *)skb->data;
+ 	const struct net_protocol *ipprot;
+-	int protocol = iph->protocol;
++	int protocol = k3_octet(iph->protocol.octets[0]);
+ 
+ 	/* Checkin full IP header plus 8 bytes of protocol to
+ 	 * avoid additional coding at protocol handlers.
+ 	 */
+-	if (!pskb_may_pull(skb, iph->ihl * 4 + 8))
++	if (!pskb_may_pull(skb, k3_low_nibble(iph->version_ihl) * 4 + 8))
+ 		goto out;
+ 
+@@ -919,5 +913,5 @@
+ 	struct icmphdr *icmph;
+ 	struct net *net;
+-	u32 info = 0;
++	u32 info = { 0 };
+ 
+ 	net = skb_dst_dev_net_rcu(skb);
+@@ -935,12 +929,12 @@
+ 	iph   = (const struct iphdr *)skb->data;
+ 
+-	if (iph->ihl < 5)  { /* Mangled header, drop. */
++	if (k3_low_nibble(iph->version_ihl) < 5)  { /* Mangled header, drop. */
+ 		reason = SKB_DROP_REASON_IP_INHDR;
+ 		goto out_err;
+ 	}
+ 
+-	switch (icmph->type) {
++	switch (k3_octet(icmph->type.octets[0])) {
+ 	case ICMP_DEST_UNREACH:
+-		switch (icmph->code & 15) {
++		switch (k3_octet(icmph->code.octets[0]) % 16) {
+ 		case ICMP_NET_UNREACH:
+ 		case ICMP_HOST_UNREACH:
+@@ -961,9 +955,9 @@
+ 				goto out;
+ 			case 3:
+-				if (!icmp_tag_validation(iph->protocol))
++				if (!icmp_tag_validation(k3_octet(iph->protocol.octets[0])))
+ 					goto out;
+ 				fallthrough;
+ 			case 0:
+-				info = ntohs(icmph->un.frag.mtu);
++				info = k3_jhash_result(k3_get_be16(icmph->un.frag.mtu));
+ 			}
+ 			break;
+@@ -975,13 +969,13 @@
+ 			break;
+ 		}
+-		if (icmph->code > NR_ICMP_UNREACH)
++		if (k3_octet(icmph->code.octets[0]) > NR_ICMP_UNREACH)
+ 			goto out;
+ 		break;
+ 	case ICMP_PARAMETERPROB:
+-		info = ntohl(icmph->un.gateway) >> 24;
++		info = k3_jhash_result(k3_octet(icmph->un.gateway.octets[0]));
+ 		break;
+ 	case ICMP_TIME_EXCEEDED:
+ 		__ICMP_INC_STATS(net, ICMP_MIB_INTIMEEXCDS);
+-		if (icmph->code == ICMP_EXC_FRAGTIME)
++		if (k3_octet(icmph->code.octets[0]) == ICMP_EXC_FRAGTIME)
+ 			goto out;
+ 		break;
+@@ -1010,5 +1004,5 @@
+ 		net_warn_ratelimited("%pI4 sent an invalid ICMP type %u, code %u error to a broadcast: %pI4 on %s\n",
+ 				     &ip_hdr(skb)->saddr,
+-				     icmph->type, icmph->code,
++				     k3_octet(icmph->type.octets[0]), k3_octet(icmph->code.octets[0]),
+ 				     &iph->daddr, skb->dev->name);
+ 		goto out;
+@@ -1041,5 +1035,5 @@
+ 	}
+ 
+-	icmp_socket_deliver(skb, ntohl(icmp_hdr(skb)->un.gateway));
++	icmp_socket_deliver(skb, k3_jhash_result(k3_get_be32(icmp_hdr(skb)->un.gateway)));
+ 	return SKB_NOT_DROPPED_YET;
+ }
+@@ -1075,6 +1069,6 @@
+ 	icmp_param.head_len	   = sizeof(struct icmphdr);
+ 
+-	if (icmp_param.data.icmph.type == ICMP_ECHO)
+-		icmp_param.data.icmph.type = ICMP_ECHOREPLY;
++	if (k3_octet(icmp_param.data.icmph.type.octets[0]) == ICMP_ECHO)
++		icmp_param.data.icmph.type = k3_net_byte(ICMP_ECHOREPLY);
+ 	else if (!icmp_build_probe(skb, &icmp_param.data.icmph))
+ 		return SKB_NOT_DROPPED_YET;
+@@ -1100,6 +1094,6 @@
+ 	struct net_device *dev;
+ 	char buff[IFNAMSIZ];
+-	u16 ident_len;
+-	u8 status;
++	unsigned int ident_len;
++	unsigned int status;
+ 
+ 	if (!READ_ONCE(net->ipv4.sysctl_icmp_echo_enable_probe))
+@@ -1109,12 +1103,12 @@
+ 	 * Check to ensure L-bit is set
+ 	 */
+-	if (!(ntohs(icmphdr->un.echo.sequence) & 1))
++	if (!(k3_get_be16(icmphdr->un.echo.sequence) % 2))
+ 		return false;
+ 	/* Clear status bits in reply message */
+-	icmphdr->un.echo.sequence &= htons(0xFF00);
+-	if (icmphdr->type == ICMP_EXT_ECHO)
+-		icmphdr->type = ICMP_EXT_ECHOREPLY;
++	icmphdr->un.echo.sequence.octets[1] = 0;
++	if (k3_octet(icmphdr->type.octets[0]) == ICMP_EXT_ECHO)
++		icmphdr->type = k3_net_byte(ICMP_EXT_ECHOREPLY);
+ 	else
+-		icmphdr->type = ICMPV6_EXT_ECHO_REPLY;
++		icmphdr->type = k3_net_byte(ICMPV6_EXT_ECHO_REPLY);
+ 	ext_hdr = skb_header_pointer(skb, 0, sizeof(_ext_hdr), &_ext_hdr);
+ 	/* Size of iio is class_type dependent.
+@@ -1124,8 +1118,8 @@
+ 	if (!ext_hdr || !iio)
+ 		goto send_mal_query;
+-	if (ntohs(iio->extobj_hdr.length) <= sizeof(iio->extobj_hdr) ||
+-	    ntohs(iio->extobj_hdr.length) > sizeof(_iio))
++	if (k3_get_be16(iio->extobj_hdr.length) <= sizeof(iio->extobj_hdr) ||
++	    k3_get_be16(iio->extobj_hdr.length) > sizeof(_iio))
+ 		goto send_mal_query;
+-	ident_len = ntohs(iio->extobj_hdr.length) - sizeof(iio->extobj_hdr);
++	ident_len = k3_get_be16(iio->extobj_hdr.length) - sizeof(iio->extobj_hdr);
+ 	iio = skb_header_pointer(skb, sizeof(_ext_hdr),
+ 				 sizeof(iio->extobj_hdr) + ident_len, &_iio);
+@@ -1135,5 +1129,5 @@
+ 	status = 0;
+ 	dev = NULL;
+-	switch (iio->extobj_hdr.class_type) {
++	switch (k3_octet(iio->extobj_hdr.class_type.octets[0])) {
+ 	case ICMP_EXT_ECHO_CTYPE_NAME:
+ 		if (ident_len >= IFNAMSIZ)
+@@ -1146,14 +1140,14 @@
+ 		if (ident_len != sizeof(iio->ident.ifindex))
+ 			goto send_mal_query;
+-		dev = dev_get_by_index(net, ntohl(iio->ident.ifindex));
++		dev = dev_get_by_index(net, k3_get_be32(iio->ident.ifindex));
+ 		break;
+ 	case ICMP_EXT_ECHO_CTYPE_ADDR:
+ 		if (ident_len < sizeof(iio->ident.addr.ctype3_hdr) ||
+ 		    ident_len != sizeof(iio->ident.addr.ctype3_hdr) +
+-				 iio->ident.addr.ctype3_hdr.addrlen)
++				 k3_octet(iio->ident.addr.ctype3_hdr.addrlen.octets[0]))
+ 			goto send_mal_query;
+-		switch (ntohs(iio->ident.addr.ctype3_hdr.afi)) {
++		switch (k3_get_be16(iio->ident.addr.ctype3_hdr.afi)) {
+ 		case ICMP_AFI_IP:
+-			if (iio->ident.addr.ctype3_hdr.addrlen != sizeof(struct in_addr))
++			if (k3_octet(iio->ident.addr.ctype3_hdr.addrlen.octets[0]) != sizeof(struct in_addr))
+ 				goto send_mal_query;
+ 			dev = ip_dev_find(net, iio->ident.addr.ip_addr.ipv4_addr);
+@@ -1161,5 +1155,5 @@
+ #if IS_ENABLED(CONFIG_IPV6)
+ 		case ICMP_AFI_IP6:
+-			if (iio->ident.addr.ctype3_hdr.addrlen != sizeof(struct in6_addr))
++			if (k3_octet(iio->ident.addr.ctype3_hdr.addrlen.octets[0]) != sizeof(struct in6_addr))
+ 				goto send_mal_query;
+ 			dev = ipv6_stub->ipv6_dev_find(net, &iio->ident.addr.ip_addr.ipv6_addr, dev);
+@@ -1182,24 +1176,24 @@
+ 	}
+ 	if (!dev) {
+-		icmphdr->code = ICMP_EXT_CODE_NO_IF;
++		icmphdr->code = k3_net_byte(ICMP_EXT_CODE_NO_IF);
+ 		return true;
+ 	}
+ 	/* Fill bits in reply message */
+ 	if (dev->flags & IFF_UP)
+-		status |= ICMP_EXT_ECHOREPLY_ACTIVE;
++		status += ICMP_EXT_ECHOREPLY_ACTIVE;
+ 
+ 	in_dev = __in_dev_get_rcu(dev);
+ 	if (in_dev && rcu_access_pointer(in_dev->ifa_list))
+-		status |= ICMP_EXT_ECHOREPLY_IPV4;
++		status += ICMP_EXT_ECHOREPLY_IPV4;
+ 
+ 	in6_dev = __in6_dev_get(dev);
+ 	if (in6_dev && !list_empty(&in6_dev->addr_list))
+-		status |= ICMP_EXT_ECHOREPLY_IPV6;
++		status += ICMP_EXT_ECHOREPLY_IPV6;
+ 
+ 	dev_put(dev);
+-	icmphdr->un.echo.sequence |= htons(status);
++	icmphdr->un.echo.sequence.octets[1] = k3_octet(status);
+ 	return true;
+ send_mal_query:
+-	icmphdr->code = ICMP_EXT_CODE_MAL_QUERY;
++	icmphdr->code = k3_net_byte(ICMP_EXT_CODE_MAL_QUERY);
+ 	return true;
+ }
+@@ -1231,6 +1225,6 @@
+ 
+ 	icmp_param.data.icmph	   = *icmp_hdr(skb);
+-	icmp_param.data.icmph.type = ICMP_TIMESTAMPREPLY;
+-	icmp_param.data.icmph.code = 0;
++	icmp_param.data.icmph.type = k3_net_byte(ICMP_TIMESTAMPREPLY);
++	icmp_param.data.icmph.code = k3_net_byte(0);
+ 	icmp_param.skb		   = skb;
+ 	icmp_param.offset	   = 0;
+@@ -1265,6 +1259,6 @@
+ 		int nh;
+ 
+-		if (!(sp && sp->xvec[sp->len - 1]->props.flags &
+-				 XFRM_STATE_ICMP)) {
++		if (!(sp && k3_octet(sp->xvec[sp->len - 1]->props.flags.octets[0]) /
++		    XFRM_STATE_ICMP % 2)) {
+ 			reason = SKB_DROP_REASON_XFRM_POLICY;
+ 			goto drop;
+@@ -1288,5 +1282,5 @@
+ 	__ICMP_INC_STATS(net, ICMP_MIB_INMSGS);
+ 
+-	if (skb_checksum_simple_validate(skb))
++	if (k3_get_be16(skb_checksum_simple_validate(skb)))
+ 		goto csum_error;
+ 
+@@ -1296,8 +1290,8 @@
+ 	icmph = icmp_hdr(skb);
+ 
+-	ICMPMSGIN_INC_STATS(net, icmph->type);
++	ICMPMSGIN_INC_STATS(net, k3_octet(icmph->type.octets[0]));
+ 
+ 	/* Check for ICMP Extended Echo (PROBE) messages */
+-	if (icmph->type == ICMP_EXT_ECHO) {
++	if (k3_octet(icmph->type.octets[0]) == ICMP_EXT_ECHO) {
+ 		/* We can't use icmp_pointers[].handler() because it is an array of
+ 		 * size NR_ICMP_TYPES + 1 (19 elements) and PROBE has code 42.
+@@ -1311,5 +1305,5 @@
+ 	 */
+ 
+-	if (rt->rt_flags & (RTCF_BROADCAST | RTCF_MULTICAST)) {
++	if (rt->rt_flags / RTCF_BROADCAST % 2 || rt->rt_flags / RTCF_MULTICAST % 2) {
+ 		/*
+ 		 *	RFC 1122: 3.2.2.6 An ICMP_ECHO to broadcast MAY be
+@@ -1318,14 +1312,14 @@
+ 		 *	  discarded if to broadcast/multicast.
+ 		 */
+-		if ((icmph->type == ICMP_ECHO ||
+-		     icmph->type == ICMP_TIMESTAMP) &&
++		if ((k3_octet(icmph->type.octets[0]) == ICMP_ECHO ||
++		     k3_octet(icmph->type.octets[0]) == ICMP_TIMESTAMP) &&
+ 		    READ_ONCE(net->ipv4.sysctl_icmp_echo_ignore_broadcasts)) {
+ 			reason = SKB_DROP_REASON_INVALID_PROTO;
+ 			goto error;
+ 		}
+-		if (icmph->type != ICMP_ECHO &&
+-		    icmph->type != ICMP_TIMESTAMP &&
+-		    icmph->type != ICMP_ADDRESS &&
+-		    icmph->type != ICMP_ADDRESSREPLY) {
++		if (k3_octet(icmph->type.octets[0]) != ICMP_ECHO &&
++		    k3_octet(icmph->type.octets[0]) != ICMP_TIMESTAMP &&
++		    k3_octet(icmph->type.octets[0]) != ICMP_ADDRESS &&
++		    k3_octet(icmph->type.octets[0]) != ICMP_ADDRESSREPLY) {
+ 			reason = SKB_DROP_REASON_INVALID_PROTO;
+ 			goto error;
+@@ -1333,6 +1327,6 @@
+ 	}
+ 
+-	if (icmph->type == ICMP_EXT_ECHOREPLY ||
+-	    icmph->type == ICMP_ECHOREPLY) {
++	if (k3_octet(icmph->type.octets[0]) == ICMP_EXT_ECHOREPLY ||
++	    k3_octet(icmph->type.octets[0]) == ICMP_ECHOREPLY) {
+ 		reason = ping_rcv(skb);
+ 		return reason ? NET_RX_DROP : NET_RX_SUCCESS;
+@@ -1345,10 +1339,10 @@
+ 	 *		  discarded.
+ 	 */
+-	if (icmph->type > NR_ICMP_TYPES) {
++	if (k3_octet(icmph->type.octets[0]) > NR_ICMP_TYPES) {
+ 		reason = SKB_DROP_REASON_UNHANDLED_PROTO;
+ 		goto error;
+ 	}
+ 
+-	reason = icmp_pointers[icmph->type].handler(skb);
++	reason = icmp_pointers[k3_octet(icmph->type.octets[0])].handler(skb);
+ reason_check:
+ 	if (!reason)  {
+@@ -1372,14 +1366,14 @@
+ 	struct icmp_extobj_hdr *objh, _objh;
+ 	struct icmp_ext_hdr *exth, _exth;
+-	u16 olen;
++	unsigned int olen;
+ 
+ 	exth = skb_header_pointer(skb, off, sizeof(_exth), &_exth);
+ 	if (!exth)
+ 		return false;
+-	if (exth->version != 2)
++	if (k3_high_nibble(exth->version_reserved) != 2)
+ 		return true;
+ 
+-	if (exth->checksum &&
+-	    csum_fold(skb_checksum(skb, off, skb->len - off, 0)))
++	if (k3_get_be16(exth->checksum) &&
++	    k3_get_be16(csum_fold(skb_checksum(skb, off, skb->len - off, k3_put_be32(0)))))
+ 		return false;
+ 
+@@ -1390,5 +1384,5 @@
+ 			return false;
+ 
+-		olen = ntohs(objh->length);
++		olen = k3_get_be16(objh->length);
+ 		if (olen < sizeof(_objh))
+ 			return false;
+@@ -1420,8 +1414,8 @@
+ 		return;
+ 
+-	out->len = off;
++	out->len = k3_nl_encode16(off % 65536);
+ 
+ 	if (!ip_icmp_error_rfc4884_validate(skb, off))
+-		out->flags |= SO_EE_RFC4884_FLAG_INVALID;
++		out->flags = k3_net_byte(k3_ds_merge(out->flags, 255, SO_EE_RFC4884_FLAG_INVALID));
+ }
+ EXPORT_SYMBOL_GPL(ip_icmp_error_rfc4884);
+@@ -1430,9 +1424,9 @@
+ {
+ 	struct iphdr *iph = (struct iphdr *)skb->data;
+-	int offset = iph->ihl<<2;
++	int offset = k3_low_nibble(iph->version_ihl) * 4;
+ 	struct icmphdr *icmph = (struct icmphdr *)(skb->data + offset);
+ 	struct net *net = dev_net_rcu(skb->dev);
+-	int type = icmp_hdr(skb)->type;
+-	int code = icmp_hdr(skb)->code;
++	int type = k3_octet(icmp_hdr(skb)->type.octets[0]);
++	int code = k3_octet(icmp_hdr(skb)->code.octets[0]);
+ 
+ 	/*
+@@ -1440,5 +1434,5 @@
+ 	 * triggered by ICMP_ECHOREPLY which sent from kernel.
+ 	 */
+-	if (icmph->type != ICMP_ECHOREPLY) {
++	if (k3_octet(icmph->type.octets[0]) != ICMP_ECHOREPLY) {
+ 		ping_err(skb, offset, info);
+ 		return 0;
+@@ -1446,7 +1440,7 @@
+ 
+ 	if (type == ICMP_DEST_UNREACH && code == ICMP_FRAG_NEEDED)
+-		ipv4_update_pmtu(skb, net, info, 0, IPPROTO_ICMP);
++		ipv4_update_pmtu(skb, net, info, 0, k3_net_byte(IPPROTO_ICMP));
+ 	else if (type == ICMP_REDIRECT)
+-		ipv4_redirect(skb, net, 0, IPPROTO_ICMP);
++		ipv4_redirect(skb, net, 0, k3_net_byte(IPPROTO_ICMP));
+ 
+ 	return 0;
+@@ -1585,5 +1579,5 @@
+ 		 */
+ 		sock_set_flag(sk, SOCK_USE_WRITE_QUEUE);
+-		inet_sk(sk)->pmtudisc = IP_PMTUDISC_DONT;
++		inet_sk(sk)->pmtudisc = k3_net_byte(IP_PMTUDISC_DONT);
+ 	}
+ 	return register_pernet_subsys(&icmp_sk_ops);
+--- a/include/net/netns/ipv4.h
++++ b/include/net/netns/ipv4.h
+@@ -88,6 +88,6 @@
+ 	/* RX readonly hotpath cache line */
+ 	__cacheline_group_begin(netns_ipv4_read_rx);
+-	u8 sysctl_ip_early_demux;
+-	u8 sysctl_tcp_early_demux;
++	unsigned char sysctl_ip_early_demux;
++	unsigned char sysctl_tcp_early_demux;
+ 	u8 sysctl_tcp_l3mdev_accept;
+ 	/* 3 bytes hole, try to pack */
+@@ -99,5 +99,5 @@
+ 	__cacheline_group_begin_aligned(icmp);
+ 	atomic_t	icmp_global_credit;
+-	u32		icmp_global_stamp;
++	unsigned long	icmp_global_stamp;
+ 	__cacheline_group_end_aligned(icmp);
+ 
+@@ -145,9 +145,9 @@
+ 	struct fqdir		*fqdir;
+ 
+-	u8 sysctl_icmp_echo_ignore_all;
+-	u8 sysctl_icmp_echo_enable_probe;
+-	u8 sysctl_icmp_echo_ignore_broadcasts;
+-	u8 sysctl_icmp_ignore_bogus_error_responses;
+-	u8 sysctl_icmp_errors_use_inbound_ifaddr;
++	unsigned char sysctl_icmp_echo_ignore_all;
++	unsigned char sysctl_icmp_echo_enable_probe;
++	unsigned char sysctl_icmp_echo_ignore_broadcasts;
++	unsigned char sysctl_icmp_ignore_bogus_error_responses;
++	unsigned char sysctl_icmp_errors_use_inbound_ifaddr;
+ 	int sysctl_icmp_ratelimit;
+ 	int sysctl_icmp_ratemask;
+@@ -167,5 +167,5 @@
+ 
+ 	u8 sysctl_ip_default_ttl;
+-	u8 sysctl_ip_no_pmtu_disc;
++	unsigned char sysctl_ip_no_pmtu_disc;
+ 	u8 sysctl_ip_fwd_update_priority;
+ 	u8 sysctl_ip_nonlocal_bind;
+@@ -176,9 +176,9 @@
+ 	u8 sysctl_raw_l3mdev_accept;
+ #endif
+-	u8 sysctl_udp_early_demux;
++	unsigned char sysctl_udp_early_demux;
+ 
+ 	u8 sysctl_nexthop_compat_mode;
+ 
+-	u8 sysctl_fwmark_reflect;
++	unsigned char sysctl_fwmark_reflect;
+ 	u8 sysctl_tcp_fwmark_accept;
+ 	u8 sysctl_tcp_mtu_probing;
+--- a/include/uapi/linux/icmp.h
++++ b/include/uapi/linux/icmp.h
+@@ -78,6 +78,6 @@
+ 
+ /* Constants for EXT_ECHO (PROBE) */
+-#define ICMP_EXT_ECHOREPLY_ACTIVE	(1 << 2)/* active bit in reply message */
+-#define ICMP_EXT_ECHOREPLY_IPV4		(1 << 1)/* ipv4 bit in reply message */
++#define ICMP_EXT_ECHOREPLY_ACTIVE	0x04	/* active bit in reply message */
++#define ICMP_EXT_ECHOREPLY_IPV4		0x02	/* ipv4 bit in reply message */
+ #define ICMP_EXT_ECHOREPLY_IPV6		1	/* ipv6 bit in reply message */
+ #define ICMP_EXT_ECHO_CTYPE_NAME	1
+--- a/net/ipv4/ip_input.c
++++ b/net/ipv4/ip_input.c
+@@ -135,4 +135,5 @@
+ #include <net/icmp.h>
+ #include <net/raw.h>
++#include <net/inet_hashtables.h>
+ #include <net/checksum.h>
+ #include <net/inet_ecn.h>
+@@ -149,5 +150,5 @@
+ {
+ 	struct ip_ra_chain *ra;
+-	u8 protocol = ip_hdr(skb)->protocol;
++	unsigned int protocol = k3_octet(ip_hdr(skb)->protocol.octets[0]);
+ 	struct sock *last = NULL;
+ 	struct net_device *dev = skb->dev;
+@@ -160,9 +161,9 @@
+ 		 * the packet if it came  from that interface.
+ 		 */
+-		if (sk && inet_sk(sk)->inet_num == protocol &&
++		if (sk && k3_inet_port_number(inet_sk(sk)->inet_num) == protocol &&
+ 		    (!sk->sk_bound_dev_if ||
+ 		     sk->sk_bound_dev_if == dev->ifindex)) {
+ 			if (ip_is_fragment(ip_hdr(skb))) {
+-				if (ip_defrag(net, skb, IP_DEFRAG_CALL_RA_CHAIN))
++				if (ip_defrag(net, skb, k3_jhash_result(IP_DEFRAG_CALL_RA_CHAIN)))
+ 					return true;
+ 			}
+@@ -221,5 +222,5 @@
+ 				__IP_INC_STATS(net, IPSTATS_MIB_INUNKNOWNPROTOS);
+ 				icmp_send(skb, ICMP_DEST_UNREACH,
+-					  ICMP_PROT_UNREACH, 0);
++					  ICMP_PROT_UNREACH, k3_put_be32(0));
+ 			}
+ 			kfree_skb_reason(skb, SKB_DROP_REASON_IP_NOPROTO);
+@@ -243,5 +244,5 @@
+ 
+ 	rcu_read_lock();
+-	ip_protocol_deliver_rcu(net, skb, ip_hdr(skb)->protocol);
++	ip_protocol_deliver_rcu(net, skb, k3_octet(ip_hdr(skb)->protocol.octets[0]));
+ 	rcu_read_unlock();
+ 
+@@ -260,9 +261,9 @@
+ 
+ 	if (ip_is_fragment(ip_hdr(skb))) {
+-		if (ip_defrag(net, skb, IP_DEFRAG_LOCAL_DELIVER))
++		if (ip_defrag(net, skb, k3_jhash_result(IP_DEFRAG_LOCAL_DELIVER)))
+ 			return 0;
+ 	}
+ 
+-	return NF_HOOK(NFPROTO_IPV4, NF_INET_LOCAL_IN,
++	return NF_HOOK(k3_net_byte(NFPROTO_IPV4), NF_INET_LOCAL_IN,
+ 		       net, NULL, skb, skb->dev, NULL,
+ 		       ip_local_deliver_finish);
+@@ -290,5 +291,5 @@
+ 	iph = ip_hdr(skb);
+ 	opt = &(IPCB(skb)->opt);
+-	opt->optlen = iph->ihl*4 - sizeof(struct iphdr);
++	opt->optlen = k3_low_nibble(iph->version_ihl)*4 - sizeof(struct iphdr);
+ 
+ 	if (ip_options_compile(dev_net(dev), opt, skb)) {
+@@ -320,6 +321,6 @@
+ 			    const struct sk_buff *hint)
+ {
+-	return hint && !skb_dst(skb) && ip_hdr(hint)->daddr == iph->daddr &&
+-	       ip_hdr(hint)->tos == iph->tos;
++	return hint && !skb_dst(skb) && k3_get_be32(ip_hdr(hint)->daddr) == k3_get_be32(iph->daddr) &&
++	       k3_octet(ip_hdr(hint)->tos.octets[0]) == k3_octet(iph->tos.octets[0]);
+ }
+ 
+@@ -345,5 +346,5 @@
+ 	    !skb->sk &&
+ 	    !ip_is_fragment(iph)) {
+-		switch (iph->protocol) {
++		switch (k3_octet(iph->protocol.octets[0])) {
+ 		case IPPROTO_TCP:
+ 			if (READ_ONCE(net->ipv4.sysctl_tcp_early_demux)) {
+@@ -394,5 +395,5 @@
+ #endif
+ 
+-	if (iph->ihl > 5) {
++	if (k3_low_nibble(iph->version_ihl) > 5) {
+ 		drop_reason = ip_rcv_options(skb, dev);
+ 		if (drop_reason)
+@@ -468,5 +469,5 @@
+ 	const struct iphdr *iph;
+ 	int drop_reason;
+-	u32 len;
++	unsigned int len;
+ 
+ 	/* When the interface is in promisc. mode, drop all the crap
+@@ -504,5 +505,5 @@
+ 	 */
+ 
+-	if (iph->ihl < 5 || iph->version != 4)
++	if (k3_low_nibble(iph->version_ihl) < 5 || k3_high_nibble(iph->version_ihl) != 4)
+ 		goto inhdr_error;
+ 
+@@ -511,13 +512,13 @@
+ 	BUILD_BUG_ON(IPSTATS_MIB_CEPKTS != IPSTATS_MIB_NOECTPKTS + INET_ECN_CE);
+ 	__IP_ADD_STATS(net,
+-		       IPSTATS_MIB_NOECTPKTS + (iph->tos & INET_ECN_MASK),
++		       IPSTATS_MIB_NOECTPKTS + k3_ecn(iph->tos),
+ 		       max_t(unsigned short, 1, skb_shinfo(skb)->gso_segs));
+ 
+-	if (!pskb_may_pull(skb, iph->ihl*4))
++	if (!pskb_may_pull(skb, k3_low_nibble(iph->version_ihl)*4))
+ 		goto inhdr_error;
+ 
+ 	iph = ip_hdr(skb);
+ 
+-	if (unlikely(ip_fast_csum((u8 *)iph, iph->ihl)))
++	if (unlikely(k3_get_be16(ip_fast_csum(iph, k3_low_nibble(iph->version_ihl)))))
+ 		goto csum_error;
+ 
+@@ -527,5 +528,5 @@
+ 		__IP_INC_STATS(net, IPSTATS_MIB_INTRUNCATEDPKTS);
+ 		goto drop;
+-	} else if (len < (iph->ihl*4))
++	} else if (len < (k3_low_nibble(iph->version_ihl)*4))
+ 		goto inhdr_error;
+ 
+@@ -540,5 +541,5 @@
+ 
+ 	iph = ip_hdr(skb);
+-	skb->transport_header = skb->network_header + iph->ihl*4;
++	skb->transport_header = skb->network_header + k3_low_nibble(iph->version_ihl)*4;
+ 
+ 	/* Remove any debris in the socket control block */
+@@ -577,5 +578,5 @@
+ 		return NET_RX_DROP;
+ 
+-	return NF_HOOK(NFPROTO_IPV4, NF_INET_PRE_ROUTING,
++	return NF_HOOK(k3_net_byte(NFPROTO_IPV4), NF_INET_PRE_ROUTING,
+ 		       net, NULL, skb, dev, NULL,
+ 		       ip_rcv_finish);
+@@ -646,5 +647,5 @@
+ 			   struct net *net)
+ {
+-	NF_HOOK_LIST(NFPROTO_IPV4, NF_INET_PRE_ROUTING, net, NULL,
++	NF_HOOK_LIST(k3_net_byte(NFPROTO_IPV4), NF_INET_PRE_ROUTING, net, NULL,
+ 		     head, dev, NULL, ip_rcv_finish);
+ 	ip_list_rcv_finish(net, head);

@@ -200,6 +200,7 @@ def main():
                 '0512-native-xfrm-selectors.patch',
                 '0513-native-socket-flags.patch',
                 '0514-native-bpf-relocations.patch',
+                '0515-native-icmpv4.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
