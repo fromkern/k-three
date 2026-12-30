@@ -187,6 +187,7 @@ def main():
                 '0501-native-ipv4-packet-path.patch',
                 '0502-native-protocol-registration.patch',
                 '0503-native-rcu-bucket-markers.patch',
+                '0504-native-udp-flow.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

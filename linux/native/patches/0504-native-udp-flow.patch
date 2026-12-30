@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/gso.h
++++ b/include/net/gso.h
+@@ -19,7 +19,7 @@
+ 	int	encap_level;
+ 	__wsum	csum;
+-	__u16	csum_start;
++	unsigned int	csum_start;
+ 	/* Number of IPv4/IPv6/NSH GSO handler entries for this packet. */
+-	u8	recursion_counter;
++	unsigned int	recursion_counter;
+ };
+ #define SKB_GSO_CB_OFFSET	32
+@@ -103,5 +103,5 @@
+ 
+ static inline void skb_gso_error_unwind(struct sk_buff *skb, __be16 protocol,
+-					int pulled_hlen, u16 mac_offset,
++					int pulled_hlen, unsigned int mac_offset,
+ 					int mac_len)
+ {
+--- a/include/net/sch_generic.h
++++ b/include/net/sch_generic.h
+@@ -1338,28 +1338,6 @@
+ }
+ 
+-/* The rate multiplier is a fixed-point fraction with a base-two
+- * denominator. Multiply in native T54, then divide numerically. */
+-static inline __k3_u54 k3_psched_scale(unsigned long units, unsigned long mult,
+-				       unsigned int shift)
+-{
+-	__k3_u54 amount = { units, 0 }, factor = { mult, 0 };
+-	__k3_u54 ns;
+-
+-	if (shift >= 64)
+-		__builtin_trap();
+-	k3_u54_mul_wrap(&amount, &factor, &ns);
+-	while (shift >= 32) {
+-		k3_u54_div_word(&ns, 4294967296UL);
+-		shift -= 32;
+-	}
+-	if (shift) {
+-		unsigned long divisor = 1;
+-
+-		while (shift--)
+-			divisor *= 2;
+-		k3_u54_div_word(&ns, divisor);
+-	}
+-	return ns;
+-}
++#include <asm/k3_net_scale.h>
++#define k3_psched_scale k3_net_scale
+ 
+ struct psched_ratecfg {
+--- a/include/net/udp.h
++++ b/include/net/udp.h
+@@ -26,4 +26,5 @@
+ #include <net/snmp.h>
+ #include <net/ip.h>
++#include <asm/k3_net_scale.h>
+ #include <linux/ipv6.h>
+ #include <linux/seq_file.h>
+@@ -45,6 +46,6 @@
+ #endif
+ 	} header;
+-	__u16		cscov;
+-	__u8		partial_cov;
++	unsigned int	cscov;
++	bool		partial_cov;
+ };
+ #define UDP_SKB_CB(__skb)	((struct udp_skb_cb *)((__skb)->cb))
+@@ -68,5 +69,5 @@
+ 	int			count;
+ 	spinlock_t		lock;
+-} __aligned(2 * sizeof(long));
++};
+ 
+ /**
+@@ -80,7 +81,7 @@
+ 	struct udp_hslot	hslot; /* must be the first member */
+ #if !IS_ENABLED(CONFIG_BASE_SMALL)
+-	u32			hash4_cnt;
+-#endif
+-} __aligned(2 * sizeof(long));
++	unsigned int		hash4_cnt;
++#endif
++};
+ #define UDP_HSLOT_MAIN(__hslot) ((struct udp_hslot_main *)(__hslot))
+ 
+@@ -120,5 +121,5 @@
+ 					      unsigned int hash)
+ {
+-	return &table->hash2[hash & table->mask].hslot;
++	return &table->hash2[hash % (table->mask + 1)].hslot;
+ }
+ 
+@@ -175,5 +176,5 @@
+ 					      unsigned int hash)
+ {
+-	return &table->hash4[hash & table->mask];
++	return &table->hash4[hash % (table->mask + 1)];
+ }
+ 
+@@ -220,7 +221,7 @@
+ static inline __sum16 __udp_lib_checksum_complete(struct sk_buff *skb)
+ {
+-	return (UDP_SKB_CB(skb)->cscov == skb->len ?
+-		__skb_checksum_complete(skb) :
+-		__skb_checksum_complete_head(skb, UDP_SKB_CB(skb)->cscov));
++	if (UDP_SKB_CB(skb)->cscov == skb->len)
++		return __skb_checksum_complete(skb);
++	return __skb_checksum_complete_head(skb, UDP_SKB_CB(skb)->cscov);
+ }
+ 
+@@ -228,5 +229,5 @@
+ {
+ 	return !skb_csum_unnecessary(skb) &&
+-		__udp_lib_checksum_complete(skb);
++		k3_get_be16(__udp_lib_checksum_complete(skb));
+ }
+ 
+@@ -240,5 +241,5 @@
+ {
+ 	__wsum csum = csum_partial(skb_transport_header(skb),
+-				   sizeof(struct udphdr), 0);
++				   sizeof(struct udphdr), k3_put_be32(0));
+ 	skb_queue_walk(&sk->sk_write_queue, skb) {
+ 		csum = csum_add(csum, skb->csum);
+@@ -292,5 +293,5 @@
+ 	skb_queue_head_init(&up->reader_queue);
+ 	INIT_HLIST_NODE(&up->tunnel_list);
+-	up->forward_threshold = sk->sk_rcvbuf >> 2;
++	up->forward_threshold = sk->sk_rcvbuf / 4;
+ 	set_bit(SOCK_CUSTOM_SOCKOPT, &sk->sk_socket->flags);
+ 
+@@ -345,4 +346,18 @@
+ u32 udp_flow_hashrnd(void);
+ 
++/* Scale the mixed hash into Linux's half-open source port range.
++ * The 48-bit product needs both native limbs. */
++static inline __be16 k3_udp_port(u32 hash, unsigned int low, unsigned int high)
++{
++	unsigned long v = k3_b2_load((const u8 *)&hash);
++	__k3_u54 offset;
++
++	if (low > high || high > 65536)
++		__builtin_trap();
++	v = k3_b2_xor(v, v % 65536 * 65536);
++	offset = k3_net_scale(v, high - low, 32);
++	return k3_put_be16(low + offset.low);
++}
++
+ static inline __be16 udp_flow_src_port(struct net *net, struct sk_buff *skb,
+ 				       int min, int max, bool use_eth)
+@@ -356,5 +371,5 @@
+ 
+ 	hash = skb_get_hash(skb);
+-	if (unlikely(!hash)) {
++	if (unlikely(!k3_b2_load((const u8 *)&hash))) {
+ 		if (use_eth) {
+ 			/* Can't find a normal hash, caller has indicated an
+@@ -362,5 +377,6 @@
+ 			 */
+ 			hash = jhash(skb->data, 2 * ETH_ALEN,
+-				     (__force u32) skb->protocol);
++				     k3_jhash_result(k3_octet(skb->protocol.octets[0]) +
++						     k3_octet(skb->protocol.octets[1]) * 256));
+ 		} else {
+ 			/* Can't derive any sort of hash for the packet, set
+@@ -371,12 +387,5 @@
+ 	}
+ 
+-	/* Since this is being sent on the wire obfuscate hash a bit
+-	 * to minimize possibility that any useful information to an
+-	 * attacker is leaked. Only upper 16 bits are relevant in the
+-	 * computation for 16 bit port value.
+-	 */
+-	hash ^= hash << 16;
+-
+-	return htons((((u64) hash * (max - min)) >> 32) + min);
++	return k3_udp_port(hash, min, max);
+ }
+ 
+@@ -616,5 +625,5 @@
+ 	 */
+ 	if (!inet_get_convert_csum(sk))
+-		features |= NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM;
++		features = k3_net_union(features, k3_net_union(NETIF_F_IP_CSUM, NETIF_F_IPV6_CSUM));
+ 
+ 	/* UDP segmentation expects packets of type CHECKSUM_PARTIAL or
