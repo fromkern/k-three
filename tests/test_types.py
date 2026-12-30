@@ -14,6 +14,24 @@ ASM=os.environ.get('K3ASM',str(ROOT/'build/k3asm'))
 VM=os.environ.get('K3VM',str(ROOT/'build/k3vm'))
 
 class NativeTypes(unittest.TestCase):
+    def test_sectioned_type_indices_survive_large_header(self):
+        # The two record tags and one derived pointer per row need over
+        # 4096 type descriptors, still within the kernel record budget.
+        source=self.path/'records.c'
+        asm=self.path/'records.s'
+        records=''.join(f'struct D{i} {{ int v; }}; struct P{i} {{ struct D{i} *ptr; }};\n'
+                        for i in range(1450))
+        source.write_text(records + 'int read_pair(struct P0 *a,struct P1449 *b)'
+                          '{return a->ptr->v + b->ptr->v;}\n')
+        cmd=[CC,'--sections','--link-symbols','--no-startup',str(source),'-o',str(asm)]
+        result=self.run_tool(cmd)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('fn_read_pair:',asm.read_text())
+        source.write_text(records + 'struct D0 *bad(struct P1449 *p){return p->ptr;}\n')
+        result=self.run_tool(cmd)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('incompatible return',result.stderr)
+
     def test_scalar_scratch_survives_wrap_and_postfix(self):
         self.execute("""
 struct Pair { int first; int second; };

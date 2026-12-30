@@ -9,9 +9,25 @@ static bool parse_static_assertion_if_present(void);
 
 enum type_kind { TY_INVALID, TY_WORD, TY_UNSIGNED_WORD, TY_CHAR, TY_UCHAR, TY_SHORT, TY_USHORT, TY_BOOL, TY_VOID, TY_POINTER, TY_ARRAY, TY_FUNCTION, TY_ENUM, TY_STRUCT };
 typedef struct { enum type_kind kind; int base, count; unsigned qualifiers; } native_type;
-static native_type g_types[MAX_TYPES] = {{TY_INVALID,0,0,0},{TY_WORD,0,0,0},{TY_VOID,0,0,0},
+/* Keep indices stable even when a nested declarator interns more types.
+ * Kernel records, qualified aliases, arrays and pointers share a separate
+ * descriptor pool bounded by the existing sectioned field budget. */
+static native_type g_flat_types[MAX_TYPES] = {{TY_INVALID,0,0,0},{TY_WORD,0,0,0},{TY_VOID,0,0,0},
     {TY_CHAR,0,0,0},{TY_UCHAR,0,0,0},{TY_BOOL,0,0,0},{TY_UNSIGNED_WORD,0,0,0}};
+static native_type *g_types=g_flat_types;
 static int g_type_count=7;
+static int g_type_limit=MAX_TYPES;
+
+static bool prepare_section_types(void)
+{
+    if(!g_sections) return true;
+    native_type *pool=calloc(FIELD_BUDGET,sizeof(*pool));
+    if(!pool) return false;
+    memcpy(pool,g_flat_types,(size_t)g_type_count*sizeof(*pool));
+    g_types=pool;
+    g_type_limit=FIELD_BUDGET;
+    return true;
+}
 typedef struct { char name[MAX_IDENT]; int type; } type_alias;
 static type_alias *g_aliases;
 static int g_alias_capacity;
@@ -28,7 +44,11 @@ static enum_tag *g_enums;
 static int g_enum_capacity;
 static enum_constant *g_enum_values;
 static int g_enum_value_capacity;
-static void free_type_names(void) { free(g_aliases);free(g_enums);free(g_enum_values); }
+static void free_type_names(void)
+{
+    if(g_types!=g_flat_types) free(g_types);
+    free(g_aliases);free(g_enums);free(g_enum_values);
+}
 static int g_enum_count,g_enum_value_count;
 static int find_enum_value(const char *name)
 {
@@ -59,7 +79,7 @@ static int intern_type(enum type_kind kind,int base,int count,unsigned qualifier
     for(int i=1;i<g_type_count;i++)
         if(g_types[i].kind==kind && g_types[i].base==base && g_types[i].count==count &&
            g_types[i].qualifiers==qualifiers) return i;
-    if(g_type_count==MAX_TYPES) type_error("native type table exhausted");
+    if(g_type_count==g_type_limit) type_error("native type table exhausted");
     g_types[g_type_count]=(native_type){kind,base,count,qualifiers};
     return g_type_count++;
 }

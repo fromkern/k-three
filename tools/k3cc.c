@@ -2114,6 +2114,10 @@ int main(int argc, char **argv)
 
     if (atexit(close_compiler_files) != 0 || atexit(free_type_names) != 0) { free(src); return 1; }
     g_source = src;
+    if (!prepare_section_types()) {
+        fprintf(stderr, "k3cc: cannot allocate native type table\n");
+        return 1;
+    }
     if (g_u32_runtime_path) {
         g_u32_runtime_file = fopen(g_u32_runtime_path, "rb");
         if (!g_u32_runtime_file) {
