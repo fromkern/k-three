@@ -180,6 +180,7 @@ def main():
                 '0494-native-netfilter-verdict.patch',
                 '0495-native-loopback.patch',
                 '0496-native-virtio-feature-records.patch',
+                '0497-native-uevent-group.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

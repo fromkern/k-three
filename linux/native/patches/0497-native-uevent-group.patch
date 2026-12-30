@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/kobject_uevent.c
++++ b/lib/kobject_uevent.c
+@@ -311,6 +311,6 @@
+ 	parms->creds.uid = GLOBAL_ROOT_UID;
+ 	parms->creds.gid = GLOBAL_ROOT_GID;
+-	parms->dst_group = 1;
+-	parms->portid = 0;
++	parms->dst_group = k3_nl_encode32(1);
++	parms->portid = k3_nl_encode32(0);
+ 
+ 	return skb;
+@@ -340,5 +340,6 @@
+ 		}
+ 
+-		retval = netlink_broadcast(uevent_sock, skb_get(skb), 0, 1,
++		retval = netlink_broadcast(uevent_sock, skb_get(skb),
++					   NETLINK_CB(skb).portid, NETLINK_CB(skb).dst_group,
+ 					   GFP_KERNEL);
+ 		/* ENOBUFS should be handled in userspace */
+@@ -382,5 +383,6 @@
+ 	}
+ 
+-	ret = netlink_broadcast(usk, skb, 0, 1, GFP_KERNEL);
++	ret = netlink_broadcast(usk, skb, NETLINK_CB(skb).portid,
++				NETLINK_CB(skb).dst_group, GFP_KERNEL);
+ 	/* ENOBUFS should be handled in userspace */
+ 	if (ret == -ENOBUFS || ret == -ESRCH)
+@@ -759,8 +761,9 @@
+ 
+ 	/* set portid 0 to inform userspace message comes from kernel */
+-	NETLINK_CB(skbc).portid = 0;
+-	NETLINK_CB(skbc).dst_group = 1;
+-
+-	ret = netlink_broadcast(usk, skbc, 0, 1, GFP_KERNEL);
++	NETLINK_CB(skbc).portid = k3_nl_encode32(0);
++	NETLINK_CB(skbc).dst_group = k3_nl_encode32(1);
++
++	ret = netlink_broadcast(usk, skbc, NETLINK_CB(skbc).portid,
++				NETLINK_CB(skbc).dst_group, GFP_KERNEL);
+ 	/* ENOBUFS should be handled in userspace */
+ 	if (ret == -ENOBUFS || ret == -ESRCH)
