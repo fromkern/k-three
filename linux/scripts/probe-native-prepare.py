@@ -138,6 +138,8 @@ def main():
                 '0455-native-jhash-keys.patch',
                 '0456-native-inet-masks.patch',
                 '0457-native-neighbour-lookup.patch',
+                '0458-native-route-metrics.patch',
+                '0459-native-fib-ports.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

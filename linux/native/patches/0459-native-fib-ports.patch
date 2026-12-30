@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/fib_rules.h
++++ b/include/net/fib_rules.h
+@@ -8,4 +8,5 @@
+ #include <linux/fib_rules.h>
+ #include <linux/refcount.h>
++#include <net/netlink.h>
+ #include <net/flow.h>
+ #include <net/rtnetlink.h>
+@@ -127,5 +128,7 @@
+ 				     struct fib_lookup_arg *arg)
+ {
+-	return rule->l3mdev ? arg->table : rule->table;
++	if (rule->l3mdev.octets[0])
++		return arg->table;
++	return rule->table;
+ }
+ #else
+@@ -141,10 +144,17 @@
+ 	if (nla[FRA_TABLE])
+ 		return nla_get_u32(nla[FRA_TABLE]);
+-	return frh->table;
++	return k3_nl_encode32(k3_octet(frh->table.octets[0]));
++}
++
++/* Range endpoints and masks are little-endian Netlink fields. The
++ * compared transport port is in network order. */
++static inline unsigned int k3_fib_port(u16 value)
++{
++	return k3_octet(value.octets[0]) + 256U * k3_octet(value.octets[1]);
+ }
+ 
+ static inline bool fib_rule_port_range_set(const struct fib_rule_port_range *range)
+ {
+-	return range->start != 0 && range->end != 0;
++	return k3_fib_port(range->start) != 0 && k3_fib_port(range->end) != 0;
+ }
+ 
+@@ -152,6 +162,6 @@
+ 					 __be16 port)
+ {
+-	return ntohs(port) >= a->start &&
+-		ntohs(port) <= a->end;
++	return k3_get_be16(port) >= k3_fib_port(a->start) &&
++		k3_get_be16(port) <= k3_fib_port(a->end);
+ }
+ 
+@@ -159,9 +169,19 @@
+ 				       u16 port_mask, __be16 port)
+ {
+-	if ((range->start ^ ntohs(port)) & port_mask)
+-		return false;
+-	if (!port_mask && fib_rule_port_range_set(range) &&
+-	    !fib_rule_port_inrange(range, port))
+-		return false;
++	unsigned int mask = k3_fib_port(port_mask);
++	unsigned int left, right;
++
++	if (!mask)
++		return !fib_rule_port_range_set(range) ||
++			fib_rule_port_inrange(range, port);
++	left = k3_fib_port(range->start);
++	right = k3_get_be16(port);
++	while (mask) {
++		if (mask % 2 && left % 2 != right % 2)
++			return false;
++		left /= 2;
++		right /= 2;
++		mask /= 2;
++	}
+ 	return true;
+ }
+@@ -169,6 +189,6 @@
+ static inline bool fib_rule_port_range_valid(const struct fib_rule_port_range *a)
+ {
+-	return a->start != 0 && a->end != 0 && a->end < 0xffff &&
+-		a->start <= a->end;
++	return k3_fib_port(a->start) != 0 && k3_fib_port(a->end) != 0 && k3_fib_port(a->end) < 0xffff &&
++		k3_fib_port(a->start) <= k3_fib_port(a->end);
+ }
+ 
+@@ -176,6 +196,6 @@
+ 					       struct fib_rule_port_range *b)
+ {
+-	return a->start == b->start &&
+-		a->end == b->end;
++	return k3_fib_port(a->start) == k3_fib_port(b->start) &&
++		k3_fib_port(a->end) == k3_fib_port(b->end);
+ }
+ 
+@@ -183,10 +203,10 @@
+ fib_rule_port_is_range(const struct fib_rule_port_range *range)
+ {
+-	return range->start != range->end;
++	return k3_fib_port(range->start) != k3_fib_port(range->end);
+ }
+ 
+ static inline bool fib_rule_requires_fldissect(struct fib_rule *rule)
+ {
+-	return rule->iifindex != LOOPBACK_IFINDEX && (rule->ip_proto ||
++	return rule->iifindex != LOOPBACK_IFINDEX && (rule->ip_proto.octets[0] ||
+ 		fib_rule_port_range_set(&rule->sport_range) ||
+ 		fib_rule_port_range_set(&rule->dport_range));

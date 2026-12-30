@@ -64,14 +64,14 @@ def build(work):
         raise ValueError("missing Linux IPv4 or generic checksum support")
     objects = []
     for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device", "k3-net-netlink",
-                 "k3-net-lookup", "k3-net-neighbour"):
+                 "k3-net-lookup", "k3-net-neighbour", "k3-net-dst"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
     objects.extend(["lib/checksum.o", "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
-                    "arch/k3/lib/wire_bits.o",
+                    "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
                     "arch/k3/lib/atomic_linux.o", "arch/k3/lib/irqflags.o",
                     "arch/k3/lib/div54.o", "arch/k3/lib/native/atomic.o", "arch/k3/lib/native/control.o"])
     run("make", "-C", source, f"O={out}", "ARCH=k3", f"CC={ROOT}/tools/k3-linux-cc",
@@ -117,3 +117,7 @@ if __name__ == "__main__":
         execute([objects["k3-net-lookup"]], tmp, "k3_net_mask", {})
         execute([objects["k3-net-neighbour"], objects["alloc_math"], objects["bitops"], *atomic],
                 tmp, "k3_net_neighbour", {})
+        route = [objects["k3-net-dst"], objects["math54"], objects["div54"],
+                 objects["wire_bits"], *atomic]
+        execute(route, tmp, "k3_net_dst", {})
+        execute(route, tmp, "k3_net_fib", {})
