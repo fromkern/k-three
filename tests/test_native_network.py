@@ -235,7 +235,8 @@ if __name__ == "__main__":
         execute([objects["k3-net-fixup"]], tmp, "k3_net_fixup", {})
         execute([objects["k3-net-icmp"]], tmp, "k3_net_icmp", {})
         execute([objects["k3-net-datagram"]], tmp, "k3_net_datagram", {})
-        execute([objects["k3-net-inet"], objects["alloc_math"], *atomic], tmp, "k3_net_inet", {})
+        execute([objects["k3-net-inet"], objects["alloc_math"], objects["bitops"], *atomic],
+                tmp, "k3_net_inet", {})
         execute([objects["k3-net-ecn"], objects["checksum"], objects["wire_bits"]],
                 tmp, "k3_net_ecn", {})
         execute([objects["k3-net-device"], objects["div54"], *atomic], tmp, "k3_net_device", {})
