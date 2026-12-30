@@ -229,6 +229,10 @@ static void mark_labels(const bt_word *words, size_t count, bool *labels)
         k3_isa_insn in;
 
         k3_isa_decode(&words[i], &in);
+        if (!k3_isa_valid(&in)) {
+            ++i;
+            continue;
+        }
         if (is_branch(in.opcode)) {
             int64_t target = (int64_t)i + 1 + (int64_t)in.imm;
 
@@ -652,7 +656,10 @@ int main(int argc, char **argv)
                     printf("error: invalid pc\n");
                     continue;
                 }
-                (void)k3_vm_set_pc(&d.vm, pc);
+                if (!k3_vm_set_pc(&d.vm, pc)) {
+                    printf("error: cannot set pc to %llu\n", (unsigned long long)pc);
+                    continue;
+                }
                 printf("pc = %llu\n", (unsigned long long)pc);
             } else {
                 unsigned reg;
@@ -692,7 +699,10 @@ int main(int argc, char **argv)
                 printf("error: usage: setmem ADDR VALUE\n");
                 continue;
             }
-            (void)k3_vm_set_mem(&d.vm, addr, &word);
+            if (!k3_vm_set_mem(&d.vm, addr, &word)) {
+                printf("error: cannot write memory at %llu\n", (unsigned long long)addr);
+                continue;
+            }
             int64_t value = 0;
             (void)bt_word_to_i64(&word, &value);
             printf("mem[%llu] = %lld\n", (unsigned long long)addr, (long long)value);

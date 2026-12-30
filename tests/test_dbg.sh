@@ -107,6 +107,17 @@ check set_reg "$out" 'r0 = 5'
 check set_mem "$out" 'mem[20] = -9841'
 check set_pc "$out" 'pc = 10'
 
+# Address 6561 is just beyond the nine initially mapped 729-word pages.
+out=$(run counter '' 'setmem 6561 42\nset pc 6561\ninfo\nquit\n')
+check set_mem_unmapped "$out" 'error: cannot write memory at 6561'
+check set_pc_unmapped "$out" 'error: cannot set pc to 6561'
+check set_pc_unchanged "$out" 'status=running pc=0 steps=0'
+if printf '%s\n' "$out" | grep -Fq -e 'mem[6561] = 42' -e 'pc = 6561'; then
+    bad rejected_updates "reported success: $out"
+else
+    ok
+fi
+
 # Labeled disassembly marks the branch target.  LI has a two-word encoding,
 # so the showing of overflow's literal must be skipped.
 out=$(run counter '-l' 'dis 0 4\nquit\n')
