@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/neighbour.h
++++ b/include/net/neighbour.h
+@@ -20,5 +20,5 @@
+ #include <linux/atomic.h>
+ #include <linux/hash.h>
+-#include <asm/k3_lookup3.h>
++#include <linux/jhash.h>
+ #include <linux/refcount.h>
+ #include <linux/netdevice.h>
+@@ -327,4 +327,28 @@
+ }
+ 
++/* Linux mixes 32-bit address lanes with per-table random multipliers.
++ * Fold every trit of the device address. Split products into 16-bit
++ * pieces so no intermediate wraps modulo 3^27 before reduction. */
++static inline u32 k3_neigh_hash(const void *key, const struct net_device *dev,
++				const u32 *rnd, int lanes)
++{
++	const u8 *bytes = key;
++	unsigned long addr = (unsigned long)dev;
++	unsigned long fold = k3_b2_xor(addr % K3_B2_MOD, addr / K3_B2_MOD);
++	unsigned long sum = 0;
++
++	for (int i = 0; i < lanes; i++) {
++		unsigned long a = k3_b2_load(bytes + i * 4);
++		unsigned long b = k3_b2_load((const u8 *)&rnd[i]);
++		unsigned long cross;
++
++		if (i == 0)
++			a = k3_b2_xor(a, fold);
++		cross = a / 65536 * (b % 65536) + b / 65536 * (a % 65536);
++		sum += a % 65536 * (b % 65536) + cross % 65536 * 65536;
++	}
++	return k3_jhash_result(sum % K3_B2_MOD);
++}
++
+ /* Allocation, traversal and resize use 3^order buckets. */
+ static inline unsigned int k3_neigh_bucket(u32 hash, unsigned int order)
+--- a/include/net/arp.h
++++ b/include/net/arp.h
+@@ -13,8 +13,5 @@
+ static inline u32 arp_hashfn(const void *pkey, const struct net_device *dev, u32 *hash_rnd)
+ {
+-	u32 key = *(const u32 *)pkey;
+-	u32 val = key ^ hash32_ptr(dev);
+-
+-	return val * hash_rnd[0];
++	return k3_neigh_hash(pkey, dev, hash_rnd, 1);
+ }
+ 
+@@ -23,5 +20,5 @@
+ {
+ 	if (dev->flags & (IFF_LOOPBACK | IFF_POINTOPOINT))
+-		key = INADDR_ANY;
++		key = k3_put_be32(0);
+ 
+ 	return ___neigh_lookup_noref(&arp_tbl, neigh_key_eq32, arp_hashfn, &key, dev);
+--- a/include/net/ndisc.h
++++ b/include/net/ndisc.h
+@@ -123,5 +123,5 @@
+ #define nd_802154_opts_tgt_lladdr	nd_802154_opt_array[ND_OPT_TARGET_LL_ADDR]
+ 
+-#define NDISC_OPT_SPACE(len) (((len)+2+7)&~7)
++#define NDISC_OPT_SPACE(len) (((len) + 2 + 7) / 8 * 8)
+ 
+ struct ndisc_options *ndisc_parse_options(const struct net_device *dev,
+@@ -332,5 +332,5 @@
+ {
+ 	u8 *lladdr = (u8 *)(p + 1);
+-	int lladdrlen = p->nd_opt_len << 3;
++	int lladdrlen = k3_octet(p->nd_opt_len.octets[0]) * 8;
+ 	if (lladdrlen != __ndisc_opt_addr_space(addr_len, prepad))
+ 		return NULL;
+@@ -347,10 +347,5 @@
+ static inline u32 ndisc_hashfn(const void *pkey, const struct net_device *dev, __u32 *hash_rnd)
+ {
+-	const u32 *p32 = pkey;
+-
+-	return (((p32[0] ^ hash32_ptr(dev)) * hash_rnd[0]) +
+-		(p32[1] * hash_rnd[1]) +
+-		(p32[2] * hash_rnd[2]) +
+-		(p32[3] * hash_rnd[3]));
++	return k3_neigh_hash(pkey, dev, hash_rnd, 4);
+ }
+ 

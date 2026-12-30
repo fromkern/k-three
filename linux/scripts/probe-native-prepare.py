@@ -182,6 +182,7 @@ def main():
                 '0496-native-virtio-feature-records.patch',
                 '0497-native-uevent-group.patch',
                 '0498-native-inet6-addresses.patch',
+                '0499-native-neighbour-hashes.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
