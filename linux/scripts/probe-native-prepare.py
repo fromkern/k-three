@@ -191,6 +191,7 @@ def main():
                 '0505-native-ping-sockets.patch',
                 '0506-native-record-fields.patch',
                 '0507-native-virtio-octets.patch',
+                '0508-native-sha2-octets.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

@@ -6,6 +6,8 @@ Requires a network_defconfig workdir from probe-native-prepare.py. This checks
 packet construction in memory, not a socket, network transfer, or Linux boot.
 """
 import argparse
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -68,14 +70,14 @@ def build(work):
                  "k3-net-socket", "k3-net-program", "k3-net-ether", "k3-net-compat",
                  "k3-net-queue", "k3-net-filter", "k3-net-formats", "k3-net-address",
                  "k3-net-discovery", "k3-net-route", "k3-net-ipv4", "k3-net-buckets",
-                 "k3-net-udp", "k3-net-ping", "k3-net-fields"):
+                 "k3-net-udp", "k3-net-ping", "k3-net-fields", "k3-net-sha2"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
     objects.extend(["drivers/net/loopback.o", "net/ipv4/protocol.o", "net/ipv4/ping.o",
-                    "lib/kobject_uevent.o",
+                    "lib/kobject_uevent.o", "lib/crypto/sha256.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
                     "arch/k3/lib/swab_native.o", "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
@@ -137,7 +139,7 @@ def check_network_objects(objects):
     print("ping.o socket callbacks and IPv4 data path relocations verified")
 
 
-def execute(objects, tmp, test, packets):
+def execute(objects, tmp, test, packets, *, vm_args=()):
     entry, start = tmp / "entry.s", tmp / "entry.o"
     entry.write_text(f".global _start\n.extern fn_{test}\n_start: call fn_{test}\nhalt\n")
     run(ASM, "-r", entry, "-o", start)
@@ -146,7 +148,7 @@ def execute(objects, tmp, test, packets):
         run(sys.executable, ROOT / "tools/k3ld.py", "--assembler", ASM, "--base", str(base),
             "--map", symbols, start, *objects, "-o", image)
         exports = json.loads(symbols.read_text())["exports"]
-        dump = run(VM, "--control", "--no-syscalls", "--stack", str(STACK), "-d", "-m", image)
+        dump = run(VM, "--control", "--no-syscalls", *vm_args, "--stack", str(STACK), "-d", "-m", image)
         for line in ("r0 = 0\n", f"r7 = {STACK}\n", "status=halted "):
             if line not in dump:
                 raise AssertionError(dump[:140] + dump[-100:])
@@ -158,6 +160,25 @@ def execute(objects, tmp, test, packets):
         print(f"base {base}: {test} passed")
 
 
+def check_sha2(objects, tmp):
+    # The same instruction ceiling used by test_prandom.py for native
+    # multi-block processing. Packet tests retain the VM default.
+    data = bytes((i * 197 + 11) % 256 for i in range(129))
+    cases = {
+        "abc": {"g_digest": hashlib.sha256(b"abc").digest()},
+        "split": {"g_digest": hashlib.sha256(data).digest(),
+                  "g_digest224": hashlib.sha224(data[:56]).digest()},
+        "pair": {"g_digest": hashlib.sha256(data[:55]).digest(),
+                 "g_digest2": hashlib.sha256(data[:32] + data[55:78]).digest(),
+                 "g_digest224": hashlib.sha224(b"").digest()},
+        "mac": {"g_digest": hmac.digest(data[:65], data[65:73], "sha256"),
+                "g_digest224": hmac.digest(data[:20], data[20:52], "sha224")},
+    }
+    for name, expected in cases.items():
+        execute([objects["k3-net-sha2"], objects["sha256"]], tmp, "k3_sha_" + name,
+                expected, vm_args=("-s", "100000000"))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workdir", required=True, type=Path)
@@ -166,6 +187,7 @@ if __name__ == "__main__":
         objects = build(args.workdir.resolve())
         check_network_objects(objects)
         tmp = Path(directory)
+        check_sha2(objects, tmp)
         atomic = [objects[key] for key in ("atomic_linux", "irqflags", "atomic", "control")]
         execute([objects["k3-net-wire"], objects["checksum"]], tmp,
                 "k3_net_wire", expected_packets())
