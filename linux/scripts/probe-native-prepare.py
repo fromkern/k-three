@@ -195,6 +195,7 @@ def main():
                 '0509-native-xdp-frames.patch',
                 '0510-native-inet-buckets.patch',
                 '0511-native-ip-ecn.patch',
+                '0512-native-xfrm-selectors.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

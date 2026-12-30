@@ -71,7 +71,8 @@ def build(work):
                  "k3-net-queue", "k3-net-filter", "k3-net-formats", "k3-net-address",
                  "k3-net-discovery", "k3-net-route", "k3-net-ipv4", "k3-net-buckets",
                  "k3-net-udp", "k3-net-ping", "k3-net-fields", "k3-net-sha2", "k3-net-xdp",
-                 "k3-net-inet", "k3-net-ecn"):
+                 "k3-net-inet", "k3-net-ecn",
+                 "k3-net-selectors"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -194,6 +195,8 @@ if __name__ == "__main__":
                 "k3_net_wire", expected_packets())
         execute([objects["k3-net-metadata"]], tmp, "k3_net_metadata", {})
         execute([objects["k3-net-xdp"]], tmp, "k3_net_xdp", {})
+        execute([objects["k3-net-selectors"], objects["bitmap_native"],
+                 objects["preempt"], objects["bitops"], *atomic], tmp, "k3_net_selectors", {})
         execute([objects["k3-net-inet"], objects["alloc_math"], *atomic], tmp, "k3_net_inet", {})
         execute([objects["k3-net-ecn"], objects["checksum"], objects["wire_bits"]],
                 tmp, "k3_net_ecn", {})

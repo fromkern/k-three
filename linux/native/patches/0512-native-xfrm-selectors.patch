@@ -1,0 +1,754 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/xfrm.h
++++ b/include/net/xfrm.h
+@@ -24,4 +24,5 @@
+ #include <net/route.h>
+ #include <net/ipv6.h>
++#include <net/dsfield.h>
+ #include <net/ip6_fib.h>
+ #include <net/flow.h>
+@@ -43,6 +44,6 @@
+ #define XFRM_PROTO_DSTOPTS	IPPROTO_DSTOPTS
+ 
+-#define XFRM_ALIGN4(len)	(((len) + 3) & ~3)
+-#define XFRM_ALIGN8(len)	(((len) + 7) & ~7)
++#define XFRM_ALIGN4(len)	(((len) + 3) / 4 * 4)
++#define XFRM_ALIGN8(len)	(((len) + 7) / 8 * 8)
+ #define MODULE_ALIAS_XFRM_MODE(family, encap) \
+ 	MODULE_ALIAS("xfrm-mode-" __stringify(family) "-" __stringify(encap))
+@@ -163,7 +164,7 @@
+ 	struct net_device	*real_dev;
+ 	unsigned long		offload_handle;
+-	u8			dir : 2;
+-	u8			type : 2;
+-	u8			flags : 2;
++	unsigned int		dir;
++	unsigned int		type;
++	unsigned int		flags;
+ };
+ 
+@@ -223,5 +224,5 @@
+ 		u8		aalgo, ealgo, calgo;
+ 		u8		flags;
+-		u16		family;
++		unsigned short	family;
+ 		xfrm_address_t	saddr;
+ 		int		header_len;
+@@ -537,5 +538,6 @@
+ static inline const struct xfrm_mode *xfrm_ip2inner_mode(struct xfrm_state *x, int ipproto)
+ {
+-	if ((x->sel.family != AF_UNSPEC) ||
++	if ((k3_octet(x->sel.family.octets[0]) != AF_UNSPEC ||
++	     k3_octet(x->sel.family.octets[1]) != 0) ||
+ 	    (ipproto == IPPROTO_IPIP && x->props.family == AF_INET) ||
+ 	    (ipproto == IPPROTO_IPV6 && x->props.family == AF_INET6))
+@@ -939,41 +941,10 @@
+ 			      unsigned int prefixlen)
+ {
+-	const __be32 *a1 = token1;
+-	const __be32 *a2 = token2;
+-	unsigned int pdw;
+-	unsigned int pbi;
+-
+-	if (prefixlen > 128)
+-		return false;
+-
+-	pdw = prefixlen >> 5;	  /* num of whole u32 in prefix */
+-	pbi = prefixlen &  0x1f;  /* num of bits in incomplete u32 in prefix */
+-
+-	if (pdw)
+-		if (memcmp(a1, a2, pdw << 2))
+-			return false;
+-
+-	if (pbi) {
+-		__be32 mask;
+-
+-		mask = htonl((0xffffffff) << (32 - pbi));
+-
+-		if ((a1[pdw] ^ a2[pdw]) & mask)
+-			return false;
+-	}
+-
+-	return true;
+-}
+-
+-static inline bool addr4_match(__be32 a1, __be32 a2, u8 prefixlen)
+-{
+-	/* C99 6.5.7 (3): u32 << 32 is undefined behaviour */
+-	if (sizeof(long) == 4 && prefixlen == 0)
+-		return true;
+-
+-	if (prefixlen > 32)
+-		return false;
+-
+-	return !((a1 ^ a2) & htonl(~0UL << (32 - prefixlen)));
++	return ipv6_prefix_equal(token1, token2, prefixlen);
++}
++
++static inline bool addr4_match(__be32 a1, __be32 a2, unsigned int prefixlen)
++{
++	return prefixlen <= 32 && addr_match(&a1, &a2, prefixlen);
+ }
+ 
+@@ -982,5 +953,5 @@
+ {
+ 	__be16 port;
+-	switch(fl->flowi_proto) {
++	switch (k3_octet(fl->flowi_proto.octets[0])) {
+ 	case IPPROTO_TCP:
+ 	case IPPROTO_UDP:
+@@ -991,14 +962,14 @@
+ 	case IPPROTO_ICMP:
+ 	case IPPROTO_ICMPV6:
+-		port = htons(uli->icmpt.type);
++		port = k3_put_be16(k3_octet(uli->icmpt.type.octets[0]));
+ 		break;
+ 	case IPPROTO_MH:
+-		port = htons(uli->mht.type);
++		port = k3_put_be16(k3_octet(uli->mht.type.octets[0]));
+ 		break;
+ 	case IPPROTO_GRE:
+-		port = htons(ntohl(uli->gre_key) >> 16);
++		port = k3_put_be16(k3_get_be32(uli->gre_key) / 65536);
+ 		break;
+ 	default:
+-		port = 0;	/*XXX*/
++		port = k3_put_be16(0);
+ 	}
+ 	return port;
+@@ -1009,5 +980,5 @@
+ {
+ 	__be16 port;
+-	switch(fl->flowi_proto) {
++	switch (k3_octet(fl->flowi_proto.octets[0])) {
+ 	case IPPROTO_TCP:
+ 	case IPPROTO_UDP:
+@@ -1018,11 +989,11 @@
+ 	case IPPROTO_ICMP:
+ 	case IPPROTO_ICMPV6:
+-		port = htons(uli->icmpt.code);
++		port = k3_put_be16(k3_octet(uli->icmpt.code.octets[0]));
+ 		break;
+ 	case IPPROTO_GRE:
+-		port = htons(ntohl(uli->gre_key) & 0xffff);
++		port = k3_put_be16(k3_get_be32(uli->gre_key) % 65536);
+ 		break;
+ 	default:
+-		port = 0;	/*XXX*/
++		port = k3_put_be16(0);
+ 	}
+ 	return port;
+@@ -1212,5 +1183,5 @@
+ 	switch (family) {
+ 	case AF_INET:
+-		return addr->a4 == 0;
++		return k3_get_be32(addr->a4) == 0;
+ 	case AF_INET6:
+ 		return ipv6_addr_any(&addr->in6);
+@@ -1222,6 +1193,6 @@
+ __xfrm4_state_addr_cmp(const struct xfrm_tmpl *tmpl, const struct xfrm_state *x)
+ {
+-	return	(tmpl->saddr.a4 &&
+-		 tmpl->saddr.a4 != x->props.saddr.a4);
++	return	(k3_get_be32(tmpl->saddr.a4) &&
++		 k3_get_be32(tmpl->saddr.a4) != k3_get_be32(x->props.saddr.a4));
+ }
+ 
+@@ -1506,6 +1477,6 @@
+ 			 const xfrm_address_t *daddr, const xfrm_address_t *saddr)
+ {
+-	if (daddr->a4 == x->id.daddr.a4 &&
+-	    (saddr->a4 == x->props.saddr.a4 || !saddr->a4 || !x->props.saddr.a4))
++	if (k3_get_be32(daddr->a4) == k3_get_be32(x->id.daddr.a4) &&
++	    (k3_get_be32(saddr->a4) == k3_get_be32(x->props.saddr.a4) || !k3_get_be32(saddr->a4) || !k3_get_be32(x->props.saddr.a4)))
+ 		return 1;
+ 	return 0;
+@@ -1562,5 +1533,5 @@
+ static inline bool xfrm_id_proto_valid(u8 proto)
+ {
+-	switch (proto) {
++	switch (k3_octet(proto.octets[0])) {
+ 	case IPPROTO_AH:
+ 	case IPPROTO_ESP:
+@@ -1579,8 +1550,11 @@
+ static inline int xfrm_id_proto_match(u8 proto, u8 userproto)
+ {
+-	return (!userproto || proto == userproto ||
+-		(userproto == IPSEC_PROTO_ANY && (proto == IPPROTO_AH ||
+-						  proto == IPPROTO_ESP ||
+-						  proto == IPPROTO_COMP)));
++	unsigned int id = k3_octet(proto.octets[0]);
++	unsigned int match = k3_octet(userproto.octets[0]);
++
++	return !match || id == match ||
++	       (match == IPSEC_PROTO_ANY && (id == IPPROTO_AH ||
++					      id == IPPROTO_ESP ||
++					      id == IPPROTO_COMP));
+ }
+ 
+@@ -1611,6 +1585,6 @@
+ 	char *name;
+ 	char *compat;
+-	u8 available:1;
+-	u8 pfkey_supported:1;
++	bool available;
++	bool pfkey_supported;
+ 	union {
+ 		struct xfrm_algo_aead_info aead;
+@@ -1971,5 +1945,5 @@
+ 	default:
+ 	case AF_INET:
+-		return ((__force u32)a->a4 ^ (__force u32)b->a4) == 0;
++		return k3_get_be32(a->a4) == k3_get_be32(b->a4);
+ 	case AF_INET6:
+ 		return xfrm6_addr_equal(a, b);
+@@ -1979,5 +1953,5 @@
+ static inline int xfrm_policy_id2dir(u32 index)
+ {
+-	return index & 7;
++	return k3_octet(index.octets[0]) % 8;
+ }
+ 
+@@ -2213,7 +2187,12 @@
+ 		memcpy(m, nla_data(attrs[XFRMA_MARK]), sizeof(struct xfrm_mark));
+ 	else
+-		m->v = m->m = 0;
+-
+-	return m->v & m->m;
++		memset(m, 0, sizeof(*m));
++
++	unsigned int result = 0;
++
++	for (int i = 3; i >= 0; --i)
++		result = result * 256 + k3_ds_merge(k3_net_byte(m->v.octets[i]),
++						     k3_octet(m->m.octets[i]), 0);
++	return result;
+ }
+ 
+@@ -2222,5 +2201,5 @@
+ 	int ret = 0;
+ 
+-	if (m->m | m->v)
++	if (k3_get_be32(m->m) || k3_get_be32(m->v))
+ 		ret = nla_put(skb, XFRMA_MARK, sizeof(struct xfrm_mark), m);
+ 	return ret;
+@@ -2229,7 +2208,14 @@
+ static inline __u32 xfrm_smark_get(__u32 mark, struct xfrm_state *x)
+ {
+-	struct xfrm_mark *m = &x->props.smark;
+-
+-	return (m->v & m->m) | (mark & ~m->m);
++	const struct xfrm_mark *m = &x->props.smark;
++	unsigned int i;
++
++	for (i = 0; i < 4; ++i) {
++		unsigned int mask = k3_octet(m->m.octets[i]);
++
++		mark.octets[i] = k3_ds_merge(k3_net_byte(mark.octets[i]), 255 - mask,
++				k3_ds_merge(k3_net_byte(m->v.octets[i]), mask, 0));
++	}
++	return mark;
+ }
+ 
+@@ -2238,5 +2224,5 @@
+ 	int ret = 0;
+ 
+-	if (if_id)
++	if (k3_get_be32(if_id))
+ 		ret = nla_put_u32(skb, XFRMA_IF_ID, if_id);
+ 	return ret;
+@@ -2258,5 +2244,5 @@
+ 		break;
+ 	}
+-	if (tunnel && !(x->outer_mode.flags & XFRM_MODE_FLAG_TUNNEL))
++	if (tunnel && !(k3_octet(x->outer_mode.flags.octets[0]) & XFRM_MODE_FLAG_TUNNEL))
+ 		return -EINVAL;
+ 
+--- a/include/net/ip_tunnels.h
++++ b/include/net/ip_tunnels.h
+@@ -88,6 +88,6 @@
+ 
+ struct ip_tunnel_encap {
+-	u16			type;
+-	u16			flags;
++	unsigned int		type;
++	unsigned int		flags;
+ 	__be16			sport;
+ 	__be16			dport;
+@@ -116,7 +116,7 @@
+ 	struct dst_cache	dst_cache;
+ #endif
+-	u8			options_len;
+-	u8			mode;
+-	u8			options[] __aligned_largest __counted_by(options_len);
++	unsigned int			options_len;
++	unsigned int			mode;
++	u8			options[] __aligned(__alignof__(unsigned long)) __counted_by(options_len);
+ };
+ 
+@@ -271,18 +271,25 @@
+ static inline void ip_tunnel_flags_from_be16(unsigned long *dst, __be16 flags)
+ {
++	unsigned int n = k3_get_be16(flags);
++
+ 	ip_tunnel_flags_zero(dst);
+-
+-	bitmap_write(dst, be16_to_cpu(flags), 0, BITS_PER_TYPE(__be16));
+-	__assign_bit(IP_TUNNEL_VTI_BIT, dst, flags & VTI_ISVTI);
++	for (int bit = 0; bit < 16; bit++, n /= 2)
++		if (n % 2)
++			__set_bit(bit, dst);
++	/* VTI_ISVTI is a raw host 0x0001 overlay, in the first octet. */
++	if (flags.octets[0] % 2)
++		__set_bit(IP_TUNNEL_VTI_BIT, dst);
+ }
+ 
+ static inline __be16 ip_tunnel_flags_to_be16(const unsigned long *flags)
+ {
++	unsigned int n = 0;
+ 	__be16 ret;
+ 
+-	ret = cpu_to_be16(bitmap_read(flags, 0, BITS_PER_TYPE(__be16)));
+-	if (test_bit(IP_TUNNEL_VTI_BIT, flags))
+-		ret |= VTI_ISVTI;
+-
++	for (int bit = 15; bit >= 0; --bit)
++		n = n * 2 + !!test_bit(bit, flags);
++	ret = k3_put_be16(n);
++	if (test_bit(IP_TUNNEL_VTI_BIT, flags) && !(ret.octets[0] % 2))
++		ret.octets[0]++;
+ 	return ret;
+ }
+@@ -336,9 +343,9 @@
+ static inline __be64 key32_to_tunnel_id(__be32 key)
+ {
+-#ifdef __BIG_ENDIAN
+-	return (__force __be64)key;
+-#else
+-	return (__force __be64)((__force u64)key << 32);
+-#endif
++	__be64 id = { 0 };
++
++	for (int i = 0; i < 4; i++)
++		id.octets[i + 4] = k3_octet(key.octets[i]);
++	return id;
+ }
+ 
+@@ -346,9 +353,9 @@
+ static inline __be32 tunnel_id_to_key32(__be64 tun_id)
+ {
+-#ifdef __BIG_ENDIAN
+-	return (__force __be32)tun_id;
+-#else
+-	return (__force __be32)((__force u64)tun_id >> 32);
+-#endif
++	__be32 key;
++
++	for (int i = 0; i < 4; i++)
++		key.octets[i] = k3_octet(tun_id.octets[i + 4]);
++	return key;
+ }
+ 
+@@ -374,5 +381,5 @@
+ 	fl4->saddr = saddr;
+ 	fl4->flowi4_dscp = inet_dsfield_to_dscp(tos);
+-	fl4->flowi4_proto = proto;
++	fl4->flowi4_proto = k3_net_byte(proto);
+ 	fl4->fl4_gre_key = key;
+ 	fl4->flowi4_mark = mark;
+@@ -466,11 +473,11 @@
+ 	int nhlen;
+ 
+-	switch (skb->protocol) {
++	switch (k3_get_be16(skb->protocol)) {
+ #if IS_ENABLED(CONFIG_IPV6)
+-	case htons(ETH_P_IPV6):
++	case ETH_P_IPV6:
+ 		nhlen = sizeof(struct ipv6hdr);
+ 		break;
+ #endif
+-	case htons(ETH_P_IP):
++	case ETH_P_IP:
+ 		nhlen = sizeof(struct iphdr);
+ 		break;
+@@ -502,11 +509,11 @@
+ 		type = __vlan_get_protocol(skb, type, &maclen);
+ 
+-	switch (type) {
++	switch (k3_get_be16(type)) {
+ #if IS_ENABLED(CONFIG_IPV6)
+-	case htons(ETH_P_IPV6):
++	case ETH_P_IPV6:
+ 		nhlen = sizeof(struct ipv6hdr);
+ 		break;
+ #endif
+-	case htons(ETH_P_IP):
++	case ETH_P_IP:
+ 		nhlen = sizeof(struct iphdr);
+ 		break;
+@@ -572,10 +579,10 @@
+ 	__be16 payload_protocol = skb_protocol(skb, true);
+ 
+-	if (payload_protocol == htons(ETH_P_IP))
++	if (k3_get_be16(payload_protocol) == ETH_P_IP)
+ 		return iph->tos;
+-	else if (payload_protocol == htons(ETH_P_IPV6))
++	else if (k3_get_be16(payload_protocol) == ETH_P_IPV6)
+ 		return ipv6_get_dsfield((const struct ipv6hdr *)iph);
+ 	else
+-		return 0;
++		return k3_net_byte(0);
+ }
+ 
+@@ -585,8 +592,8 @@
+ 	__be16 payload_protocol = skb_protocol(skb, true);
+ 
+-	if (payload_protocol == htons(ETH_P_IPV6))
++	if (k3_get_be16(payload_protocol) == ETH_P_IPV6)
+ 		return ip6_flowlabel((const struct ipv6hdr *)iph);
+ 	else
+-		return 0;
++		return k3_put_be32(0);
+ }
+ 
+@@ -596,10 +603,10 @@
+ 	__be16 payload_protocol = skb_protocol(skb, true);
+ 
+-	if (payload_protocol == htons(ETH_P_IP))
++	if (k3_get_be16(payload_protocol) == ETH_P_IP)
+ 		return iph->ttl;
+-	else if (payload_protocol == htons(ETH_P_IPV6))
++	else if (k3_get_be16(payload_protocol) == ETH_P_IPV6)
+ 		return ((const struct ipv6hdr *)iph)->hop_limit;
+ 	else
+-		return 0;
++		return k3_net_byte(0);
+ }
+ 
+@@ -662,6 +669,9 @@
+ 		if (unlikely(err))
+ 			return err;
+-		skb_shinfo(skb)->gso_type &= ~(NETIF_F_GSO_ENCAP_ALL >>
+-					       NETIF_F_GSO_SHIFT);
++		/* The skb stores a single word of GSO trits. */
++		skb_shinfo(skb)->gso_type -= skb_shinfo(skb)->gso_type &
++			(SKB_GSO_GRE | SKB_GSO_GRE_CSUM |
++			 SKB_GSO_IPXIP4 | SKB_GSO_IPXIP6 |
++			 SKB_GSO_UDP_TUNNEL | SKB_GSO_UDP_TUNNEL_CSUM);
+ 	}
+ 
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -272,5 +272,5 @@
+ #define SKB_MAX_HEAD(X)		(SKB_MAX_ORDER((X), 0))
+ #define SKB_MAX_ALLOC		(SKB_MAX_ORDER(0, 2))
+-#define SKB_MAX_RX_HEADROOM	(U16_MAX / 2)
++#define SKB_MAX_RX_HEADROOM	(65535U / 2)
+ 
+ /* return minimum truesize of one skb containing X bytes of data */
+--- a/include/net/addrconf.h
++++ b/include/net/addrconf.h
+@@ -33,5 +33,5 @@
+ 	__u8			prefix_len;
+ 
+-	union __packed {
++	union {
+ 		__u8		flags;
+ #ifndef __K3_NATIVE_T27__
+@@ -165,16 +165,16 @@
+ 				 __u32 valid_lft, u32 prefered_lft);
+ 
+-static inline void addrconf_addr_eui48_base(u8 *eui, const char *const addr)
++static inline void addrconf_addr_eui48_base(u8 *eui, const unsigned char *const addr)
+ {
+ 	memcpy(eui, addr, 3);
+-	eui[3] = 0xFF;
+-	eui[4] = 0xFE;
++	eui[3] = k3_net_byte(255);
++	eui[4] = k3_net_byte(254);
+ 	memcpy(eui + 5, addr + 3, 3);
+ }
+ 
+-static inline void addrconf_addr_eui48(u8 *eui, const char *const addr)
++static inline void addrconf_addr_eui48(u8 *eui, const unsigned char *const addr)
+ {
+ 	addrconf_addr_eui48_base(eui, addr);
+-	eui[0] ^= 2;
++	eui[0] = k3_net_byte(k3_octet(eui[0].octets[0]) + (eui[0].octets[0] / 2 % 2 ? -2 : 2));
+ }
+ 
+@@ -201,8 +201,8 @@
+ 
+ 	if (dev->dev_id) {
+-		eui[3] = (dev->dev_id >> 8) & 0xFF;
+-		eui[4] = dev->dev_id & 0xFF;
++		eui[3] = k3_net_byte(dev->dev_id / 256);
++		eui[4] = k3_net_byte(dev->dev_id % 256);
+ 	} else {
+-		eui[0] ^= 2;
++		eui[0] = k3_net_byte(k3_octet(eui[0].octets[0]) + (eui[0].octets[0] / 2 % 2 ? -2 : 2));
+ 	}
+ 
+@@ -212,9 +212,9 @@
+ #define INFINITY_LIFE_TIME 0xFFFFFFFF
+ 
+-static inline unsigned long addrconf_timeout_fixup(u32 timeout,
++static inline unsigned long addrconf_timeout_fixup(unsigned int timeout,
+ 						   unsigned int unit)
+ {
+ 	if (timeout == INFINITY_LIFE_TIME)
+-		return ~0UL;
++		return ULONG_MAX;
+ 
+ 	/*
+@@ -231,5 +231,5 @@
+ static inline int addrconf_finite_timeout(unsigned long timeout)
+ {
+-	return ~timeout;
++	return timeout != ULONG_MAX;
+ }
+ 
+@@ -294,5 +294,5 @@
+ 	hdr = (struct icmp6hdr *)(skb_network_header(skb) + offset);
+ 
+-	switch (hdr->icmp6_type) {
++	switch (k3_octet(hdr->icmp6_type.octets[0])) {
+ 	case ICMPV6_MGM_QUERY:
+ 	case ICMPV6_MGM_REPORT:
+@@ -492,66 +492,48 @@
+ 					     struct in6_addr *solicited)
+ {
+-	ipv6_addr_set(solicited,
+-		      htonl(0xFF020000), 0,
+-		      htonl(0x1),
+-		      htonl(0xFF000000) | addr->s6_addr32[3]);
++	solicited->s6_addr32[0] = k3_put_be32(0xff020000);
++	solicited->s6_addr32[1] = k3_put_be32(0);
++	solicited->s6_addr32[2] = k3_put_be32(1);
++	solicited->s6_addr32[3] = k3_put_be32(0xff000000 +
++						  k3_get_be32(addr->s6_addr32[3]) % 16777216);
+ }
+ 
+ static inline bool ipv6_addr_is_ll_all_nodes(const struct in6_addr *addr)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	__be64 *p = (__force __be64 *)addr;
+-	return ((p[0] ^ cpu_to_be64(0xff02000000000000UL)) | (p[1] ^ cpu_to_be64(1))) == 0UL;
+-#else
+-	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+-		addr->s6_addr32[1] | addr->s6_addr32[2] |
+-		(addr->s6_addr32[3] ^ htonl(0x00000001))) == 0;
+-#endif
++	return k3_get_be32(addr->s6_addr32[0]) == 0xff020000 &&
++	       !k3_get_be32(addr->s6_addr32[1]) &&
++	       k3_get_be32(addr->s6_addr32[2]) == 0 &&
++	       k3_get_be32(addr->s6_addr32[3]) == 1;
+ }
+ 
+ static inline bool ipv6_addr_is_ll_all_routers(const struct in6_addr *addr)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	__be64 *p = (__force __be64 *)addr;
+-	return ((p[0] ^ cpu_to_be64(0xff02000000000000UL)) | (p[1] ^ cpu_to_be64(2))) == 0UL;
+-#else
+-	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+-		addr->s6_addr32[1] | addr->s6_addr32[2] |
+-		(addr->s6_addr32[3] ^ htonl(0x00000002))) == 0;
+-#endif
++	return k3_get_be32(addr->s6_addr32[0]) == 0xff020000 &&
++	       !k3_get_be32(addr->s6_addr32[1]) &&
++	       k3_get_be32(addr->s6_addr32[2]) == 0 &&
++	       k3_get_be32(addr->s6_addr32[3]) == 2;
+ }
+ 
+ static inline bool ipv6_addr_is_isatap(const struct in6_addr *addr)
+ {
+-	return (addr->s6_addr32[2] | htonl(0x02000000)) == htonl(0x02005EFE);
++	unsigned int word = k3_get_be32(addr->s6_addr32[2]);
++
++	return word == 0x02005efe || word == 0x5efe;
+ }
+ 
+ static inline bool ipv6_addr_is_solict_mult(const struct in6_addr *addr)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	__be64 *p = (__force __be64 *)addr;
+-	return ((p[0] ^ cpu_to_be64(0xff02000000000000UL)) |
+-		((p[1] ^ cpu_to_be64(0x00000001ff000000UL)) &
+-		 cpu_to_be64(0xffffffffff000000UL))) == 0UL;
+-#else
+-	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+-		addr->s6_addr32[1] |
+-		(addr->s6_addr32[2] ^ htonl(0x00000001)) |
+-		(addr->s6_addr[12] ^ 0xff)) == 0;
+-#endif
++	return k3_get_be32(addr->s6_addr32[0]) == 0xff020000 &&
++	       !k3_get_be32(addr->s6_addr32[1]) &&
++	       k3_get_be32(addr->s6_addr32[2]) == 1 &&
++	       k3_octet(addr->s6_addr[12].octets[0]) == 255;
+ }
+ 
+ static inline bool ipv6_addr_is_all_snoopers(const struct in6_addr *addr)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	__be64 *p = (__force __be64 *)addr;
+-
+-	return ((p[0] ^ cpu_to_be64(0xff02000000000000UL)) |
+-		(p[1] ^ cpu_to_be64(0x6a))) == 0UL;
+-#else
+-	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+-		addr->s6_addr32[1] | addr->s6_addr32[2] |
+-		(addr->s6_addr32[3] ^ htonl(0x0000006a))) == 0;
+-#endif
++	return k3_get_be32(addr->s6_addr32[0]) == 0xff020000 &&
++	       !k3_get_be32(addr->s6_addr32[1]) &&
++	       k3_get_be32(addr->s6_addr32[2]) == 0 &&
++	       k3_get_be32(addr->s6_addr32[3]) == 106;
+ }
+ 
+--- a/include/linux/pim.h
++++ b/include/linux/pim.h
+@@ -79,12 +79,12 @@
+ }
+ 
+-static inline u8 pim_hdr_version(const struct pimhdr *pimhdr)
++static inline unsigned int pim_hdr_version(const struct pimhdr *pimhdr)
+ {
+-	return pimhdr->type >> 4;
++	return k3_high_nibble(pimhdr->type);
+ }
+ 
+-static inline u8 pim_hdr_type(const struct pimhdr *pimhdr)
++static inline unsigned int pim_hdr_type(const struct pimhdr *pimhdr)
+ {
+-	return pimhdr->type & 0xf;
++	return k3_low_nibble(pimhdr->type);
+ }
+ 
+@@ -92,5 +92,5 @@
+ static inline bool pim_ipv4_all_pim_routers(__be32 addr)
+ {
+-	return addr == htonl(0xE000000D);
++	return k3_get_be32(addr) == 0xe000000d;
+ }
+ #endif
+--- a/include/linux/ipv6.h
++++ b/include/linux/ipv6.h
+@@ -48,5 +48,5 @@
+ 	__s32		accept_ra_min_lft;
+ 	__s32		accept_ra_pinfo;
+-	__s32		ignore_routes_with_linkdown;
++	int		ignore_routes_with_linkdown;
+ #ifdef CONFIG_IPV6_ROUTER_PREF
+ 	__s32		accept_ra_rtr_pref;
+--- a/include/net/macsec.h
++++ b/include/net/macsec.h
+@@ -7,4 +7,5 @@
+ #ifndef _NET_MACSEC_H_
+ #define _NET_MACSEC_H_
++#include <uapi/asm/k3_net.h>
+ 
+ #include <linux/u64_stats_sync.h>
+@@ -380,5 +381,9 @@
+ static inline u64 sci_to_cpu(sci_t sci)
+ {
+-	return be64_to_cpu((__force __be64)sci);
++	u64 result;
++
++	for (int i = 0; i < 8; ++i)
++		result.octets[i] = k3_octet(sci.octets[7 - i]);
++	return result;
+ }
+ 
+--- a/include/net/lwtunnel.h
++++ b/include/net/lwtunnel.h
+@@ -27,7 +27,7 @@
+ 
+ struct lwtunnel_state {
+-	__u16		type;
+-	__u16		flags;
+-	__u16		headroom;
++	unsigned int		type;
++	unsigned int		flags;
++	unsigned int		headroom;
+ 	atomic_t	refcnt;
+ 	int		(*orig_output)(struct net *net, struct sock *sk, struct sk_buff *skb);
+--- a/include/net/dst_metadata.h
++++ b/include/net/dst_metadata.h
+@@ -134,9 +134,9 @@
+ 
+ void metadata_dst_free(struct metadata_dst *);
+-struct metadata_dst *metadata_dst_alloc(u8 optslen, enum metadata_type type,
++struct metadata_dst *metadata_dst_alloc(unsigned int optslen, enum metadata_type type,
+ 					gfp_t flags);
+ void metadata_dst_free_percpu(struct metadata_dst __percpu *md_dst);
+ struct metadata_dst __percpu *
+-metadata_dst_alloc_percpu(u8 optslen, enum metadata_type type, gfp_t flags);
++metadata_dst_alloc_percpu(unsigned int optslen, enum metadata_type type, gfp_t flags);
+ 
+ static inline struct metadata_dst *tun_rx_dst(int md_size)
+@@ -217,5 +217,5 @@
+ 	ip_tunnel_key_init(&tun_dst->u.tun_info.key,
+ 			   saddr, daddr, tos, ttl,
+-			   0, 0, tp_dst, tunnel_id, flags);
++			   k3_put_be32(0), k3_put_be16(0), tp_dst, tunnel_id, flags);
+ 	return tun_dst;
+ }
+@@ -230,7 +230,7 @@
+ 
+ 	tun_dst = __ip_tun_set_dst(iph->saddr, iph->daddr, iph->tos, iph->ttl,
+-				   0, flags, tunnel_id, md_size);
+-
+-	if (tun_dst && (iph->frag_off & htons(IP_DF)))
++				   k3_put_be16(0), flags, tunnel_id, md_size);
++
++	if (tun_dst && (k3_get_be16(iph->frag_off) / IP_DF % 2))
+ 		__set_bit(IP_TUNNEL_DONT_FRAGMENT_BIT,
+ 			  tun_dst->u.tun_info.key.tun_flags);
+@@ -258,5 +258,5 @@
+ 	ip_tunnel_flags_copy(info->key.tun_flags, flags);
+ 	info->key.tun_id = tunnel_id;
+-	info->key.tp_src = 0;
++	info->key.tp_src = k3_put_be16(0);
+ 	info->key.tp_dst = tp_dst;
+ 
+@@ -280,5 +280,5 @@
+ 	return __ipv6_tun_set_dst(&ip6h->saddr, &ip6h->daddr,
+ 				  ipv6_get_dsfield(ip6h), ip6h->hop_limit,
+-				  0, ip6_flowlabel(ip6h), flags, tunnel_id,
++				  k3_put_be16(0), ip6_flowlabel(ip6h), flags, tunnel_id,
+ 				  md_size);
+ }
+--- a/net/core/dst.c
++++ b/net/core/dst.c
+@@ -277,5 +277,5 @@
+ 
+ static void __metadata_dst_init(struct metadata_dst *md_dst,
+-				enum metadata_type type, u8 optslen)
++				enum metadata_type type, unsigned int optslen)
+ {
+ 	struct dst_entry *dst;
+@@ -288,7 +288,10 @@
+ }
+ 
+-struct metadata_dst *metadata_dst_alloc(u8 optslen, enum metadata_type type,
++struct metadata_dst *metadata_dst_alloc(unsigned int optslen, enum metadata_type type,
+ 					gfp_t flags)
+ {
++	if (optslen > 255)
++		return NULL;
++
+ 	struct metadata_dst *md_dst;
+ 
+@@ -317,6 +320,9 @@
+ 
+ struct metadata_dst __percpu *
+-metadata_dst_alloc_percpu(u8 optslen, enum metadata_type type, gfp_t flags)
+-{
++metadata_dst_alloc_percpu(unsigned int optslen, enum metadata_type type, gfp_t flags)
++{
++	if (optslen > 255)
++		return NULL;
++
+ 	int cpu;
+ 	struct metadata_dst __percpu *md_dst;
