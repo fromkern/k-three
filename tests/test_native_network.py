@@ -68,13 +68,14 @@ def build(work):
                  "k3-net-socket", "k3-net-program", "k3-net-ether", "k3-net-compat",
                  "k3-net-queue", "k3-net-filter", "k3-net-formats", "k3-net-address",
                  "k3-net-discovery", "k3-net-route", "k3-net-ipv4", "k3-net-buckets",
-                 "k3-net-udp"):
+                 "k3-net-udp", "k3-net-ping"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
-    objects.extend(["drivers/net/loopback.o", "net/ipv4/protocol.o", "lib/kobject_uevent.o",
+    objects.extend(["drivers/net/loopback.o", "net/ipv4/protocol.o", "net/ipv4/ping.o",
+                    "lib/kobject_uevent.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
                     "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
@@ -119,6 +120,21 @@ def check_network_objects(objects):
         if edges.count(("REL17", symbol)) < count:
             raise AssertionError(f"incomplete protocol synchronization via {symbol}")
     print("protocol.o registration and synchronization relocations verified")
+
+    obj = read_object(objects["ping"])
+    definitions = {s["name"] for s in obj["symbols"]}
+    for name in ("g_ping_prot", "fn_ping_init", "fn_ping_get_port", "fn_ping_rcv",
+                 "fn_ping_v4_sendmsg", "fn_ping_recvmsg", "fn_ping_getfrag"):
+        if name not in definitions:
+            raise AssertionError(f"missing ICMP datagram definition {name}")
+    edges = {(r["type"], r["symbol"]) for r in obj["relocations"]}
+    for edge in (("WRAP27", "fn_ping_v4_sendmsg"), ("WRAP27", "fn_ping_recvmsg"),
+                 ("ABS27", "fn_ping_getfrag"), ("REL17", "fn_ip_route_output_flow"),
+                 ("REL17", "fn_ip_append_data"), ("REL17", "fn_csum_partial"),
+                 ("REL17", "fn_ip_push_pending_frames"), ("REL17", "fn_sock_queue_rcv_skb_reason")):
+        if edge not in edges:
+            raise AssertionError(f"missing ICMP datagram relocation {edge}")
+    print("ping.o socket callbacks and IPv4 data path relocations verified")
 
 
 def execute(objects, tmp, test, packets):
@@ -176,6 +192,7 @@ if __name__ == "__main__":
         execute([objects["k3-net-discovery"]], tmp, "k3_net_discovery", {})
         execute([objects["k3-net-route"]], tmp, "k3_net_route", {})
         execute([objects["k3-net-buckets"]], tmp, "k3_net_buckets", {})
+        execute([objects["k3-net-ping"], *atomic], tmp, "k3_net_ping", {})
         counters = [objects["math54"], objects["div54"], objects["preempt"],
                     objects["bitops"], *atomic]
         execute([objects["k3-net-queue"], *counters], tmp, "k3_net_queue", {})

@@ -1,0 +1,583 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/icmp.h
++++ b/include/net/icmp.h
+@@ -23,5 +23,5 @@
+ struct icmp_err {
+   int		errno;
+-  unsigned int	fatal:1;
++  bool		fatal;
+ };
+ 
+--- a/include/net/sock.h
++++ b/include/net/sock.h
+@@ -1439,10 +1439,10 @@
+ #define SEND_SHUTDOWN	2
+ 
+-#define SOCK_BINDADDR_LOCK	4
+-#define SOCK_BINDPORT_LOCK	8
++#define SOCK_BINDADDR_LOCK	BIT(2)
++#define SOCK_BINDPORT_LOCK	BIT(3)
+ /**
+  * define SOCK_CONNECT_BIND - &sock->sk_userlocks flag for auto-bind at connect() time
+  */
+-#define SOCK_CONNECT_BIND	16
++#define SOCK_CONNECT_BIND	BIT(4)
+ 
+ struct socket_alloc {
+--- a/include/net/ping.h
++++ b/include/net/ping.h
+@@ -18,4 +18,71 @@
+ 
+ #define GID_T_MAX (((gid_t)~0U) - 1)
++
++static inline bool k3_ping_octets(const void *record, unsigned int length)
++{
++	const unsigned char *p = record;
++
++	for (unsigned int i = 0; i < length; i++)
++		if (p[i] > 255)
++			return false;
++	return true;
++}
++
++static inline unsigned int k3_ping_next_id(unsigned int id)
++{
++	return (id + 1) % 65536;
++}
++
++/* A ping identifier is a 16-bit host-order field. Its matching source
++ * port is a separate network-order record. Serialize the two-cell and
++ * four-cell snapshots against local receive processing on the UP port. */
++static inline unsigned int k3_ping_number(__u16 id)
++{
++	return k3_octet(id.octets[0]) + 256U * k3_octet(id.octets[1]);
++}
++
++static inline __u16 k3_ping_id(unsigned int id)
++{
++	__u16 result;
++
++	result.octets[0] = id % 256;
++	result.octets[1] = k3_octet(id / 256);
++	return result;
++}
++
++static inline unsigned int k3_ping_read_id(const __u16 *slot)
++{
++	unsigned long irq = arch_local_irq_save();
++	__u16 id = *slot;
++
++	arch_local_irq_restore(irq);
++	return k3_ping_number(id);
++}
++
++static inline void k3_ping_write_id(__u16 *slot, unsigned int id)
++{
++	__u16 value = k3_ping_id(id);
++	unsigned long irq = arch_local_irq_save();
++
++	*slot = value;
++	arch_local_irq_restore(irq);
++}
++
++static inline __be32 k3_ping_read_addr(const __be32 *slot)
++{
++	unsigned long irq = arch_local_irq_save();
++	__be32 value = *slot;
++
++	arch_local_irq_restore(irq);
++	return value;
++}
++
++static inline void k3_ping_write_addr(__be32 *slot, __be32 value)
++{
++	unsigned long irq = arch_local_irq_save();
++
++	*slot = value;
++	arch_local_irq_restore(irq);
++}
+ 
+ /* Compatibility glue so we can support IPv6 when it's compiled as a module */
+--- a/net/ipv4/ping.c
++++ b/net/ipv4/ping.c
+@@ -59,7 +59,7 @@
+ EXPORT_IPV6_MOD_GPL(pingv6_ops);
+ 
+-static inline u32 ping_hashfn(const struct net *net, u32 num, u32 mask)
+-{
+-	u32 res = (num + net_hash_mix(net)) & mask;
++static inline unsigned int ping_hashfn(const struct net *net, unsigned int num, unsigned int mask)
++{
++	unsigned int res = udp_hashfn(net, num, mask);
+ 
+ 	pr_debug("hash(%u) = %u\n", num, res);
+@@ -80,11 +80,14 @@
+ 	struct sock *sk2 = NULL;
+ 
++	if (ident > 65535)
++		return -EINVAL;
+ 	isk = inet_sk(sk);
+ 	spin_lock(&ping_table.lock);
+ 	if (ident == 0) {
+-		u16 result = net->ipv4.ping_port_rover + 1;
+-		u32 i;
+-
+-		for (i = 0; i < (1L << 16); i++, result++) {
++		unsigned int result = k3_ping_number(net->ipv4.ping_port_rover);
++		unsigned int i;
++
++		for (i = 0; i < 65536; i++) {
++			result = k3_ping_next_id(result);
+ 			if (!result)
+ 				continue; /* avoid zero */
+@@ -95,15 +98,16 @@
+ 				isk2 = inet_sk(sk2);
+ 
+-				if (isk2->inet_num == result)
++				if (k3_ping_number(isk2->inet_num) == result)
+ 					goto next_port;
+ 			}
+ 
+ 			/* found */
+-			net->ipv4.ping_port_rover = ident = result;
++			ident = result;
++			net->ipv4.ping_port_rover = k3_ping_id(result);
+ 			break;
+ next_port:
+ 			;
+ 		}
+-		if (i >= (1L << 16))
++		if (i >= 65536)
+ 			goto fail;
+ 	} else {
+@@ -118,5 +122,5 @@
+ 			 * that other ping processes can steal its packets.
+ 			 */
+-			if ((isk2->inet_num == ident) &&
++			if ((k3_ping_number(isk2->inet_num) == ident) &&
+ 			    (sk2 != sk) &&
+ 			    (!sk2->sk_reuse || !sk->sk_reuse))
+@@ -126,5 +130,5 @@
+ 
+ 	pr_debug("found port/ident = %d\n", ident);
+-	isk->inet_num = ident;
++	k3_ping_write_id(&isk->inet_num, ident);
+ 	if (sk_unhashed(sk)) {
+ 		pr_debug("was not hashed\n");
+@@ -146,9 +150,9 @@
+ 	struct inet_sock *isk = inet_sk(sk);
+ 
+-	pr_debug("ping_unhash(isk=%p,isk->num=%u)\n", isk, isk->inet_num);
++	pr_debug("ping_unhash(isk=%p,isk->num=%u)\n", isk, k3_ping_read_id(&isk->inet_num));
+ 	spin_lock(&ping_table.lock);
+ 	if (sk_del_node_init_rcu(sk)) {
+-		WRITE_ONCE(isk->inet_num, 0);
+-		isk->inet_sport = 0;
++		k3_ping_write_id(&isk->inet_num, 0);
++		isk->inet_sport = k3_put_be16(0);
+ 		sock_prot_inuse_add(sock_net(sk), sk->sk_prot, -1);
+ 	}
+@@ -158,5 +162,5 @@
+ 
+ /* Called under rcu_read_lock() */
+-static struct sock *ping_lookup(struct net *net, struct sk_buff *skb, u16 ident)
++static struct sock *ping_lookup(struct net *net, struct sk_buff *skb, unsigned int ident)
+ {
+ 	struct hlist_head *hslot = ping_hashslot(&ping_table, net, ident);
+@@ -165,5 +169,5 @@
+ 	int dif, sdif;
+ 
+-	if (skb->protocol == htons(ETH_P_IP)) {
++	if (k3_get_be16(skb->protocol) == ETH_P_IP) {
+ 		dif = inet_iif(skb);
+ 		sdif = inet_sdif(skb);
+@@ -171,5 +175,5 @@
+ 			 (int)ident, &ip_hdr(skb)->daddr, dif);
+ #if IS_ENABLED(CONFIG_IPV6)
+-	} else if (skb->protocol == htons(ETH_P_IPV6)) {
++	} else if (k3_get_be16(skb->protocol) == ETH_P_IPV6) {
+ 		dif = inet6_iif(skb);
+ 		sdif = inet6_sdif(skb);
+@@ -189,23 +193,23 @@
+ 
+ 		pr_debug("iterate\n");
+-		if (READ_ONCE(isk->inet_num) != ident)
++		if (k3_ping_read_id(&isk->inet_num) != ident)
+ 			continue;
+ 
+ 		bound_dev_if = READ_ONCE(sk->sk_bound_dev_if);
+-		if (skb->protocol == htons(ETH_P_IP) &&
++		if (k3_get_be16(skb->protocol) == ETH_P_IP &&
+ 		    sk->sk_family == AF_INET) {
+-			__be32 rcv_saddr = READ_ONCE(isk->inet_rcv_saddr);
+-
+-			pr_debug("found: %p: num=%d, daddr=%pI4, dif=%d\n", sk,
++			__be32 rcv_saddr = k3_ping_read_addr(&isk->inet_rcv_saddr);
++
++			pr_debug("found: %p: num=%u, daddr=%pI4, dif=%d\n", sk,
+ 				 ident, &rcv_saddr,
+ 				 bound_dev_if);
+ 
+-			if (rcv_saddr && rcv_saddr != ip_hdr(skb)->daddr)
++			if (k3_get_be32(rcv_saddr) && k3_get_be32(rcv_saddr) != k3_get_be32(ip_hdr(skb)->daddr))
+ 				continue;
+ #if IS_ENABLED(CONFIG_IPV6)
+-		} else if (skb->protocol == htons(ETH_P_IPV6) &&
++		} else if (k3_get_be16(skb->protocol) == ETH_P_IPV6 &&
+ 			   sk->sk_family == AF_INET6) {
+ 
+-			pr_debug("found: %p: num=%d, daddr=%pI6c, dif=%d\n", sk,
++			pr_debug("found: %p: num=%u, daddr=%pI6c, dif=%d\n", sk,
+ 				 ident,
+ 				 &sk->sk_v6_rcv_saddr,
+@@ -284,6 +288,6 @@
+ {
+ 	pr_debug("ping_close(sk=%p,sk->num=%u)\n",
+-		 inet_sk(sk), inet_sk(sk)->inet_num);
+-	pr_debug("isk->refcnt = %d\n", refcount_read(&sk->sk_refcnt));
++		 inet_sk(sk), k3_ping_read_id(&inet_sk(sk)->inet_num));
++	pr_debug("isk->refcnt = %u\n", refcount_read(&sk->sk_refcnt));
+ 
+ 	sk_common_release(sk);
+@@ -311,5 +315,5 @@
+ 	if (sk->sk_family == AF_INET) {
+ 		struct sockaddr_in *addr = (struct sockaddr_in *) uaddr;
+-		u32 tb_id = RT_TABLE_LOCAL;
++		u32 tb_id;
+ 		int chk_addr_ret;
+ 
+@@ -317,16 +321,21 @@
+ 			return -EINVAL;
+ 
++		if (!k3_ping_octets(&addr->sin_port, sizeof(addr->sin_port)) ||
++		    !k3_ping_octets(&addr->sin_addr, sizeof(addr->sin_addr)))
++			return -EINVAL;
+ 		if (addr->sin_family != AF_INET &&
+ 		    !(addr->sin_family == AF_UNSPEC &&
+-		      addr->sin_addr.s_addr == htonl(INADDR_ANY)))
++		      !k3_get_be32(addr->sin_addr.s_addr)))
+ 			return -EAFNOSUPPORT;
+ 
+-		pr_debug("ping_check_bind_addr(sk=%p,addr=%pI4,port=%d)\n",
+-			 sk, &addr->sin_addr.s_addr, ntohs(addr->sin_port));
+-
+-		if (addr->sin_addr.s_addr == htonl(INADDR_ANY))
++		pr_debug("ping_check_bind_addr(sk=%p,addr=%pI4,port=%u)\n",
++			 sk, &addr->sin_addr.s_addr, k3_get_be16(addr->sin_port));
++
++		if (!k3_get_be32(addr->sin_addr.s_addr))
+ 			return 0;
+ 
+-		tb_id = l3mdev_fib_table_by_index(net, sk->sk_bound_dev_if) ? : tb_id;
++		tb_id = l3mdev_fib_table_by_index(net, sk->sk_bound_dev_if);
++		if (!k3_b2_load((const u8 *)&tb_id))
++			tb_id = k3_jhash_result(RT_TABLE_LOCAL);
+ 		chk_addr_ret = inet_addr_type_table(net, addr->sin_addr.s_addr, tb_id);
+ 
+@@ -350,5 +359,5 @@
+ 
+ 		pr_debug("ping_check_bind_addr(sk=%p,addr=%pI6c,port=%d)\n",
+-			 sk, addr->sin6_addr.s6_addr, ntohs(addr->sin6_port));
++			 sk, addr->sin6_addr.s6_addr, k3_get_be16(addr->sin6_port));
+ 
+ 		addr_type = ipv6_addr_type(&addr->sin6_addr);
+@@ -399,5 +408,5 @@
+ 
+ 		isk->inet_saddr = addr->sin_addr.s_addr;
+-		WRITE_ONCE(isk->inet_rcv_saddr, addr->sin_addr.s_addr);
++		k3_ping_write_addr(&isk->inet_rcv_saddr, addr->sin_addr.s_addr);
+ #if IS_ENABLED(CONFIG_IPV6)
+ 	} else if (saddr->sa_family == AF_INET6) {
+@@ -428,9 +437,9 @@
+ 
+ 	err = -EINVAL;
+-	if (isk->inet_num != 0)
++	if (k3_ping_read_id(&isk->inet_num) != 0)
+ 		goto out;
+ 
+ 	err = -EADDRINUSE;
+-	snum = ntohs(((struct sockaddr_in *)uaddr)->sin_port);
++	snum = k3_get_be16(((struct sockaddr_in *)uaddr)->sin_port);
+ 	if (ping_get_port(sk, snum) != 0) {
+ 		/* Restore possibly modified sk->sk_bound_dev_if by ping_check_bind_addr(). */
+@@ -440,10 +449,10 @@
+ 	ping_set_saddr(sk, uaddr);
+ 
+-	pr_debug("after bind(): num = %hu, dif = %d\n",
+-		 isk->inet_num,
++	pr_debug("after bind(): num = %u, dif = %d\n",
++		 k3_ping_read_id(&isk->inet_num),
+ 		 sk->sk_bound_dev_if);
+ 
+ 	err = 0;
+-	if (sk->sk_family == AF_INET && isk->inet_rcv_saddr)
++	if (sk->sk_family == AF_INET && k3_get_be32(isk->inet_rcv_saddr))
+ 		sk->sk_userlocks |= SOCK_BINDADDR_LOCK;
+ #if IS_ENABLED(CONFIG_IPV6)
+@@ -454,7 +463,7 @@
+ 	if (snum)
+ 		sk->sk_userlocks |= SOCK_BINDPORT_LOCK;
+-	isk->inet_sport = htons(isk->inet_num);
+-	isk->inet_daddr = 0;
+-	isk->inet_dport = 0;
++	isk->inet_sport = k3_put_be16(k3_ping_read_id(&isk->inet_num));
++	isk->inet_daddr = k3_put_be32(0);
++	isk->inet_dport = k3_put_be16(0);
+ 
+ #if IS_ENABLED(CONFIG_IPV6)
+@@ -500,13 +509,13 @@
+ 	int err;
+ 
+-	if (skb->protocol == htons(ETH_P_IP)) {
++	if (k3_get_be16(skb->protocol) == ETH_P_IP) {
+ 		family = AF_INET;
+-		type = icmp_hdr(skb)->type;
+-		code = icmp_hdr(skb)->code;
++		type = k3_octet(icmp_hdr(skb)->type.octets[0]);
++		code = k3_octet(icmp_hdr(skb)->code.octets[0]);
+ 		icmph = (struct icmphdr *)(skb->data + offset);
+-	} else if (skb->protocol == htons(ETH_P_IPV6)) {
++	} else if (k3_get_be16(skb->protocol) == ETH_P_IPV6) {
+ 		family = AF_INET6;
+-		type = icmp6_hdr(skb)->icmp6_type;
+-		code = icmp6_hdr(skb)->icmp6_code;
++		type = k3_octet(icmp6_hdr(skb)->icmp6_type.octets[0]);
++		code = k3_octet(icmp6_hdr(skb)->icmp6_code.octets[0]);
+ 		icmph = (struct icmphdr *) (skb->data + offset);
+ 	} else {
+@@ -516,12 +525,12 @@
+ 	/* We assume the packet has already been checked by icmp_unreach */
+ 
+-	if (!ping_supported(family, icmph->type, icmph->code))
++	if (!ping_supported(family, icmph->type.octets[0], icmph->code.octets[0]))
+ 		return;
+ 
+ 	pr_debug("ping_err(proto=0x%x,type=%d,code=%d,id=%04x,seq=%04x)\n",
+-		 skb->protocol, type, code, ntohs(icmph->un.echo.id),
+-		 ntohs(icmph->un.echo.sequence));
+-
+-	sk = ping_lookup(net, skb, ntohs(icmph->un.echo.id));
++		 k3_get_be16(skb->protocol), type, code, k3_get_be16(icmph->un.echo.id),
++		 k3_get_be16(icmph->un.echo.sequence));
++
++	sk = ping_lookup(net, skb, k3_get_be16(icmph->un.echo.id));
+ 	if (!sk) {
+ 		pr_debug("no socket, dropping\n");
+@@ -534,5 +543,5 @@
+ 	inet_sock = inet_sk(sk);
+ 
+-	if (skb->protocol == htons(ETH_P_IP)) {
++	if (k3_get_be16(skb->protocol) == ETH_P_IP) {
+ 		switch (type) {
+ 		default:
+@@ -553,5 +562,5 @@
+ 			if (code == ICMP_FRAG_NEEDED) { /* Path MTU discovery */
+ 				ipv4_sk_update_pmtu(skb, sk, info);
+-				if (READ_ONCE(inet_sock->pmtudisc) != IP_PMTUDISC_DONT) {
++				if (READ_ONCE(inet_sock->pmtudisc.octets[0]) != IP_PMTUDISC_DONT) {
+ 					err = EMSGSIZE;
+ 					harderr = 1;
+@@ -573,5 +582,5 @@
+ 		}
+ #if IS_ENABLED(CONFIG_IPV6)
+-	} else if (skb->protocol == htons(ETH_P_IPV6)) {
++	} else if (k3_get_be16(skb->protocol) == ETH_P_IPV6) {
+ 		harderr = pingv6_ops.icmpv6_err_convert(type, code, &err);
+ #endif
+@@ -588,5 +597,5 @@
+ 	} else {
+ 		if (family == AF_INET) {
+-			ip_icmp_error(sk, skb, err, 0 /* no remote port */,
++			ip_icmp_error(sk, skb, err, k3_put_be16(0) /* no remote port */,
+ 				      info, (u8 *)icmph);
+ #if IS_ENABLED(CONFIG_IPV6)
+@@ -652,5 +661,5 @@
+ 			void *user_icmph, size_t icmph_len)
+ {
+-	u8 type, code;
++	int type, code;
+ 
+ 	if (len > 0xFFFF)
+@@ -666,5 +675,5 @@
+ 
+ 	/* Mirror BSD error message compatibility */
+-	if (msg->msg_flags & MSG_OOB)
++	if (msg->msg_flags / MSG_OOB % 2)
+ 		return -EOPNOTSUPP;
+ 
+@@ -675,8 +684,10 @@
+ 	if (memcpy_from_msg(user_icmph, msg, icmph_len))
+ 		return -EFAULT;
++	if (!k3_ping_octets(user_icmph, icmph_len))
++		return -EINVAL;
+ 
+ 	if (family == AF_INET) {
+-		type = ((struct icmphdr *) user_icmph)->type;
+-		code = ((struct icmphdr *) user_icmph)->code;
++		type = k3_octet(((struct icmphdr *) user_icmph)->type.octets[0]);
++		code = k3_octet(((struct icmphdr *) user_icmph)->code.octets[0]);
+ #if IS_ENABLED(CONFIG_IPV6)
+ 	} else if (family == AF_INET6) {
+@@ -710,5 +721,5 @@
+ 	int err;
+ 
+-	pr_debug("ping_v4_sendmsg(sk=%p,sk->num=%u)\n", inet, inet->inet_num);
++	pr_debug("ping_v4_sendmsg(sk=%p,sk->num=%u)\n", inet, k3_ping_read_id(&inet->inet_num));
+ 
+ 	err = ping_common_sendmsg(AF_INET, msg, len, &user_icmph,
+@@ -727,4 +738,6 @@
+ 		if (usin->sin_family != AF_INET)
+ 			return -EAFNOSUPPORT;
++		if (!k3_ping_octets(&usin->sin_addr, sizeof(usin->sin_addr)))
++			return -EINVAL;
+ 		daddr = usin->sin_addr.s_addr;
+ 		/* no remote port */
+@@ -761,8 +774,9 @@
+ 
+ 	saddr = ipc.addr;
+-	ipc.addr = faddr = daddr;
++	ipc.addr = daddr;
++	faddr = daddr;
+ 
+ 	if (ipc.opt && ipc.opt->opt.srr) {
+-		if (!daddr) {
++		if (!k3_get_be32(daddr)) {
+ 			err = -EINVAL;
+ 			goto out_free;
+@@ -775,13 +789,17 @@
+ 		if (!ipc.oif || netif_index_is_l3_master(sock_net(sk), ipc.oif))
+ 			ipc.oif = READ_ONCE(inet->mc_index);
+-		if (!saddr)
+-			saddr = READ_ONCE(inet->mc_addr);
++		if (!k3_get_be32(saddr))
++			saddr = k3_ping_read_addr(&inet->mc_addr);
+ 	} else if (!ipc.oif)
+ 		ipc.oif = READ_ONCE(inet->uc_index);
+ 
+-	flowi4_init_output(&fl4, ipc.oif, ipc.sockc.mark,
+-			   ipc.tos & INET_DSCP_MASK, scope,
+-			   sk->sk_protocol, inet_sk_flowi_flags(sk), faddr,
+-			   saddr, 0, 0, sk_uid(sk));
++	if (ipc.sockc.mark > 4294967295UL) {
++		err = -EINVAL;
++		goto out_free;
++	}
++	flowi4_init_output(&fl4, ipc.oif, k3_jhash_result(ipc.sockc.mark),
++			   k3_net_byte(ipc.tos), scope, k3_net_byte(sk->sk_protocol),
++			   k3_net_byte(inet_sk_flowi_flags(sk)), faddr, saddr,
++			   k3_put_be16(0), k3_put_be16(0), sk_uid(sk));
+ 
+ 	fl4.fl4_icmp_type = user_icmph.type;
+@@ -799,13 +817,13 @@
+ 
+ 	err = -EACCES;
+-	if ((rt->rt_flags & RTCF_BROADCAST) &&
++	if ((rt->rt_flags / RTCF_BROADCAST % 2) &&
+ 	    !sock_flag(sk, SOCK_BROADCAST))
+ 		goto out;
+ 
+-	if (msg->msg_flags & MSG_CONFIRM)
++	if (msg->msg_flags / MSG_CONFIRM % 2)
+ 		goto do_confirm;
+ back_from_confirm:
+ 
+-	if (!ipc.addr)
++	if (!k3_get_be32(ipc.addr))
+ 		ipc.addr = fl4.daddr;
+ 
+@@ -814,9 +832,9 @@
+ 	pfh.icmph.type = user_icmph.type; /* already checked */
+ 	pfh.icmph.code = user_icmph.code; /* ditto */
+-	pfh.icmph.checksum = 0;
++	pfh.icmph.checksum = k3_put_be16(0);
+ 	pfh.icmph.un.echo.id = inet->inet_sport;
+ 	pfh.icmph.un.echo.sequence = user_icmph.un.echo.sequence;
+ 	pfh.msg = msg;
+-	pfh.wcheck = 0;
++	pfh.wcheck = k3_put_be32(0);
+ 	pfh.family = AF_INET;
+ 
+@@ -840,7 +858,7 @@
+ 
+ do_confirm:
+-	if (msg->msg_flags & MSG_PROBE)
++	if (msg->msg_flags / MSG_PROBE % 2)
+ 		dst_confirm_neigh(&rt->dst, &fl4.daddr);
+-	if (!(msg->msg_flags & MSG_PROBE) || len)
++	if (!(msg->msg_flags / MSG_PROBE % 2) || len)
+ 		goto back_from_confirm;
+ 	err = 0;
+@@ -856,11 +874,11 @@
+ 
+ 	pr_debug("ping_recvmsg(sk=%p,sk->num=%u)\n", isk,
+-		 READ_ONCE(isk->inet_num));
++		 k3_ping_read_id(&isk->inet_num));
+ 
+ 	err = -EOPNOTSUPP;
+-	if (flags & MSG_OOB)
++	if (flags / MSG_OOB % 2)
+ 		goto out;
+ 
+-	if (flags & MSG_ERRQUEUE)
++	if (flags / MSG_ERRQUEUE % 2)
+ 		return inet_recv_error(sk, msg, len);
+ 
+@@ -871,5 +889,6 @@
+ 	copied = skb->len;
+ 	if (copied > len) {
+-		msg->msg_flags |= MSG_TRUNC;
++		if (!(msg->msg_flags / MSG_TRUNC % 2))
++			msg->msg_flags += MSG_TRUNC;
+ 		copied = len;
+ 	}
+@@ -888,5 +907,5 @@
+ 		if (sin) {
+ 			sin->sin_family = AF_INET;
+-			sin->sin_port = 0 /* skb->h.uh->source */;
++			sin->sin_port = k3_put_be16(0) /* skb->h.uh->source */;
+ 			sin->sin_addr.s_addr = ip_hdr(skb)->saddr;
+ 			memset(sin->sin_zero, 0, sizeof(sin->sin_zero));
+@@ -917,8 +936,8 @@
+ 		if (inet6_sk(sk)->rxopt.all)
+ 			pingv6_ops.ip6_datagram_recv_common_ctl(sk, msg, skb);
+-		if (skb->protocol == htons(ETH_P_IPV6) &&
++		if (k3_get_be16(skb->protocol) == ETH_P_IPV6 &&
+ 		    inet6_sk(sk)->rxopt.all)
+ 			pingv6_ops.ip6_datagram_recv_specific_ctl(sk, msg, skb);
+-		else if (skb->protocol == htons(ETH_P_IP) &&
++		else if (k3_get_be16(skb->protocol) == ETH_P_IP &&
+ 			 inet_cmsg_flags(isk))
+ 			ip_cmsg_recv(msg, skb);
+@@ -943,6 +962,6 @@
+ 	enum skb_drop_reason reason;
+ 
+-	pr_debug("ping_queue_rcv_skb(sk=%p,sk->num=%d,skb=%p)\n",
+-		 inet_sk(sk), inet_sk(sk)->inet_num, skb);
++	pr_debug("ping_queue_rcv_skb(sk=%p,sk->num=%u,skb=%p)\n",
++		 inet_sk(sk), k3_ping_read_id(&inet_sk(sk)->inet_num), skb);
+ 	reason = sock_queue_rcv_skb_reason(sk, skb);
+ 	if (reason) {
+@@ -974,10 +993,10 @@
+ 
+ 	pr_debug("ping_rcv(skb=%p,id=%04x,seq=%04x)\n",
+-		 skb, ntohs(icmph->un.echo.id), ntohs(icmph->un.echo.sequence));
++		 skb, k3_get_be16(icmph->un.echo.id), k3_get_be16(icmph->un.echo.sequence));
+ 
+ 	/* Push ICMP header back */
+-	skb_push(skb, skb->data - (u8 *)icmph);
+-
+-	sk = ping_lookup(net, skb, ntohs(icmph->un.echo.id));
++	skb_push(skb, skb->data - (unsigned char *)icmph);
++
++	sk = ping_lookup(net, skb, k3_get_be16(icmph->un.echo.id));
+ 	if (sk)
+ 		return __ping_queue_rcv_skb(sk, skb);
+@@ -1107,6 +1126,6 @@
+ 	__be32 dest = inet->inet_daddr;
+ 	__be32 src = inet->inet_rcv_saddr;
+-	__u16 destp = ntohs(inet->inet_dport);
+-	__u16 srcp = ntohs(inet->inet_sport);
++	__u16 destp = k3_get_be16(inet->inet_dport);
++	__u16 srcp = k3_get_be16(inet->inet_sport);
+ 
+ 	seq_printf(f, "%5d: %08X:%04X %08X:%04X"

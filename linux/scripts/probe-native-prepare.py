@@ -188,6 +188,7 @@ def main():
                 '0502-native-protocol-registration.patch',
                 '0503-native-rcu-bucket-markers.patch',
                 '0504-native-udp-flow.patch',
+                '0505-native-ping-sockets.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
