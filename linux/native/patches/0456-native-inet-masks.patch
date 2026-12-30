@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/inetdevice.h
++++ b/include/linux/inetdevice.h
+@@ -5,4 +5,5 @@
+ #ifdef __KERNEL__
+ 
++#include <uapi/asm/k3_net.h>
+ #include <linux/bitmap.h>
+ #include <linux/if.h>
+@@ -205,5 +206,27 @@
+ static inline bool inet_ifa_match(__be32 addr, const struct in_ifaddr *ifa)
+ {
+-	return !((addr^ifa->ifa_address)&ifa->ifa_mask);
++	int i;
++
++	for (i = 0; i < 4; i++) {
++		unsigned int mask = ifa->ifa_mask.octets[i];
++		unsigned int left = addr.octets[i];
++		unsigned int right = ifa->ifa_address.octets[i];
++
++		if (mask > 255 || left > 255 || right > 255)
++			__builtin_trap();
++		if (!mask || left == right)
++			continue;
++		if (mask == 255)
++			return false;
++		/* Include non-contiguous supplied masks. */
++		while (mask) {
++			if (mask % 2 && left % 2 != right % 2)
++				return false;
++			mask /= 2;
++			left /= 2;
++			right /= 2;
++		}
++	}
++	return true;
+ }
+ 
+@@ -214,10 +237,24 @@
+ static __inline__ bool bad_mask(__be32 mask, __be32 addr)
+ {
+-	__u32 hmask;
+-	if (addr & (mask = ~mask))
+-		return true;
+-	hmask = ntohl(mask);
+-	if (hmask & (hmask+1))
+-		return true;
++	int i;
++	bool host = false;
++
++	for (i = 0; i < 4; i++) {
++		unsigned int m = mask.octets[i];
++		unsigned int a = addr.octets[i];
++
++		if (m > 255 || a > 255)
++			__builtin_trap();
++		if (host && m)
++			return true;
++		if (m == 255)
++			continue;
++		host = true;
++		if (m && m != 128 && m != 192 && m != 224 &&
++		    m != 240 && m != 248 && m != 252 && m != 254)
++			return true;
++		if (a % (256 - m))
++			return true;
++	}
+ 	return false;
+ }
+@@ -303,17 +340,45 @@
+ static __inline__ __be32 inet_make_mask(int logmask)
+ {
+-	if (logmask)
+-		return htonl(~((1U<<(32-logmask))-1));
++	static const unsigned char prefix[8] = {
++		0, 128, 192, 224, 240, 248, 252, 254
++	};
++	__be32 mask = { 0 };
++
++	if (logmask < 0 || logmask > 32)
++		__builtin_trap();
++	if (logmask >= 8)
++		mask.octets[0] = 255;
++	if (logmask >= 16)
++		mask.octets[1] = 255;
++	if (logmask >= 24)
++		mask.octets[2] = 255;
++	if (logmask == 32)
++		mask.octets[3] = 255;
++	else
++		mask.octets[logmask / 8] = prefix[logmask % 8];
++	return mask;
++}
++
++static __inline__ int inet_mask_len(__be32 mask)
++{
++	int i;
++
++	for (i = 3; i >= 0; i--) {
++		unsigned int m = mask.octets[i];
++		int length = (i + 1) * 8;
++
++		if (m > 255)
++			__builtin_trap();
++		if (!m)
++			continue;
++		while (m % 2 == 0) {
++			m /= 2;
++			length--;
++		}
++		return length;
++	}
+ 	return 0;
+ }
+ 
+-static __inline__ int inet_mask_len(__be32 mask)
+-{
+-	__u32 hmask = ntohl(mask);
+-	if (!hmask)
+-		return 0;
+-	return 32 - ffz(~hmask);
+-}
+-
+ 
+ #endif /* _LINUX_INETDEVICE_H */
+--- a/include/linux/rtnetlink.h
++++ b/include/linux/rtnetlink.h
+@@ -224,5 +224,5 @@
+ extern void rtnl_offload_xstats_notify(struct net_device *dev);
+ 
+-static inline int rtnl_has_listeners(const struct net *net, u32 group)
++static inline int rtnl_has_listeners(const struct net *net, unsigned int group)
+ {
+ 	struct sock *rtnl = net->rtnl;
+@@ -241,7 +241,7 @@
+  */
+ static inline bool
+-rtnl_notify_needed(const struct net *net, u16 nlflags, u32 group)
+-{
+-	return (nlflags & NLM_F_ECHO) || rtnl_has_listeners(net, group);
++rtnl_notify_needed(const struct net *net, u16 nlflags, unsigned int group)
++{
++	return (k3_nl_word(nlflags.octets, 2) / NLM_F_ECHO % 2) || rtnl_has_listeners(net, group);
+ }
+ 

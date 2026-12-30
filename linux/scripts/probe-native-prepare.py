@@ -135,6 +135,8 @@ def main():
                 '0452-native-netdev-stats.patch',
                 '0453-native-global-poll-time.patch',
                 '0454-native-netlink-fields.patch',
+                '0455-native-jhash-keys.patch',
+                '0456-native-inet-masks.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/rhashtable.h
++++ b/include/linux/rhashtable.h
+@@ -21,5 +21,5 @@
+ #include <linux/err.h>
+ #include <linux/errno.h>
+-#include <asm/k3_blake2s.h>
++#include <asm/k3_lookup3.h>
+ #include <linux/log2.h>
+ #include <linux/string.h>
+@@ -42,64 +42,4 @@
+ 	spinlock_t lock;
+ };
+-
+-static inline unsigned int k3_rht_power(unsigned int order)
+-{
+-	unsigned int n = 1;
+-
+-	while (order--)
+-		n *= 2;
+-	return n;
+-}
+-
+-/* Jenkins lookup3 over the six little-endian octets of each unsigned
+- * cell. Two complete T27 cells fill one 12-octet block. Padding trits
+- * are never read and a key's upper trits participate in every lookup.
+- */
+-static inline void k3_rht_mix(long *a, long *b, long *c, long divisor)
+-{
+-	*a = k3_b2_xor((*a + K3_B2_MOD - *c) % K3_B2_MOD,
+-		       k3_b2_rotate(*c, divisor));
+-	*c = (*c + *b) % K3_B2_MOD;
+-}
+-
+-static inline long k3_rht_finish(long x, long y, long divisor)
+-{
+-	return (k3_b2_xor(x, y) + K3_B2_MOD - k3_b2_rotate(y, divisor)) % K3_B2_MOD;
+-}
+-
+-static inline unsigned int k3_rht_hash(const void *key, unsigned int len,
+-				       unsigned int seed)
+-{
+-	const unsigned long *p = key;
+-	long a = (0xdeadbeefUL + (len % K3_B2_MOD) * 6 + seed % K3_B2_MOD) % K3_B2_MOD;
+-	long b = a, c = a;
+-
+-	if (!len)
+-		return c;
+-	for (;;) {
+-		unsigned long x = p[0], y = len > 1 ? p[1] : 0;
+-
+-		a = (a + x % K3_B2_MOD) % K3_B2_MOD;
+-		b = (b + x / K3_B2_MOD + (y % 65536) * 65536) % K3_B2_MOD;
+-		c = (c + y / 65536) % K3_B2_MOD;
+-		if (len <= 2)
+-			break;
+-		k3_rht_mix(&a, &b, &c, 268435456);
+-		k3_rht_mix(&b, &c, &a, 67108864);
+-		k3_rht_mix(&c, &a, &b, 16777216);
+-		k3_rht_mix(&a, &b, &c, 65536);
+-		k3_rht_mix(&b, &c, &a, 8192);
+-		k3_rht_mix(&c, &a, &b, 268435456);
+-		p += 2;
+-		len -= 2;
+-	}
+-	c = k3_rht_finish(c, b, 262144);
+-	a = k3_rht_finish(a, c, 2097152);
+-	b = k3_rht_finish(b, a, 128);
+-	c = k3_rht_finish(c, b, 65536);
+-	a = k3_rht_finish(a, c, 268435456);
+-	b = k3_rht_finish(b, a, 262144);
+-	return k3_rht_finish(c, b, 256);
+-}
+ 
+ /* Maximum chain length before rehash
+--- /dev/null
++++ b/arch/k3/include/asm/k3_lookup3.h
+@@ -0,0 +1,81 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef K3_LOOKUP3_H
++#define K3_LOOKUP3_H
++
++#include <linux/types.h>
++#include <asm/k3_blake2s.h>
++
++/* Bob Jenkins' lookup3 (public domain), as used in Linux jhash.h.
++ * Keep the established K3 rhashtable cell encoding and share the same
++ * modulo-2^32 mixing operations with the fixed octet-array interface.
++ */
++static inline unsigned int k3_rht_power(unsigned int order)
++{
++	unsigned int n = 1;
++
++	while (order--)
++		n *= 2;
++	return n;
++}
++
++static inline void k3_rht_mix(long *a, long *b, long *c, long divisor)
++{
++	*a = k3_b2_xor((*a + K3_B2_MOD - *c) % K3_B2_MOD,
++		       k3_b2_rotate(*c, divisor));
++	*c = (*c + *b) % K3_B2_MOD;
++}
++
++static inline long k3_rht_finish(long x, long y, long divisor)
++{
++	return (k3_b2_xor(x, y) + K3_B2_MOD - k3_b2_rotate(y, divisor)) % K3_B2_MOD;
++}
++
++static inline void k3_lookup_mix(long *a, long *b, long *c)
++{
++	k3_rht_mix(a, b, c, 268435456);
++	k3_rht_mix(b, c, a, 67108864);
++	k3_rht_mix(c, a, b, 16777216);
++	k3_rht_mix(a, b, c, 65536);
++	k3_rht_mix(b, c, a, 8192);
++	k3_rht_mix(c, a, b, 268435456);
++}
++
++static inline long k3_lookup_final(long a, long b, long c)
++{
++	c = k3_rht_finish(c, b, 262144);
++	a = k3_rht_finish(a, c, 2097152);
++	b = k3_rht_finish(b, a, 128);
++	c = k3_rht_finish(c, b, 65536);
++	a = k3_rht_finish(a, c, 268435456);
++	b = k3_rht_finish(b, a, 262144);
++	return k3_rht_finish(c, b, 256);
++}
++
++/* Jenkins lookup3 over the six little-endian octets of each unsigned
++ * cell. Two complete T27 cells fill one 12-octet block. Padding trits
++ * are never read and a key's upper trits participate in every lookup.
++ */
++static inline unsigned int k3_rht_hash(const void *key, unsigned int len,
++				       unsigned int seed)
++{
++	const unsigned long *p = key;
++	long a = (0xdeadbeefUL + (len % K3_B2_MOD) * 6 + seed % K3_B2_MOD) % K3_B2_MOD;
++	long b = a, c = a;
++
++	if (!len)
++		return c;
++	for (;;) {
++		unsigned long x = p[0], y = len > 1 ? p[1] : 0;
++
++		a = (a + x % K3_B2_MOD) % K3_B2_MOD;
++		b = (b + x / K3_B2_MOD + (y % 65536) * 65536) % K3_B2_MOD;
++		c = (c + y / 65536) % K3_B2_MOD;
++		if (len <= 2)
++			break;
++		k3_lookup_mix(&a, &b, &c);
++		p += 2;
++		len -= 2;
++	}
++	return k3_lookup_final(a, b, c);
++}
++#endif
+--- a/include/linux/jhash.h
++++ b/include/linux/jhash.h
+@@ -25,4 +25,74 @@
+  */
+ #include <linux/bitops.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_lookup3.h>
++#define JHASH_INITVAL 0xdeadbeef
++
++static inline u32 k3_jhash_result(unsigned long n)
++{
++	u32 result;
++	int i;
++
++	for (i = 0; i < 4; i++) {
++		result.octets[i] = n % 256;
++		n /= 256;
++	}
++	return result;
++}
++
++/* Raw keys use the same complete cells as K3 rhashtable. */
++static inline u32 jhash(const void *key, unsigned int length, u32 initval)
++{
++	return k3_jhash_result(k3_rht_hash(key, length,
++					     k3_b2_load((const u8 *)&initval)));
++}
++
++/* Fixed 32-bit keys (e.g. IPv4 addresses) already have four octets per
++ * element. Interpret them in the K3 interoperability order, not as cells.
++ */
++static inline u32 jhash2(const u32 *k, unsigned int length, u32 initval)
++{
++	long a = (JHASH_INITVAL + (length % K3_B2_MOD) * 4 +
++		  k3_b2_load((const u8 *)&initval)) % K3_B2_MOD;
++	long b = a, c = a;
++
++	if (!length)
++		return k3_jhash_result(c);
++	for (;;) {
++		a = (a + k3_b2_load((const u8 *)&k[0])) % K3_B2_MOD;
++		if (length > 1)
++			b = (b + k3_b2_load((const u8 *)&k[1])) % K3_B2_MOD;
++		if (length > 2)
++			c = (c + k3_b2_load((const u8 *)&k[2])) % K3_B2_MOD;
++		if (length <= 3)
++			return k3_jhash_result(k3_lookup_final(a, b, c));
++		k3_lookup_mix(&a, &b, &c);
++		k += 3;
++		length -= 3;
++	}
++}
++
++static inline u32 jhash_3words(u32 a, u32 b, u32 c, u32 initval)
++{
++	u32 words[3];
++	words[0] = a;
++	words[1] = b;
++	words[2] = c;
++	return jhash2(words, 3, initval);
++}
++
++static inline u32 jhash_2words(u32 a, u32 b, u32 initval)
++{
++	u32 words[2];
++	words[0] = a;
++	words[1] = b;
++	return jhash2(words, 2, initval);
++}
++
++static inline u32 jhash_1word(u32 a, u32 initval)
++{
++	return jhash2(&a, 1, initval);
++}
++#else
+ #include <linux/unaligned.h>
+ 
+@@ -174,3 +244,4 @@
+ }
+ 
++#endif
+ #endif /* _LINUX_JHASH_H */

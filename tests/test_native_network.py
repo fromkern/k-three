@@ -63,7 +63,8 @@ def build(work):
     if not {"CONFIG_NET=y", "CONFIG_INET=y", "CONFIG_GENERIC_CSUM=y"} <= options:
         raise ValueError("missing Linux IPv4 or generic checksum support")
     objects = []
-    for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device", "k3-net-netlink"):
+    for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device", "k3-net-netlink",
+                 "k3-net-lookup"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -103,8 +104,10 @@ if __name__ == "__main__":
     parser.add_argument("--workdir", required=True, type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="k3-net-wire-") as directory:
-        wire, metadata, device, netlink, csum, bits, *support = build(args.workdir.resolve())
+        wire, metadata, device, netlink, lookup, csum, bits, *support = build(args.workdir.resolve())
         execute([wire, csum], Path(directory), "k3_net_wire", expected_packets())
         execute([metadata], Path(directory), "k3_net_metadata", {})
         execute([device, *support], Path(directory), "k3_net_device", {})
         execute([netlink, bits], Path(directory), "k3_net_netlink", {})
+        execute([lookup], Path(directory), "k3_net_lookup", {})
+        execute([lookup], Path(directory), "k3_net_mask", {})
