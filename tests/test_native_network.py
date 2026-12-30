@@ -73,14 +73,14 @@ def build(work):
                  "k3-net-udp", "k3-net-ping", "k3-net-fields", "k3-net-sha2", "k3-net-xdp",
                  "k3-net-inet", "k3-net-ecn",
                  "k3-net-selectors", "k3-net-sockflags", "k3-net-fixup", "k3-net-icmp",
-                 "k3-net-datagram", "k3-net-nla", "k3-net-dim", "k3-net-mac"):
+                 "k3-net-datagram", "k3-net-nla", "k3-net-dim", "k3-net-mac", "k3-net-gro"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
     objects.extend(["drivers/net/loopback.o", "net/ipv4/protocol.o", "net/ipv4/ping.o",
-                    "net/socket.o", "net/core/datagram.o",
+                    "net/ethernet/eth.o", "net/socket.o", "net/core/datagram.o",
                     "net/ipv4/ip_input.o", "net/ipv4/icmp.o",
                     "lib/dim/dim.o", "lib/dim/net_dim.o", "lib/dim/rdma_dim.o",
                     "lib/net_utils.o", "lib/hex_tables.o",
@@ -101,8 +101,18 @@ def check_network_objects(objects):
     # dispatcher or RCU synchronization. Inspect their Kbuild callers here.
     sys.path.insert(0, str(ROOT / "tools"))
     from k3ld import read_object
-    path = objects["loopback"]
-    obj = read_object(path)
+    exports = {}
+    imports = {}
+
+    def read_unit(name):
+        obj = read_object(objects[name])
+        exports[name] = {s["name"] for s in obj["symbols"] if s["global"]}
+        local = {s["name"] for s in obj["symbols"]}
+        imports[name] = {(r["type"], r["symbol"]) for r in obj["relocations"]
+                         if r["symbol"] and r["symbol"] not in local}
+        return obj
+
+    obj = read_unit("loopback")
     definitions = {s["name"] for s in obj["symbols"]}
     for symbol in ("fn_loopback_xmit", "fn_dev_lstats_read", "g_loopback_net_ops"):
         if symbol not in definitions:
@@ -114,7 +124,7 @@ def check_network_objects(objects):
             raise AssertionError(f"missing loopback relocation {edge}")
     print("loopback.o definitions and relocations verified")
 
-    obj = read_object(objects["protocol"])
+    obj = read_unit("protocol")
     definitions = {s["name"] for s in obj["symbols"] if s["global"]}
     for name in ("g_inet_protos", "g_inet_offloads", "fn_inet_add_protocol",
                  "fn_inet_del_protocol", "fn_inet_add_offload", "fn_inet_del_offload"):
@@ -130,7 +140,7 @@ def check_network_objects(objects):
             raise AssertionError(f"incomplete protocol synchronization via {symbol}")
     print("protocol.o registration and synchronization relocations verified")
 
-    obj = read_object(objects["ping"])
+    obj = read_unit("ping")
     definitions = {s["name"] for s in obj["symbols"]}
     for name in ("g_ping_prot", "fn_ping_init", "fn_ping_get_port", "fn_ping_rcv",
                  "fn_ping_v4_sendmsg", "fn_ping_recvmsg", "fn_ping_getfrag"):
@@ -146,7 +156,7 @@ def check_network_objects(objects):
     print("ping.o socket callbacks and IPv4 data path relocations verified")
 
     def check_path(unit, names, refs):
-        obj = read_object(objects[unit])
+        obj = read_unit(unit)
         missing = set(names) - {s["name"] for s in obj["symbols"]}
         if missing:
             raise AssertionError(f"{unit}.o missing definitions {sorted(missing)}")
@@ -155,6 +165,11 @@ def check_network_objects(objects):
             raise AssertionError(f"{unit}.o missing relocations {sorted(set(refs) - edges)}")
         print(f"{unit}.o definitions and relocations verified")
 
+    check_path("eth", ("fn_eth_type_trans", "fn_eth_header", "fn_ether_setup",
+                       "fn_eth_gro_receive", "fn_eth_gro_complete"),
+               (("WRAP27", "fn_eth_header"), ("WRAP27", "fn_eth_gro_receive"),
+                ("WRAP27", "fn_eth_gro_complete"), ("REL17", "fn_dev_add_offload"),
+                ("REL17", "fn_skb_copy_bits"), ("REL17", "fn___skb_flow_dissect")))
     check_path("socket", ("fn_sys_socket", "fn_sys_sendto", "fn_sys_recvfrom",
                           "fn_sock_init", "g_socket_file_ops"),
                (("WRAP27", "fn_sock_init"), ("ABS27", "g_socket_file_ops"),
@@ -184,6 +199,26 @@ def check_network_objects(objects):
         check_path(name, ("fn_" + name,),
                    (("REL17", "fn_dim_calc_stats"), ("REL17", "fn_queue_work_on"),
                     ("REL17", "fn_ktime_get")))
+
+    # These edges must cross real translation units. A private definition
+    # with the right spelling cannot satisfy the kernel linker.
+    for caller, provider, kind, symbol in (
+        ("loopback", "eth", "REL17", "fn_eth_type_trans"),
+        ("loopback", "eth", "ABS27", "g_eth_header_ops"),
+        ("loopback", "eth", "WRAP27", "fn_eth_mac_addr"),
+        ("ip_input", "protocol", "ABS27", "g_inet_protos"),
+        ("ip_input", "icmp", "REL17", "fn___icmp_send"),
+        ("icmp", "ping", "WRAP27", "fn_ping_rcv"),
+        ("icmp", "ping", "REL17", "fn_ping_err"),
+        ("ping", "icmp", "ABS27", "g_icmp_err_convert"),
+        ("ping", "socket", "REL17", "fn___sock_recv_timestamp"),
+        ("ping", "datagram", "REL17", "fn_skb_recv_datagram"),
+        ("ping", "datagram", "REL17", "fn_skb_copy_datagram_iter"),
+        ("ping", "datagram", "REL17", "fn_skb_free_datagram"),
+    ):
+        if (kind, symbol) not in imports[caller] or symbol not in exports[provider]:
+            raise AssertionError(f"missing {kind} reference {caller} -> {provider} for {symbol}")
+    print("cross-object loopback, ICMP and socket references verified")
 
 
 def execute(objects, tmp, test, packets, *, vm_args=()):
@@ -251,6 +286,7 @@ if __name__ == "__main__":
                 tmp, "k3_net_dim", {})
         execute([objects["k3-net-mac"], objects["net_utils"], objects["hex_tables"]],
                 tmp, "k3_net_mac", {})
+        execute([objects["k3-net-gro"], objects["checksum"]], tmp, "k3_net_gro", {})
         execute([objects["k3-net-inet"], objects["alloc_math"], objects["bitops"], *atomic],
                 tmp, "k3_net_inet", {})
         execute([objects["k3-net-ecn"], objects["checksum"], objects["wire_bits"]],

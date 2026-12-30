@@ -93,6 +93,19 @@ static inline unsigned int k3_do_csum(const unsigned char *data, int len)
     return csum_from32to16(sum);
 }
 
+/* IPv6 pseudo-header fields are two 16-octet addresses, a big-endian
+ * 32-bit length, three zero octets and one next-header octet. */
+#define _HAVE_ARCH_IPV6_CSUM
+struct in6_addr;
+static inline __sum16 csum_ipv6_magic(const struct in6_addr *src, const struct in6_addr *dst,
+                                      unsigned int len, unsigned int proto, __wsum seed)
+{
+    __wsum sum = csum_partial(src, 16, seed);
+    sum = csum_partial(dst, 16, sum);
+    sum = csum_add(sum, k3_put_be32(len));
+    return csum_fold(csum_add(sum, k3_put_be32(k3_octet(proto))));
+}
+
 #define HAVE_ARCH_CSUM_ADD
 #define HAVE_ARCH_CSUM_SHIFT
 #endif
