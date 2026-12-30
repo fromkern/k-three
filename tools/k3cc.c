@@ -1206,6 +1206,7 @@ static size_t scan_switch_body(size_t start, bool natural, int64_t *values,
 {
     size_t i = start;
     int depth = 0;
+    int parens = 0;
 
     *count = 0;
     *has_default = false;
@@ -1220,7 +1221,13 @@ static size_t scan_switch_body(size_t start, bool natural, int64_t *values,
                 return i;
             }
             depth--;
-        } else if (depth == 0 && t == TOK_CASE) {
+        } else if (t == TOK_LPAREN) {
+            /* _Generic associations can contain a default inside a switch
+             * arm. Only labels outside expressions belong to this switch. */
+            parens++;
+        } else if (t == TOK_RPAREN) {
+            parens--;
+        } else if (depth == 0 && parens == 0 && t == TOK_CASE) {
             size_t saved=g_token_pos;g_token_pos=i+1;
             int value_type_id;
             int64_t value=parse_integer_constant_expression("case label",&value_type_id);
@@ -1242,7 +1249,7 @@ static size_t scan_switch_body(size_t start, bool natural, int64_t *values,
             labels[*count] = ++g_label_counter;
             (*count)++;
             i = j; /* continue after the constant */
-        } else if (depth == 0 && t == TOK_DEFAULT) {
+        } else if (depth == 0 && parens == 0 && t == TOK_DEFAULT) {
             if (*has_default) {
                 fprintf(stderr, "k3cc:%d: error: duplicate default label\n",
                         g_tokens[i].line);

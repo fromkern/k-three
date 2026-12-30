@@ -31,6 +31,14 @@ class ConstantExpressions(unittest.TestCase):
         self.assertIn('r0 = 42\n',completed.stdout)
         self.assertIn('r7 = 2000000\n',completed.stdout)
         self.assertIn('status=halted',completed.stdout)
+    def test_generic_default_in_switch_arm(self):
+        self.execute('''int pick(int n) {
+ switch(n) {
+ case 1: return _Generic(n, int: 40, default: 0);
+ case 2: return 1 + _Generic(&n, int: 0, default: _Generic(n, int: 1, default: 4));
+ default: return -1;
+ }}
+int main(void) {return pick(1) + pick(2) + pick(0) + 1;}''')
     def test_enums_array_bounds_and_case_expressions(self):
         self.execute('''enum State{ZERO,PAGE=1<<6,NEXT=PAGE+1,LAST=3812798742493,};
 int data[PAGE/243]={1+2,9/3,0 && (1/0)};
@@ -92,6 +100,7 @@ int main(void){if(FIRST!=-1 || SECOND!=-2 || STEP!=27 || zero!=0U)return -1;
           'enum_scope':'int f(){enum{HIDDEN=42};return HIDDEN;}int main(){return HIDDEN;}',
           'typeof_const':'int main(){const int n=1;typeof(n) copy=2;copy=3;return copy;}',
           'duplicate_case':'enum{A=1,B=1};int main(){switch(1){case A:return 1;case B:return 2;}return 0;}',
+          'duplicate_default':'int main(){switch(1){default:return _Generic(1,default:1);default:return 2;}}',
           'nonconstant_array':'int main(){int n=2;int values[n];return 0;}',
           'nonconstant_enum':'int variable;enum{A=variable};int main(){return 0;}',
         }
