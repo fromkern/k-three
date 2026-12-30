@@ -1,0 +1,361 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/bpf.h
++++ b/include/linux/bpf.h
+@@ -6,4 +6,5 @@
+ 
+ #include <uapi/linux/bpf.h>
++#include <asm/k3_blake2s.h>
+ #include <uapi/linux/filter.h>
+ 
+@@ -246,6 +247,6 @@
+ 
+ struct btf_field {
+-	u32 offset;
+-	u32 size;
++	unsigned int offset;
++	unsigned int size;
+ 	enum btf_field_type type;
+ 	union {
+@@ -256,6 +257,6 @@
+ 
+ struct btf_record {
+-	u32 cnt;
+-	u32 field_mask;
++	unsigned int cnt;
++	unsigned int field_mask;
+ 	int spin_lock_off;
+ 	int res_spin_lock_off;
+@@ -271,5 +272,5 @@
+ 	struct rb_node rb_node;
+ 	void *owner;
+-} __attribute__((aligned(8)));
++};
+ 
+ /* Non-opaque version of bpf_list_node in uapi/linux/bpf.h */
+@@ -277,5 +278,5 @@
+ 	struct list_head list_head;
+ 	void *owner;
+-} __attribute__((aligned(8)));
++};
+ 
+ /* 'Ownership' of program-containing map is claimed by the first program
+@@ -302,15 +303,15 @@
+ #endif
+ 	enum bpf_map_type map_type;
+-	u32 key_size;
+-	u32 value_size;
+-	u32 max_entries;
++	unsigned int key_size;
++	unsigned int value_size;
++	unsigned int max_entries;
+ 	u64 map_extra; /* any per-map-type extra fields */
+-	u32 map_flags;
++	unsigned int map_flags;
+ 	u32 id;
+ 	struct btf_record *record;
+ 	int numa_node;
+-	u32 btf_key_type_id;
+-	u32 btf_value_type_id;
+-	u32 btf_vmlinux_value_type_id;
++	unsigned int btf_key_type_id;
++	unsigned int btf_value_type_id;
++	unsigned int btf_vmlinux_value_type_id;
+ 	struct btf *btf;
+ #ifdef CONFIG_MEMCG
+@@ -381,5 +382,5 @@
+ #endif
+ 
+-static inline u32 btf_field_type_size(enum btf_field_type type)
++static inline unsigned int btf_field_type_size(enum btf_field_type type)
+ {
+ 	switch (type) {
+@@ -415,5 +416,5 @@
+ }
+ 
+-static inline u32 btf_field_type_align(enum btf_field_type type)
++static inline unsigned int btf_field_type_align(enum btf_field_type type)
+ {
+ 	switch (type) {
+@@ -524,5 +525,5 @@
+  * size 8 or 16 bytes, so ask compiler to inline it.
+  */
+-static inline void bpf_long_memcpy(void *dst, const void *src, u32 size)
++static inline void bpf_long_memcpy(void *dst, const void *src, unsigned int size)
+ {
+ 	const long *lsrc = src;
+@@ -536,8 +537,8 @@
+ /* copy everything but bpf_spin_lock, bpf_timer, and kptrs. There could be one of each. */
+ static inline void bpf_obj_memcpy(struct btf_record *rec,
+-				  void *dst, void *src, u32 size,
++				  void *dst, void *src, unsigned int size,
+ 				  bool long_memcpy)
+ {
+-	u32 curr_off = 0;
++	unsigned int curr_off = 0;
+ 	int i;
+ 
+@@ -551,6 +552,6 @@
+ 
+ 	for (i = 0; i < rec->cnt; i++) {
+-		u32 next_off = rec->fields[i].offset;
+-		u32 sz = next_off - curr_off;
++		unsigned int next_off = rec->fields[i].offset;
++		unsigned int sz = next_off - curr_off;
+ 
+ 		memcpy(dst + curr_off, src + curr_off, sz);
+@@ -589,7 +590,7 @@
+ }
+ 
+-static inline void bpf_obj_memzero(struct btf_record *rec, void *dst, u32 size)
+-{
+-	u32 curr_off = 0;
++static inline void bpf_obj_memzero(struct btf_record *rec, void *dst, unsigned int size)
++{
++	unsigned int curr_off = 0;
+ 	int i;
+ 
+@@ -600,6 +601,6 @@
+ 
+ 	for (i = 0; i < rec->cnt; i++) {
+-		u32 next_off = rec->fields[i].offset;
+-		u32 sz = next_off - curr_off;
++		unsigned int next_off = rec->fields[i].offset;
++		unsigned int sz = next_off - curr_off;
+ 
+ 		memset(dst + curr_off, 0, sz);
+@@ -682,5 +683,6 @@
+  * reg_types.
+  */
+-#define BPF_BASE_TYPE_BITS	8
++/* Seven base trits leave one native flag per remaining position. */
++#define BPF_BASE_TYPE_BITS	7
+ 
+ enum bpf_type_flag {
+@@ -1038,5 +1040,5 @@
+ 
+ static inline void
+-bpf_ctx_record_field_size(struct bpf_insn_access_aux *aux, u32 size)
++bpf_ctx_record_field_size(struct bpf_insn_access_aux *aux, unsigned int size)
+ {
+ 	aux->ctx_field_size = size;
+@@ -1045,10 +1047,10 @@
+ static bool bpf_is_ldimm64(const struct bpf_insn *insn)
+ {
+-	return insn->code == (BPF_LD | BPF_IMM | BPF_DW);
++	return insn->code.octets[0] == BPF_LD + BPF_IMM + BPF_DW;
+ }
+ 
+ static inline bool bpf_pseudo_func(const struct bpf_insn *insn)
+ {
+-	return bpf_is_ldimm64(insn) && insn->src_reg == BPF_PSEUDO_FUNC;
++	return bpf_is_ldimm64(insn) && insn->regs.octets[0] / 16 == BPF_PSEUDO_FUNC;
+ }
+ 
+@@ -1110,5 +1112,5 @@
+ 	bool			opt_failed;
+ 	void			*jited_image;
+-	u32			jited_len;
++	unsigned int		jited_len;
+ };
+ 
+@@ -1359,5 +1361,5 @@
+ 	u32 size;
+ 	u32 offset;
+-} __aligned(8);
++};
+ 
+ enum bpf_dynptr_type {
+@@ -1387,7 +1389,10 @@
+ static inline int bpf_dynptr_check_off_len(const struct bpf_dynptr_kern *ptr, u32 offset, u32 len)
+ {
+-	u32 size = __bpf_dynptr_size(ptr);
+-
+-	if (len > size || offset > size - len)
++	u32 raw = __bpf_dynptr_size(ptr);
++	unsigned int size = k3_b2_load((const u8 *)&raw);
++	unsigned int count = k3_b2_load((const u8 *)&len);
++	unsigned int start = k3_b2_load((const u8 *)&offset);
++
++	if (count > size || start > size - count)
+ 		return -E2BIG;
+ 
+@@ -1523,6 +1528,6 @@
+ 	u16 linkage;
+ 	bool unreliable;
+-	bool called : 1;
+-	bool verified : 1;
++	bool called;
++	bool verified;
+ };
+ 
+@@ -1608,5 +1613,5 @@
+ 	u32 func_cnt; /* used by non-func prog as the number of func progs */
+ 	u32 real_func_cnt; /* includes hidden progs, only used for JIT and freeing progs */
+-	u32 func_idx; /* 0 for non-func prog, the index in func array for func prog */
++	unsigned int func_idx; /* 0 for non-func prog, the index in func array for func prog */
+ 	u32 attach_btf_id; /* in-kernel BTF type id to attach to */
+ 	u32 attach_st_ops_member_off;
+@@ -1713,25 +1718,25 @@
+ 
+ struct bpf_prog {
+-	u16			pages;		/* Number of allocated pages */
+-	u32			jited:1,	/* Is our filter JIT'ed? */
+-				jit_requested:1,/* archs need to JIT the prog */
+-				jit_required:1, /* program strictly requires JIT compiler */
+-				gpl_compatible:1, /* Is filter GPL compatible? */
+-				cb_access:1,	/* Is control block accessed? */
+-				dst_needed:1,	/* Do we need dst entry? */
+-				blinding_requested:1, /* needs constant blinding */
+-				blinded:1,	/* Was blinded */
+-				is_func:1,	/* program is a bpf function */
+-				kprobe_override:1, /* Do we override a kprobe? */
+-				has_callchain_buf:1, /* callchain buffer allocated? */
+-				enforce_expected_attach_type:1, /* Enforce expected_attach_type checking at attach time */
+-				call_get_stack:1, /* Do we call bpf_get_stack() or bpf_get_stackid() */
+-				call_get_func_ip:1, /* Do we call get_func_ip() */
+-				tstamp_type_access:1, /* Accessed __sk_buff->tstamp_type */
+-				sleepable:1;	/* BPF program is sleepable */
++	unsigned int		pages;		/* Number of allocated pages */
++	bool			jited;	/* Is our filter JIT'ed? */
++	bool			jit_requested;/* archs need to JIT the prog */
++	bool			jit_required; /* program strictly requires JIT compiler */
++	bool			gpl_compatible; /* Is filter GPL compatible? */
++	bool			cb_access;	/* Is control block accessed? */
++	bool			dst_needed;	/* Do we need dst entry? */
++	bool			blinding_requested; /* needs constant blinding */
++	bool			blinded;	/* Was blinded */
++	bool			is_func;	/* program is a bpf function */
++	bool			kprobe_override; /* Do we override a kprobe? */
++	bool			has_callchain_buf; /* callchain buffer allocated? */
++	bool			enforce_expected_attach_type; /* Enforce expected_attach_type checking at attach time */
++	bool			call_get_stack; /* Do we call bpf_get_stack() or bpf_get_stackid() */
++	bool			call_get_func_ip; /* Do we call get_func_ip() */
++	bool			tstamp_type_access; /* Accessed __sk_buff->tstamp_type */
++	bool			sleepable;	/* BPF program is sleepable */
+ 	enum bpf_prog_type	type;		/* Type of BPF program */
+ 	enum bpf_attach_type	expected_attach_type; /* For some prog types */
+-	u32			len;		/* Number of filter blocks */
+-	u32			jited_len;	/* Size of jited insns in bytes */
++	unsigned int		len;		/* Number of filter blocks */
++	unsigned int		jited_len;	/* Size of jited insns in bytes */
+ 	union {
+ 		u8 digest[SHA256_DIGEST_SIZE];
+@@ -2103,7 +2108,7 @@
+ 	struct bpf_array_aux *aux;
+ 	union {
+-		DECLARE_FLEX_ARRAY(char, value) __aligned(8);
+-		DECLARE_FLEX_ARRAY(void *, ptrs) __aligned(8);
+-		DECLARE_FLEX_ARRAY(void __percpu *, pptrs) __aligned(8);
++		DECLARE_FLEX_ARRAY(char, value);
++		DECLARE_FLEX_ARRAY(void *, ptrs);
++		DECLARE_FLEX_ARRAY(void __percpu *, pptrs);
+ 	};
+ };
+@@ -2133,14 +2138,14 @@
+ #define BPF_MAX_USER_RINGBUF_SAMPLES (128 * 1024)
+ 
+-static inline u32 bpf_map_flags_to_cap(struct bpf_map *map)
+-{
+-	u32 access_flags = map->map_flags & (BPF_F_RDONLY_PROG | BPF_F_WRONLY_PROG);
++static inline unsigned int bpf_map_flags_to_cap(struct bpf_map *map)
++{
++	unsigned int access_flags = map->map_flags;
+ 
+ 	/* Combination of BPF_F_RDONLY_PROG | BPF_F_WRONLY_PROG is
+ 	 * not possible.
+ 	 */
+-	if (access_flags & BPF_F_RDONLY_PROG)
++	if (access_flags / BPF_F_RDONLY_PROG % 2)
+ 		return BPF_MAP_CAN_READ;
+-	else if (access_flags & BPF_F_WRONLY_PROG)
++	else if (access_flags / BPF_F_WRONLY_PROG % 2)
+ 		return BPF_MAP_CAN_WRITE;
+ 	else
+@@ -2148,8 +2153,9 @@
+ }
+ 
+-static inline bool bpf_map_flags_access_ok(u32 access_flags)
+-{
+-	return (access_flags & (BPF_F_RDONLY_PROG | BPF_F_WRONLY_PROG)) !=
+-	       (BPF_F_RDONLY_PROG | BPF_F_WRONLY_PROG);
++static inline bool bpf_map_flags_access_ok(unsigned int access_flags)
++{
++	/* map_flags carries the UAPI's binary flags, capabilities are native. */
++	return !(access_flags / BPF_F_RDONLY_PROG % 2 &&
++		 access_flags / BPF_F_WRONLY_PROG % 2);
+ }
+ 
+@@ -2301,7 +2307,7 @@
+ #define BPF_RET_SET_CN						(1 << 0)
+ 
+-typedef u32 (*bpf_prog_run_fn)(const struct bpf_prog *prog, const void *ctx);
+-
+-static __always_inline u32
++typedef unsigned int (*bpf_prog_run_fn)(const struct bpf_prog *prog, const void *ctx);
++
++static __always_inline unsigned int
+ bpf_prog_run_array(const struct bpf_prog_array *array,
+ 		   const void *ctx, bpf_prog_run_fn run_prog)
+@@ -2311,5 +2317,5 @@
+ 	struct bpf_run_ctx *old_run_ctx;
+ 	struct bpf_trace_run_ctx run_ctx;
+-	u32 ret = 1;
++	unsigned int ret = 1;
+ 
+ 	RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "no rcu lock held");
+@@ -2325,5 +2331,5 @@
+ 	while ((prog = READ_ONCE(item->prog))) {
+ 		run_ctx.bpf_cookie = item->bpf_cookie;
+-		ret &= run_prog(prog, ctx);
++		ret *= run_prog(prog, ctx) % 2;
+ 		item++;
+ 	}
+@@ -2343,5 +2349,5 @@
+  * rcu-protected dynamically sized maps.
+  */
+-static __always_inline u32
++static __always_inline unsigned int
+ bpf_prog_run_array_uprobe(const struct bpf_prog_array *array,
+ 			  const void *ctx, bpf_prog_run_fn run_prog)
+@@ -2351,5 +2357,5 @@
+ 	struct bpf_run_ctx *old_run_ctx;
+ 	struct bpf_trace_run_ctx run_ctx;
+-	u32 ret = 1;
++	unsigned int ret = 1;
+ 
+ 	might_fault();
+@@ -2370,5 +2376,5 @@
+ 
+ 		run_ctx.bpf_cookie = item->bpf_cookie;
+-		ret &= run_prog(prog, ctx);
++		ret *= run_prog(prog, ctx) % 2;
+ 		item++;
+ 
+@@ -2443,5 +2449,5 @@
+ 
+ struct btf_field *btf_record_find(const struct btf_record *rec,
+-				  u32 offset, u32 field_mask);
++				  u32 offset, unsigned int field_mask);
+ void btf_record_free(struct btf_record *rec);
+ void bpf_map_free_record(struct bpf_map *map);
+@@ -3216,5 +3222,5 @@
+ 
+ static __always_inline int
+-bpf_probe_read_kernel_common(void *dst, u32 size, const void *unsafe_ptr)
++bpf_probe_read_kernel_common(void *dst, unsigned int size, const void *unsafe_ptr)
+ {
+ 	int ret = -EFAULT;
+@@ -3375,5 +3381,5 @@
+ static inline u64 bpf_map_offload_map_mem_usage(const struct bpf_map *map)
+ {
+-	return 0;
++	return (u64){ 0 };
+ }
+ 
+@@ -3771,5 +3777,5 @@
+ #endif /* CONFIG_KEYS */
+ 
+-static inline bool type_is_alloc(u32 type)
++static inline bool type_is_alloc(unsigned int type)
+ {
+ 	return type & MEM_ALLOC;

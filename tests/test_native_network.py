@@ -64,7 +64,8 @@ def build(work):
         raise ValueError("missing Linux IPv4 or generic checksum support")
     objects = []
     for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device", "k3-net-netlink",
-                 "k3-net-lookup", "k3-net-neighbour", "k3-net-dst", "k3-net-bpf"):
+                 "k3-net-lookup", "k3-net-neighbour", "k3-net-dst", "k3-net-bpf",
+                 "k3-net-socket", "k3-net-program"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -73,7 +74,8 @@ def build(work):
     objects.extend(["lib/checksum.o", "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
                     "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
                     "arch/k3/lib/atomic_linux.o", "arch/k3/lib/irqflags.o",
-                    "arch/k3/lib/div54.o", "arch/k3/lib/native/atomic.o", "arch/k3/lib/native/control.o"])
+                    "arch/k3/lib/div54.o", "arch/k3/lib/preempt.o",
+                    "arch/k3/lib/native/atomic.o", "arch/k3/lib/native/control.o"])
     run("make", "-C", source, f"O={out}", "ARCH=k3", f"CC={ROOT}/tools/k3-linux-cc",
         f"LD={ROOT}/tools/k3-linux-ld", *objects)
     return {Path(target).stem: out / target for target in objects}
@@ -123,3 +125,6 @@ if __name__ == "__main__":
         execute(route, tmp, "k3_net_fib", {})
         execute([objects["k3-net-bpf"]], tmp, "k3_net_bpf", {})
         execute([objects["k3-net-bpf"]], tmp, "k3_net_btf", {})
+        execute([objects["k3-net-program"]], tmp, "k3_net_program", {})
+        execute([objects["k3-net-socket"], objects["preempt"], objects["bitops"], *atomic],
+                tmp, "k3_net_socket", {})

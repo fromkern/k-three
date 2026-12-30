@@ -48,6 +48,8 @@ def main():
                     target=source/'net'/item.name
                     if item.name in ('core','ipv4'):
                         shutil.copytree(item,target,symlinks=True)
+                    elif item.name=='socket.c':
+                        shutil.copyfile(item,target)
                     else:
                         target.symlink_to(item,target_is_directory=item.is_dir())
             elif path.name=='drivers':
@@ -146,6 +148,9 @@ def main():
                 '0463-native-btf-fields.patch',
                 '0464-native-bpf-stream-limit.patch',
                 '0465-native-rqspinlock-word.patch',
+                '0466-native-socket-data.patch',
+                '0467-native-l3-fib-table.patch',
+                '0468-native-bpf-program.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
