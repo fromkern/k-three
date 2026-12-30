@@ -83,7 +83,7 @@ def build(work):
                     "net/ethernet/eth.o", "net/socket.o", "net/core/datagram.o",
                     "net/ipv4/ip_input.o", "net/ipv4/icmp.o",
                     "lib/dim/dim.o", "lib/dim/net_dim.o", "lib/dim/rdma_dim.o",
-                    "lib/net_utils.o", "lib/hex_tables.o",
+                    "net/netlink/policy.o", "lib/net_utils.o", "lib/hex_tables.o",
                     "lib/nlattr.o", "lib/kobject_uevent.o", "lib/crypto/sha256.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
@@ -195,6 +195,8 @@ def check_network_objects(objects):
                (("REL17", "fn___nla_validate_parse"), ("REL17", "fn_k3_nla_bitfield_ok"),
                 ("REL17", "fn_k3_nla_mask_ok"), ("REL17", "fn_k3_nla_compare"),
                 ("REL17", "fn_skb_put")))
+    check_path("policy", ("fn_netlink_policy_dump_write", "fn_netlink_policy_dump_write_attr"),
+               (("REL17", "fn_k3_nla_compare"), ("REL17", "fn_nla_put_64bit")))
     for name in ("net_dim", "rdma_dim"):
         check_path(name, ("fn_" + name,),
                    (("REL17", "fn_dim_calc_stats"), ("REL17", "fn_queue_work_on"),
@@ -203,6 +205,10 @@ def check_network_objects(objects):
     # These edges must cross real translation units. A private definition
     # with the right spelling cannot satisfy the kernel linker.
     for caller, provider, kind, symbol in (
+        ("policy", "nlattr", "REL17", "fn_nla_get_range_signed"),
+        ("policy", "nlattr", "REL17", "fn_nla_get_range_unsigned"),
+        ("policy", "nlattr", "REL17", "fn_nla_put"),
+        ("policy", "nlattr", "REL17", "fn_nla_put_64bit"),
         ("loopback", "eth", "REL17", "fn_eth_type_trans"),
         ("loopback", "eth", "ABS27", "g_eth_header_ops"),
         ("loopback", "eth", "WRAP27", "fn_eth_mac_addr"),
@@ -218,7 +224,7 @@ def check_network_objects(objects):
     ):
         if (kind, symbol) not in imports[caller] or symbol not in exports[provider]:
             raise AssertionError(f"missing {kind} reference {caller} -> {provider} for {symbol}")
-    print("cross-object loopback, ICMP and socket references verified")
+    print("cross-object loopback, ICMP, socket and Netlink references verified")
 
 
 def execute(objects, tmp, test, packets, *, vm_args=()):

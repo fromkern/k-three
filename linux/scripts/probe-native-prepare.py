@@ -46,7 +46,7 @@ def main():
                 (source/'net').mkdir()
                 for item in path.iterdir():
                     target=source/'net'/item.name
-                    if item.name in ('core','ipv4','ethernet'):
+                    if item.name in ('core','ipv4','ethernet','netlink'):
                         shutil.copytree(item,target,symlinks=True)
                     elif item.name=='socket.c':
                         shutil.copyfile(item,target)
@@ -206,6 +206,7 @@ def main():
                 '0518-native-dim.patch',
                 '0519-native-mac-pton.patch',
                 '0520-native-ethernet.patch',
+                '0521-native-netlink-policy.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

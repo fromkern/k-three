@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/net/netlink/policy.c
++++ b/net/netlink/policy.c
+@@ -12,4 +12,5 @@
+ #include <linux/types.h>
+ #include <net/netlink.h>
++#include <asm/k3_nla.h>
+ 
+ #define INITIAL_POLICIES_ALLOC	10
+@@ -280,9 +281,9 @@
+ 		if (state && pt->nested_policy && pt->len &&
+ 		    (nla_put_u32(skb, NL_POLICY_TYPE_ATTR_POLICY_IDX,
+-				 netlink_policy_dump_get_policy_idx(state,
++				 k3_nl_encode32(netlink_policy_dump_get_policy_idx(state,
+ 								    pt->nested_policy,
+-								    pt->len)) ||
++								    pt->len))) ||
+ 		     nla_put_u32(skb, NL_POLICY_TYPE_ATTR_POLICY_MAXTYPE,
+-				 pt->len)))
++				 k3_nl_encode32(pt->len))))
+ 			goto nla_put_failure;
+ 		break;
+@@ -308,5 +309,5 @@
+ 		if (pt->validation_type == NLA_VALIDATE_MASK) {
+ 			if (nla_put_u64_64bit(skb, NL_POLICY_TYPE_ATTR_MASK,
+-					      pt->mask,
++					      k3_nla_number(pt->mask),
+ 					      NL_POLICY_TYPE_ATTR_PAD))
+ 				goto nla_put_failure;
+@@ -358,5 +359,5 @@
+ 		type = NL_ATTR_TYPE_BITFIELD32;
+ 		if (nla_put_u32(skb, NL_POLICY_TYPE_ATTR_BITFIELD32_MASK,
+-				pt->bitfield32_valid))
++				k3_nl_encode32(pt->bitfield32_valid)))
+ 			goto nla_put_failure;
+ 		break;
+@@ -374,19 +375,21 @@
+ 		    pt->validation_type == NLA_VALIDATE_RANGE_WARN_TOO_LONG) {
+ 			struct netlink_range_validation range;
++			u64 zero = k3_nla_number(0);
++			u64 limit = k3_nla_number(65535);
+ 
+ 			nla_get_range_unsigned(pt, &range);
+ 
+-			if (range.min &&
++			if (k3_nla_compare(range.min.octets, zero.octets, false) &&
+ 			    nla_put_u32(skb, NL_POLICY_TYPE_ATTR_MIN_LENGTH,
+-					range.min))
++					k3_nl_encode32(k3_nl_word(range.min.octets, 4))))
+ 				goto nla_put_failure;
+ 
+-			if (range.max < U16_MAX &&
++			if (k3_nla_compare(range.max.octets, limit.octets, false) < 0 &&
+ 			    nla_put_u32(skb, NL_POLICY_TYPE_ATTR_MAX_LENGTH,
+-					range.max))
++					k3_nl_encode32(k3_nl_word(range.max.octets, 4))))
+ 				goto nla_put_failure;
+ 		} else if (pt->len &&
+ 			   nla_put_u32(skb, NL_POLICY_TYPE_ATTR_MAX_LENGTH,
+-				       pt->len)) {
++				       k3_nl_encode32(pt->len))) {
+ 			goto nla_put_failure;
+ 		}
+@@ -397,9 +400,9 @@
+ 	}
+ 
+-	if (nla_put_u32(skb, NL_POLICY_TYPE_ATTR_TYPE, type))
++	if (nla_put_u32(skb, NL_POLICY_TYPE_ATTR_TYPE, k3_nl_encode32(type)))
+ 		goto nla_put_failure;
+ 
+ 	nla_nest_end(skb, attr);
+-	WARN_ON(attr->nla_len > estimate);
++	WARN_ON(k3_nla_length(attr) > estimate);
+ 
+ 	return 0;
