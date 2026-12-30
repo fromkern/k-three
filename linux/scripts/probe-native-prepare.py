@@ -82,6 +82,8 @@ def main():
                 for item in path.iterdir():
                     if item.name in ('Makefile','iomem.c','irq_work.c','up.c','nsproxy.c','nscommon.c','nstree.c','params.c','panic.c','softirq.c','pid.c','sys.c','cred.c','fork.c','exit.c','kthread.c','cpu.c','resource.c','sysctl.c','user.c','capability.c','signal.c','ptrace.c','umh.c','ksysfs.c','groups.c','regset.c','ucount.c','async.c','smpboot.c','reboot.c','notifier.c','range.c','task_work.c','extable.c','workqueue_internal.h','workqueue.c'):shutil.copy2(item,target/item.name)
                     elif item.name in ('printk','time','rcu','irq','locking','power','dma'):shutil.copytree(item,target/item.name,symlinks=True)
+                    elif item.name=='bpf' and args.config=='network_defconfig':
+                        shutil.copytree(item,target/item.name,symlinks=True)
                     elif item.name=='sched':
                         scheduler=target/'sched';scheduler.mkdir()
                         for header in item.iterdir():
@@ -197,6 +199,7 @@ def main():
                 '0511-native-ip-ecn.patch',
                 '0512-native-xfrm-selectors.patch',
                 '0513-native-socket-flags.patch',
+                '0514-native-bpf-relocations.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

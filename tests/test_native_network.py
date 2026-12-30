@@ -72,7 +72,7 @@ def build(work):
                  "k3-net-discovery", "k3-net-route", "k3-net-ipv4", "k3-net-buckets",
                  "k3-net-udp", "k3-net-ping", "k3-net-fields", "k3-net-sha2", "k3-net-xdp",
                  "k3-net-inet", "k3-net-ecn",
-                 "k3-net-selectors", "k3-net-sockflags"):
+                 "k3-net-selectors", "k3-net-sockflags", "k3-net-fixup"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -215,6 +215,7 @@ if __name__ == "__main__":
         execute([objects["k3-net-selectors"], objects["bitmap_native"],
                  objects["preempt"], objects["bitops"], *atomic], tmp, "k3_net_selectors", {})
         execute([objects["k3-net-sockflags"], objects["wire_bits"]], tmp, "k3_net_sockflags", {})
+        execute([objects["k3-net-fixup"]], tmp, "k3_net_fixup", {})
         execute([objects["k3-net-inet"], objects["alloc_math"], *atomic], tmp, "k3_net_inet", {})
         execute([objects["k3-net-ecn"], objects["checksum"], objects["wire_bits"]],
                 tmp, "k3_net_ecn", {})
