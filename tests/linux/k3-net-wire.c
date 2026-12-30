@@ -2,8 +2,8 @@
 /* Packet layout and checksum tests. No socket or packet transmission here. */
 #include <linux/types.h>
 #include <linux/in.h>
-#include <uapi/linux/ip.h>
-#include <uapi/linux/icmp.h>
+#include <linux/ip.h>
+#include <linux/icmp.h>
 #include <uapi/linux/ipv6.h>
 #include <uapi/linux/icmpv6.h>
 #include <uapi/linux/tcp.h>
@@ -35,6 +35,7 @@ struct echo_frame {
     unsigned char data[5];
 };
 struct echo_frame frame;
+static struct sk_buff outgoing;
 struct tcphdr segment;
 
 int k3_net_wire(void);
@@ -56,8 +57,23 @@ int k3_net_wire(void)
     CACHELINE_ASSERT_GROUP_SIZE(struct cache_probe, rx, 1);
     if (!sockptr_is_kernel(native) || sockptr_is_kernel(user) ||
         native.kernel != ip || user.user != ip) return 8;
+    /* Start with an empty linear skb, leaving room for both headers. */
+    outgoing.head = (unsigned char *)&frame;
+    outgoing.data = outgoing.head;
+    outgoing.end = outgoing.head + sizeof(frame);
+    skb_reset_tail_pointer(&outgoing);
+    skb_reserve(&outgoing, sizeof(frame));
+    if (__skb_push(&outgoing, sizeof(frame.data)) != frame.data) return 12;
+    __skb_push(&outgoing, sizeof(*icmp));
+    skb_reset_transport_header(&outgoing);
+    __skb_push(&outgoing, sizeof(*ip));
+    skb_reset_network_header(&outgoing);
+    if (ip_hdr(&outgoing) != ip || icmp_hdr(&outgoing) != icmp ||
+        skb_headroom(&outgoing) || skb_tailroom(&outgoing)) return 13;
     ip->version_ihl = k3_nibbles(4, 5);
-    ip->tot_len = k3_put_be16(sizeof(frame));
+    iph_set_totlen(ip, outgoing.len);
+    if (skb_ip_totlen(&outgoing) != sizeof(frame) || ip_transport_len(&outgoing) != 13)
+        return 14;
     ip->id = k3_put_be16(0x4567);
     ip->frag_off = k3_put_be16(0x4000);
     ip->ttl = k3_net_byte(64);
@@ -118,5 +134,19 @@ int k3_net_wire(void)
     frame.data[1] = 256;
     if (k3_get_be32(k3_csum_user_data(frame.data, sizeof(frame.data)))) return 11;
     frame.data[1] = 128;
+    {
+        skb_dstref_t saved = { 7625597484986UL, true };
+        skb_dstref_t moved;
+
+        skb_dstref_restore(&outgoing, saved);
+        moved = skb_dstref_steal(&outgoing);
+        if (outgoing._skb_refdst || outgoing._skb_dst_noref ||
+            moved.address != saved.address || !moved.noref) return 15;
+        saved.address--;
+        saved.noref = false;
+        skb_dstref_restore(&outgoing, saved);
+        moved = skb_dstref_steal(&outgoing);
+        if (moved.address != saved.address || moved.noref) return 16;
+    }
     return 0;
 }

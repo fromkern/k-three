@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/net/core/dev.c
++++ b/net/core/dev.c
+@@ -11860,5 +11860,5 @@
+ }
+ 
+-noinline void netdev_core_stats_inc(struct net_device *dev, u32 offset)
++noinline void netdev_core_stats_inc(struct net_device *dev, skb_word_t offset)
+ {
+ 	/* This READ_ONCE() pairs with the write in netdev_core_stats_alloc() */
+@@ -12908,5 +12908,9 @@
+ 	dev->mpls_features = mpls_features;
+ 
++#ifdef __K3_NATIVE_T27__
++	dev->priv_flags -= dev->priv_flags & IFF_XMIT_DST_RELEASE;
++#else
+ 	dev->priv_flags &= ~IFF_XMIT_DST_RELEASE;
++#endif
+ 	if ((dev->priv_flags & IFF_XMIT_DST_RELEASE_PERM) &&
+ 	    dst_release_flag == (IFF_XMIT_DST_RELEASE | IFF_XMIT_DST_RELEASE_PERM))

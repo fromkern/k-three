@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/netdevice_xmit.h
++++ b/include/linux/netdevice_xmit.h
+@@ -4,8 +4,17 @@
+ 
+ struct netdev_xmit {
++#ifdef __K3_NATIVE_T27__
++	unsigned int recursion;
++	bool more;
++#else
+ 	u16 recursion;
+ 	u8  more;
++#endif
+ #ifdef CONFIG_NET_EGRESS
++#ifdef __K3_NATIVE_T27__
++	bool skip_txqueue;
++#else
+ 	u8  skip_txqueue;
++#endif
+ #endif
+ #if IS_ENABLED(CONFIG_NET_ACT_MIRRED)

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/prefetch.h
++++ b/include/linux/prefetch.h
+@@ -36,4 +36,10 @@
+ */
+ 
++#ifdef __K3_NATIVE_T27__
++/* K3 has no data cache. Evaluate the pointer expression once without
++ * dereferencing it: even prefetch(NULL) must be non-faulting. */
++#define prefetch(x) ((void)(const void *)(x))
++#define prefetchw(x) ((void)(const void *)(x))
++#else
+ #ifndef ARCH_HAS_PREFETCH
+ #define prefetch(x) __builtin_prefetch(x)
+@@ -42,4 +48,5 @@
+ #ifndef ARCH_HAS_PREFETCHW
+ #define prefetchw(x) __builtin_prefetch(x,1)
++#endif
+ #endif
+ 
+--- a/lib/dynamic_queue_limits.c
++++ b/lib/dynamic_queue_limits.c
+@@ -40,5 +40,5 @@
+ 		 * oldest sample.
+ 		 */
+-		start = (hist_head - DQL_HIST_LEN + 1) * BITS_PER_LONG;
++		start = (hist_head - DQL_HIST_LEN + 1) * DQL_HIST_WORD;
+ 
+ 		/* Advance start to continue from the last reap time */
+@@ -47,5 +47,5 @@
+ 
+ 		/* Newest sample we should have already seen a completion for */
+-		end = hist_head * BITS_PER_LONG + (BITS_PER_LONG - 1);
++		end = hist_head * DQL_HIST_WORD + (DQL_HIST_WORD - 1);
+ 
+ 		/* Shrink the search space to [start, (now - start_thrs/2)] if
+@@ -57,5 +57,5 @@
+ 		/* Search for the queued time in [t, end] */
+ 		for (t = start; time_before_eq(t, end); t++)
+-			if (test_bit(t % (DQL_HIST_LEN * BITS_PER_LONG),
++			if (test_bit(t % (DQL_HIST_LEN * DQL_HIST_WORD),
+ 				     dql->history))
+ 				break;
+@@ -202,5 +202,5 @@
+ 
+ 	dql->last_reap = jiffies;
+-	dql->history_head = jiffies / BITS_PER_LONG;
++	dql->history_head = jiffies / DQL_HIST_WORD;
+ 	memset(dql->history, 0, sizeof(dql->history));
+ }

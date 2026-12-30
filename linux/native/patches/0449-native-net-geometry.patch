@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/dynamic_queue_limits.h
++++ b/include/linux/dynamic_queue_limits.h
+@@ -42,5 +42,10 @@
+ #include <asm/bug.h>
+ 
++#ifdef __K3_NATIVE_T27__
++/* The ring must divide 3^27 ticks so slots stay consecutive at wrap. */
++#define DQL_HIST_LEN		9
++#else
+ #define DQL_HIST_LEN		4
++#endif
+ #define DQL_HIST_ENT(dql, idx)	((dql)->history[(idx) % DQL_HIST_LEN])
+ 
+@@ -86,4 +91,13 @@
+ 
+ /* Populate the bitmap to be processed later in dql_check_stall() */
++#ifdef __K3_NATIVE_T27__
++#include <asm/barrier.h>
++#include <asm/bitops.h>
++#define DQL_HIST_WORD K3_FLAGS_PER_WORD
++#define DQL_HIST_MASK(t) (1UL << ((t) % K3_FLAGS_PER_WORD))
++#else
++#define DQL_HIST_WORD BITS_PER_LONG
++#define DQL_HIST_MASK(t) BIT_MASK(t)
++#endif
+ static inline void dql_queue_stall(struct dql *dql)
+ {
+@@ -91,9 +105,9 @@
+ 
+ 	now = jiffies;
+-	now_hi = now / BITS_PER_LONG;
++	now_hi = now / DQL_HIST_WORD;
+ 
+ 	/* The following code set a bit in the ring buffer, where each
+ 	 * bit trackes time the packet was queued. The dql->history buffer
+-	 * tracks DQL_HIST_LEN * BITS_PER_LONG time (jiffies) slot
++	 * tracks DQL_HIST_LEN * DQL_HIST_WORD time (jiffies) slot
+ 	 */
+ 	if (unlikely(now_hi != dql->history_head)) {
+@@ -101,6 +115,6 @@
+ 		for (i = 0; i < DQL_HIST_LEN; i++) {
+ 			/* Multiplication masks high bits */
+-			if (now_hi * BITS_PER_LONG ==
+-			    (dql->history_head + i) * BITS_PER_LONG)
++			if (now_hi * DQL_HIST_WORD ==
++			    (dql->history_head + i) * DQL_HIST_WORD)
+ 				break;
+ 			DQL_HIST_ENT(dql, dql->history_head + i + 1) = 0;
+@@ -115,6 +129,6 @@
+ 
+ 	/* Populate the history with an entry (bit) per queued */
+-	if (!(map & BIT_MASK(now)))
+-		WRITE_ONCE(DQL_HIST_ENT(dql, now_hi), map | BIT_MASK(now));
++	if (!(map & DQL_HIST_MASK(now)))
++		WRITE_ONCE(DQL_HIST_ENT(dql, now_hi), map | DQL_HIST_MASK(now));
+ }
+ 
+--- a/include/linux/netlink.h
++++ b/include/linux/netlink.h
+@@ -87,5 +87,9 @@
+ 	u16 miss_type;
+ 	u8 cookie[NETLINK_MAX_COOKIE_LEN];
++#ifdef __K3_NATIVE_T27__
++	unsigned int cookie_len;
++#else
+ 	u8 cookie_len;
++#endif
+ 	char _msg_buf[NETLINK_MAX_FMTMSG_LEN];
+ };
+--- a/include/uapi/linux/netlink.h
++++ b/include/uapi/linux/netlink.h
+@@ -97,5 +97,9 @@
+ 
+ #define NLMSG_ALIGNTO	4U
++#ifdef __K3_NATIVE_T27__
++#define NLMSG_ALIGN(len) ((((len) + NLMSG_ALIGNTO - 1) / NLMSG_ALIGNTO) * NLMSG_ALIGNTO)
++#else
+ #define NLMSG_ALIGN(len) ( ((len)+NLMSG_ALIGNTO-1) & ~(NLMSG_ALIGNTO-1) )
++#endif
+ #define NLMSG_HDRLEN	 ((int) NLMSG_ALIGN(sizeof(struct nlmsghdr)))
+ #define NLMSG_LENGTH(len) ((len) + NLMSG_HDRLEN)
+@@ -247,5 +251,9 @@
+ 
+ #define NLA_ALIGNTO		4
++#ifdef __K3_NATIVE_T27__
++#define NLA_ALIGN(len) ((((len) + NLA_ALIGNTO - 1) / NLA_ALIGNTO) * NLA_ALIGNTO)
++#else
+ #define NLA_ALIGN(len)		(((len) + NLA_ALIGNTO - 1) & ~(NLA_ALIGNTO - 1))
++#endif
+ #define NLA_HDRLEN		((int) NLA_ALIGN(sizeof(struct nlattr)))
+ 

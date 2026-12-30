@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/net.h
++++ b/include/linux/net.h
+@@ -327,5 +327,9 @@
+ static inline bool sendpages_ok(struct page *page, size_t len, size_t offset)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct page *p = page + offset / PAGE_SIZE;
++#else
+ 	struct page *p = page + (offset >> PAGE_SHIFT);
++#endif
+ 	size_t count = 0;
+ 

@@ -1,0 +1,1280 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -25,4 +25,7 @@
+ #include <linux/spinlock.h>
+ #include <net/checksum.h>
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_time_wire.h>
++#endif
+ #include <linux/rcupdate.h>
+ #include <linux/dma-mapping.h>
+@@ -336,4 +339,16 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++/* Internal offsets, queue lengths and metadata sizes are
++ * native scalars. Protocol fields and checksums remain octet aggregates. */
++typedef unsigned int skb_word_t;
++typedef unsigned short skb_index_t;
++typedef unsigned char skb_small_t;
++#else
++typedef __u32 skb_word_t;
++typedef __u16 skb_index_t;
++typedef __u8 skb_small_t;
++#endif
++
+ struct sk_buff_head {
+ 	/* These two members must be first to match sk_buff. */
+@@ -343,5 +358,9 @@
+ 	);
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned int	qlen;
++#else
+ 	__u32		qlen;
++#endif
+ 	spinlock_t	lock;
+ };
+@@ -548,5 +567,9 @@
+ 	const struct ubuf_info_ops *ops;
+ 	refcount_t refcnt;
++#ifdef __K3_NATIVE_T27__
++	unsigned int flags;
++#else
+ 	u8 flags;
++#endif
+ };
+ 
+@@ -560,8 +583,15 @@
+ 		};
+ 		struct {
++#ifdef __K3_NATIVE_T27__
++			unsigned int id;
++			unsigned int len;
++			bool zerocopy;
++			unsigned int bytelen;
++#else
+ 			u32 id;
+ 			u16 len;
+ 			u16 zerocopy:1;
+ 			u32 bytelen;
++#endif
+ 		};
+ 	};
+@@ -593,8 +623,15 @@
+  */
+ struct skb_shared_info {
++#ifdef __K3_NATIVE_T27__
++	unsigned int		flags;
++	unsigned int		meta_len;
++	unsigned int		nr_frags;
++	unsigned int		tx_flags;
++#else
+ 	__u8		flags;
+ 	__u8		meta_len;
+ 	__u8		nr_frags;
+ 	__u8		tx_flags;
++#endif
+ 	unsigned short	gso_size;
+ 	/* Warning: this field is not always filled in (UFO)! */
+@@ -657,6 +694,12 @@
+  * possible. The payload-only skbs should never leave their owner.
+  */
++#ifdef __K3_NATIVE_T27__
++/* One atomic cell, 24 trits for the total and three for payload refs. */
++#define SKB_DATAREF_SHIFT 24
++#define K3_DATAREF_BASE (1 << SKB_DATAREF_SHIFT)
++#else
+ #define SKB_DATAREF_SHIFT 30
+ #define SKB_DATAREF_MASK ((1 << SKB_DATAREF_SHIFT) - 1)
++#endif
+ 
+ 
+@@ -713,6 +756,12 @@
+ 	 * If NETIF_F_TSO_MANGLEID is set it may mangle both inner and outer IDs.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	/* Internal flags outside the range mapping to NETIF_F_GSO_MASK. */
++	SKB_GSO_TCP_FIXEDID = 1 << 25,
++	SKB_GSO_TCP_FIXEDID_INNER = 1 << 26,
++#else
+ 	SKB_GSO_TCP_FIXEDID = 1 << 30,
+ 	SKB_GSO_TCP_FIXEDID_INNER = 1 << 31,
++#endif
+ };
+ 
+@@ -918,5 +967,9 @@
+ 	 * first. This is owned by whoever has the skb queued ATM.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	char			cb[48] __aligned(__alignof__(unsigned long));
++#else
+ 	char			cb[48] __aligned(8);
++#endif
+ 
+ 	union {
+@@ -930,4 +983,8 @@
+ #endif
+ 	};
++#ifdef __K3_NATIVE_T27__
++	/* Keep the two-word sorted-list overlay intact. */
++	bool			_skb_dst_noref;
++#endif
+ 
+ #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
+@@ -936,11 +993,20 @@
+ 	unsigned int		len,
+ 				data_len;
++#ifdef __K3_NATIVE_T27__
++	unsigned short			mac_len,
++				hdr_len;
++#else
+ 	__u16			mac_len,
+ 				hdr_len;
++#endif
+ 
+ 	/* Following fields are _not_ copied in __copy_skb_header()
+ 	 * Note that queue_mapping is here mostly to fill a hole.
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	unsigned short		queue_mapping;
++#else
+ 	__u16			queue_mapping;
++#endif
+ 
+ /* if you move cloned around you also must adapt those constants */
+@@ -950,4 +1016,10 @@
+ #define CLONED_MASK	1
+ #endif
++#ifdef __K3_NATIVE_T27__
++#define CLONED_OFFSET offsetof(struct sk_buff, cloned)
++	bool cloned, nohdr;
++	unsigned int fclone;
++	bool peeked, head_frag, pfmemalloc, pp_recycle;
++#else
+ #define CLONED_OFFSET		offsetof(struct sk_buff, __cloned_offset)
+ 
+@@ -962,4 +1034,5 @@
+ 				pfmemalloc:1,
+ 				pp_recycle:1; /* page_pool recycle indicator */
++#endif
+ #ifdef CONFIG_SKB_EXTENSIONS
+ 	__u8			active_extensions;
+@@ -969,4 +1042,124 @@
+ 	 * using a single memcpy() in __copy_skb_header()
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	struct_group(headers,
++
++	/* private: */
++	/* public: */
++	unsigned int		pkt_type; /* see PKT_TYPE_MAX */
++	bool			ignore_df;
++	bool			dst_pending_confirm;
++	unsigned int		ip_summed;
++	bool			ooo_okay;
++
++	/* private: */
++	/* public: */
++	unsigned int		tstamp_type;	/* See skb_tstamp_type */
++#ifdef CONFIG_NET_XGRESS
++	bool			tc_at_ingress;	/* See TC_AT_INGRESS_MASK */
++	bool			tc_skip_classify;
++#endif
++	bool			remcsum_offload;
++	bool			csum_complete_sw;
++	unsigned int		csum_level;
++	bool			inner_protocol_type;
++
++	bool			l4_hash;
++	bool			sw_hash;
++#ifdef CONFIG_WIRELESS
++	bool			wifi_acked_valid;
++	bool			wifi_acked;
++#endif
++	bool			no_fcs;
++	/* Indicates the inner headers are valid in the skbuff. */
++	bool			encapsulation;
++	bool			encap_hdr_csum;
++	bool			csum_valid;
++#ifdef CONFIG_IPV6_NDISC_NODETYPE
++	unsigned int		ndisc_nodetype;
++#endif
++
++#if IS_ENABLED(CONFIG_IP_VS)
++	bool			ipvs_property;
++#endif
++#if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE) || IS_ENABLED(CONFIG_NF_TABLES)
++	bool			nf_trace;
++#endif
++#ifdef CONFIG_NET_SWITCHDEV
++	bool			offload_fwd_mark;
++	bool			offload_l3_fwd_mark;
++#endif
++	bool			redirected;
++#ifdef CONFIG_NET_REDIRECT
++	bool			from_ingress;
++#endif
++#ifdef CONFIG_NET_EGRESS
++	bool			nf_skip_egress;
++#endif
++#ifdef CONFIG_SKB_DECRYPTED
++	bool			decrypted;
++#endif
++	bool			slow_gro;
++#if IS_ENABLED(CONFIG_IP_SCTP)
++	bool			csum_not_inet;
++#endif
++	bool			unreadable;
++	unsigned int		tc_depth;
++#if defined(CONFIG_NET_SCHED) || defined(CONFIG_NET_XGRESS)
++	unsigned short			tc_index;	/* traffic control index */
++#endif
++
++	union {
++		__wsum		csum;
++		struct {
++			unsigned short	csum_start;
++			unsigned short	csum_offset;
++		};
++	};
++	unsigned int			priority;
++	int			skb_iif;
++	__u32			hash;
++	union {
++		u32		vlan_all;
++		struct {
++			__be16	vlan_proto;
++			unsigned short	vlan_tci;
++		};
++	};
++#if defined(CONFIG_NET_RX_BUSY_POLL) || defined(CONFIG_XPS)
++	union {
++		unsigned int	napi_id;
++		unsigned int	sender_cpu;
++	};
++#endif
++#ifdef CONFIG_NETWORK_SECMARK
++	unsigned int		secmark;
++#endif
++
++	union {
++		unsigned int		mark;
++		unsigned int		reserved_tailroom;
++	};
++
++	union {
++		__be16		inner_protocol;
++		__u8		inner_ipproto;
++	};
++
++	unsigned short			inner_transport_header;
++	unsigned short			inner_network_header;
++	unsigned short			inner_mac_header;
++
++	__be16			protocol;
++	unsigned short			transport_header;
++	unsigned short			network_header;
++	unsigned short			mac_header;
++
++#ifdef CONFIG_KCOV
++	u64			kcov_handle;
++#endif
++
++	); /* end headers group */
++#else
+ 	struct_group(headers,
+ 
+@@ -1089,6 +1282,11 @@
+ 
+ 	); /* end headers group */
+-
++#endif
++
++#ifdef __K3_NATIVE_T27__
++	unsigned short		alloc_cpu;
++#else
+ 	u16			alloc_cpu;
++#endif
+ 
+ 	/* These elements must be at the end, see alloc_skb() for details.  */
+@@ -1112,5 +1310,9 @@
+ #define PKT_TYPE_MAX	7
+ #endif
++#ifdef __K3_NATIVE_T27__
++#define PKT_TYPE_OFFSET		offsetof(struct sk_buff, pkt_type)
++#else
+ #define PKT_TYPE_OFFSET		offsetof(struct sk_buff, __pkt_type_offset)
++#endif
+ 
+ /* if you move tc_at_ingress or tstamp_type
+@@ -1125,5 +1327,9 @@
+ #define TC_AT_INGRESS_MASK		(1 << 2)
+ #endif
++#ifdef __K3_NATIVE_T27__
++#define SKB_BF_MONO_TC_OFFSET		offsetof(struct sk_buff, tstamp_type)
++#else
+ #define SKB_BF_MONO_TC_OFFSET		offsetof(struct sk_buff, __mono_tc_offset)
++#endif
+ 
+ #ifdef __KERNEL__
+@@ -1145,4 +1351,18 @@
+ }
+ 
++#ifdef __K3_NATIVE_T27__
++/* The full 27-trit address and the borrowing state travel together. */
++typedef struct {
++	unsigned long address;
++	bool noref;
++} skb_dstref_t;
++
++static inline skb_dstref_t skb_dstref_read(const struct sk_buff *skb)
++{
++	skb_dstref_t ref = { skb->_skb_refdst, skb->_skb_dst_noref };
++
++	return ref;
++}
++#else
+ /*
+  * skb might have a dst pointer attached, refcounted or not.
+@@ -1151,4 +1371,6 @@
+ #define SKB_DST_NOREF	1UL
+ #define SKB_DST_PTRMASK	~(SKB_DST_NOREF)
++typedef unsigned long skb_dstref_t;
++#endif
+ 
+ /**
+@@ -1163,14 +1385,26 @@
+ 	 * rcu_read_lock section
+ 	 */
++#ifdef __K3_NATIVE_T27__
++	WARN_ON(skb->_skb_dst_noref &&
++#else
+ 	WARN_ON((skb->_skb_refdst & SKB_DST_NOREF) &&
++#endif
+ 		!rcu_read_lock_held() &&
+ 		!rcu_read_lock_bh_held());
++#ifdef __K3_NATIVE_T27__
++	return (struct dst_entry *)skb->_skb_refdst;
++#else
+ 	return (struct dst_entry *)(skb->_skb_refdst & SKB_DST_PTRMASK);
++#endif
+ }
+ 
+ static inline void skb_dst_check_unset(struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	DEBUG_NET_WARN_ON_ONCE(skb->_skb_refdst && !skb->_skb_dst_noref);
++#else
+ 	DEBUG_NET_WARN_ON_ONCE((skb->_skb_refdst & SKB_DST_PTRMASK) &&
+ 			       !(skb->_skb_refdst & SKB_DST_NOREF));
++#endif
+ }
+ 
+@@ -1189,7 +1423,13 @@
+  * Returns: original skb dst_entry.
+  */
+-static inline unsigned long skb_dstref_steal(struct sk_buff *skb)
+-{
++static inline skb_dstref_t skb_dstref_steal(struct sk_buff *skb)
++{
++#ifdef __K3_NATIVE_T27__
++	skb_dstref_t refdst = skb_dstref_read(skb);
++
++	skb->_skb_dst_noref = false;
++#else
+ 	unsigned long refdst = skb->_skb_refdst;
++#endif
+ 
+ 	skb->_skb_refdst = 0;
+@@ -1202,8 +1442,13 @@
+  * @refdst: dst entry from a call to skb_dstref_steal()
+  */
+-static inline void skb_dstref_restore(struct sk_buff *skb, unsigned long refdst)
++static inline void skb_dstref_restore(struct sk_buff *skb, skb_dstref_t refdst)
+ {
+ 	skb_dst_check_unset(skb);
++#ifdef __K3_NATIVE_T27__
++	skb->_skb_refdst = refdst.address;
++	skb->_skb_dst_noref = refdst.noref;
++#else
+ 	skb->_skb_refdst = refdst;
++#endif
+ }
+ 
+@@ -1221,4 +1466,7 @@
+ 	skb->slow_gro |= !!dst;
+ 	skb->_skb_refdst = (unsigned long)dst;
++#ifdef __K3_NATIVE_T27__
++	skb->_skb_dst_noref = false;
++#endif
+ }
+ 
+@@ -1238,5 +1486,10 @@
+ 	WARN_ON(!rcu_read_lock_held() && !rcu_read_lock_bh_held());
+ 	skb->slow_gro |= !!dst;
++#ifdef __K3_NATIVE_T27__
++	skb->_skb_refdst = (unsigned long)dst;
++	skb->_skb_dst_noref = !!dst;
++#else
+ 	skb->_skb_refdst = (unsigned long)dst | SKB_DST_NOREF;
++#endif
+ }
+ 
+@@ -1247,5 +1500,9 @@
+ static inline bool skb_dst_is_noref(const struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	return skb->_skb_dst_noref && skb_dst(skb);
++#else
+ 	return (skb->_skb_refdst & SKB_DST_NOREF) && skb_dst(skb);
++#endif
+ }
+ 
+@@ -1254,5 +1511,5 @@
+  * possible pkt_types to be set.
+ */
+-static inline bool skb_pkt_type_ok(u32 ptype)
++static inline bool skb_pkt_type_ok(skb_word_t ptype)
+ {
+ 	return ptype <= PACKET_OTHERHOST;
+@@ -1540,5 +1797,9 @@
+ static inline void skb_clear_hash(struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	skb->hash = (__u32){ 0 };
++#else
+ 	skb->hash = 0;
++#endif
+ 	skb->sw_hash = 0;
+ 	skb->l4_hash = 0;
+@@ -1605,5 +1866,9 @@
+ {
+ 	return __skb_flow_dissect(NULL, skb, flow_dissector,
++#ifdef __K3_NATIVE_T27__
++				  target_container, NULL, k3_put_be16(0), 0, 0, flags);
++#else
+ 				  target_container, NULL, 0, 0, 0, flags);
++#endif
+ }
+ 
+@@ -1614,5 +1879,9 @@
+ 	memset(flow, 0, sizeof(*flow));
+ 	return __skb_flow_dissect(NULL, skb, &flow_keys_dissector,
++#ifdef __K3_NATIVE_T27__
++				  flow, NULL, k3_put_be16(0), 0, 0, flags);
++#else
+ 				  flow, NULL, 0, 0, 0, flags);
++#endif
+ }
+ 
+@@ -1861,5 +2130,9 @@
+ 		uarg->ops->complete(skb, uarg, zerocopy_success);
+ 
++#ifdef __K3_NATIVE_T27__
++		skb_shinfo(skb)->flags -= skb_shinfo(skb)->flags & SKBFL_ALL_ZEROCOPY;
++#else
+ 		skb_shinfo(skb)->flags &= ~SKBFL_ALL_ZEROCOPY;
++#endif
+ 	}
+ }
+@@ -2016,5 +2289,9 @@
+ {
+ 	return skb->cloned &&
++#ifdef __K3_NATIVE_T27__
++	       atomic_read(&skb_shinfo(skb)->dataref) % K3_DATAREF_BASE != 1;
++#else
+ 	       (atomic_read(&skb_shinfo(skb)->dataref) & SKB_DATAREF_MASK) != 1;
++#endif
+ }
+ 
+@@ -2060,5 +2337,9 @@
+ 
+ 	dataref = atomic_read(&skb_shinfo(skb)->dataref);
++#ifdef __K3_NATIVE_T27__
++	dataref = dataref % K3_DATAREF_BASE - dataref / K3_DATAREF_BASE;
++#else
+ 	dataref = (dataref & SKB_DATAREF_MASK) - (dataref >> SKB_DATAREF_SHIFT);
++#endif
+ 	return dataref != 1;
+ }
+@@ -2245,5 +2526,5 @@
+  *	Return the length of an &sk_buff queue.
+  */
+-static inline __u32 skb_queue_len(const struct sk_buff_head *list_)
++static inline skb_word_t skb_queue_len(const struct sk_buff_head *list_)
+ {
+ 	return list_->qlen;
+@@ -2257,5 +2538,5 @@
+  *	This variant can be used in lockless contexts.
+  */
+-static inline __u32 skb_queue_len_lockless(const struct sk_buff_head *list_)
++static inline skb_word_t skb_queue_len_lockless(const struct sk_buff_head *list_)
+ {
+ 	return READ_ONCE(list_->qlen);
+@@ -2965,5 +3246,9 @@
+ static inline int skb_mac_header_was_set(const struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	return skb->mac_header != (typeof(skb->mac_header))-1U;
++#else
+ 	return skb->mac_header != (typeof(skb->mac_header))~0U;
++#endif
+ }
+ 
+@@ -3050,10 +3335,18 @@
+ static inline bool skb_transport_header_was_set(const struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	return skb->transport_header != (typeof(skb->transport_header))-1U;
++#else
+ 	return skb->transport_header != (typeof(skb->transport_header))~0U;
++#endif
+ }
+ 
+ static inline void skb_unset_transport_header(struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	skb->transport_header = (typeof(skb->transport_header))-1U;
++#else
+ 	skb->transport_header = (typeof(skb->transport_header))~0U;
++#endif
+ }
+ 
+@@ -3088,5 +3381,9 @@
+ 		return false;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(offset == (typeof(skb->transport_header))-1U))
++#else
+ 	if (unlikely(offset == (typeof(skb->transport_header))~0U))
++#endif
+ 		return false;
+ 
+@@ -3119,5 +3416,9 @@
+ 		return false;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (unlikely(thoff == (typeof(skb->transport_header))-1U))
++#else
+ 	if (unlikely(thoff == (typeof(skb->transport_header))~0U))
++#endif
+ 		return false;
+ 
+@@ -3156,5 +3457,5 @@
+ }
+ 
+-static inline u32 skb_mac_header_len(const struct sk_buff *skb)
++static inline skb_word_t skb_mac_header_len(const struct sk_buff *skb)
+ {
+ 	DEBUG_NET_WARN_ON_ONCE(!skb_mac_header_was_set(skb));
+@@ -3164,5 +3465,9 @@
+ static inline void skb_unset_mac_header(struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	skb->mac_header = (typeof(skb->mac_header))-1U;
++#else
+ 	skb->mac_header = (typeof(skb->mac_header))~0U;
++#endif
+ 	skb->mac_len = 0;
+ }
+@@ -3195,5 +3500,9 @@
+ 
+ 	if (skb_flow_dissect_flow_keys_basic(NULL, skb, &keys,
++#ifdef __K3_NATIVE_T27__
++					     NULL, k3_put_be16(0), 0, 0, 0))
++#else
+ 					     NULL, 0, 0, 0, 0))
++#endif
+ 		skb_set_transport_header(skb, keys.control.thoff);
+ }
+@@ -3213,5 +3522,5 @@
+  * Must be provided the complete mac header length.
+  */
+-static inline void skb_mac_header_rebuild_full(struct sk_buff *skb, u32 full_mac_len)
++static inline void skb_mac_header_rebuild_full(struct sk_buff *skb, skb_word_t full_mac_len)
+ {
+ 	if (skb_mac_header_was_set(skb)) {
+@@ -3239,5 +3548,5 @@
+ }
+ 
+-static inline u32 skb_network_header_len(const struct sk_buff *skb)
++static inline skb_word_t skb_network_header_len(const struct sk_buff *skb)
+ {
+ 	DEBUG_NET_WARN_ON_ONCE(!skb_transport_header_was_set(skb));
+@@ -3245,5 +3554,5 @@
+ }
+ 
+-static inline u32 skb_inner_network_header_len(const struct sk_buff *skb)
++static inline skb_word_t skb_inner_network_header_len(const struct sk_buff *skb)
+ {
+ 	return skb->inner_transport_header - skb->inner_network_header;
+@@ -3469,5 +3778,9 @@
+ static inline void *netdev_alloc_frag(unsigned int fragsz)
+ {
++#ifdef __K3_NATIVE_T27__
++	return __netdev_alloc_frag_align(fragsz, -1U);
++#else
+ 	return __netdev_alloc_frag_align(fragsz, ~0u);
++#endif
+ }
+ 
+@@ -3475,5 +3788,10 @@
+ 					    unsigned int align)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!align)
++		return NULL;
++#else
+ 	WARN_ON_ONCE(!is_power_of_2(align));
++#endif
+ 	return __netdev_alloc_frag_align(fragsz, -align);
+ }
+@@ -3540,5 +3858,9 @@
+ static inline void *napi_alloc_frag(unsigned int fragsz)
+ {
++#ifdef __K3_NATIVE_T27__
++	return __napi_alloc_frag_align(fragsz, -1U);
++#else
+ 	return __napi_alloc_frag_align(fragsz, ~0u);
++#endif
+ }
+ 
+@@ -3546,5 +3868,10 @@
+ 					  unsigned int align)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!align)
++		return NULL;
++#else
+ 	WARN_ON_ONCE(!is_power_of_2(align));
++#endif
+ 	return __napi_alloc_frag_align(fragsz, -align);
+ }
+@@ -3789,5 +4116,5 @@
+  * Maps the page associated with @frag to @device.
+  */
+-static inline dma_addr_t __skb_frag_dma_map(struct device *dev,
++static inline dma_map_result_t __skb_frag_dma_map(struct device *dev,
+ 					    const skb_frag_t *frag,
+ 					    size_t offset, size_t size,
+@@ -3795,6 +4122,18 @@
+ {
+ 	if (skb_frag_is_net_iov(frag)) {
++#ifdef __K3_NATIVE_T27__
++		dma_addr_t addr = netmem_to_net_iov(frag->netmem)->dma_addr;
++
++		if (offset > ULONG_MAX - addr ||
++		    frag->offset > ULONG_MAX - addr - offset)
++			return DMA_MAPPING_ERROR;
++		addr += offset + frag->offset;
++		if (size && size - 1 > ULONG_MAX - addr)
++			return DMA_MAPPING_ERROR;
++		return (dma_map_result_t){ .addr = addr, .failed = false };
++#else
+ 		return netmem_to_net_iov(frag->netmem)->dma_addr + offset +
+ 		       frag->offset;
++#endif
+ 	}
+ 	return dma_map_page(dev, skb_frag_page(frag),
+@@ -4035,5 +4374,9 @@
+ 	if (skb->ip_summed == CHECKSUM_COMPLETE)
+ 		skb->csum = csum_block_sub(skb->csum,
++#ifdef __K3_NATIVE_T27__
++					   csum_partial(start, len, k3_put_be32(0)), off);
++#else
+ 					   csum_partial(start, len, 0), off);
++#endif
+ 	else if (skb->ip_summed == CHECKSUM_PARTIAL &&
+ 		 skb_checksum_start_offset(skb) < 0)
+@@ -4068,5 +4411,9 @@
+ 	if (skb->ip_summed == CHECKSUM_COMPLETE)
+ 		skb->csum = csum_block_add(skb->csum,
++#ifdef __K3_NATIVE_T27__
++					   csum_partial(start, len, k3_put_be32(0)), off);
++#else
+ 					   csum_partial(start, len, 0), off);
++#endif
+ }
+ 
+@@ -4355,6 +4702,13 @@
+ {
+ 	return skb_is_nonlinear(skb) &&
++#ifdef __K3_NATIVE_T27__
++	       ((skb_has_frag_list(skb) &&
++		 !k3_net_intersects(features, NETIF_F_FRAGLIST)) ||
++		(skb_shinfo(skb)->nr_frags &&
++		 !k3_net_intersects(features, NETIF_F_SG)));
++#else
+ 	       ((skb_has_frag_list(skb) && !(features & NETIF_F_FRAGLIST)) ||
+ 		(skb_shinfo(skb)->nr_frags && !(features & NETIF_F_SG)));
++#endif
+ }
+ 
+@@ -4407,5 +4761,12 @@
+ 				     struct __kernel_old_timeval *stamp)
+ {
++#ifdef __K3_NATIVE_T27__
++	struct timespec64 ts = ktime_to_timespec64(skb->tstamp);
++
++	stamp->tv_sec = ts.tv_sec.low;
++	stamp->tv_usec = ts.tv_nsec / 1000;
++#else
+ 	*stamp = ns_to_kernel_old_timeval(skb->tstamp);
++#endif
+ }
+ 
+@@ -4415,6 +4776,16 @@
+ 	struct timespec64 ts = ktime_to_timespec64(skb->tstamp);
+ 
++#ifdef __K3_NATIVE_T27__
++	time64_t us = { ts.tv_nsec / 1000, 0 };
++
++	/* A native nanosecond timestamp always fits in signed binary64
++	 * seconds. Keep the explicit socket option serialization boundary. */
++	if (!k3_time_encode_le64(&ts.tv_sec, &stamp->tv_sec) ||
++	    !k3_time_encode_le64(&us, &stamp->tv_usec))
++		__builtin_trap();
++#else
+ 	stamp->tv_sec = ts.tv_sec;
+ 	stamp->tv_usec = ts.tv_nsec / 1000;
++#endif
+ }
+ 
+@@ -4424,17 +4795,21 @@
+ 	struct timespec64 ts = ktime_to_timespec64(skb->tstamp);
+ 
++#ifdef __K3_NATIVE_T27__
++	stamp->tv_sec = ts.tv_sec.low;
++#else
++	stamp->tv_sec = ts.tv_sec;
++#endif
++	stamp->tv_nsec = ts.tv_nsec;
++}
++
++static inline void skb_get_new_timestampns(const struct sk_buff *skb,
++					   struct __kernel_timespec *stamp)
++{
++	struct timespec64 ts = ktime_to_timespec64(skb->tstamp);
++
+ 	stamp->tv_sec = ts.tv_sec;
+ 	stamp->tv_nsec = ts.tv_nsec;
+ }
+ 
+-static inline void skb_get_new_timestampns(const struct sk_buff *skb,
+-					   struct __kernel_timespec *stamp)
+-{
+-	struct timespec64 ts = ktime_to_timespec64(skb->tstamp);
+-
+-	stamp->tv_sec = ts.tv_sec;
+-	stamp->tv_nsec = ts.tv_nsec;
+-}
+-
+ static inline void __net_timestamp(struct sk_buff *skb)
+ {
+@@ -4445,13 +4820,26 @@
+ static inline ktime_t net_timedelta(ktime_t t)
+ {
++#ifdef __K3_NATIVE_T27__
++	ktime_t now = ktime_get_real();
++	ktime_t delta;
++
++	if (!k3_ktime_sub(&now, &t, &delta))
++		__builtin_trap();
++	return delta;
++#else
+ 	return ktime_sub(ktime_get_real(), t);
++#endif
+ }
+ 
+ static inline void skb_set_delivery_time(struct sk_buff *skb, ktime_t kt,
+-					 u8 tstamp_type)
++					 skb_small_t tstamp_type)
+ {
+ 	skb->tstamp = kt;
+ 
++#ifdef __K3_NATIVE_T27__
++	if (kt.low || kt.high)
++#else
+ 	if (kt)
++#endif
+ 		skb->tstamp_type = tstamp_type;
+ 	else
+@@ -4462,5 +4850,5 @@
+ 						    ktime_t kt, clockid_t clockid)
+ {
+-	u8 tstamp_type = SKB_CLOCK_REALTIME;
++	skb_small_t tstamp_type = SKB_CLOCK_REALTIME;
+ 
+ 	switch (clockid) {
+@@ -4475,5 +4863,9 @@
+ 	default:
+ 		WARN_ON_ONCE(1);
++#ifdef __K3_NATIVE_T27__
++		kt = (ktime_t){ 0 };
++#else
+ 		kt = 0;
++#endif
+ 	}
+ 
+@@ -4493,5 +4885,9 @@
+ 			skb->tstamp = ktime_get_real();
+ 		else
++#ifdef __K3_NATIVE_T27__
++			skb->tstamp = (ktime_t){ 0 };
++#else
+ 			skb->tstamp = 0;
++#endif
+ 	}
+ }
+@@ -4502,5 +4898,9 @@
+ 		return;
+ 
++#ifdef __K3_NATIVE_T27__
++	skb->tstamp = (ktime_t){ 0 };
++#else
+ 	skb->tstamp = 0;
++#endif
+ }
+ 
+@@ -4508,5 +4908,9 @@
+ {
+ 	if (skb->tstamp_type)
++#ifdef __K3_NATIVE_T27__
++		return (ktime_t){ 0 };
++#else
+ 		return 0;
++#endif
+ 
+ 	return skb->tstamp;
+@@ -4515,5 +4919,10 @@
+ static inline ktime_t skb_tstamp_cond(const struct sk_buff *skb, bool cond)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (skb->tstamp_type != SKB_CLOCK_MONOTONIC &&
++	    (skb->tstamp.low || skb->tstamp.high))
++#else
+ 	if (skb->tstamp_type != SKB_CLOCK_MONOTONIC && skb->tstamp)
++#endif
+ 		return skb->tstamp;
+ 
+@@ -4521,8 +4930,12 @@
+ 		return ktime_get_real();
+ 
++#ifdef __K3_NATIVE_T27__
++	return (ktime_t){ 0 };
++#else
+ 	return 0;
+-}
+-
+-static inline u8 skb_metadata_len(const struct sk_buff *skb)
++#endif
++}
++
++static inline skb_small_t skb_metadata_len(const struct sk_buff *skb)
+ {
+ 	return skb_shinfo(skb)->meta_len;
+@@ -4536,8 +4949,11 @@
+ static inline bool __skb_metadata_differs(const struct sk_buff *skb_a,
+ 					  const struct sk_buff *skb_b,
+-					  u8 meta_len)
++					  skb_small_t meta_len)
+ {
+ 	const void *a = skb_metadata_end(skb_a);
+ 	const void *b = skb_metadata_end(skb_b);
++#ifdef __K3_NATIVE_T27__
++	return memcmp(a - meta_len, b - meta_len, meta_len);
++#else
+ 	u64 diffs = 0;
+ 
+@@ -4571,4 +4987,5 @@
+ 	}
+ 	return diffs;
++#endif
+ }
+ 
+@@ -4576,6 +4993,6 @@
+ 					const struct sk_buff *skb_b)
+ {
+-	u8 len_a = skb_metadata_len(skb_a);
+-	u8 len_b = skb_metadata_len(skb_b);
++	skb_small_t len_a = skb_metadata_len(skb_a);
++	skb_small_t len_b = skb_metadata_len(skb_b);
+ 
+ 	if (!(len_a | len_b))
+@@ -4586,5 +5003,5 @@
+ }
+ 
+-static inline void skb_metadata_set(struct sk_buff *skb, u8 meta_len)
++static inline void skb_metadata_set(struct sk_buff *skb, skb_small_t meta_len)
+ {
+ 	skb_shinfo(skb)->meta_len = meta_len;
+@@ -4614,6 +5031,6 @@
+ 				 const unsigned int n)
+ {
+-	const u8 meta_len = skb_metadata_len(skb);
+-	u8 *meta, *meta_end;
++	const skb_small_t meta_len = skb_metadata_len(skb);
++	skb_small_t *meta, *meta_end;
+ 
+ 	if (!len || (!n && !meta_len))
+@@ -4781,6 +5198,12 @@
+ static inline __sum16 skb_checksum_complete(struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (skb_csum_unnecessary(skb))
++		return k3_put_be16(0);
++	return __skb_checksum_complete(skb);
++#else
+ 	return skb_csum_unnecessary(skb) ?
+ 	       0 : __skb_checksum_complete(skb);
++#endif
+ }
+ 
+@@ -4823,5 +5246,9 @@
+ 						  __sum16 check)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (skb_csum_unnecessary(skb) || (zero_okay && !k3_get_be16(check))) {
++#else
+ 	if (skb_csum_unnecessary(skb) || (zero_okay && !check)) {
++#endif
+ 		skb->csum_valid = 1;
+ 		__skb_decr_checksum_unnecessary(skb);
+@@ -4863,7 +5290,15 @@
+ {
+ 	if (skb->ip_summed == CHECKSUM_COMPLETE) {
++#ifdef __K3_NATIVE_T27__
++		if (!k3_get_be16(csum_fold(csum_add(psum, skb->csum)))) {
++#else
+ 		if (!csum_fold(csum_add(psum, skb->csum))) {
++#endif
+ 			skb->csum_valid = 1;
++#ifdef __K3_NATIVE_T27__
++			return k3_put_be16(0);
++#else
+ 			return 0;
++#endif
+ 		}
+ 	}
+@@ -4875,14 +5310,26 @@
+ 
+ 		csum = __skb_checksum_complete(skb);
++#ifdef __K3_NATIVE_T27__
++		skb->csum_valid = !k3_get_be16(csum);
++#else
+ 		skb->csum_valid = !csum;
++#endif
+ 		return csum;
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	return k3_put_be16(0);
++#else
+ 	return 0;
++#endif
+ }
+ 
+ static inline __wsum null_compute_pseudo(struct sk_buff *skb, int proto)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_put_be32(0);
++#else
+ 	return 0;
++#endif
+ }
+ 
+@@ -4897,8 +5344,13 @@
+  *   non-zero: value of invalid checksum
+  */
++#ifdef __K3_NATIVE_T27__
++#define SKB_ZERO_CHECK k3_put_be16(0)
++#else
++#define SKB_ZERO_CHECK 0
++#endif
+ #define __skb_checksum_validate(skb, proto, complete,			\
+ 				zero_okay, check, compute_pseudo)	\
+ ({									\
+-	__sum16 __ret = 0;						\
++	__sum16 __ret = SKB_ZERO_CHECK;						\
+ 	skb->csum_valid = 0;						\
+ 	if (__skb_checksum_validate_needed(skb, zero_okay, check))	\
+@@ -4909,5 +5361,5 @@
+ 
+ #define skb_checksum_init(skb, proto, compute_pseudo)			\
+-	__skb_checksum_validate(skb, proto, false, false, 0, compute_pseudo)
++	__skb_checksum_validate(skb, proto, false, false, SKB_ZERO_CHECK, compute_pseudo)
+ 
+ #define skb_checksum_init_zero_check(skb, proto, check, compute_pseudo)	\
+@@ -4915,5 +5367,5 @@
+ 
+ #define skb_checksum_validate(skb, proto, compute_pseudo)		\
+-	__skb_checksum_validate(skb, proto, true, false, 0, compute_pseudo)
++	__skb_checksum_validate(skb, proto, true, false, SKB_ZERO_CHECK, compute_pseudo)
+ 
+ #define skb_checksum_validate_zero_check(skb, proto, check,		\
+@@ -4922,5 +5374,5 @@
+ 
+ #define skb_checksum_simple_validate(skb)				\
+-	__skb_checksum_validate(skb, 0, true, false, 0, null_compute_pseudo)
++	__skb_checksum_validate(skb, 0, true, false, SKB_ZERO_CHECK, null_compute_pseudo)
+ 
+ static inline bool __skb_checksum_convert_check(struct sk_buff *skb)
+@@ -4931,5 +5383,9 @@
+ static inline void __skb_checksum_convert(struct sk_buff *skb, __wsum pseudo)
+ {
++#ifdef __K3_NATIVE_T27__
++	skb->csum = k3_csum_complement(pseudo);
++#else
+ 	skb->csum = ~pseudo;
++#endif
+ 	skb->ip_summed = CHECKSUM_COMPLETE;
+ }
+@@ -4942,5 +5398,5 @@
+ 
+ static inline void skb_remcsum_adjust_partial(struct sk_buff *skb, void *ptr,
+-					      u16 start, u16 offset)
++					      skb_index_t start, skb_index_t offset)
+ {
+ 	skb->ip_summed = CHECKSUM_PARTIAL;
+@@ -5038,5 +5494,9 @@
+ 	u8 offset[SKB_EXT_NUM]; /* in chunks of 8 bytes */
+ 	u8 chunks;		/* same */
++#ifdef __K3_NATIVE_T27__
++	char data[] __aligned(__alignof__(unsigned long));
++#else
+ 	char data[] __aligned(8);
++#endif
+ };
+ 
+@@ -5203,10 +5663,10 @@
+ }
+ 
+-static inline void skb_set_queue_mapping(struct sk_buff *skb, u16 queue_mapping)
++static inline void skb_set_queue_mapping(struct sk_buff *skb, skb_index_t queue_mapping)
+ {
+ 	skb->queue_mapping = queue_mapping;
+ }
+ 
+-static inline u16 skb_get_queue_mapping(const struct sk_buff *skb)
++static inline skb_index_t skb_get_queue_mapping(const struct sk_buff *skb)
+ {
+ 	return skb->queue_mapping;
+@@ -5218,10 +5678,10 @@
+ }
+ 
+-static inline void skb_record_rx_queue(struct sk_buff *skb, u16 rx_queue)
++static inline void skb_record_rx_queue(struct sk_buff *skb, skb_index_t rx_queue)
+ {
+ 	skb->queue_mapping = rx_queue + 1;
+ }
+ 
+-static inline u16 skb_get_rx_queue(const struct sk_buff *skb)
++static inline skb_index_t skb_get_rx_queue(const struct sk_buff *skb)
+ {
+ 	return skb->queue_mapping - 1;
+@@ -5233,5 +5693,5 @@
+ }
+ 
+-static inline void skb_set_dst_pending_confirm(struct sk_buff *skb, u32 val)
++static inline void skb_set_dst_pending_confirm(struct sk_buff *skb, skb_word_t val)
+ {
+ 	skb->dst_pending_confirm = val;
+@@ -5283,5 +5743,5 @@
+ 
+ static inline void skb_increase_gso_size(struct skb_shared_info *shinfo,
+-					 u16 increment)
++					 skb_index_t increment)
+ {
+ 	if (WARN_ON_ONCE(shinfo->gso_size == GSO_BY_FRAGS))
+@@ -5291,5 +5751,5 @@
+ 
+ static inline void skb_decrease_gso_size(struct skb_shared_info *shinfo,
+-					 u16 decrement)
++					 skb_index_t decrement)
+ {
+ 	if (WARN_ON_ONCE(shinfo->gso_size == GSO_BY_FRAGS))
+@@ -5334,5 +5794,5 @@
+ }
+ 
+-bool skb_partial_csum_set(struct sk_buff *skb, u16 start, u16 off);
++bool skb_partial_csum_set(struct sk_buff *skb, skb_index_t start, skb_index_t off);
+ 
+ int skb_checksum_setup(struct sk_buff *skb, bool recalculate);
+@@ -5371,6 +5831,11 @@
+ 
+ 	/* Start with complement of inner checksum adjustment */
++#ifdef __K3_NATIVE_T27__
++	partial = k3_csum_complement(csum_unfold(
++		*(__force __sum16 *)(csum_start + skb->csum_offset)));
++#else
+ 	partial = ~csum_unfold(*(__force __sum16 *)(csum_start +
+ 						    skb->csum_offset));
++#endif
+ 
+ 	/* Add in checksum of our headers (incl. outer checksum
+@@ -5439,5 +5904,9 @@
+ 	return skb->kcov_handle;
+ #else
++#ifdef __K3_NATIVE_T27__
++	return (u64){ 0 };
++#else
+ 	return 0;
++#endif
+ #endif
+ }
+--- a/include/net/dst.h
++++ b/include/net/dst.h
+@@ -267,8 +267,13 @@
+ void dst_release_immediate(struct dst_entry *dst);
+ 
+-static inline void refdst_drop(unsigned long refdst)
+-{
++static inline void refdst_drop(skb_dstref_t refdst)
++{
++#ifdef __K3_NATIVE_T27__
++	if (!refdst.noref)
++		dst_release((struct dst_entry *)refdst.address);
++#else
+ 	if (!(refdst & SKB_DST_NOREF))
+ 		dst_release((struct dst_entry *)(refdst & SKB_DST_PTRMASK));
++#endif
+ }
+ 
+@@ -282,20 +287,36 @@
+ {
+ 	if (skb->_skb_refdst) {
++#ifdef __K3_NATIVE_T27__
++		refdst_drop(skb_dstref_steal(skb));
++#else
+ 		refdst_drop(skb->_skb_refdst);
+ 		skb->_skb_refdst = 0UL;
++#endif
+ 	}
+ }
+ 
+-static inline void __skb_dst_copy(struct sk_buff *nskb, unsigned long refdst)
+-{
++static inline void __skb_dst_copy(struct sk_buff *nskb, skb_dstref_t refdst)
++{
++#ifdef __K3_NATIVE_T27__
++	nskb->slow_gro |= !!refdst.address;
++	nskb->_skb_refdst = refdst.address;
++	nskb->_skb_dst_noref = refdst.noref;
++	if (!refdst.noref)
++		dst_clone(skb_dst(nskb));
++#else
+ 	nskb->slow_gro |= !!refdst;
+ 	nskb->_skb_refdst = refdst;
+ 	if (!(nskb->_skb_refdst & SKB_DST_NOREF))
+ 		dst_clone(skb_dst(nskb));
++#endif
+ }
+ 
+ static inline void skb_dst_copy(struct sk_buff *nskb, const struct sk_buff *oskb)
+ {
++#ifdef __K3_NATIVE_T27__
++	__skb_dst_copy(nskb, skb_dstref_read(oskb));
++#else
+ 	__skb_dst_copy(nskb, oskb->_skb_refdst);
++#endif
+ }
+ 
+@@ -329,4 +350,7 @@
+ 
+ 		skb->_skb_refdst = (unsigned long)dst;
++#ifdef __K3_NATIVE_T27__
++		skb->_skb_dst_noref = false;
++#endif
+ 		skb->slow_gro |= !!dst;
+ 	}
+--- a/net/ipv4/icmp.c
++++ b/net/ipv4/icmp.c
+@@ -541,5 +541,5 @@
+ 	} else {
+ 		struct flowi4 fl4_2 = fl4_dec;
+-		unsigned long orefdst;
++		skb_dstref_t orefdst;
+ 
+ 		swap(fl4_2.daddr, fl4_2.saddr);
+--- a/net/ipv4/ip_options.c
++++ b/net/ipv4/ip_options.c
+@@ -596,5 +596,5 @@
+ 	struct rtable *rt = skb_rtable(skb);
+ 	struct rtable *rt2;
+-	unsigned long orefdst;
++	skb_dstref_t orefdst;
+ 	int err;
+ 
+--- a/net/ipv4/ip_fragment.c
++++ b/net/ipv4/ip_fragment.c
+@@ -361,4 +361,10 @@
+ 	if (qp->q.flags == (INET_FRAG_FIRST_IN | INET_FRAG_LAST_IN) &&
+ 	    qp->q.meat == qp->q.len) {
++#ifdef __K3_NATIVE_T27__
++		skb_dstref_t orefdst = skb_dstref_steal(skb);
++
++		err = ip_frag_reasm(qp, skb, prev_tail, dev, refs);
++		skb_dstref_restore(skb, orefdst);
++#else
+ 		unsigned long orefdst = skb->_skb_refdst;
+ 
+@@ -366,4 +372,5 @@
+ 		err = ip_frag_reasm(qp, skb, prev_tail, dev, refs);
+ 		skb->_skb_refdst = orefdst;
++#endif
+ 		if (err)
+ 			inet_frag_kill(&qp->q, refs);
+--- a/include/net/tcp.h
++++ b/include/net/tcp.h
+@@ -2186,7 +2186,20 @@
+ {
+ 	skb->destructor = NULL;
++#ifdef __K3_NATIVE_T27__
+ 	skb->_skb_refdst = 0UL;
+-}
+-
++	skb->_skb_dst_noref = false;
++#else
++	skb->_skb_refdst = 0UL;
++#endif
++}
++
++#ifdef __K3_NATIVE_T27__
++#define tcp_skb_tsorted_save(skb) { \
++	skb_dstref_t _save = skb_dstref_steal(skb);
++
++#define tcp_skb_tsorted_restore(skb) \
++	skb_dstref_restore(skb, _save); \
++}
++#else
+ #define tcp_skb_tsorted_save(skb) {		\
+ 	unsigned long _save = skb->_skb_refdst;	\
+@@ -2196,4 +2209,5 @@
+ 	skb->_skb_refdst = _save;		\
+ }
++#endif
+ 
+ void tcp_write_queue_purge(struct sock *sk);
+--- a/net/core/skbuff.c
++++ b/net/core/skbuff.c
+@@ -5789,4 +5789,12 @@
+  * returns false you should drop the packet.
+  */
++#ifdef __K3_NATIVE_T27__
++bool skb_partial_csum_set(struct sk_buff *skb, skb_index_t start, skb_index_t off)
++{
++	unsigned int csum_end = (unsigned int)start + off + sizeof(__sum16);
++	unsigned int csum_start = skb_headroom(skb) + start;
++
++	if (unlikely(csum_start >= 65535U || csum_end > skb_headlen(skb))) {
++#else
+ bool skb_partial_csum_set(struct sk_buff *skb, u16 start, u16 off)
+ {
+@@ -5795,4 +5803,5 @@
+ 
+ 	if (unlikely(csum_start >= U16_MAX || csum_end > skb_headlen(skb))) {
++#endif
+ 		net_warn_ratelimited("bad partial csum: csum=%u/%u headroom=%u headlen=%u\n",
+ 				     start, off, skb_headroom(skb), skb_headlen(skb));

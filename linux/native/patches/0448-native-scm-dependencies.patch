@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/scm.h
++++ b/include/net/scm.h
+@@ -11,5 +11,7 @@
+ #include <linux/nsproxy.h>
+ #include <linux/sched/signal.h>
++#if !defined(__K3_NATIVE_T27__) || defined(CONFIG_COMPAT)
+ #include <net/compat.h>
++#endif
+ 
+ /* Well, we should have at least one descriptor open
+@@ -19,5 +21,9 @@
+ 
+ struct scm_creds {
++#ifdef __K3_NATIVE_T27__
++	pid_t	pid;
++#else
+ 	u32	pid;
++#endif
+ 	kuid_t	uid;
+ 	kgid_t	gid;

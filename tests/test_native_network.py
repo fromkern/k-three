@@ -63,13 +63,14 @@ def build(work):
     if not {"CONFIG_NET=y", "CONFIG_INET=y", "CONFIG_GENERIC_CSUM=y"} <= options:
         raise ValueError("missing Linux IPv4 or generic checksum support")
     objects = []
-    for name in ("k3-net-wire", "k3-net-metadata"):
+    for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
-    objects.append("lib/checksum.o")
+    objects.extend(["lib/checksum.o", "arch/k3/lib/atomic_linux.o", "arch/k3/lib/irqflags.o",
+                    "arch/k3/lib/native/atomic.o", "arch/k3/lib/native/control.o"])
     run("make", "-C", source, f"O={out}", "ARCH=k3", f"CC={ROOT}/tools/k3-linux-cc",
         f"LD={ROOT}/tools/k3-linux-ld", *objects)
     return [out / target for target in objects]
@@ -101,6 +102,7 @@ if __name__ == "__main__":
     parser.add_argument("--workdir", required=True, type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="k3-net-wire-") as directory:
-        wire, metadata, csum = build(args.workdir.resolve())
+        wire, metadata, device, csum, *atomic = build(args.workdir.resolve())
         execute([wire, csum], Path(directory), "k3_net_wire", expected_packets())
         execute([metadata], Path(directory), "k3_net_metadata", {})
+        execute([device, *atomic], Path(directory), "k3_net_device", {})

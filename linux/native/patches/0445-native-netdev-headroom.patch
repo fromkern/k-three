@@ -1,0 +1,680 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/netdevice.h
++++ b/include/linux/netdevice.h
+@@ -226,5 +226,9 @@
+ 	unsigned long	rx_nohandler;
+ 	unsigned long	rx_otherhost_dropped;
++#ifdef __K3_NATIVE_T27__
++} __aligned(__alignof__(unsigned long));
++#else
+ } __aligned(4 * sizeof(unsigned long));
++#endif
+ 
+ #include <linux/cache.h>
+@@ -286,8 +290,15 @@
+ 	/* cached hardware header; allow for machine alignment needs.        */
+ #define HH_DATA_MOD	16
++#ifdef __K3_NATIVE_T27__
++/* The cached link header is a span of octet cells. Keep Linux's
++ * 16-cell reservation granularity without treating addresses as masks. */
++#define HH_DATA_OFF(n) ((HH_DATA_MOD - (n) % HH_DATA_MOD) % HH_DATA_MOD)
++#define HH_DATA_ALIGN(n) ((((n) + HH_DATA_MOD - 1) / HH_DATA_MOD) * HH_DATA_MOD)
++#else
+ #define HH_DATA_OFF(__len) \
+ 	(HH_DATA_MOD - (((__len - 1) & (HH_DATA_MOD - 1)) + 1))
+ #define HH_DATA_ALIGN(__len) \
+ 	(((__len)+(HH_DATA_MOD-1))&~(HH_DATA_MOD - 1))
++#endif
+ 	unsigned long	hh_data[HH_DATA_ALIGN(LL_MAX_HEADER) / sizeof(long)];
+ };
+@@ -301,4 +312,11 @@
+  * relationship HH alignment <= LL alignment.
+  */
++#ifdef __K3_NATIVE_T27__
++#define LL_RESERVED_SPACE_EX(dev, hlen) \
++	((((hlen) + READ_ONCE((dev)->needed_headroom)) / HH_DATA_MOD + 1) * HH_DATA_MOD)
++#define LL_RESERVED_SPACE(dev) LL_RESERVED_SPACE_EX(dev, (dev)->hard_header_len)
++#define LL_RESERVED_SPACE_EXTRA(dev, extra) \
++	LL_RESERVED_SPACE_EX(dev, (dev)->hard_header_len + (extra))
++#else
+ #define LL_RESERVED_SPACE_EX(dev, hlen) \
+ 	((((hlen) + READ_ONCE((dev)->needed_headroom)) \
+@@ -309,4 +327,5 @@
+ 	((((dev)->hard_header_len + READ_ONCE((dev)->needed_headroom) + (extra)) \
+ 	  & ~(HH_DATA_MOD - 1)) + HH_DATA_MOD)
++#endif
+ 
+ struct header_ops {
+@@ -374,5 +393,9 @@
+ 	u32 defer_hard_irqs;
+ 	cpumask_t affinity_mask;
++#ifdef __K3_NATIVE_T27__
++	unsigned int threaded;
++#else
+ 	u8 threaded;
++#endif
+ 	unsigned int napi_id;
+ };
+@@ -816,5 +839,9 @@
+ 	struct rcu_head rcu;
+ 	unsigned int nr_ids;
++#ifdef __K3_NATIVE_T27__
++	int num_tc;
++#else
+ 	s16 num_tc;
++#endif
+ 	struct xps_map __rcu *attr_map[]; /* Either CPUs map or RXQs map */
+ };
+@@ -1759,4 +1786,13 @@
+ 	IFF_MACSEC			= 1<<25,
+ 	IFF_NO_RX_HANDLER		= 1<<26,
++#ifdef __K3_NATIVE_T27__
++	/* Separate trit word for logical positions 27..31. Named high
++	 * masks prevent use with the first word at unconverted call sites. */
++	K3_IFF_HI_FAILOVER = 1 << 0,
++	K3_IFF_HI_FAILOVER_SLAVE = 1 << 1,
++	K3_IFF_HI_L3MDEV_RX_HANDLER = 1 << 2,
++	K3_IFF_HI_NO_ADDRCONF = 1 << 3,
++	K3_IFF_HI_TX_SKB_NO_LINEAR = 1 << 4,
++#else
+ 	IFF_FAILOVER			= 1<<27,
+ 	IFF_FAILOVER_SLAVE		= 1<<28,
+@@ -1764,4 +1800,5 @@
+ 	IFF_NO_ADDRCONF			= BIT_ULL(30),
+ 	IFF_TX_SKB_NO_LINEAR		= BIT_ULL(31),
++#endif
+ };
+ 
+@@ -2121,9 +2158,26 @@
+ 	/* TX read-mostly hotpath */
+ 	__cacheline_group_begin(net_device_read_tx);
++#ifdef __K3_NATIVE_T27__
++	struct_group(priv_flags_fast,
++		unsigned long priv_flags;
++		unsigned long priv_flags_hi;
++		bool lltx;
++		bool netmem_tx;
++	);
++#else
+ 	struct_group(priv_flags_fast,
+ 		unsigned long		priv_flags:32;
++#ifdef __K3_NATIVE_T27__
++		bool		lltx;
++#else
+ 		unsigned long		lltx:1;
++#endif
++#ifdef __K3_NATIVE_T27__
++		bool		netmem_tx;
++#else
+ 		unsigned long		netmem_tx:1;
++#endif
+ 	);
++#endif
+ 	const struct net_device_ops *netdev_ops;
+ 	const struct header_ops *header_ops;
+@@ -2133,6 +2187,14 @@
+ 	unsigned int		gso_max_size;
+ 	unsigned int		gso_ipv4_max_size;
++#ifdef __K3_NATIVE_T27__
++	unsigned int			gso_max_segs;
++#else
+ 	u16			gso_max_segs;
++#endif
++#ifdef __K3_NATIVE_T27__
++	int			num_tc;
++#else
+ 	s16			num_tc;
++#endif
+ 	/* Note : dev->mtu is often read without holding a lock.
+ 	 * Writers usually hold RTNL.
+@@ -2164,5 +2226,9 @@
+ 	unsigned int		flags;
+ 	unsigned short		hard_header_len;
++#ifdef __K3_NATIVE_T27__
++	enum netdev_stat_type	pcpu_stat_type;
++#else
+ 	enum netdev_stat_type	pcpu_stat_type:8;
++#endif
+ 	netdev_features_t	features;
+ 	struct inet6_dev __rcu	*ip6_ptr;
+@@ -2280,5 +2346,9 @@
+ 	unsigned char		upper_level;
+ 	unsigned char		lower_level;
++#ifdef __K3_NATIVE_T27__
++	unsigned int			threaded;
++#else
+ 	u8			threaded;
++#endif
+ 
+ 	unsigned short		neigh_priv_len;
+@@ -2286,5 +2356,9 @@
+ 	unsigned short          dev_port;
+ 	int			irq;
++#ifdef __K3_NATIVE_T27__
++	unsigned int			priv_len;
++#else
+ 	u32			priv_len;
++#endif
+ 
+ 	spinlock_t		addr_list_lock;
+@@ -2402,5 +2476,9 @@
+ 	struct list_head	link_watch_list;
+ 
++#ifdef __K3_NATIVE_T27__
++	unsigned int reg_state;
++#else
+ 	u8 reg_state;
++#endif
+ 
+ 	bool dismantle;
+@@ -2449,10 +2527,18 @@
+ 	unsigned int		tso_max_size;
+ #define TSO_MAX_SEGS		U16_MAX
++#ifdef __K3_NATIVE_T27__
++	unsigned int			tso_max_segs;
++#else
+ 	u16			tso_max_segs;
++#endif
+ 
+ #ifdef CONFIG_DCB
+ 	const struct dcbnl_rtnl_ops *dcbnl_ops;
+ #endif
++#ifdef __K3_NATIVE_T27__
++	unsigned int			prio_tc_map[TC_BITMASK + 1];
++#else
+ 	u8			prio_tc_map[TC_BITMASK + 1];
++#endif
+ 
+ #if IS_ENABLED(CONFIG_FCOE)
+@@ -2471,8 +2557,24 @@
+ 
+ 	/* priv_flags_slow, ungrouped to save space */
++#ifdef __K3_NATIVE_T27__
++	bool		see_all_hwtstamp_requests;
++#else
+ 	unsigned long		see_all_hwtstamp_requests:1;
++#endif
++#ifdef __K3_NATIVE_T27__
++	bool		change_proto_down;
++#else
+ 	unsigned long		change_proto_down:1;
++#endif
++#ifdef __K3_NATIVE_T27__
++	bool		netns_immutable;
++#else
+ 	unsigned long		netns_immutable:1;
++#endif
++#ifdef __K3_NATIVE_T27__
++	bool		fcoe_mtu;
++#else
+ 	unsigned long		fcoe_mtu:1;
++#endif
+ 
+ 	struct list_head	net_notifier_list;
+@@ -2524,6 +2626,14 @@
+ 	u64			max_pacing_offload_horizon;
+ 	struct napi_config	*napi_config;
++#ifdef __K3_NATIVE_T27__
++	unsigned int			num_napi_configs;
++#else
+ 	u32			num_napi_configs;
++#endif
++#ifdef __K3_NATIVE_T27__
++	unsigned int			napi_defer_hard_irqs;
++#else
+ 	u32			napi_defer_hard_irqs;
++#endif
+ 	unsigned long		gro_flush_timeout;
+ 
+@@ -2613,5 +2723,9 @@
+ static inline bool netif_elide_gro(const struct net_device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	if (!k3_net_intersects(dev->features, NETIF_F_GRO) || dev->xdp_prog)
++#else
+ 	if (!(dev->features & NETIF_F_GRO) || dev->xdp_prog)
++#endif
+ 		return true;
+ 	return false;
+@@ -2620,4 +2734,21 @@
+ #define	NETDEV_ALIGN		32
+ 
++#ifdef __K3_NATIVE_T27__
++static inline
++int netdev_get_prio_tc_map(const struct net_device *dev, unsigned int prio)
++{
++	return dev->prio_tc_map[prio % (TC_BITMASK + 1)];
++}
++
++static inline
++int netdev_set_prio_tc_map(struct net_device *dev, unsigned int prio, int tc)
++{
++	if (tc < 0 || tc >= dev->num_tc)
++		return -EINVAL;
++
++	dev->prio_tc_map[prio % (TC_BITMASK + 1)] = tc % (TC_BITMASK + 1);
++	return 0;
++}
++#else
+ static inline
+ int netdev_get_prio_tc_map(const struct net_device *dev, u32 prio)
+@@ -2635,4 +2766,5 @@
+ 	return 0;
+ }
++#endif
+ 
+ int netdev_txq_to_tc(struct net_device *dev, unsigned int txq);
+@@ -2741,5 +2873,5 @@
+ 	WARN(dev->ml_priv_type && dev->ml_priv_type != type,
+ 	     "Overwriting already set ml_priv_type (%u) with different ml_priv_type (%u)!\n",
+-	     dev->ml_priv_type, type);
++	     (unsigned int)dev->ml_priv_type, (unsigned int)type);
+ 	WARN(!dev->ml_priv_type && dev->ml_priv,
+ 	     "Overwriting already set ml_priv and ml_priv_type is ML_PRIV_NONE!\n");
+@@ -2989,5 +3121,9 @@
+ 	u64_stats_t		tx_bytes;
+ 	struct u64_stats_sync   syncp;
++#ifdef __K3_NATIVE_T27__
++} __aligned(__alignof__(unsigned long));
++#else
+ } __aligned(4 * sizeof(u64));
++#endif
+ 
+ struct pcpu_dstats {
+@@ -2999,5 +3135,9 @@
+ 	u64_stats_t		tx_drops;
+ 	struct u64_stats_sync	syncp;
++#ifdef __K3_NATIVE_T27__
++} __aligned(__alignof__(unsigned long));
++#else
+ } __aligned(8 * sizeof(u64));
++#endif
+ 
+ struct pcpu_lstats {
+@@ -3005,5 +3145,9 @@
+ 	u64_stats_t bytes;
+ 	struct u64_stats_sync syncp;
++#ifdef __K3_NATIVE_T27__
++} __aligned(__alignof__(unsigned long));
++#else
+ } __aligned(2 * sizeof(u64));
++#endif
+ 
+ void dev_lstats_read(struct net_device *dev, u64 *packets, u64 *bytes);
+@@ -3148,6 +3292,10 @@
+ 
+ struct netdev_lag_lower_state_info {
++#ifdef __K3_NATIVE_T27__
++	bool link_up, tx_enabled;
++#else
+ 	u8 link_up : 1,
+ 	   tx_enabled : 1;
++#endif
+ };
+ 
+@@ -3471,5 +3619,9 @@
+ 
+ 	if (!dev->header_ops || !dev->header_ops->parse_protocol)
++#ifdef __K3_NATIVE_T27__
++		return k3_put_be16(0);
++#else
+ 		return 0;
++#endif
+ 	return dev->header_ops->parse_protocol(skb);
+ }
+@@ -3947,5 +4099,5 @@
+  */
+ static inline void netdev_tx_reset_subqueue(const struct net_device *dev,
+-					    u32 qid)
++					    skb_word_t qid)
+ {
+ 	netdev_tx_reset_queue(netdev_get_tx_queue(dev, qid));
+@@ -3972,8 +4124,8 @@
+  * 	otherwise returns the originally passed tx queue index.
+  */
+-static inline u16 netdev_cap_txqueue(struct net_device *dev, u16 queue_index)
++static inline skb_index_t netdev_cap_txqueue(struct net_device *dev, skb_index_t queue_index)
+ {
+ 	if (unlikely(queue_index >= dev->real_num_tx_queues)) {
+-		net_warn_ratelimited("%s selects TX queue %d, but real number of TX queues is %d\n",
++		net_warn_ratelimited("%s selects TX queue %d, but real number of TX queues is %u\n",
+ 				     dev->name, queue_index,
+ 				     dev->real_num_tx_queues);
+@@ -4009,5 +4161,5 @@
+  * Start individual transmit queue of a device with multiple transmit queues.
+  */
+-static inline void netif_start_subqueue(struct net_device *dev, u16 queue_index)
++static inline void netif_start_subqueue(struct net_device *dev, skb_index_t queue_index)
+ {
+ 	struct netdev_queue *txq = netdev_get_tx_queue(dev, queue_index);
+@@ -4023,5 +4175,5 @@
+  * Stop individual transmit queue of a device with multiple transmit queues.
+  */
+-static inline void netif_stop_subqueue(struct net_device *dev, u16 queue_index)
++static inline void netif_stop_subqueue(struct net_device *dev, skb_index_t queue_index)
+ {
+ 	struct netdev_queue *txq = netdev_get_tx_queue(dev, queue_index);
+@@ -4037,5 +4189,5 @@
+  */
+ static inline bool __netif_subqueue_stopped(const struct net_device *dev,
+-					    u16 queue_index)
++					    skb_index_t queue_index)
+ {
+ 	struct netdev_queue *txq = netdev_get_tx_queue(dev, queue_index);
+@@ -4064,5 +4216,5 @@
+  * Resume individual transmit queue of a device with multiple transmit queues.
+  */
+-static inline void netif_wake_subqueue(struct net_device *dev, u16 queue_index)
++static inline void netif_wake_subqueue(struct net_device *dev, skb_index_t queue_index)
+ {
+ 	struct netdev_queue *txq = netdev_get_tx_queue(dev, queue_index);
+@@ -4344,5 +4496,5 @@
+ 						 const bool check_mtu)
+ {
+-	const u32 vlan_hdr_len = 4; /* VLAN_HLEN */
++	const unsigned int vlan_hdr_len = 4; /* VLAN_HLEN */
+ 	unsigned int len;
+ 
+@@ -4366,5 +4518,5 @@
+ }
+ 
+-void netdev_core_stats_inc(struct net_device *dev, u32 offset);
++void netdev_core_stats_inc(struct net_device *dev, skb_word_t offset);
+ 
+ #define DEV_CORE_STATS_INC(FIELD)						\
+@@ -4698,5 +4850,9 @@
+ static_assert(NETIF_MSG_CLASS_COUNT <= 32);
+ 
++#ifdef __K3_NATIVE_T27__
++#define __NETIF_MSG_BIT(bit) (1U << (bit))
++#else
+ #define __NETIF_MSG_BIT(bit)	((u32)1 << (bit))
++#endif
+ #define __NETIF_MSG(name)	__NETIF_MSG_BIT(NETIF_MSG_ ## name ## _BIT)
+ 
+@@ -4733,4 +4889,16 @@
+ #define netif_msg_wol(p)	((p)->msg_enable & NETIF_MSG_WOL)
+ 
++#ifdef __K3_NATIVE_T27__
++static_assert(NETIF_MSG_CLASS_COUNT <= K3_FLAGS_PER_WORD);
++static inline unsigned int netif_msg_init(int debug_value, int default_msg_enable_bits)
++{
++	if (debug_value < 0 || debug_value >= 32)
++		return default_msg_enable_bits;
++	/* Only the registered message classes can be enabled. */
++	if (debug_value > NETIF_MSG_CLASS_COUNT)
++		debug_value = NETIF_MSG_CLASS_COUNT;
++	return ((1 << debug_value) - 1) / 2;
++}
++#else
+ static inline u32 netif_msg_init(int debug_value, int default_msg_enable_bits)
+ {
+@@ -4743,4 +4911,5 @@
+ 	return (1U << debug_value) - 1;
+ }
++#endif
+ 
+ static inline void __netif_tx_lock(struct netdev_queue *txq, int cpu)
+@@ -5262,4 +5431,15 @@
+ 					 __be16 protocol)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int proto = k3_get_be16(protocol);
++
++	if (proto == ETH_P_FCOE)
++		return k3_net_intersects(features, NETIF_F_FCOE_CRC);
++	if (k3_net_intersects(features, NETIF_F_HW_CSUM))
++		return true;
++	if (proto == ETH_P_IP)
++		return k3_net_intersects(features, NETIF_F_IP_CSUM);
++	return proto == ETH_P_IPV6 && k3_net_intersects(features, NETIF_F_IPV6_CSUM);
++#else
+ 	if (protocol == htons(ETH_P_FCOE))
+ 		return !!(features & NETIF_F_FCOE_CRC);
+@@ -5280,4 +5460,5 @@
+ 		return false;
+ 	}
++#endif
+ }
+ 
+@@ -5361,4 +5542,21 @@
+ 							  netdev_features_t f2)
+ {
++#ifdef __K3_NATIVE_T27__
++	bool hw1 = k3_net_intersects(f1, NETIF_F_HW_CSUM);
++	bool hw2 = k3_net_intersects(f2, NETIF_F_HW_CSUM);
++	int i;
++
++	if (hw1 != hw2) {
++		netdev_features_t ip = k3_net_union(NETIF_F_IP_CSUM, NETIF_F_IPV6_CSUM);
++
++		if (hw1)
++			f1 = k3_net_union(f1, ip);
++		else
++			f2 = k3_net_union(f2, ip);
++	}
++	for (i = 0; i < K3_NET_WORDS; i++)
++		f1.words[i] &= f2.words[i];
++	return f1;
++#else
+ 	if ((f1 ^ f2) & NETIF_F_HW_CSUM) {
+ 		if (f1 & NETIF_F_HW_CSUM)
+@@ -5369,4 +5567,5 @@
+ 
+ 	return f1 & f2;
++#endif
+ }
+ 
+@@ -5374,5 +5573,10 @@
+ 	struct net_device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_net_union(k3_net_without(dev->features, dev->hw_features),
++			    dev->wanted_features);
++#else
+ 	return (dev->features & ~dev->hw_features) | dev->wanted_features;
++#endif
+ }
+ netdev_features_t netdev_increment_features(netdev_features_t all,
+@@ -5386,6 +5590,11 @@
+ 							netdev_features_t mask)
+ {
++#ifdef __K3_NATIVE_T27__
++	return netdev_increment_features(features,
++		k3_net_union(NETIF_F_ALL_TSO, NETIF_F_ALL_FOR_ALL), mask);
++#else
+ 	return netdev_increment_features(features, NETIF_F_ALL_TSO |
+ 					 NETIF_F_ALL_FOR_ALL, mask);
++#endif
+ }
+ 
+@@ -5406,4 +5615,37 @@
+ static inline bool net_gso_ok(netdev_features_t features, int gso_type)
+ {
++#ifdef __K3_NATIVE_T27__
++	int i;
++
++	if (gso_type & (SKB_GSO_TCP_FIXEDID | SKB_GSO_TCP_FIXEDID_INNER))
++		gso_type |= __SKB_GSO_TCP_FIXEDID;
++
++	BUILD_BUG_ON(SKB_GSO_TCPV4 != (1 << (NETIF_F_TSO_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_DODGY != (1 << (NETIF_F_GSO_ROBUST_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_TCP_ECN != (1 << (NETIF_F_TSO_ECN_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(__SKB_GSO_TCP_FIXEDID != (1 << (NETIF_F_TSO_MANGLEID_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_TCPV6 != (1 << (NETIF_F_TSO6_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_FCOE != (1 << (NETIF_F_FSO_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_GRE != (1 << (NETIF_F_GSO_GRE_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_GRE_CSUM != (1 << (NETIF_F_GSO_GRE_CSUM_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_IPXIP4 != (1 << (NETIF_F_GSO_IPXIP4_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_IPXIP6 != (1 << (NETIF_F_GSO_IPXIP6_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_UDP_TUNNEL != (1 << (NETIF_F_GSO_UDP_TUNNEL_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_UDP_TUNNEL_CSUM != (1 << (NETIF_F_GSO_UDP_TUNNEL_CSUM_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_PARTIAL != (1 << (NETIF_F_GSO_PARTIAL_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_TUNNEL_REMCSUM != (1 << (NETIF_F_GSO_TUNNEL_REMCSUM_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_SCTP != (1 << (NETIF_F_GSO_SCTP_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_ESP != (1 << (NETIF_F_GSO_ESP_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_UDP != (1 << (NETIF_F_GSO_UDP_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_UDP_L4 != (1 << (NETIF_F_GSO_UDP_L4_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_FRAGLIST != (1 << (NETIF_F_GSO_FRAGLIST_BIT - NETIF_F_GSO_SHIFT)));
++	BUILD_BUG_ON(SKB_GSO_TCP_ACCECN != (1 << (NETIF_F_GSO_ACCECN_BIT - NETIF_F_GSO_SHIFT)));
++
++	for (i = NETIF_F_GSO_SHIFT; i <= NETIF_F_GSO_LAST; i++)
++		if ((gso_type & (1 << (i - NETIF_F_GSO_SHIFT))) &&
++		    !k3_net_intersects(features, __NETIF_F_BIT(i)))
++			return false;
++	return true;
++#else
+ 	netdev_features_t feature;
+ 
+@@ -5437,4 +5679,5 @@
+ 
+ 	return (features & feature) == feature;
++#endif
+ }
+ 
+@@ -5442,5 +5685,9 @@
+ {
+ 	return net_gso_ok(features, skb_shinfo(skb)->gso_type) &&
++#ifdef __K3_NATIVE_T27__
++	       (!skb_has_frag_list(skb) || k3_net_intersects(features, NETIF_F_FRAGLIST));
++#else
+ 	       (!skb_has_frag_list(skb) || (features & NETIF_F_FRAGLIST));
++#endif
+ }
+ 
+@@ -5462,5 +5709,13 @@
+ {
+ 	/* pairs with WRITE_ONCE() in netif_set_gro(_ipv4)_max_size() */
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be16(skb->protocol) == ETH_P_IPV6 ?
++#else
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be16(skb->protocol) == ETH_P_IPV6 ?
++#else
+ 	return skb->protocol == htons(ETH_P_IPV6) ?
++#endif
++#endif
+ 	       READ_ONCE(dev->gro_max_size) :
+ 	       READ_ONCE(dev->gro_ipv4_max_size);
+@@ -5471,5 +5726,13 @@
+ {
+ 	/* pairs with WRITE_ONCE() in netif_set_gso(_ipv4)_max_size() */
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be16(skb->protocol) == ETH_P_IPV6 ?
++#else
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be16(skb->protocol) == ETH_P_IPV6 ?
++#else
+ 	return skb->protocol == htons(ETH_P_IPV6) ?
++#endif
++#endif
+ 	       READ_ONCE(dev->gso_max_size) :
+ 	       READ_ONCE(dev->gso_ipv4_max_size);
+@@ -5508,5 +5771,9 @@
+ static inline bool netif_has_l3_rx_handler(const struct net_device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	return dev->priv_flags_hi & K3_IFF_HI_L3MDEV_RX_HANDLER;
++#else
+ 	return dev->priv_flags & IFF_L3MDEV_RX_HANDLER;
++#endif
+ }
+ 
+@@ -5587,10 +5854,18 @@
+ static inline bool netif_is_failover(const struct net_device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	return dev->priv_flags_hi & K3_IFF_HI_FAILOVER;
++#else
+ 	return dev->priv_flags & IFF_FAILOVER;
++#endif
+ }
+ 
+ static inline bool netif_is_failover_slave(const struct net_device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	return dev->priv_flags_hi & K3_IFF_HI_FAILOVER_SLAVE;
++#else
+ 	return dev->priv_flags & IFF_FAILOVER_SLAVE;
++#endif
+ }
+ 
+@@ -5598,5 +5873,9 @@
+ static inline void netif_keep_dst(struct net_device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	dev->priv_flags -= dev->priv_flags & (IFF_XMIT_DST_RELEASE | IFF_XMIT_DST_RELEASE_PERM);
++#else
+ 	dev->priv_flags &= ~(IFF_XMIT_DST_RELEASE | IFF_XMIT_DST_RELEASE_PERM);
++#endif
+ }
+ 
+@@ -5623,5 +5902,9 @@
+ static inline const char *netdev_reg_state(const struct net_device *dev)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int reg_state = READ_ONCE(dev->reg_state);
++#else
+ 	u8 reg_state = READ_ONCE(dev->reg_state);
++#endif
+ 
+ 	switch (reg_state) {
+@@ -5634,5 +5917,5 @@
+ 	}
+ 
+-	WARN_ONCE(1, "%s: unknown reg_state %d\n", dev->name, reg_state);
++	WARN_ONCE(1, "%s: unknown reg_state %d\n", dev->name, (int)reg_state);
+ 	return " (unknown)";
+ }
+--- a/net/core/failover.c
++++ b/net/core/failover.c
+@@ -82,5 +82,9 @@
+ 	}
+ 
++#ifdef __K3_NATIVE_T27__
++	slave_dev->priv_flags_hi |= (K3_IFF_HI_FAILOVER_SLAVE | K3_IFF_HI_NO_ADDRCONF);
++#else
+ 	slave_dev->priv_flags |= (IFF_FAILOVER_SLAVE | IFF_NO_ADDRCONF);
++#endif
+ 
+ 	if (fops && fops->slave_register &&
+@@ -89,5 +93,9 @@
+ 
+ 	netdev_upper_dev_unlink(slave_dev, failover_dev);
++#ifdef __K3_NATIVE_T27__
++	slave_dev->priv_flags_hi -= slave_dev->priv_flags_hi & (K3_IFF_HI_FAILOVER_SLAVE | K3_IFF_HI_NO_ADDRCONF);
++#else
+ 	slave_dev->priv_flags &= ~(IFF_FAILOVER_SLAVE | IFF_NO_ADDRCONF);
++#endif
+ err_upper_link:
+ 	netdev_rx_handler_unregister(slave_dev);
+@@ -123,5 +131,9 @@
+ 	netdev_rx_handler_unregister(slave_dev);
+ 	netdev_upper_dev_unlink(slave_dev, failover_dev);
++#ifdef __K3_NATIVE_T27__
++	slave_dev->priv_flags_hi -= slave_dev->priv_flags_hi & (K3_IFF_HI_FAILOVER_SLAVE | K3_IFF_HI_NO_ADDRCONF);
++#else
+ 	slave_dev->priv_flags &= ~(IFF_FAILOVER_SLAVE | IFF_NO_ADDRCONF);
++#endif
+ 
+ 	if (fops && fops->slave_unregister &&
+@@ -258,5 +270,9 @@
+ 	rcu_assign_pointer(failover->ops, ops);
+ 	netdev_hold(dev, &failover->dev_tracker, GFP_KERNEL);
++#ifdef __K3_NATIVE_T27__
++	dev->priv_flags_hi |= K3_IFF_HI_FAILOVER;
++#else
+ 	dev->priv_flags |= IFF_FAILOVER;
++#endif
+ 	rcu_assign_pointer(failover->failover_dev, dev);
+ 
+@@ -289,5 +305,9 @@
+ 		    failover_dev->name);
+ 
++#ifdef __K3_NATIVE_T27__
++	failover_dev->priv_flags_hi -= failover_dev->priv_flags_hi & K3_IFF_HI_FAILOVER;
++#else
+ 	failover_dev->priv_flags &= ~IFF_FAILOVER;
++#endif
+ 	netdev_put(failover_dev, &failover->dev_tracker);
+ 

@@ -19,7 +19,21 @@
 +#endif
  #include <linux/in6.h>
  #include <linux/siphash.h>
-@@ -67,4 +70,7 @@
+@@ -22,7 +25,13 @@
+  */
+ struct flow_dissector_key_control {
++#ifdef __K3_NATIVE_T27__
++	unsigned int thoff;
++	unsigned int addr_type;
++	unsigned int flags;
++#else
+ 	u16	thoff;
+ 	u16	addr_type;
+ 	u32	flags;
++#endif
+ };
+ 
+@@ -67,4 +76,7 @@
  
  struct flow_dissector_key_vlan {
 +#ifdef __K3_NATIVE_T27__
@@ -27,13 +41,13 @@
 +#else
  	union {
  		struct {
-@@ -75,4 +81,5 @@
+@@ -75,4 +87,5 @@
  		__be16	vlan_tci;
  	};
 +#endif
  	__be16	vlan_tpid;
  	__be16	vlan_eth_type;
-@@ -81,8 +88,12 @@
+@@ -81,8 +94,12 @@
  
  struct flow_dissector_mpls_lse {
 +#ifdef __K3_NATIVE_T27__
@@ -46,7 +60,7 @@
 +#endif
  };
  
-@@ -90,5 +101,9 @@
+@@ -90,5 +107,9 @@
  struct flow_dissector_key_mpls {
  	struct flow_dissector_mpls_lse ls[FLOW_DIS_MPLS_MAX]; /* Label Stack */
 +#ifdef __K3_NATIVE_T27__
@@ -56,7 +70,7 @@
 +#endif
  };
  
-@@ -96,5 +111,11 @@
+@@ -96,5 +117,11 @@
  					  int lse_index)
  {
 +#ifdef __K3_NATIVE_T27__
@@ -68,7 +82,7 @@
 +#endif
  }
  
-@@ -393,5 +414,9 @@
+@@ -393,5 +420,9 @@
  
  struct flow_dissector {
 +#ifdef __K3_NATIVE_T27__
@@ -78,7 +92,7 @@
 +#endif
  		/* each bit represents presence of one key id */
  	unsigned short int offset[FLOW_DISSECTOR_KEY_MAX];
-@@ -443,5 +468,9 @@
+@@ -443,5 +474,9 @@
  static inline bool flow_keys_have_l4(const struct flow_keys *keys)
  {
 +#ifdef __K3_NATIVE_T27__
@@ -88,7 +102,7 @@
 +#endif
  }
  
-@@ -453,8 +482,31 @@
+@@ -453,8 +488,31 @@
  			   const void *data, int thoff, int hlen);
  
 +#ifdef __K3_NATIVE_T27__

@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/ip.h
++++ b/include/linux/ip.h
+@@ -34,10 +34,18 @@
+ static inline unsigned int ip_transport_len(const struct sk_buff *skb)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be16(ip_hdr(skb)->tot_len) - skb_network_header_len(skb);
++#else
+ 	return ntohs(ip_hdr(skb)->tot_len) - skb_network_header_len(skb);
++#endif
+ }
+ 
+ static inline unsigned int iph_totlen(const struct sk_buff *skb, const struct iphdr *iph)
+ {
++#ifdef __K3_NATIVE_T27__
++	unsigned int len = k3_get_be16(iph->tot_len);
++#else
+ 	u32 len = ntohs(iph->tot_len);
++#endif
+ 
+ 	return (len || !skb_is_gso(skb) || !skb_is_gso_tcp(skb)) ?
+@@ -55,5 +63,9 @@
+ static inline void iph_set_totlen(struct iphdr *iph, unsigned int len)
+ {
++#ifdef __K3_NATIVE_T27__
++	iph->tot_len = k3_put_be16(len <= IP_MAX_MTU ? len : 0);
++#else
+ 	iph->tot_len = len <= IP_MAX_MTU ? htons(len) : 0;
++#endif
+ }
+ #endif	/* _LINUX_IP_H */
+--- a/include/net/netprio_cgroup.h
++++ b/include/net/netprio_cgroup.h
+@@ -44,5 +44,9 @@
+ static inline u32 task_netprioidx(struct task_struct *p)
+ {
++#ifdef __K3_NATIVE_T27__
++	return (u32){ 0 };
++#else
+ 	return 0;
++#endif
+ }
+ 
+--- a/net/ipv4/ip_output.c
++++ b/net/ipv4/ip_output.c
+@@ -95,6 +95,11 @@
+ void ip_send_check(struct iphdr *iph)
+ {
++#ifdef __K3_NATIVE_T27__
++	iph->check = k3_put_be16(0);
++	iph->check = ip_fast_csum(iph, k3_low_nibble(iph->version_ihl));
++#else
+ 	iph->check = 0;
+ 	iph->check = ip_fast_csum((unsigned char *)iph, iph->ihl);
++#endif
+ }
+ EXPORT_SYMBOL(ip_send_check);

@@ -124,6 +124,15 @@ def main():
                 '0441-native-dst-count.patch',
                 '0442-native-flow-keys.patch',
                 '0443-native-netmem.patch',
+                '0444-native-skb-storage.patch',
+                '0445-native-netdev-headroom.patch',
+                '0446-native-ip-length.patch',
+                '0447-native-sendpages.patch',
+                '0448-native-scm-dependencies.patch',
+                '0449-native-net-geometry.patch',
+                '0450-native-dql-and-prefetch.patch',
+                '0451-native-xmit-state.patch',
+                '0452-native-netdev-stats.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
