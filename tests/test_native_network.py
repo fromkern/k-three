@@ -66,13 +66,14 @@ def build(work):
     for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device", "k3-net-netlink",
                  "k3-net-lookup", "k3-net-neighbour", "k3-net-dst", "k3-net-bpf",
                  "k3-net-socket", "k3-net-program", "k3-net-ether", "k3-net-compat",
-                 "k3-net-queue", "k3-net-filter", "k3-net-formats"):
+                 "k3-net-queue", "k3-net-filter", "k3-net-formats", "k3-net-address"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
-    objects.extend(["drivers/net/loopback.o", "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
+    objects.extend(["drivers/net/loopback.o", "lib/kobject_uevent.o",
+                    "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
                     "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
                     "arch/k3/lib/atomic_linux.o", "arch/k3/lib/irqflags.o",
@@ -152,6 +153,7 @@ if __name__ == "__main__":
         execute([objects["k3-net-ether"]], tmp, "k3_net_ether", {})
         execute([objects["k3-net-compat"], objects["wire_bits"]], tmp, "k3_net_compat", {})
         execute([objects["k3-net-formats"]], tmp, "k3_net_formats", {})
+        execute([objects["k3-net-address"]], tmp, "k3_net_address", {})
         counters = [objects["math54"], objects["div54"], objects["preempt"],
                     objects["bitops"], *atomic]
         execute([objects["k3-net-queue"], *counters], tmp, "k3_net_queue", {})

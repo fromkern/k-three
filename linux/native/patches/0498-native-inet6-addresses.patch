@@ -1,0 +1,779 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/ipv6.h
++++ b/include/net/ipv6.h
+@@ -11,4 +11,5 @@
+ 
+ #include <linux/ipv6.h>
++#include <linux/jhash.h>
+ #include <linux/hardirq.h>
+ #include <linux/jhash.h>
+@@ -124,5 +125,5 @@
+  */
+ #define IPV6_ADDR_MC_SCOPE(a)	\
+-	((a)->s6_addr[1] & 0x0f)	/* nonstandard */
++	k3_low_nibble((a)->s6_addr[1])	/* nonstandard */
+ #define __IPV6_ADDR_SCOPE_INVALID	-1
+ #define IPV6_ADDR_SCOPE_NODELOCAL	0x01
+@@ -136,9 +137,9 @@
+  */
+ #define IPV6_ADDR_MC_FLAG_TRANSIENT(a)	\
+-	((a)->s6_addr[1] & 0x10)
++	(k3_octet((a)->s6_addr[1].octets[0]) / 16 % 2 * 16)
+ #define IPV6_ADDR_MC_FLAG_PREFIX(a)	\
+-	((a)->s6_addr[1] & 0x20)
++	(k3_octet((a)->s6_addr[1].octets[0]) / 32 % 2 * 32)
+ #define IPV6_ADDR_MC_FLAG_RENDEZVOUS(a)	\
+-	((a)->s6_addr[1] & 0x40)
++	(k3_octet((a)->s6_addr[1].octets[0]) / 64 % 2 * 64)
+ 
+ /*
+@@ -346,9 +347,9 @@
+ };
+ 
+-#define IPV6_FLOWINFO_MASK		cpu_to_be32(0x0FFFFFFF)
+-#define IPV6_FLOWLABEL_MASK		cpu_to_be32(0x000FFFFF)
+-#define IPV6_FLOWLABEL_STATELESS_FLAG	cpu_to_be32(0x00080000)
+-
+-#define IPV6_TCLASS_MASK (IPV6_FLOWINFO_MASK & ~IPV6_FLOWLABEL_MASK)
++#define IPV6_FLOWINFO_MASK		k3_put_be32(0x0FFFFFFF)
++#define IPV6_FLOWLABEL_MASK		k3_put_be32(0x000FFFFF)
++#define IPV6_FLOWLABEL_STATELESS_FLAG	k3_put_be32(0x00080000)
++
++#define IPV6_TCLASS_MASK k3_put_be32(0x0ff00000UL)
+ #define IPV6_TCLASS_SHIFT	20
+ 
+@@ -361,7 +362,7 @@
+ struct ipcm6_cookie {
+ 	struct sockcm_cookie sockc;
+-	__s16 hlimit;
+-	__s16 tclass;
+-	__u16 gso_size;
++	int hlimit;
++	int tclass;
++	unsigned int gso_size;
+ 	__s8  dontfrag;
+ 	struct ipv6_txoptions *opt;
+@@ -479,5 +480,5 @@
+ 		return 0;
+ 
+-	if (skb->protocol != htons(ETH_P_IPV6))
++	if (k3_get_be16(skb->protocol) != ETH_P_IPV6)
+ 		return 0;
+ 
+@@ -489,12 +490,12 @@
+ 	nhdr = ipv6_hdr(skb);
+ 
+-	if (nhdr->nexthdr != NEXTHDR_HOP)
++	if (k3_octet(nhdr->nexthdr.octets[0]) != NEXTHDR_HOP)
+ 		return 0;
+ 
+ 	jhdr = (const struct hop_jumbo_hdr *) (nhdr + 1);
+-	if (jhdr->tlv_type != IPV6_TLV_JUMBO || jhdr->hdrlen != 0 ||
+-	    jhdr->nexthdr != IPPROTO_TCP)
++	if (k3_octet(jhdr->tlv_type.octets[0]) != IPV6_TLV_JUMBO || k3_octet(jhdr->hdrlen.octets[0]) != 0 ||
++	    k3_octet(jhdr->nexthdr.octets[0]) != IPPROTO_TCP)
+ 		return 0;
+-	return jhdr->nexthdr;
++	return k3_octet(jhdr->nexthdr.octets[0]);
+ }
+ 
+@@ -527,5 +528,5 @@
+ 
+ 	h6 = ipv6_hdr(skb);
+-	h6->nexthdr = nexthdr;
++	h6->nexthdr = k3_net_byte(nexthdr);
+ 
+ 	return 0;
+@@ -534,5 +535,5 @@
+ static inline bool ipv6_accept_ra(const struct inet6_dev *idev)
+ {
+-	s32 accept_ra = READ_ONCE(idev->cnf.accept_ra);
++	int accept_ra = READ_ONCE(idev->cnf.accept_ra);
+ 
+ 	/* If forwarding is enabled, RA are not accepted unless the special
+@@ -550,15 +551,15 @@
+ static inline int ipv6_addr_type(const struct in6_addr *addr)
+ {
+-	return __ipv6_addr_type(addr) & 0xffff;
++	return __ipv6_addr_type(addr) % 65536;
+ }
+ 
+ static inline int ipv6_addr_scope(const struct in6_addr *addr)
+ {
+-	return __ipv6_addr_type(addr) & IPV6_ADDR_SCOPE_MASK;
++	return __ipv6_addr_type(addr) / 16 % 16 * 16;
+ }
+ 
+ static inline int __ipv6_addr_src_scope(int type)
+ {
+-	return (type == IPV6_ADDR_ANY) ? __IPV6_ADDR_SCOPE_INVALID : (type >> 16);
++	return (type == IPV6_ADDR_ANY) ? __IPV6_ADDR_SCOPE_INVALID : (type / 65536);
+ }
+ 
+@@ -570,17 +571,29 @@
+ static inline bool __ipv6_addr_needs_scope_id(int type)
+ {
+-	return type & IPV6_ADDR_LINKLOCAL ||
+-	       (type & IPV6_ADDR_MULTICAST &&
+-		(type & (IPV6_ADDR_LOOPBACK|IPV6_ADDR_LINKLOCAL)));
++	return type / IPV6_ADDR_LINKLOCAL % 2 ||
++	       (type / IPV6_ADDR_MULTICAST % 2 && type / IPV6_ADDR_LOOPBACK % 2);
+ }
+ 
+ static inline __u32 ipv6_iface_scope_id(const struct in6_addr *addr, int iface)
+ {
+-	return __ipv6_addr_needs_scope_id(__ipv6_addr_type(addr)) ? iface : 0;
++	return k3_jhash_result(__ipv6_addr_needs_scope_id(__ipv6_addr_type(addr)) ? iface : 0);
++}
++
++static inline int k3_ipv6_cmp_octets(const struct in6_addr *a, const struct in6_addr *b,
++				     unsigned int count)
++{
++	for (unsigned int i = 0; i < count; i++) {
++		int left = k3_octet(a->s6_addr[i].octets[0]);
++		int right = k3_octet(b->s6_addr[i].octets[0]);
++
++		if (left != right)
++			return left - right;
++	}
++	return 0;
+ }
+ 
+ static inline int ipv6_addr_cmp(const struct in6_addr *a1, const struct in6_addr *a2)
+ {
+-	return memcmp(a1, a2, sizeof(struct in6_addr));
++	return k3_ipv6_cmp_octets(a1, a2, 16);
+ }
+ 
+@@ -589,17 +602,45 @@
+ 		     const struct in6_addr *a2)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	const unsigned long *ul1 = (const unsigned long *)a1;
+-	const unsigned long *ulm = (const unsigned long *)m;
+-	const unsigned long *ul2 = (const unsigned long *)a2;
+-
+-	return !!(((ul1[0] ^ ul2[0]) & ulm[0]) |
+-		  ((ul1[1] ^ ul2[1]) & ulm[1]));
+-#else
+-	return !!(((a1->s6_addr32[0] ^ a2->s6_addr32[0]) & m->s6_addr32[0]) |
+-		  ((a1->s6_addr32[1] ^ a2->s6_addr32[1]) & m->s6_addr32[1]) |
+-		  ((a1->s6_addr32[2] ^ a2->s6_addr32[2]) & m->s6_addr32[2]) |
+-		  ((a1->s6_addr32[3] ^ a2->s6_addr32[3]) & m->s6_addr32[3]));
+-#endif
++	for (int i = 0; i < 16; i++) {
++		unsigned int left = k3_octet(a1->s6_addr[i].octets[0]);
++		unsigned int right = k3_octet(a2->s6_addr[i].octets[0]);
++		unsigned int mask = k3_octet(m->s6_addr[i].octets[0]);
++
++		while (mask) {
++			if (mask % 2 && left % 2 != right % 2)
++				return true;
++			mask /= 2;
++			left /= 2;
++			right /= 2;
++		}
++	}
++	return false;
++}
++
++/* Prefix lengths count wire bits. A native shift counts trits. */
++static inline void k3_ipv6_prefix(struct in6_addr *dst, const struct in6_addr *src,
++				  int plen, bool keep_tail)
++{
++	int i = 0;
++	unsigned int unit = 256;
++
++	if (plen < 0 || plen > 128)
++		__builtin_trap();
++	for (; i < plen / 8; i++)
++		dst->s6_addr[i] = k3_net_byte(src->s6_addr[i].octets[0]);
++	if (plen % 8) {
++		unsigned int octet = k3_octet(src->s6_addr[i].octets[0]);
++
++		for (int j = 0; j < plen % 8; j++)
++			unit /= 2;
++		octet -= octet % unit;
++		if (keep_tail)
++			octet += k3_octet(dst->s6_addr[i].octets[0]) % unit;
++		dst->s6_addr[i] = k3_net_byte(octet);
++		i++;
++	}
++	if (!keep_tail)
++		for (; i < 16; i++)
++			dst->s6_addr[i] = k3_net_byte(0);
+ }
+ 
+@@ -608,12 +649,5 @@
+ 				    int plen)
+ {
+-	/* caller must guarantee 0 <= plen <= 128 */
+-	int o = plen >> 3,
+-	    b = plen & 0x7;
+-
+-	memset(pfx->s6_addr, 0, sizeof(pfx->s6_addr));
+-	memcpy(pfx->s6_addr, addr, o);
+-	if (b != 0)
+-		pfx->s6_addr[o] = addr->s6_addr[o] & (0xff00 >> b);
++	k3_ipv6_prefix(pfx, addr, plen, false);
+ }
+ 
+@@ -622,13 +656,5 @@
+ 					 int plen)
+ {
+-	/* caller must guarantee 0 <= plen <= 128 */
+-	int o = plen >> 3,
+-	    b = plen & 0x7;
+-
+-	memcpy(addr->s6_addr, pfx, o);
+-	if (b != 0) {
+-		addr->s6_addr[o] &= ~(0xff00 >> b);
+-		addr->s6_addr[o] |= (pfx->s6_addr[o] & (0xff00 >> b));
+-	}
++	k3_ipv6_prefix(addr, pfx, plen, true);
+ }
+ 
+@@ -664,15 +690,5 @@
+ 				   const struct in6_addr *a2)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	const unsigned long *ul1 = (const unsigned long *)a1;
+-	const unsigned long *ul2 = (const unsigned long *)a2;
+-
+-	return ((ul1[0] ^ ul2[0]) | (ul1[1] ^ ul2[1])) == 0UL;
+-#else
+-	return ((a1->s6_addr32[0] ^ a2->s6_addr32[0]) |
+-		(a1->s6_addr32[1] ^ a2->s6_addr32[1]) |
+-		(a1->s6_addr32[2] ^ a2->s6_addr32[2]) |
+-		(a1->s6_addr32[3] ^ a2->s6_addr32[3])) == 0;
+-#endif
++	return ipv6_addr_cmp(a1, a2) == 0;
+ }
+ 
+@@ -706,45 +722,33 @@
+ 				     unsigned int prefixlen)
+ {
+-	const __be32 *a1 = addr1->s6_addr32;
+-	const __be32 *a2 = addr2->s6_addr32;
+-	unsigned int pdw, pbi;
+-
+-	/* check complete u32 in prefix */
+-	pdw = prefixlen >> 5;
+-	if (pdw && memcmp(a1, a2, pdw << 2))
++	unsigned int n = prefixlen / 8;
++	unsigned int unit = 256;
++
++	if (prefixlen > 128 || k3_ipv6_cmp_octets(addr1, addr2, n))
+ 		return false;
+-
+-	/* check incomplete u32 in prefix */
+-	pbi = prefixlen & 0x1f;
+-	if (pbi && ((a1[pdw] ^ a2[pdw]) & htonl((0xffffffff) << (32 - pbi))))
+-		return false;
+-
++	if (prefixlen % 8 == 0)
++		return true;
++	for (unsigned int i = 0; i < prefixlen % 8; i++)
++		unit /= 2;
++	return k3_octet(addr1->s6_addr[n].octets[0]) / unit ==
++	       k3_octet(addr2->s6_addr[n].octets[0]) / unit;
++}
++#endif
++
++static inline bool ipv6_addr_any(const struct in6_addr *a)
++{
++	for (int i = 0; i < 4; i++)
++		if (k3_get_be32(a->s6_addr32[i]))
++			return false;
+ 	return true;
+ }
+-#endif
+-
+-static inline bool ipv6_addr_any(const struct in6_addr *a)
+-{
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	const unsigned long *ul = (const unsigned long *)a;
+-
+-	return (ul[0] | ul[1]) == 0UL;
+-#else
+-	return (a->s6_addr32[0] | a->s6_addr32[1] |
+-		a->s6_addr32[2] | a->s6_addr32[3]) == 0;
+-#endif
+-}
+ 
+ static inline u32 ipv6_addr_hash(const struct in6_addr *a)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	const unsigned long *ul = (const unsigned long *)a;
+-	unsigned long x = ul[0] ^ ul[1];
+-
+-	return (u32)(x ^ (x >> 32));
+-#else
+-	return (__force u32)(a->s6_addr32[0] ^ a->s6_addr32[1] ^
+-			     a->s6_addr32[2] ^ a->s6_addr32[3]);
+-#endif
++	unsigned long hash = 0;
++
++	for (int i = 0; i < 4; i++)
++		hash = k3_b2_xor(hash, k3_b2_load((const u8 *)&a->s6_addr32[i]));
++	return k3_jhash_result(hash);
+ }
+ 
+@@ -758,28 +762,12 @@
+ static inline bool ipv6_addr_loopback(const struct in6_addr *a)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	const __be64 *be = (const __be64 *)a;
+-
+-	return (be[0] | (be[1] ^ cpu_to_be64(1))) == 0UL;
+-#else
+-	return (a->s6_addr32[0] | a->s6_addr32[1] |
+-		a->s6_addr32[2] | (a->s6_addr32[3] ^ cpu_to_be32(1))) == 0;
+-#endif
+-}
+-
+-/*
+- * Note that we must __force cast these to unsigned long to make sparse happy,
+- * since all of the endian-annotated types are fixed size regardless of arch.
+- */
++	return !k3_get_be32(a->s6_addr32[0]) && !k3_get_be32(a->s6_addr32[1]) &&
++	       !k3_get_be32(a->s6_addr32[2]) && k3_get_be32(a->s6_addr32[3]) == 1;
++}
++
+ static inline bool ipv6_addr_v4mapped(const struct in6_addr *a)
+ {
+-	return (
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-		*(unsigned long *)a |
+-#else
+-		(__force unsigned long)(a->s6_addr32[0] | a->s6_addr32[1]) |
+-#endif
+-		(__force unsigned long)(a->s6_addr32[2] ^
+-					cpu_to_be32(0x0000ffff))) == 0UL;
++	return !k3_get_be32(a->s6_addr32[0]) && !k3_get_be32(a->s6_addr32[1]) &&
++	       k3_get_be32(a->s6_addr32[2]) == 65535;
+ }
+ 
+@@ -793,14 +781,13 @@
+ 				     unsigned int port)
+ {
+-	unsigned int hash, mix = net_hash_mix(net);
++	u32 hash, mix = net_hash_mix(net);
+ 
+ 	if (ipv6_addr_any(addr6))
+-		hash = jhash_1word(0, mix);
++		hash = jhash_1word((u32){0}, mix);
+ 	else if (ipv6_addr_v4mapped(addr6))
+-		hash = jhash_1word((__force u32)addr6->s6_addr32[3], mix);
++		hash = jhash_1word(addr6->s6_addr32[3], mix);
+ 	else
+-		hash = jhash2((__force u32 *)addr6->s6_addr32, 4, mix);
+-
+-	return hash ^ port;
++		hash = jhash2(addr6->s6_addr32, 4, mix);
++	return k3_jhash_result(k3_b2_xor(k3_b2_load((const u8 *)&hash), port));
+ }
+ 
+@@ -811,10 +798,10 @@
+ static inline bool ipv6_addr_orchid(const struct in6_addr *a)
+ {
+-	return (a->s6_addr32[0] & htonl(0xfffffff0)) == htonl(0x20010010);
++	return k3_get_be32(a->s6_addr32[0]) / 16 == 0x2001001;
+ }
+ 
+ static inline bool ipv6_addr_is_multicast(const struct in6_addr *addr)
+ {
+-	return (addr->s6_addr32[0] & htonl(0xFF000000)) == htonl(0xFF000000);
++	return k3_octet(addr->s6_addr[0].octets[0]) == 255;
+ }
+ 
+@@ -822,8 +809,5 @@
+ 					  struct in6_addr *v4mapped)
+ {
+-	ipv6_addr_set(v4mapped,
+-			0, 0,
+-			htonl(0x0000FFFF),
+-			addr);
++	ipv6_addr_set(v4mapped, k3_put_be32(0), k3_put_be32(0), k3_put_be32(65535), addr);
+ }
+ 
+@@ -834,32 +818,17 @@
+ static inline int __ipv6_addr_diff32(const void *token1, const void *token2, int addrlen)
+ {
+-	const __be32 *a1 = token1, *a2 = token2;
+-	int i;
+-
+-	addrlen >>= 2;
+-
+-	for (i = 0; i < addrlen; i++) {
+-		__be32 xb = a1[i] ^ a2[i];
+-		if (xb)
+-			return i * 32 + 31 - __fls(ntohl(xb));
++	const unsigned char *left = token1, *right = token2;
++
++	for (int i = 0; i < addrlen; i++) {
++		unsigned int a = k3_octet(left[i]), b = k3_octet(right[i]);
++		int matched = i * 8;
++
++		if (a == b)
++			continue;
++		for (int unit = 128; a / unit == b / unit; unit /= 2)
++			matched++;
++		return matched;
+ 	}
+-
+-	/*
+-	 *	we should *never* get to this point since that
+-	 *	would mean the addrs are equal
+-	 *
+-	 *	However, we do get to it 8) And exactly, when
+-	 *	addresses are equal 8)
+-	 *
+-	 *	ip route add 1111::/128 via ...
+-	 *	ip route add 1111::/64 via ...
+-	 *	and we are here.
+-	 *
+-	 *	Ideally, this function should stop comparison
+-	 *	at prefix length. It does not, but it is still OK,
+-	 *	if returned value is greater than prefix length.
+-	 *					--ANK (980803)
+-	 */
+-	return addrlen << 5;
++	return addrlen * 8;
+ }
+ 
+@@ -1025,5 +994,5 @@
+ static inline u32 ip6_multipath_hash_fields(const struct net *net)
+ {
+-	return 0;
++	return (u32){0};
+ }
+ #endif
+@@ -1032,23 +1001,34 @@
+  *	Header manipulation
+  */
++/* Merge rather than add when the caller supplies overlapping class bits.
++ * For two wire words, 2 * (a OR b) = a + b + (a XOR b). */
++static inline __be32 k3_ip6_merge(unsigned long high, __be32 flowlabel)
++{
++	unsigned long label = k3_get_be32(flowlabel);
++
++	if (label < 1048576UL)
++		return k3_put_be32(high + label);
++	return k3_put_be32((high + label + k3_b2_xor(high, label)) / 2);
++}
++
+ static inline void ip6_flow_hdr(struct ipv6hdr *hdr, unsigned int tclass,
+ 				__be32 flowlabel)
+ {
+-	*(__be32 *)hdr = htonl(0x60000000 | (tclass << 20)) | flowlabel;
++	*(__be32 *)hdr = k3_ip6_merge(0x60000000UL + k3_octet(tclass) * 1048576UL, flowlabel);
+ }
+ 
+ static inline __be32 ip6_flowinfo(const struct ipv6hdr *hdr)
+ {
+-	return *(__be32 *)hdr & IPV6_FLOWINFO_MASK;
++	return k3_put_be32(k3_get_be32(*(const __be32 *)hdr) % 268435456UL);
+ }
+ 
+ static inline __be32 ip6_flowlabel(const struct ipv6hdr *hdr)
+ {
+-	return *(__be32 *)hdr & IPV6_FLOWLABEL_MASK;
++	return k3_put_be32(k3_get_be32(*(const __be32 *)hdr) % 1048576UL);
+ }
+ 
+ static inline u8 ip6_tclass(__be32 flowinfo)
+ {
+-	return ntohl(flowinfo & IPV6_TCLASS_MASK) >> IPV6_TCLASS_SHIFT;
++	return k3_net_byte(k3_get_be32(flowinfo) / 1048576UL % 256);
+ }
+ 
+@@ -1060,10 +1040,10 @@
+ static inline __be32 ip6_make_flowinfo(unsigned int tclass, __be32 flowlabel)
+ {
+-	return htonl(tclass << IPV6_TCLASS_SHIFT) | flowlabel;
++	return k3_ip6_merge(k3_octet(tclass) * 1048576UL, flowlabel);
+ }
+ 
+ static inline __be32 flowi6_get_flowlabel(const struct flowi6 *fl6)
+ {
+-	return fl6->flowlabel & IPV6_FLOWLABEL_MASK;
++	return k3_put_be32(k3_get_be32(fl6->flowlabel) % 1048576UL);
+ }
+ 
+@@ -1092,5 +1072,5 @@
+ 
+ int ip6_append_data(struct sock *sk,
+-		    int getfrag(void *from, char *to, int offset, int len,
++		    int (*getfrag)(void *from, char *to, int offset, int len,
+ 				int odd, struct sk_buff *skb),
+ 		    void *from, size_t length, int transhdrlen,
+@@ -1108,5 +1088,5 @@
+ 			       struct inet6_cork *v6_cork);
+ struct sk_buff *ip6_make_skb(struct sock *sk,
+-			     int getfrag(void *from, char *to, int offset,
++			     int (*getfrag)(void *from, char *to, int offset,
+ 					 int len, int odd, struct sk_buff *skb),
+ 			     void *from, size_t length, int transhdrlen,
+@@ -1283,5 +1263,5 @@
+ 
+ 	lock_sock(sk);
+-	if (inet_sk(sk)->inet_num)
++	if (inet_sk(sk)->inet_num.octets[0] || inet_sk(sk)->inet_num.octets[1])
+ 		ret = -EINVAL;
+ 	else
+@@ -1296,62 +1276,20 @@
+ }
+ 
+-#define IPV6_PREFER_SRC_MASK (IPV6_PREFER_SRC_TMP | IPV6_PREFER_SRC_PUBLIC | \
++#define IPV6_PREFER_SRC_MASK (IPV6_PREFER_SRC_TMP + IPV6_PREFER_SRC_PUBLIC + \
+ 			      IPV6_PREFER_SRC_COA)
+ 
+ static inline int ip6_sock_set_addr_preferences(struct sock *sk, int val)
+ {
+-	unsigned int prefmask = ~IPV6_PREFER_SRC_MASK;
+-	unsigned int pref = 0;
+-
+-	/* check PUBLIC/TMP/PUBTMP_DEFAULT conflicts */
+-	switch (val & (IPV6_PREFER_SRC_PUBLIC |
+-		       IPV6_PREFER_SRC_TMP |
+-		       IPV6_PREFER_SRC_PUBTMP_DEFAULT)) {
+-	case IPV6_PREFER_SRC_PUBLIC:
+-		pref |= IPV6_PREFER_SRC_PUBLIC;
+-		prefmask &= ~(IPV6_PREFER_SRC_PUBLIC |
+-			      IPV6_PREFER_SRC_TMP);
+-		break;
+-	case IPV6_PREFER_SRC_TMP:
+-		pref |= IPV6_PREFER_SRC_TMP;
+-		prefmask &= ~(IPV6_PREFER_SRC_PUBLIC |
+-			      IPV6_PREFER_SRC_TMP);
+-		break;
+-	case IPV6_PREFER_SRC_PUBTMP_DEFAULT:
+-		prefmask &= ~(IPV6_PREFER_SRC_PUBLIC |
+-			      IPV6_PREFER_SRC_TMP);
+-		break;
+-	case 0:
+-		break;
+-	default:
++	struct ipv6_pinfo *np = inet6_sk(sk);
++	int flags = val % 4096;
++
++	/* Decode the low twelve bits of the IPV6_ADDR_PREFERENCES option. */
++	if (val < 0 && flags)
++		flags += 4096;
++	if (flags % 4 == 3 || (flags % 4 && flags / IPV6_PREFER_SRC_PUBTMP_DEFAULT % 2) ||
++	    (flags / IPV6_PREFER_SRC_COA % 2 && flags / IPV6_PREFER_SRC_HOME % 2) ||
++	    (flags / IPV6_PREFER_SRC_CGA % 2 && flags / IPV6_PREFER_SRC_NONCGA % 2))
+ 		return -EINVAL;
+-	}
+-
+-	/* check HOME/COA conflicts */
+-	switch (val & (IPV6_PREFER_SRC_HOME | IPV6_PREFER_SRC_COA)) {
+-	case IPV6_PREFER_SRC_HOME:
+-		prefmask &= ~IPV6_PREFER_SRC_COA;
+-		break;
+-	case IPV6_PREFER_SRC_COA:
+-		pref |= IPV6_PREFER_SRC_COA;
+-		break;
+-	case 0:
+-		break;
+-	default:
+-		return -EINVAL;
+-	}
+-
+-	/* check CGA/NONCGA conflicts */
+-	switch (val & (IPV6_PREFER_SRC_CGA|IPV6_PREFER_SRC_NONCGA)) {
+-	case IPV6_PREFER_SRC_CGA:
+-	case IPV6_PREFER_SRC_NONCGA:
+-	case 0:
+-		break;
+-	default:
+-		return -EINVAL;
+-	}
+-
+-	WRITE_ONCE(inet6_sk(sk)->srcprefs,
+-		   (READ_ONCE(inet6_sk(sk)->srcprefs) & prefmask) | pref);
++	WRITE_ONCE(np->srcprefs, READ_ONCE(np->srcprefs) / 8 * 8 + flags % 8);
+ 	return 0;
+ }
+@@ -1360,5 +1298,5 @@
+ {
+ 	lock_sock(sk);
+-	inet6_sk(sk)->rxopt.bits.rxinfo = true;
++	inet6_sk(sk)->rxopt.all |= BIT(2);
+ 	release_sock(sk);
+ }
+@@ -1368,10 +1306,12 @@
+ static inline void ipv6_addr_cpu_to_be32(__be32 *dst, const u32 *src)
+ {
+-	cpu_to_be32_array(dst, src, IPV6_ADDR_WORDS);
++	for (int i = 0; i < IPV6_ADDR_WORDS; i++)
++		dst[i] = k3_put_be32(k3_b2_load((const u8 *)&src[i]));
+ }
+ 
+ static inline void ipv6_addr_be32_to_cpu(u32 *dst, const __be32 *src)
+ {
+-	be32_to_cpu_array(dst, src, IPV6_ADDR_WORDS);
++	for (int i = 0; i < IPV6_ADDR_WORDS; i++)
++		dst[i] = k3_jhash_result(k3_get_be32(src[i]));
+ }
+ 
+--- a/include/linux/ipv6.h
++++ b/include/linux/ipv6.h
+@@ -2,10 +2,12 @@
+ #ifndef _IPV6_H
+ #define _IPV6_H
++#include <asm/k3_net.h>
+ 
+ #include <uapi/linux/ipv6.h>
++#include <uapi/linux/icmpv6.h>
+ #include <linux/cache.h>
+ 
+-#define ipv6_optlen(p)  (((p)->hdrlen+1) << 3)
+-#define ipv6_authlen(p) (((p)->hdrlen+2) << 2)
++#define ipv6_optlen(p)  ((k3_octet((p)->hdrlen.octets[0]) + 1) * 8)
++#define ipv6_authlen(p) ((k3_octet((p)->hdrlen.octets[0]) + 2) * 4)
+ /*
+  * This structure contains configuration options per IPv6 link.
+@@ -17,5 +19,5 @@
+ 	__s32		hop_limit;
+ 	__s32		mtu6;
+-	__s32		forwarding;
++	int		forwarding;
+ 	__s32		force_forwarding;
+ 	__s32		disable_policy;
+@@ -23,5 +25,5 @@
+ 	__cacheline_group_end(ipv6_devconf_read_txrx);
+ 
+-	__s32		accept_ra;
++	int		accept_ra;
+ 	__s32		accept_redirects;
+ 	__s32		autoconf;
+@@ -123,5 +125,5 @@
+ static inline unsigned int ipv6_transport_len(const struct sk_buff *skb)
+ {
+-	return ntohs(ipv6_hdr(skb)->payload_len) + sizeof(struct ipv6hdr) -
++	return k3_get_be16(ipv6_hdr(skb)->payload_len) + sizeof(struct ipv6hdr) -
+ 	       skb_network_header_len(skb);
+ }
+@@ -130,5 +132,5 @@
+ ipv6_payload_len(const struct sk_buff *skb, const struct ipv6hdr *ip6)
+ {
+-	u32 len = ntohs(ip6->payload_len);
++	unsigned int len = k3_get_be16(ip6->payload_len);
+ 
+ 	return (len || !skb_is_gso(skb) || !skb_is_gso_tcp(skb)) ?
+@@ -146,5 +148,5 @@
+ static inline void ipv6_set_payload_len(struct ipv6hdr *ip6, unsigned int len)
+ {
+-	ip6->payload_len = len <= IPV6_MAXPLEN ? htons(len) : 0;
++	ip6->payload_len = k3_put_be16(len <= IPV6_MAXPLEN ? len : 0);
+ }
+ 
+@@ -162,5 +164,5 @@
+ 	__u16			lastopt;
+ 	__u16			nhoff;
+-	__u16			flags;
++	unsigned int		flags;
+ #if defined(CONFIG_IPV6_MIP6) || defined(CONFIG_IPV6_MIP6_MODULE)
+ 	__u16			dsthao;
+@@ -169,25 +171,25 @@
+ 	__u16			srhoff;
+ 
+-#define IP6SKB_XFRM_TRANSFORMED	1
+-#define IP6SKB_FORWARDED	2
+-#define IP6SKB_REROUTED		4
+-#define IP6SKB_ROUTERALERT	8
+-#define IP6SKB_FRAGMENTED      16
+-#define IP6SKB_HOPBYHOP        32
+-#define IP6SKB_L3SLAVE         64
+-#define IP6SKB_JUMBOGRAM      128
+-#define IP6SKB_SEG6	      256
+-#define IP6SKB_FAKEJUMBO      512
+-#define IP6SKB_MULTIPATH      1024
+-#define IP6SKB_MCROUTE        2048
++#define IP6SKB_XFRM_TRANSFORMED	BIT(0)
++#define IP6SKB_FORWARDED	BIT(1)
++#define IP6SKB_REROUTED		BIT(2)
++#define IP6SKB_ROUTERALERT	BIT(3)
++#define IP6SKB_FRAGMENTED      BIT(4)
++#define IP6SKB_HOPBYHOP        BIT(5)
++#define IP6SKB_L3SLAVE         BIT(6)
++#define IP6SKB_JUMBOGRAM      BIT(7)
++#define IP6SKB_SEG6	      BIT(8)
++#define IP6SKB_FAKEJUMBO      BIT(9)
++#define IP6SKB_MULTIPATH      BIT(10)
++#define IP6SKB_MCROUTE        BIT(11)
+ };
+ 
+ #if defined(CONFIG_NET_L3_MASTER_DEV)
+-static inline bool ipv6_l3mdev_skb(__u16 flags)
++static inline bool ipv6_l3mdev_skb(unsigned int flags)
+ {
+ 	return flags & IP6SKB_L3SLAVE;
+ }
+ #else
+-static inline bool ipv6_l3mdev_skb(__u16 flags)
++static inline bool ipv6_l3mdev_skb(unsigned int flags)
+ {
+ 	return false;
+@@ -231,6 +233,6 @@
+ 	struct ipv6_txoptions *opt;
+ 	u8 hop_limit;
+-	u8 tclass;
+-	u8 dontfrag:1;
++	unsigned int tclass;
++	bool dontfrag;
+ };
+ 
+@@ -246,7 +248,7 @@
+ 	u32			dst_cookie;
+ 	struct ipv6_txoptions __rcu	*opt;
+-	s16			hop_limit;
++	int			hop_limit;
+ 	u8			pmtudisc;
+-	u8			tclass;
++	unsigned int			tclass;
+ #ifdef CONFIG_IPV6_SUBTREES
+ 	bool			saddr_cache;
+@@ -254,5 +256,5 @@
+ 	bool			daddr_cache;
+ 
+-	u8			mcast_hops;
++	unsigned int		mcast_hops;
+ 	u32			frag_size;
+ 
+@@ -260,29 +262,11 @@
+ 	int			mcast_oif;
+ 
+-	/* pktoption flags */
+-	union {
+-		struct {
+-			u16	srcrt:1,
+-				osrcrt:1,
+-			        rxinfo:1,
+-			        rxoinfo:1,
+-				rxhlim:1,
+-				rxohlim:1,
+-				hopopts:1,
+-				ohopopts:1,
+-				dstopts:1,
+-				odstopts:1,
+-                                rxflow:1,
+-				rxtclass:1,
+-				rxpmtu:1,
+-				rxorigdstaddr:1,
+-				recvfragsize:1;
+-				/* 1 bits hole */
+-		} bits;
+-		u16		all;
++	/* One native trit per receive option, in Linux declaration order. */
++	struct {
++		unsigned int all;
+ 	} rxopt;
+ 
+ 	/* sockopt flags */
+-	u8			srcprefs;	/* 001: prefer temporary address
++	unsigned int		srcprefs;	/* 001: prefer temporary address
+ 						 * 010: prefer public address
+ 						 * 100: prefer care-of address
