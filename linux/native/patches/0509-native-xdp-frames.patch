@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/xdp.h
++++ b/include/net/xdp.h
+@@ -54,6 +54,6 @@
+ 
+ struct xdp_mem_info {
+-	u32 type; /* enum xdp_mem_type, but known size type */
+-	u32 id;
++	enum xdp_mem_type type;
++	unsigned int id;
+ };
+ 
+@@ -62,8 +62,8 @@
+ struct xdp_rxq_info {
+ 	struct net_device *dev;
+-	u32 queue_index;
+-	u32 reg_state;
++	unsigned int queue_index;
++	unsigned int reg_state;
+ 	struct xdp_mem_info mem;
+-	u32 frag_size;
++	unsigned int frag_size;
+ } ____cacheline_aligned; /* perf critical, avoid false-sharing */
+ 
+@@ -92,17 +92,7 @@
+ 	struct xdp_txq_info *txq;
+ 
+-	union {
+-		struct {
+-			/* frame size to deduce data_hard_end/tailroom */
+-			u32 frame_sz;
+-			/* supported values defined in xdp_buff_flags */
+-			u32 flags;
+-		};
+-
+-#ifdef __LITTLE_ENDIAN
+-		/* Used to micro-optimize xdp_init_buff(), don't use directly */
+-		u64 frame_sz_flags_init;
+-#endif
+-	};
++	/* Separate native counts and flag trits, independent of byte order. */
++	unsigned int frame_sz;
++	unsigned int flags;
+ };
+ 
+@@ -124,5 +114,5 @@
+ static __always_inline void xdp_buff_clear_frags_flag(struct xdp_buff *xdp)
+ {
+-	xdp->flags &= ~XDP_FLAGS_HAS_FRAGS;
++	xdp->flags -= xdp->flags & XDP_FLAGS_HAS_FRAGS;
+ }
+ 
+@@ -137,5 +127,5 @@
+ }
+ 
+-static __always_inline u32 xdp_buff_get_skb_flags(const struct xdp_buff *xdp)
++static __always_inline unsigned int xdp_buff_get_skb_flags(const struct xdp_buff *xdp)
+ {
+ 	return xdp->flags;
+@@ -144,23 +134,14 @@
+ static __always_inline void xdp_buff_clear_frag_pfmemalloc(struct xdp_buff *xdp)
+ {
+-	xdp->flags &= ~XDP_FLAGS_FRAGS_PF_MEMALLOC;
++	xdp->flags -= xdp->flags & XDP_FLAGS_FRAGS_PF_MEMALLOC;
+ }
+ 
+ static __always_inline void
+-xdp_init_buff(struct xdp_buff *xdp, u32 frame_sz, struct xdp_rxq_info *rxq)
++xdp_init_buff(struct xdp_buff *xdp, unsigned int frame_sz, struct xdp_rxq_info *rxq)
+ {
+ 	xdp->rxq = rxq;
+ 
+-#ifdef __LITTLE_ENDIAN
+-	/*
+-	 * Force the compilers to initialize ::flags and assign ::frame_sz with
+-	 * one write on 64-bit LE architectures as they're often unable to do
+-	 * it themselves.
+-	 */
+-	xdp->frame_sz_flags_init = frame_sz;
+-#else
+ 	xdp->frame_sz = frame_sz;
+ 	xdp->flags = 0;
+-#endif
+ }
+ 
+@@ -230,10 +211,10 @@
+  */
+ static inline bool __xdp_buff_add_frag(struct xdp_buff *xdp, netmem_ref netmem,
+-				       u32 offset, u32 size, u32 truesize,
++				       unsigned int offset, unsigned int size, unsigned int truesize,
+ 				       bool try_coalesce)
+ {
+ 	struct skb_shared_info *sinfo = xdp_get_shared_info_from_buff(xdp);
+ 	skb_frag_t *prev;
+-	u32 nr_frags;
++	unsigned int nr_frags;
+ 
+ 	if (!xdp_buff_has_frags(xdp)) {
+@@ -284,5 +265,5 @@
+  */
+ static inline bool xdp_buff_add_frag(struct xdp_buff *xdp, netmem_ref netmem,
+-				     u32 offset, u32 size, u32 truesize)
++				     unsigned int offset, unsigned int size, unsigned int truesize)
+ {
+ 	if (!__xdp_buff_add_frag(xdp, netmem, offset, size, truesize, true))
+@@ -299,14 +280,14 @@
+ struct xdp_frame {
+ 	void *data;
+-	u32 len;
+-	u32 headroom;
+-	u32 metasize; /* uses lower 8-bits */
++	unsigned int len;
++	unsigned int headroom;
++	unsigned int metasize;
+ 	/* Lifetime of xdp_rxq_info is limited to NAPI/enqueue time,
+ 	 * while mem_type is valid on remote CPU.
+ 	 */
+-	enum xdp_mem_type mem_type:32;
++	enum xdp_mem_type mem_type;
+ 	struct net_device *dev_rx; /* used by cpumap */
+-	u32 frame_sz;
+-	u32 flags; /* supported values defined in xdp_buff_flags */
++	unsigned int frame_sz;
++	unsigned int flags; /* supported values defined in xdp_buff_flags */
+ };
+ 
+@@ -316,5 +297,5 @@
+ }
+ 
+-static __always_inline u32
++static __always_inline unsigned int
+ xdp_frame_get_skb_flags(const struct xdp_frame *frame)
+ {
+@@ -356,7 +337,7 @@
+ 
+ static inline void
+-xdp_update_skb_frags_info(struct sk_buff *skb, u8 nr_frags,
++xdp_update_skb_frags_info(struct sk_buff *skb, unsigned int nr_frags,
+ 			  unsigned int size, unsigned int truesize,
+-			  u32 xdp_flags)
++			  unsigned int xdp_flags)
+ {
+ 	struct skb_shared_info *sinfo = skb_shinfo(skb);
+@@ -484,9 +465,9 @@
+ 
+ int __xdp_rxq_info_reg(struct xdp_rxq_info *xdp_rxq,
+-		       struct net_device *dev, u32 queue_index,
+-		       unsigned int napi_id, u32 frag_size);
++		       struct net_device *dev, unsigned int queue_index,
++		       unsigned int napi_id, unsigned int frag_size);
+ static inline int
+ xdp_rxq_info_reg(struct xdp_rxq_info *xdp_rxq,
+-		 struct net_device *dev, u32 queue_index,
++		 struct net_device *dev, unsigned int queue_index,
+ 		 unsigned int napi_id)
+ {
+@@ -553,10 +534,6 @@
+ static inline bool xdp_metalen_invalid(unsigned long metalen)
+ {
+-	unsigned long meta_max;
+-
+-	meta_max = type_max(typeof_member(struct skb_shared_info, meta_len));
+-	BUILD_BUG_ON(!__builtin_constant_p(meta_max));
+-
+-	return !IS_ALIGNED(metalen, sizeof(u32)) || metalen > meta_max;
++	/* XDP metadata is exchanged in complete four-octet units. */
++	return metalen % sizeof(u32) || metalen > 255;
+ }
+ 
+@@ -668,5 +645,5 @@
+ void xdp_features_clear_redirect_target_locked(struct net_device *dev);
+ #else
+-static inline u32 bpf_xdp_metadata_kfunc_id(int id) { return 0; }
++static inline u32 bpf_xdp_metadata_kfunc_id(int id) { return (u32){ 0 }; }
+ static inline bool bpf_dev_bound_kfunc_id(u32 btf_id) { return false; }
+ 
+@@ -689,8 +666,8 @@
+ static inline void xdp_clear_features_flag(struct net_device *dev)
+ {
+-	xdp_set_features_flag(dev, 0);
+-}
+-
+-static __always_inline u32 bpf_prog_run_xdp(const struct bpf_prog *prog,
++	xdp_set_features_flag(dev, (xdp_features_t){ 0 });
++}
++
++static __always_inline unsigned int bpf_prog_run_xdp(const struct bpf_prog *prog,
+ 					    struct xdp_buff *xdp)
+ {
+@@ -699,5 +676,5 @@
+ 	 * for accessing map entries.
+ 	 */
+-	u32 act = __bpf_prog_run(prog, xdp, BPF_DISPATCHER_FUNC(xdp));
++	unsigned int act = __bpf_prog_run(prog, xdp, BPF_DISPATCHER_FUNC(xdp));
+ 
+ 	if (static_branch_unlikely(&bpf_master_redirect_enabled_key)) {
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -652,6 +652,6 @@
+ 	union {
+ 		struct {
+-			u32		xdp_frags_size;
+-			u32		xdp_frags_truesize;
++			unsigned int		xdp_frags_size;
++			unsigned int		xdp_frags_truesize;
+ 		};
+ 
+--- a/include/linux/filter.h
++++ b/include/linux/filter.h
+@@ -1071,5 +1071,5 @@
+ DECLARE_STATIC_KEY_FALSE(bpf_master_redirect_enabled_key);
+ 
+-u32 xdp_master_redirect(struct xdp_buff *xdp);
++unsigned int xdp_master_redirect(struct xdp_buff *xdp);
+ 
+ void bpf_prog_change_xdp(struct bpf_prog *prev_prog, struct bpf_prog *prog);
+--- a/net/core/dev.h
++++ b/net/core/dev.h
+@@ -158,5 +158,5 @@
+ 		dev->flags |= IFF_UP;
+ 	else
+-		dev->flags &= ~IFF_UP;
++		dev->flags -= dev->flags & IFF_UP;
+ 
+ 	if (!netdev_need_ops_lock(dev))
+--- a/include/net/page_pool/types.h
++++ b/include/net/page_pool/types.h
+@@ -155,5 +155,5 @@
+  * any good.
+  */
+-#define PAGE_POOL_FRAG_GROUP_ALIGN	(4 * sizeof(long))
++#define PAGE_POOL_FRAG_GROUP_ALIGN	SMP_CACHE_BYTES
+ 
+ struct memory_provider_ops;
+@@ -171,10 +171,10 @@
+ 	u32 pages_state_hold_cnt;
+ 
+-	bool has_init_callback:1;	/* slow::init_callback is set */
+-	bool dma_map:1;			/* Perform DMA mapping */
+-	bool dma_sync:1;		/* Perform DMA sync for device */
+-	bool dma_sync_for_cpu:1;	/* Perform DMA sync for cpu */
++	bool has_init_callback;	/* slow::init_callback is set */
++	bool dma_map;			/* Perform DMA mapping */
++	bool dma_sync;		/* Perform DMA sync for device */
++	bool dma_sync_for_cpu;	/* Perform DMA sync for cpu */
+ #ifdef CONFIG_PAGE_POOL_STATS
+-	bool system:1;			/* This is a global percpu pool */
++	bool system;			/* This is a global percpu pool */
+ #endif
+ 
+@@ -273,5 +273,5 @@
+ void page_pool_use_xdp_mem(struct page_pool *pool, void (*disconnect)(void *),
+ 			   const struct xdp_mem_info *mem);
+-void page_pool_put_netmem_bulk(netmem_ref *data, u32 count);
++void page_pool_put_netmem_bulk(netmem_ref *data, unsigned int count);
+ #else
+ static inline void page_pool_destroy(struct page_pool *pool)
+@@ -285,5 +285,5 @@
+ }
+ 
+-static inline void page_pool_put_netmem_bulk(netmem_ref *data, u32 count)
++static inline void page_pool_put_netmem_bulk(netmem_ref *data, unsigned int count)
+ {
+ }
+--- a/net/core/filter.c
++++ b/net/core/filter.c
+@@ -4504,5 +4504,5 @@
+ EXPORT_SYMBOL_GPL(bpf_master_redirect_enabled_key);
+ 
+-u32 xdp_master_redirect(struct xdp_buff *xdp)
++unsigned int xdp_master_redirect(struct xdp_buff *xdp)
+ {
+ 	struct bpf_redirect_info *ri = bpf_net_ctx_get_ri();
+--- a/net/core/xdp.c
++++ b/net/core/xdp.c
+@@ -166,6 +166,6 @@
+ /* Returns 0 on success, negative on failure */
+ int __xdp_rxq_info_reg(struct xdp_rxq_info *xdp_rxq,
+-		       struct net_device *dev, u32 queue_index,
+-		       unsigned int napi_id, u32 frag_size)
++		       struct net_device *dev, unsigned int queue_index,
++		       unsigned int napi_id, unsigned int frag_size)
+ {
+ 	if (!dev) {

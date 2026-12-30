@@ -192,6 +192,7 @@ def main():
                 '0506-native-record-fields.patch',
                 '0507-native-virtio-octets.patch',
                 '0508-native-sha2-octets.patch',
+                '0509-native-xdp-frames.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
