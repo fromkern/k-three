@@ -204,6 +204,7 @@ def main():
                 '0516-native-datagram.patch',
                 '0517-native-nlattr.patch',
                 '0518-native-dim.patch',
+                '0519-native-mac-pton.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

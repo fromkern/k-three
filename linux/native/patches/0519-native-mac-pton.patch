@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/net_utils.c
++++ b/lib/net_utils.c
+@@ -2,5 +2,4 @@
+ #include <linux/string.h>
+ #include <linux/if_ether.h>
+-#include <linux/ctype.h>
+ #include <linux/export.h>
+ #include <linux/hex.h>
+@@ -8,19 +7,24 @@
+ bool mac_pton(const char *s, u8 *mac)
+ {
++	u8 parsed[ETH_ALEN];
+ 	int i;
+ 
+-	if (strnlen(s, MAC_ADDR_STR_LEN) < MAC_ADDR_STR_LEN)
+-		return false;
++	/* Do not advance past a short string or publish a partial address.
++	 * Hex digits describe wire octets, not native shift positions. */
++	for (i = 0; i < ETH_ALEN; i++) {
++		int hi = hex_to_bin(*s++);
++		int lo;
+ 
+-	/* Don't dirty result unless string is valid MAC. */
+-	for (i = 0; i < ETH_ALEN; i++) {
+-		if (!isxdigit(s[i * 3]) || !isxdigit(s[i * 3 + 1]))
++		if (hi < 0)
+ 			return false;
+-		if (i != ETH_ALEN - 1 && s[i * 3 + 2] != ':')
++		lo = hex_to_bin(*s++);
++		if (lo < 0)
+ 			return false;
++		if (i != ETH_ALEN - 1 && *s++ != ':')
++			return false;
++		parsed[i].octets[0] = hi * 16 + lo;
+ 	}
+-	for (i = 0; i < ETH_ALEN; i++) {
+-		mac[i] = (hex_to_bin(s[i * 3]) << 4) | hex_to_bin(s[i * 3 + 1]);
+-	}
++	for (i = 0; i < ETH_ALEN; i++)
++		mac[i] = parsed[i];
+ 	return true;
+ }

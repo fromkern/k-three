@@ -73,7 +73,7 @@ def build(work):
                  "k3-net-udp", "k3-net-ping", "k3-net-fields", "k3-net-sha2", "k3-net-xdp",
                  "k3-net-inet", "k3-net-ecn",
                  "k3-net-selectors", "k3-net-sockflags", "k3-net-fixup", "k3-net-icmp",
-                 "k3-net-datagram", "k3-net-nla", "k3-net-dim"):
+                 "k3-net-datagram", "k3-net-nla", "k3-net-dim", "k3-net-mac"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -83,6 +83,7 @@ def build(work):
                     "net/socket.o", "net/core/datagram.o",
                     "net/ipv4/ip_input.o", "net/ipv4/icmp.o",
                     "lib/dim/dim.o", "lib/dim/net_dim.o", "lib/dim/rdma_dim.o",
+                    "lib/net_utils.o", "lib/hex_tables.o",
                     "lib/nlattr.o", "lib/kobject_uevent.o", "lib/crypto/sha256.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
@@ -248,6 +249,8 @@ if __name__ == "__main__":
         execute([objects["k3-net-nla"]], tmp, "k3_net_nla", {})
         execute([objects["k3-net-dim"], objects["dim"], objects["math54"], objects["div54"]],
                 tmp, "k3_net_dim", {})
+        execute([objects["k3-net-mac"], objects["net_utils"], objects["hex_tables"]],
+                tmp, "k3_net_mac", {})
         execute([objects["k3-net-inet"], objects["alloc_math"], objects["bitops"], *atomic],
                 tmp, "k3_net_inet", {})
         execute([objects["k3-net-ecn"], objects["checksum"], objects["wire_bits"]],
