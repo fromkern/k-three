@@ -72,14 +72,15 @@ def build(work):
                  "k3-net-discovery", "k3-net-route", "k3-net-ipv4", "k3-net-buckets",
                  "k3-net-udp", "k3-net-ping", "k3-net-fields", "k3-net-sha2", "k3-net-xdp",
                  "k3-net-inet", "k3-net-ecn",
-                 "k3-net-selectors", "k3-net-sockflags", "k3-net-fixup", "k3-net-icmp"):
+                 "k3-net-selectors", "k3-net-sockflags", "k3-net-fixup", "k3-net-icmp",
+                 "k3-net-datagram"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
     objects.extend(["drivers/net/loopback.o", "net/ipv4/protocol.o", "net/ipv4/ping.o",
-                    "net/socket.o",
+                    "net/socket.o", "net/core/datagram.o",
                     "net/ipv4/ip_input.o", "net/ipv4/icmp.o",
                     "lib/kobject_uevent.o", "lib/crypto/sha256.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
@@ -166,6 +167,12 @@ def check_network_objects(objects):
                 ("REL17", "fn_icmp_reply"), ("REL17", "fn_icmp_push_reply"),
                 ("REL17", "fn_ip_append_data"), ("REL17", "fn_ip_push_pending_frames"),
                 ("REL17", "fn_k3_get_random_below")))
+    check_path("datagram", ("fn_skb_recv_datagram", "fn___skb_try_recv_datagram",
+                            "fn_skb_copy_datagram_iter", "fn_skb_copy_and_csum_datagram_msg",
+                            "fn_datagram_poll_queue"),
+               (("REL17", "fn_schedule_timeout"), ("REL17", "fn_iov_iter_revert"),
+                ("ABS27", "fn_copy_to_user_iter_csum"), ("ABS27", "fn_memcpy_to_iter_csum"),
+                ("REL17", "fn_csum_partial"), ("REL17", "fn___skb_datagram_iter")))
 
 
 def execute(objects, tmp, test, packets, *, vm_args=()):
@@ -227,6 +234,7 @@ if __name__ == "__main__":
         execute([objects["k3-net-sockflags"], objects["wire_bits"]], tmp, "k3_net_sockflags", {})
         execute([objects["k3-net-fixup"]], tmp, "k3_net_fixup", {})
         execute([objects["k3-net-icmp"]], tmp, "k3_net_icmp", {})
+        execute([objects["k3-net-datagram"]], tmp, "k3_net_datagram", {})
         execute([objects["k3-net-inet"], objects["alloc_math"], *atomic], tmp, "k3_net_inet", {})
         execute([objects["k3-net-ecn"], objects["checksum"], objects["wire_bits"]],
                 tmp, "k3_net_ecn", {})

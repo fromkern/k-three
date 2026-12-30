@@ -201,6 +201,7 @@ def main():
                 '0513-native-socket-flags.patch',
                 '0514-native-bpf-relocations.patch',
                 '0515-native-icmpv4.patch',
+                '0516-native-datagram.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
