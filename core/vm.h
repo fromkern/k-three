@@ -1,10 +1,11 @@
 #ifndef K3_VM_H
 #define K3_VM_H
 
+#include "isa.h"
 #include "memory.h"
 #include <signal.h>
 
-#define K3_VM_REGISTER_COUNT 8
+#define K3_VM_REGISTER_COUNT K3_ISA_REGISTER_COUNT
 /* Bootstrap image/tool buffer size only; never an architectural address limit. */
 #define K3_VM_MEMORY_WORDS 6561
 #define K3_VM_MEMORY_TRYTES (K3_VM_MEMORY_WORDS * K3_TRYTES_PER_WORD)

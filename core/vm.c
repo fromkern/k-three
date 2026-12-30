@@ -9,10 +9,6 @@
 #include <string.h>
 #include "isa.h"
 
-#define K3_USES_A 0x1u
-#define K3_USES_B 0x2u
-#define K3_USES_C 0x4u
-
 static bool translate(const k3_vm *vm, k3_addr address, unsigned access,
                       bool ram_only, k3_addr *pa, k3_page_fault *fault);
 
@@ -102,67 +98,6 @@ static void notify_stop(const k3_vm *vm)
     }
 }
 
-static unsigned required_fields(unsigned opcode)
-{
-    switch (opcode) {
-    case K3_OP_MOV:
-    case K3_OP_NEG:
-    case K3_OP_LOAD:
-    case K3_OP_STORE:
-    case K3_OP_LDT:
-    case K3_OP_STT:
-        return K3_USES_A | K3_USES_B;
-
-    case K3_OP_ADD:
-    case K3_OP_SUB:
-    case K3_OP_MUL:
-    case K3_OP_CMP:
-    case K3_OP_SHL:
-    case K3_OP_SHR:
-        return K3_USES_A | K3_USES_B | K3_USES_C;
-
-    case K3_OP_LDI:
-    case K3_OP_ADDI:
-    case K3_OP_SUBI:
-    case K3_OP_SHLI:
-    case K3_OP_SHRI:
-    case K3_OP_CMPI:
-    case K3_OP_LI:
-    case K3_OP_JMP:
-    case K3_OP_BRZ:
-    case K3_OP_BRNZ:
-    case K3_OP_BRN:
-    case K3_OP_BRP:
-    case K3_OP_SETVEC:
-        return K3_USES_A;
-
-    case K3_OP_NOP:
-    case K3_OP_HALT:
-    case K3_OP_TRAP:
-    case K3_OP_ERET:
-        return 0;
-
-    default:
-        return 0;
-    }
-}
-
-static bool fields_valid(unsigned opcode, unsigned a, unsigned b, unsigned c)
-{
-    unsigned required = required_fields(opcode);
-
-    if ((required & K3_USES_A) != 0 && a >= K3_VM_REGISTER_COUNT) {
-        return false;
-    }
-    if ((required & K3_USES_B) != 0 && b >= K3_VM_REGISTER_COUNT) {
-        return false;
-    }
-    if ((required & K3_USES_C) != 0 && c >= K3_VM_REGISTER_COUNT) {
-        return false;
-    }
-    return true;
-}
-
 static bool branch_taken(unsigned opcode, int64_t value)
 {
     switch (opcode) {
@@ -183,7 +118,7 @@ static bool decode_instruction(const bt_word *ins, k3_isa_insn *in)
 {
     if (!bt_valid(ins->t, K3_TRITS)) return false;
     k3_isa_decode(ins, in);
-    return k3_isa_known(in->opcode) && fields_valid(in->opcode, in->a, in->b, in->c);
+    return k3_isa_valid(in);
 }
 
 static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
@@ -341,8 +276,6 @@ static k3_vm_status execute_instruction(k3_vm *vm, const bt_word *ins,
     case K3_OP_LDT:
     case K3_OP_STT: {
         k3_addr address;
-        if (in.imm < 0 || in.imm > 3)
-            return set_trap(vm, K3_TRAP_ILLEGAL, 0, pc);
         if (!k3_address_from_value(word_value(&vm->regs[in.b]), &address))
             return set_trap(vm, K3_TRAP_MEMORY, 0, pc);
         /* imm=0: legacy linear tryte pointer; imm=1..3: word pointer + slot. */

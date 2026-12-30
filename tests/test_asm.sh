@@ -72,6 +72,35 @@ encode isa_add 'ADD r3, r1, r2' 'ADD r3, r1, r2  t=[00---00-+-00000000000000000]
 encode isa_ldi 'LDI r1, #6' 'LDI r1, #6  t=[-0--0-00000-+00000000000000]'
 encode isa_brnz 'BRNZ r1, #-2' 'BRNZ r1, -2  t=[0-+-0-0000+-000000000000000]'
 
+# Raw words bypass assembler checks. With A=B=C=4, the word is op-40 +
+# imm*3^10. Setting A, B or C to 8 adds 4*3^4, 4*3^6 or 4*3^8.
+encode illegal_mov_a '.word 286' 'ILLEGAL op=2'
+encode illegal_mov_b '.word 2878' 'ILLEGAL op=2'
+encode illegal_add_c '.word 26208' 'ILLEGAL op=4'
+encode illegal_ldt_imm '.word 236183' 'ILLEGAL op=27'
+encode illegal_stt_imm '.word -59061' 'ILLEGAL op=28'
+encode unused_mov_c '.word 26206' 'MOV r4, r4'
+encode reserved_opcode '.word -11' 'RESERVED op=29'
+encode linear_ldt 'ldt r4, [r4]' 'LDT r4, [r4]  t='
+encode last_stt_slot 'stt r4, [r4], #2' 'STT r4, [r4], #2'
+
+# An illegal LI (A=8) must not hide the following branch. An illegal
+# BRZ (A=8) must not create a label at the next word.
+encode illegal_li '.word 307
+brz r0, target
+target: .word 302
+halt' '0000: ILLEGAL op=23'
+out=$("$K3DIS" -l "$TMP/illegal_li.k3")
+if [ "$out" = '0000: ILLEGAL op=23
+0001: BRZ r0, 0
+L0002:
+0002: ILLEGAL op=18
+0003: HALT' ]; then
+    ok
+else
+    bad illegal_labels "unexpected disassembly: $out"
+fi
+
 # A '#' immediate must not be treated as a comment (regression test).
 encode hash_immediate 'addi r0, #-1' 'ADDI r0, #-1'
 encode hash_line_comment '# whole line comment

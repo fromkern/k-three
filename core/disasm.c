@@ -14,6 +14,11 @@ size_t k3_disasm_format(const bt_word *words, size_t count, size_t index,
     }
 
     k3_isa_decode(&words[index], &in);
+    if (!k3_isa_valid(&in)) {
+        const char *kind = k3_isa_known(in.opcode) ? "ILLEGAL" : "RESERVED";
+        snprintf(buf, cap, "%s op=%u", kind, in.opcode);
+        return 1;
+    }
 
     switch (in.opcode) {
     case K3_OP_NOP:
@@ -68,12 +73,12 @@ size_t k3_disasm_format(const bt_word *words, size_t count, size_t index,
         snprintf(buf, cap, "STORE r%u, [r%u]", in.a, in.b);
         return 1;
     case K3_OP_LDT:
-        if (in.imm >= 1 && in.imm <= 3)
+        if (in.imm != 0)
             snprintf(buf, cap, "LDT r%u, [r%u], #%lld", in.a, in.b, (long long)(in.imm - 1));
         else snprintf(buf, cap, "LDT r%u, [r%u]", in.a, in.b);
         return 1;
     case K3_OP_STT:
-        if (in.imm >= 1 && in.imm <= 3)
+        if (in.imm != 0)
             snprintf(buf, cap, "STT r%u, [r%u], #%lld", in.a, in.b, (long long)(in.imm - 1));
         else snprintf(buf, cap, "STT r%u, [r%u]", in.a, in.b);
         return 1;
@@ -118,7 +123,6 @@ size_t k3_disasm_format(const bt_word *words, size_t count, size_t index,
         return used;
     }
     default:
-        snprintf(buf, cap, "RESERVED op=%u", in.opcode);
-        return 1;
+        return 0;
     }
 }
