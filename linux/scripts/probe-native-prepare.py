@@ -140,6 +140,12 @@ def main():
                 '0457-native-neighbour-lookup.patch',
                 '0458-native-route-metrics.patch',
                 '0459-native-fib-ports.patch',
+                '0460-native-bpf-uapi.patch',
+                '0461-native-sha2-initial-words.patch',
+                '0462-native-bpf-pointers.patch',
+                '0463-native-btf-fields.patch',
+                '0464-native-bpf-stream-limit.patch',
+                '0465-native-rqspinlock-word.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

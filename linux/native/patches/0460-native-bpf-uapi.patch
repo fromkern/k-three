@@ -1,0 +1,811 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/bpf_common.h
++++ b/include/uapi/linux/bpf_common.h
+@@ -4,5 +4,5 @@
+ 
+ /* Instruction classes */
+-#define BPF_CLASS(code) ((code) & 0x07)
++#define BPF_CLASS(code) ((code) % 8)
+ #define		BPF_LD		0x00
+ #define		BPF_LDX		0x01
+@@ -15,10 +15,10 @@
+ 
+ /* ld/ldx fields */
+-#define BPF_SIZE(code)  ((code) & 0x18)
++#define BPF_SIZE(code)  ((code) / 8 % 4 * 8)
+ #define		BPF_W		0x00 /* 32-bit */
+ #define		BPF_H		0x08 /* 16-bit */
+ #define		BPF_B		0x10 /*  8-bit */
+ /* eBPF		BPF_DW		0x18    64-bit */
+-#define BPF_MODE(code)  ((code) & 0xe0)
++#define BPF_MODE(code)  ((code) / 32 % 8 * 32)
+ #define		BPF_IMM		0x00
+ #define		BPF_ABS		0x20
+@@ -29,5 +29,5 @@
+ 
+ /* alu/jmp fields */
+-#define BPF_OP(code)    ((code) & 0xf0)
++#define BPF_OP(code)    ((code) / 16 % 16 * 16)
+ #define		BPF_ADD		0x00
+ #define		BPF_SUB		0x10
+@@ -47,5 +47,5 @@
+ #define		BPF_JGE		0x30
+ #define		BPF_JSET        0x40
+-#define BPF_SRC(code)   ((code) & 0x08)
++#define BPF_SRC(code)   ((code) / 8 % 2 * 8)
+ #define		BPF_K		0x00
+ #define		BPF_X		0x08
+--- a/include/uapi/linux/bpf.h
++++ b/include/uapi/linux/bpf.h
+@@ -11,4 +11,8 @@
+ #include <linux/types.h>
+ #include <linux/bpf_common.h>
++
++/* This K3 profile uses cell-aligned structures. BPF instruction encodings
++ * and flag numbers retain their external octet values. */
++
+ 
+ /* Extended instruction set based on top of classic BPF */
+@@ -49,6 +53,6 @@
+ /* atomic op type fields (stored in immediate) */
+ #define BPF_FETCH	0x01	/* not an opcode on its own, used to build others */
+-#define BPF_XCHG	(0xe0 | BPF_FETCH)	/* atomic exchange */
+-#define BPF_CMPXCHG	(0xf0 | BPF_FETCH)	/* atomic compare-and-write */
++#define BPF_XCHG	(0xe0 + BPF_FETCH)	/* atomic exchange */
++#define BPF_CMPXCHG	(0xf0 + BPF_FETCH)	/* atomic compare-and-write */
+ 
+ #define BPF_LOAD_ACQ	0x100	/* load-acquire */
+@@ -80,6 +84,5 @@
+ struct bpf_insn {
+ 	__u8	code;		/* opcode */
+-	__u8	dst_reg:4;	/* dest register */
+-	__u8	src_reg:4;	/* source register */
++	__u8	regs;		/* destination low nibble, source high */
+ 	__s16	off;		/* signed offset */
+ 	__s32	imm;		/* signed immediate constant */
+@@ -92,5 +95,5 @@
+ struct bpf_lpm_trie_key {
+ 	__u32	prefixlen;	/* up to 32 for AF_INET, 128 for AF_INET6 */
+-	__u8	data[0];	/* Arbitrary size */
++	__u8	data[];	/* Arbitrary size */
+ };
+ 
+@@ -1217,12 +1220,12 @@
+  * earlier programs.
+  */
+-#define BPF_F_ALLOW_OVERRIDE	(1U << 0)
+-#define BPF_F_ALLOW_MULTI	(1U << 1)
++#define BPF_F_ALLOW_OVERRIDE	0x1U
++#define BPF_F_ALLOW_MULTI	0x2U
+ /* Generic attachment flags. */
+-#define BPF_F_REPLACE		(1U << 2)
+-#define BPF_F_BEFORE		(1U << 3)
+-#define BPF_F_AFTER		(1U << 4)
+-#define BPF_F_ID		(1U << 5)
+-#define BPF_F_PREORDER		(1U << 6)
++#define BPF_F_REPLACE		0x4U
++#define BPF_F_BEFORE		0x8U
++#define BPF_F_AFTER		0x10U
++#define BPF_F_ID		0x20U
++#define BPF_F_PREORDER		0x40U
+ #define BPF_F_LINK		BPF_F_LINK /* 1 << 13 */
+ 
+@@ -1232,5 +1235,5 @@
+  * and NET_IP_ALIGN defined to 2.
+  */
+-#define BPF_F_STRICT_ALIGNMENT	(1U << 0)
++#define BPF_F_STRICT_ALIGNMENT	0x1U
+ 
+ /* If BPF_F_ANY_ALIGNMENT is used in BPF_PROG_LOAD command, the
+@@ -1246,5 +1249,5 @@
+  * the one we are interested in.
+  */
+-#define BPF_F_ANY_ALIGNMENT	(1U << 1)
++#define BPF_F_ANY_ALIGNMENT	0x2U
+ 
+ /* BPF_F_TEST_RND_HI32 is used in BPF_PROG_LOAD command for testing purpose.
+@@ -1264,8 +1267,8 @@
+  * regress tests to expose bugs.
+  */
+-#define BPF_F_TEST_RND_HI32	(1U << 2)
++#define BPF_F_TEST_RND_HI32	0x4U
+ 
+ /* The verifier internal test flag. Behavior is undefined */
+-#define BPF_F_TEST_STATE_FREQ	(1U << 3)
++#define BPF_F_TEST_STATE_FREQ	0x8U
+ 
+ /* If BPF_F_SLEEPABLE is used in BPF_PROG_LOAD command, the verifier will
+@@ -1275,18 +1278,18 @@
+  * bpf_copy_from_user().
+  */
+-#define BPF_F_SLEEPABLE		(1U << 4)
++#define BPF_F_SLEEPABLE		0x10U
+ 
+ /* If BPF_F_XDP_HAS_FRAGS is used in BPF_PROG_LOAD command, the loaded program
+  * fully support xdp frags.
+  */
+-#define BPF_F_XDP_HAS_FRAGS	(1U << 5)
++#define BPF_F_XDP_HAS_FRAGS	0x20U
+ 
+ /* If BPF_F_XDP_DEV_BOUND_ONLY is used in BPF_PROG_LOAD command, the loaded
+  * program becomes device-bound but can access XDP metadata.
+  */
+-#define BPF_F_XDP_DEV_BOUND_ONLY	(1U << 6)
++#define BPF_F_XDP_DEV_BOUND_ONLY	0x40U
+ 
+ /* The verifier internal test flag. Behavior is undefined */
+-#define BPF_F_TEST_REG_INVARIANTS	(1U << 7)
++#define BPF_F_TEST_REG_INVARIANTS	0x80U
+ 
+ /* link_create.kprobe_multi.flags used in LINK_CREATE command for
+@@ -1294,5 +1297,5 @@
+  */
+ enum {
+-	BPF_F_KPROBE_MULTI_RETURN = (1U << 0)
++	BPF_F_KPROBE_MULTI_RETURN = 0x1U
+ };
+ 
+@@ -1301,5 +1304,5 @@
+  */
+ enum {
+-	BPF_F_UPROBE_MULTI_RETURN = (1U << 0)
++	BPF_F_UPROBE_MULTI_RETURN = 0x1U
+ };
+ 
+@@ -1307,5 +1310,5 @@
+  * BPF_PROG_TYPE_NETFILTER to enable IP packet defragmentation.
+  */
+-#define BPF_F_NETFILTER_IP_DEFRAG (1U << 0)
++#define BPF_F_NETFILTER_IP_DEFRAG 0x1U
+ 
+ /* When BPF ldimm64's insn[0].src_reg != 0 then this can have
+@@ -1377,5 +1380,5 @@
+ /* flags for BPF_MAP_CREATE command */
+ enum {
+-	BPF_F_NO_PREALLOC	= (1U << 0),
++	BPF_F_NO_PREALLOC	= 0x1U,
+ /* Instead of having one common LRU list in the
+  * BPF_MAP_TYPE_LRU_[PERCPU_]HASH map, use a percpu LRU list
+@@ -1384,51 +1387,51 @@
+  * across different LRU lists.
+  */
+-	BPF_F_NO_COMMON_LRU	= (1U << 1),
++	BPF_F_NO_COMMON_LRU	= 0x2U,
+ /* Specify numa node during map creation */
+-	BPF_F_NUMA_NODE		= (1U << 2),
++	BPF_F_NUMA_NODE		= 0x4U,
+ 
+ /* Flags for accessing BPF object from syscall side. */
+-	BPF_F_RDONLY		= (1U << 3),
+-	BPF_F_WRONLY		= (1U << 4),
++	BPF_F_RDONLY		= 0x8U,
++	BPF_F_WRONLY		= 0x10U,
+ 
+ /* Flag for stack_map, store build_id+offset instead of pointer */
+-	BPF_F_STACK_BUILD_ID	= (1U << 5),
++	BPF_F_STACK_BUILD_ID	= 0x20U,
+ 
+ /* Zero-initialize hash function seed. This should only be used for testing. */
+-	BPF_F_ZERO_SEED		= (1U << 6),
++	BPF_F_ZERO_SEED		= 0x40U,
+ 
+ /* Flags for accessing BPF object from program side. */
+-	BPF_F_RDONLY_PROG	= (1U << 7),
+-	BPF_F_WRONLY_PROG	= (1U << 8),
++	BPF_F_RDONLY_PROG	= 0x80U,
++	BPF_F_WRONLY_PROG	= 0x100U,
+ 
+ /* Clone map from listener for newly accepted socket */
+-	BPF_F_CLONE		= (1U << 9),
++	BPF_F_CLONE		= 0x200U,
+ 
+ /* Enable memory-mapping BPF map */
+-	BPF_F_MMAPABLE		= (1U << 10),
++	BPF_F_MMAPABLE		= 0x400U,
+ 
+ /* Share perf_event among processes */
+-	BPF_F_PRESERVE_ELEMS	= (1U << 11),
++	BPF_F_PRESERVE_ELEMS	= 0x800U,
+ 
+ /* Create a map that is suitable to be an inner map with dynamic max entries */
+-	BPF_F_INNER_MAP		= (1U << 12),
++	BPF_F_INNER_MAP		= 0x1000U,
+ 
+ /* Create a map that will be registered/unregesitered by the backed bpf_link */
+-	BPF_F_LINK		= (1U << 13),
++	BPF_F_LINK		= 0x2000U,
+ 
+ /* Get path from provided FD in BPF_OBJ_PIN/BPF_OBJ_GET commands */
+-	BPF_F_PATH_FD		= (1U << 14),
++	BPF_F_PATH_FD		= 0x4000U,
+ 
+ /* Flag for value_type_btf_obj_fd, the fd is available */
+-	BPF_F_VTYPE_BTF_OBJ_FD	= (1U << 15),
++	BPF_F_VTYPE_BTF_OBJ_FD	= 0x8000U,
+ 
+ /* BPF token FD is passed in a corresponding command's token_fd field */
+-	BPF_F_TOKEN_FD          = (1U << 16),
++	BPF_F_TOKEN_FD          = 0x10000U,
+ 
+ /* When user space page faults in bpf_arena send SIGSEGV instead of inserting new page */
+-	BPF_F_SEGV_ON_FAULT	= (1U << 17),
++	BPF_F_SEGV_ON_FAULT	= 0x20000U,
+ 
+ /* Do not translate kernel bpf_arena pointers to user pointers */
+-	BPF_F_NO_USER_CONV	= (1U << 18),
++	BPF_F_NO_USER_CONV	= 0x40000U,
+ };
+ 
+@@ -1439,14 +1442,14 @@
+  * attach_flags with this flag are always returned 0.
+  */
+-#define BPF_F_QUERY_EFFECTIVE	(1U << 0)
++#define BPF_F_QUERY_EFFECTIVE	0x1U
+ 
+ /* Flags for BPF_PROG_TEST_RUN */
+ 
+ /* If set, run the test on the cpu specified by bpf_attr.test.cpu */
+-#define BPF_F_TEST_RUN_ON_CPU	(1U << 0)
++#define BPF_F_TEST_RUN_ON_CPU	0x1U
+ /* If set, XDP frames will be transmitted after processing */
+-#define BPF_F_TEST_XDP_LIVE_FRAMES	(1U << 1)
++#define BPF_F_TEST_XDP_LIVE_FRAMES	0x2U
+ /* If set, apply CHECKSUM_COMPLETE to skb and validate the checksum */
+-#define BPF_F_TEST_SKB_CHECKSUM_COMPLETE	(1U << 2)
++#define BPF_F_TEST_SKB_CHECKSUM_COMPLETE	0x4U
+ 
+ /* type for BPF_ENABLE_STATS */
+@@ -1709,5 +1712,5 @@
+ 			__u32	count;
+ 		};
+-		__u32		:32;
++		__u8 __pad_k3_1[4];
+ 		/* output: per-program attach_flags.
+ 		 * not allowed to be set during effective query.
+@@ -1722,5 +1725,5 @@
+ 		__u64		name;
+ 		__u32		prog_fd;
+-		__u32		:32;
++		__u8 __pad_k3_2[4];
+ 		__aligned_u64	cookie;
+ 	} raw_tracepoint;
+@@ -1891,5 +1894,5 @@
+ 	} prog_stream_read;
+ 
+-} __attribute__((aligned(8)));
++};
+ 
+ /* The description below is an attempt at providing documentation to eBPF
+@@ -6106,6 +6109,6 @@
+ /* BPF_FUNC_skb_store_bytes flags. */
+ enum {
+-	BPF_F_RECOMPUTE_CSUM		= (1ULL << 0),
+-	BPF_F_INVALIDATE_HASH		= (1ULL << 1),
++	BPF_F_RECOMPUTE_CSUM		= 0x1U,
++	BPF_F_INVALIDATE_HASH		= 0x2U,
+ };
+ 
+@@ -6114,42 +6117,42 @@
+  */
+ enum {
+-	BPF_F_HDR_FIELD_MASK		= 0xfULL,
++	BPF_F_HDR_FIELD_MASK		= 0xfUL,
+ };
+ 
+ /* BPF_FUNC_l4_csum_replace flags. */
+ enum {
+-	BPF_F_PSEUDO_HDR		= (1ULL << 4),
+-	BPF_F_MARK_MANGLED_0		= (1ULL << 5),
+-	BPF_F_MARK_ENFORCE		= (1ULL << 6),
+-	BPF_F_IPV6			= (1ULL << 7),
++	BPF_F_PSEUDO_HDR		= 0x10U,
++	BPF_F_MARK_MANGLED_0		= 0x20U,
++	BPF_F_MARK_ENFORCE		= 0x40U,
++	BPF_F_IPV6			= 0x80U,
+ };
+ 
+ /* BPF_FUNC_skb_set_tunnel_key and BPF_FUNC_skb_get_tunnel_key flags. */
+ enum {
+-	BPF_F_TUNINFO_IPV6		= (1ULL << 0),
++	BPF_F_TUNINFO_IPV6		= 0x1U,
+ };
+ 
+ /* flags for both BPF_FUNC_get_stackid and BPF_FUNC_get_stack. */
+ enum {
+-	BPF_F_SKIP_FIELD_MASK		= 0xffULL,
+-	BPF_F_USER_STACK		= (1ULL << 8),
++	BPF_F_SKIP_FIELD_MASK		= 0xffUL,
++	BPF_F_USER_STACK		= 0x100U,
+ /* flags used by BPF_FUNC_get_stackid only. */
+-	BPF_F_FAST_STACK_CMP		= (1ULL << 9),
+-	BPF_F_REUSE_STACKID		= (1ULL << 10),
++	BPF_F_FAST_STACK_CMP		= 0x200U,
++	BPF_F_REUSE_STACKID		= 0x400U,
+ /* flags used by BPF_FUNC_get_stack only. */
+-	BPF_F_USER_BUILD_ID		= (1ULL << 11),
++	BPF_F_USER_BUILD_ID		= 0x800U,
+ };
+ 
+ /* BPF_FUNC_skb_set_tunnel_key flags. */
+ enum {
+-	BPF_F_ZERO_CSUM_TX		= (1ULL << 1),
+-	BPF_F_DONT_FRAGMENT		= (1ULL << 2),
+-	BPF_F_SEQ_NUMBER		= (1ULL << 3),
+-	BPF_F_NO_TUNNEL_KEY		= (1ULL << 4),
++	BPF_F_ZERO_CSUM_TX		= 0x2U,
++	BPF_F_DONT_FRAGMENT		= 0x4U,
++	BPF_F_SEQ_NUMBER		= 0x8U,
++	BPF_F_NO_TUNNEL_KEY		= 0x10U,
+ };
+ 
+ /* BPF_FUNC_skb_get_tunnel_key flags. */
+ enum {
+-	BPF_F_TUNINFO_FLAGS		= (1ULL << 4),
++	BPF_F_TUNINFO_FLAGS		= 0x10U,
+ };
+ 
+@@ -6158,8 +6161,8 @@
+  */
+ enum {
+-	BPF_F_INDEX_MASK		= 0xffffffffULL,
++	BPF_F_INDEX_MASK		= 0xffffffffUL,
+ 	BPF_F_CURRENT_CPU		= BPF_F_INDEX_MASK,
+ /* BPF_FUNC_perf_event_output for sk_buff input context. */
+-	BPF_F_CTXLEN_MASK		= (0xfffffULL << 32),
++#define BPF_F_CTXLEN_MASK ((__u64){ .octets = { 0, 0, 0, 0, 255, 255, 15, 0 } })
+ };
+ 
+@@ -6179,13 +6182,13 @@
+ /* BPF_FUNC_skb_adjust_room flags. */
+ enum {
+-	BPF_F_ADJ_ROOM_FIXED_GSO	= (1ULL << 0),
+-	BPF_F_ADJ_ROOM_ENCAP_L3_IPV4	= (1ULL << 1),
+-	BPF_F_ADJ_ROOM_ENCAP_L3_IPV6	= (1ULL << 2),
+-	BPF_F_ADJ_ROOM_ENCAP_L4_GRE	= (1ULL << 3),
+-	BPF_F_ADJ_ROOM_ENCAP_L4_UDP	= (1ULL << 4),
+-	BPF_F_ADJ_ROOM_NO_CSUM_RESET	= (1ULL << 5),
+-	BPF_F_ADJ_ROOM_ENCAP_L2_ETH	= (1ULL << 6),
+-	BPF_F_ADJ_ROOM_DECAP_L3_IPV4	= (1ULL << 7),
+-	BPF_F_ADJ_ROOM_DECAP_L3_IPV6	= (1ULL << 8),
++	BPF_F_ADJ_ROOM_FIXED_GSO	= 0x1U,
++	BPF_F_ADJ_ROOM_ENCAP_L3_IPV4	= 0x2U,
++	BPF_F_ADJ_ROOM_ENCAP_L3_IPV6	= 0x4U,
++	BPF_F_ADJ_ROOM_ENCAP_L4_GRE	= 0x8U,
++	BPF_F_ADJ_ROOM_ENCAP_L4_UDP	= 0x10U,
++	BPF_F_ADJ_ROOM_NO_CSUM_RESET	= 0x20U,
++	BPF_F_ADJ_ROOM_ENCAP_L2_ETH	= 0x40U,
++	BPF_F_ADJ_ROOM_DECAP_L3_IPV4	= 0x80U,
++	BPF_F_ADJ_ROOM_DECAP_L3_IPV6	= 0x100U,
+ };
+ 
+@@ -6195,16 +6198,21 @@
+ };
+ 
+-#define BPF_F_ADJ_ROOM_ENCAP_L2(len)	(((__u64)len & \
+-					  BPF_ADJ_ROOM_ENCAP_L2_MASK) \
+-					 << BPF_ADJ_ROOM_ENCAP_L2_SHIFT)
++static inline __u64 k3_bpf_encap_l2(unsigned long len)
++{
++	__u64 field = { 0 };
++
++	field.octets[7] = len % 256;
++	return field;
++}
++#define BPF_F_ADJ_ROOM_ENCAP_L2(len) k3_bpf_encap_l2(len)
+ 
+ /* BPF_FUNC_sysctl_get_name flags. */
+ enum {
+-	BPF_F_SYSCTL_BASE_NAME		= (1ULL << 0),
++	BPF_F_SYSCTL_BASE_NAME		= 0x1U,
+ };
+ 
+ /* BPF_FUNC_<kernel_obj>_storage_get flags */
+ enum {
+-	BPF_LOCAL_STORAGE_GET_F_CREATE	= (1ULL << 0),
++	BPF_LOCAL_STORAGE_GET_F_CREATE	= 0x1U,
+ 	/* BPF_SK_STORAGE_GET_F_CREATE is only kept for backward compatibility
+ 	 * and BPF_LOCAL_STORAGE_GET_F_CREATE must be used instead.
+@@ -6215,5 +6223,5 @@
+ /* BPF_FUNC_read_branch_records flags. */
+ enum {
+-	BPF_F_GET_BRANCH_RECORDS_SIZE	= (1ULL << 0),
++	BPF_F_GET_BRANCH_RECORDS_SIZE	= 0x1U,
+ };
+ 
+@@ -6222,6 +6230,6 @@
+  */
+ enum {
+-	BPF_RB_NO_WAKEUP		= (1ULL << 0),
+-	BPF_RB_FORCE_WAKEUP		= (1ULL << 1),
++	BPF_RB_NO_WAKEUP		= 0x1U,
++	BPF_RB_FORCE_WAKEUP		= 0x2U,
+ };
+ 
+@@ -6236,6 +6244,6 @@
+ /* BPF ring buffer constants */
+ enum {
+-	BPF_RINGBUF_BUSY_BIT		= (1U << 31),
+-	BPF_RINGBUF_DISCARD_BIT		= (1U << 30),
++	BPF_RINGBUF_BUSY_BIT		= 0x80000000U,
++	BPF_RINGBUF_DISCARD_BIT		= 0x40000000U,
+ 	BPF_RINGBUF_HDR_SZ		= 8,
+ };
+@@ -6243,6 +6251,6 @@
+ /* BPF_FUNC_sk_assign flags in bpf_sk_lookup context. */
+ enum {
+-	BPF_SK_LOOKUP_F_REPLACE		= (1ULL << 0),
+-	BPF_SK_LOOKUP_F_NO_REUSEPORT	= (1ULL << 1),
++	BPF_SK_LOOKUP_F_REPLACE		= 0x1U,
++	BPF_SK_LOOKUP_F_NO_REUSEPORT	= 0x2U,
+ };
+ 
+@@ -6268,13 +6276,13 @@
+ /* Flags for bpf_bprm_opts_set helper */
+ enum {
+-	BPF_F_BPRM_SECUREEXEC	= (1ULL << 0),
++	BPF_F_BPRM_SECUREEXEC	= 0x1U,
+ };
+ 
+ /* Flags for bpf_redirect and bpf_redirect_map helpers */
+ enum {
+-	BPF_F_INGRESS		= (1ULL << 0), /* used for skb path */
+-	BPF_F_BROADCAST		= (1ULL << 3), /* used for XDP path */
+-	BPF_F_EXCLUDE_INGRESS	= (1ULL << 4), /* used for XDP path */
+-#define BPF_F_REDIRECT_FLAGS (BPF_F_INGRESS | BPF_F_BROADCAST | BPF_F_EXCLUDE_INGRESS)
++	BPF_F_INGRESS		= 0x1U, /* used for skb path */
++	BPF_F_BROADCAST		= 0x8U, /* used for XDP path */
++	BPF_F_EXCLUDE_INGRESS	= 0x10U, /* used for XDP path */
++#define BPF_F_REDIRECT_FLAGS (BPF_F_INGRESS + BPF_F_BROADCAST + BPF_F_EXCLUDE_INGRESS)
+ };
+ 
+@@ -6282,6 +6290,6 @@
+ union {					\
+ 	type name;			\
+-	__u64 :64;			\
+-} __attribute__((aligned(8)))
++	__u64 name##_storage;			\
++}
+ 
+ /* The enum used in skb->tstamp_type. It specifies the clock type
+@@ -6340,5 +6348,5 @@
+ 	__u32 gso_size;
+ 	__u8  tstamp_type;
+-	__u32 :24;		/* Padding, future use. */
++	__u8 __pad_k3_3[3];		/* Padding, future use. */
+ 	__u64 hwtstamp;
+ };
+@@ -6418,5 +6426,5 @@
+ 	__u32 src_port;		/* host byte order */
+ 	__be16 dst_port;	/* network byte order */
+-	__u16 :16;		/* zero padding */
++	__u8 __pad_k3_4[2];		/* zero padding */
+ 	__u32 dst_ip4;
+ 	__u32 dst_ip6[4];
+@@ -6638,6 +6646,5 @@
+ 	char name[BPF_OBJ_NAME_LEN];
+ 	__u32 ifindex;
+-	__u32 gpl_compatible:1;
+-	__u32 :31; /* alignment pad */
++	__u32 prog_flags; /* bit 0 is gpl_compatible */
+ 	__u64 netns_dev;
+ 	__u64 netns_ino;
+@@ -6664,6 +6671,6 @@
+ 	__u32 attach_btf_obj_id;
+ 	__u32 attach_btf_id;
+-	__u32 :32;
+-} __attribute__((aligned(8)));
++	__u8 __pad_k3_5[4];
++};
+ 
+ struct bpf_map_info {
+@@ -6686,6 +6693,6 @@
+ 	__aligned_u64 hash;
+ 	__u32 hash_size;
+-	__u32 :32;
+-} __attribute__((aligned(8)));
++	__u8 __pad_k3_6[4];
++};
+ 
+ struct bpf_btf_info {
+@@ -6696,5 +6703,5 @@
+ 	__u32 name_len;
+ 	__u32 kernel_btf;
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_link_info {
+@@ -6706,5 +6713,5 @@
+ 			__aligned_u64 tp_name; /* in/out: tp_name buffer ptr */
+ 			__u32 tp_name_len;     /* in/out: tp_name buffer len */
+-			__u32 :32;
++			__u8 __pad_k3_7[4];
+ 			__u64 cookie;
+ 		} raw_tracepoint;
+@@ -6713,5 +6720,5 @@
+ 			__u32 target_obj_id; /* prog_id for PROG_EXT, otherwise btf object id */
+ 			__u32 target_btf_id; /* BTF type id inside the object */
+-			__u32 :32;
++			__u8 __pad_k3_8[4];
+ 			__u64 cookie;
+ 		} tracing;
+@@ -6779,5 +6786,5 @@
+ 		struct {
+ 			__u32 type; /* enum bpf_perf_event_type */
+-			__u32 :32;
++			__u8 __pad_k3_9[4];
+ 			union {
+ 				struct {
+@@ -6799,5 +6806,5 @@
+ 					__aligned_u64 tp_name;   /* in/out */
+ 					__u32 name_len;
+-					__u32 :32;
++					__u8 __pad_k3_10[4];
+ 					__u64 cookie;
+ 				} tracepoint; /* BPF_PERF_EVENT_TRACEPOINT */
+@@ -6805,5 +6812,5 @@
+ 					__u64 config;
+ 					__u32 type;
+-					__u32 :32;
++					__u8 __pad_k3_11[4];
+ 					__u64 cookie;
+ 				} event; /* BPF_PERF_EVENT_EVENT */
+@@ -6823,5 +6830,5 @@
+ 		} sockmap;
+ 	};
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_token_info {
+@@ -6830,5 +6837,5 @@
+ 	__u64 allowed_progs;
+ 	__u64 allowed_attachs;
+-} __attribute__((aligned(8)));
++};
+ 
+ /* User bpf_sock_addr struct to access socket fields and sockaddr struct passed
+@@ -6944,8 +6951,8 @@
+ /* Definitions for bpf_sock_ops_cb_flags */
+ enum {
+-	BPF_SOCK_OPS_RTO_CB_FLAG	= (1<<0),
+-	BPF_SOCK_OPS_RETRANS_CB_FLAG	= (1<<1),
+-	BPF_SOCK_OPS_STATE_CB_FLAG	= (1<<2),
+-	BPF_SOCK_OPS_RTT_CB_FLAG	= (1<<3),
++	BPF_SOCK_OPS_RTO_CB_FLAG	= 0x1U,
++	BPF_SOCK_OPS_RETRANS_CB_FLAG	= 0x2U,
++	BPF_SOCK_OPS_STATE_CB_FLAG	= 0x4U,
++	BPF_SOCK_OPS_RTT_CB_FLAG	= 0x8U,
+ 	/* Call bpf for all received TCP headers.  The bpf prog will be
+ 	 * called under sock_ops->op == BPF_SOCK_OPS_PARSE_HDR_OPT_CB
+@@ -6966,5 +6973,5 @@
+ 	 * The bpf prog will usually turn this off in the common cases.
+ 	 */
+-	BPF_SOCK_OPS_PARSE_ALL_HDR_OPT_CB_FLAG	= (1<<4),
++	BPF_SOCK_OPS_PARSE_ALL_HDR_OPT_CB_FLAG	= 0x10U,
+ 	/* Call bpf when kernel has received a header option that
+ 	 * the kernel cannot handle.  The bpf prog will be called under
+@@ -6975,5 +6982,5 @@
+ 	 * to the bpf programs.
+ 	 */
+-	BPF_SOCK_OPS_PARSE_UNKNOWN_HDR_OPT_CB_FLAG = (1<<5),
++	BPF_SOCK_OPS_PARSE_UNKNOWN_HDR_OPT_CB_FLAG = 0x20U,
+ 	/* Call bpf when the kernel is writing header options for the
+ 	 * outgoing packet.  The bpf prog will first be called
+@@ -6990,5 +6997,5 @@
+ 	 * options first before the BPF program does.
+ 	 */
+-	BPF_SOCK_OPS_WRITE_HDR_OPT_CB_FLAG = (1<<6),
++	BPF_SOCK_OPS_WRITE_HDR_OPT_CB_FLAG = 0x40U,
+ /* Mask of all currently supported cb flags */
+ 	BPF_SOCK_OPS_ALL_CB_FLAGS       = 0x7F,
+@@ -6996,5 +7003,5 @@
+ 
+ enum {
+-	SK_BPF_CB_TX_TIMESTAMPING	= 1<<0,
++	SK_BPF_CB_TX_TIMESTAMPING	= 1,
+ 	SK_BPF_CB_MASK			= (SK_BPF_CB_TX_TIMESTAMPING - 1) |
+ 					   SK_BPF_CB_TX_TIMESTAMPING
+@@ -7206,5 +7213,5 @@
+ 
+ enum {
+-	BPF_LOAD_HDR_OPT_TCP_SYN = (1ULL << 0),
++	BPF_LOAD_HDR_OPT_TCP_SYN = 0x1U,
+ };
+ 
+@@ -7232,12 +7239,12 @@
+ 
+ enum {
+-	BPF_DEVCG_ACC_MKNOD	= (1ULL << 0),
+-	BPF_DEVCG_ACC_READ	= (1ULL << 1),
+-	BPF_DEVCG_ACC_WRITE	= (1ULL << 2),
++	BPF_DEVCG_ACC_MKNOD	= 0x1U,
++	BPF_DEVCG_ACC_READ	= 0x2U,
++	BPF_DEVCG_ACC_WRITE	= 0x4U,
+ };
+ 
+ enum {
+-	BPF_DEVCG_DEV_BLOCK	= (1ULL << 0),
+-	BPF_DEVCG_DEV_CHAR	= (1ULL << 1),
++	BPF_DEVCG_DEV_BLOCK	= 0x1U,
++	BPF_DEVCG_DEV_CHAR	= 0x2U,
+ };
+ 
+@@ -7250,5 +7257,5 @@
+ 
+ struct bpf_raw_tracepoint_args {
+-	__u64 args[0];
++	__DECLARE_FLEX_ARRAY(__u64, args);
+ };
+ 
+@@ -7257,10 +7264,10 @@
+  */
+ enum {
+-	BPF_FIB_LOOKUP_DIRECT  = (1U << 0),
+-	BPF_FIB_LOOKUP_OUTPUT  = (1U << 1),
+-	BPF_FIB_LOOKUP_SKIP_NEIGH = (1U << 2),
+-	BPF_FIB_LOOKUP_TBID    = (1U << 3),
+-	BPF_FIB_LOOKUP_SRC     = (1U << 4),
+-	BPF_FIB_LOOKUP_MARK    = (1U << 5),
++	BPF_FIB_LOOKUP_DIRECT  = 0x1U,
++	BPF_FIB_LOOKUP_OUTPUT  = 0x2U,
++	BPF_FIB_LOOKUP_SKIP_NEIGH = 0x4U,
++	BPF_FIB_LOOKUP_TBID    = 0x8U,
++	BPF_FIB_LOOKUP_SRC     = 0x10U,
++	BPF_FIB_LOOKUP_MARK    = 0x20U,
+ };
+ 
+@@ -7295,5 +7302,5 @@
+ 		/* output: MTU value */
+ 		__u16	mtu_result;
+-	} __attribute__((packed, aligned(2)));
++	} __attribute__((packed, aligned(1)));
+ 	/* input: L3 device index for lookup
+ 	 * output: device index from FIB lookup
+@@ -7367,5 +7374,5 @@
+ /* bpf_check_mtu flags*/
+ enum  bpf_check_mtu_flags {
+-	BPF_MTU_CHK_SEGS  = (1U << 0),
++	BPF_MTU_CHK_SEGS  = 0x1U,
+ };
+ 
+@@ -7386,7 +7393,7 @@
+ 
+ enum {
+-	BPF_FLOW_DISSECTOR_F_PARSE_1ST_FRAG		= (1U << 0),
+-	BPF_FLOW_DISSECTOR_F_STOP_AT_FLOW_LABEL		= (1U << 1),
+-	BPF_FLOW_DISSECTOR_F_STOP_AT_ENCAP		= (1U << 2),
++	BPF_FLOW_DISSECTOR_F_PARSE_1ST_FRAG		= 0x1U,
++	BPF_FLOW_DISSECTOR_F_STOP_AT_FLOW_LABEL		= 0x2U,
++	BPF_FLOW_DISSECTOR_F_STOP_AT_ENCAP		= 0x4U,
+ };
+ 
+@@ -7421,6 +7428,6 @@
+ };
+ 
+-#define BPF_LINE_INFO_LINE_NUM(line_col)	((line_col) >> 10)
+-#define BPF_LINE_INFO_LINE_COL(line_col)	((line_col) & 0x3ff)
++#define BPF_LINE_INFO_LINE_NUM(line_col)	((line_col) / 1024)
++#define BPF_LINE_INFO_LINE_COL(line_col)	((line_col) % 1024)
+ 
+ struct bpf_line_info {
+@@ -7437,37 +7444,37 @@
+ struct bpf_timer {
+ 	__u64 __opaque[2];
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_task_work {
+ 	__u64 __opaque;
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_wq {
+ 	__u64 __opaque[2];
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_dynptr {
+ 	__u64 __opaque[2];
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_list_head {
+ 	__u64 __opaque[2];
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_list_node {
+ 	__u64 __opaque[3];
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_rb_root {
+ 	__u64 __opaque[2];
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_rb_node {
+ 	__u64 __opaque[4];
+-} __attribute__((aligned(8)));
++};
+ 
+ struct bpf_refcount {
+ 	__u32 __opaque[1];
+-} __attribute__((aligned(4)));
++};
+ 
+ struct bpf_sysctl {
+@@ -7508,5 +7515,5 @@
+ 	__u32 remote_ip6[4];	/* Network byte order */
+ 	__be16 remote_port;	/* Network byte order */
+-	__u16 :16;		/* Zero padding */
++	__u8 __pad_k3_12[2];		/* Zero padding */
+ 	__u32 local_ip4;	/* Network byte order */
+ 	__u32 local_ip6[4];	/* Network byte order */
+@@ -7539,8 +7546,8 @@
+  */
+ enum {
+-	BTF_F_COMPACT	=	(1ULL << 0),
+-	BTF_F_NONAME	=	(1ULL << 1),
+-	BTF_F_PTR_RAW	=	(1ULL << 2),
+-	BTF_F_ZERO	=	(1ULL << 3),
++	BTF_F_COMPACT	=	0x1U,
++	BTF_F_NONAME	=	0x2U,
++	BTF_F_PTR_RAW	=	0x4U,
++	BTF_F_ZERO	=	0x8U,
+ };
+ 
+@@ -7627,6 +7634,6 @@
+  */
+ enum {
+-	BPF_F_TIMER_ABS = (1ULL << 0),
+-	BPF_F_TIMER_CPU_PIN = (1ULL << 1),
++	BPF_F_TIMER_ABS = 0x1U,
++	BPF_F_TIMER_CPU_PIN = 0x2U,
+ };
+ 
+@@ -7637,5 +7644,5 @@
+ 	 */
+ 	__u64 __opaque[1];
+-} __attribute__((aligned(8)));
++};
+ 
+ /*
+@@ -7645,5 +7652,5 @@
+  */
+ enum bpf_kfunc_flags {
+-	BPF_F_PAD_ZEROS = (1ULL << 0),
++	BPF_F_PAD_ZEROS = 0x1U,
+ };
+ 
+--- a/include/uapi/linux/filter.h
++++ b/include/uapi/linux/filter.h
+@@ -35,9 +35,9 @@
+ 
+ /* ret - BPF_K and BPF_X also apply */
+-#define BPF_RVAL(code)  ((code) & 0x18)
++#define BPF_RVAL(code)  BPF_SIZE(code)
+ #define         BPF_A           0x10
+ 
+ /* misc */
+-#define BPF_MISCOP(code) ((code) & 0xf8)
++#define BPF_MISCOP(code) ((code) / 8 % 32 * 8)
+ #define         BPF_TAX         0x00
+ #define         BPF_TXA         0x80
+@@ -46,9 +46,15 @@
+  * Macros for filter block array initializers.
+  */
++/* Static classic filter initializers are external little-endian records.
++ * Dynamic operands use k3_bpf_encode_filter() instead. */
++#define K3_BPF_U16(v) { { (v) % 256, (v) / 256 } }
++#define K3_BPF_U32(v) { { (v) % 256, (v) / 256 % 256, \
++			  (v) / 65536 % 256, (v) / 16777216 } }
+ #ifndef BPF_STMT
+-#define BPF_STMT(code, k) { (unsigned short)(code), 0, 0, k }
++#define BPF_STMT(code, k) { K3_BPF_U16(code), { { 0 } }, { { 0 } }, K3_BPF_U32(k) }
+ #endif
+ #ifndef BPF_JUMP
+-#define BPF_JUMP(code, k, jt, jf) { (unsigned short)(code), jt, jf, k }
++#define BPF_JUMP(code, k, jt, jf) \
++	{ K3_BPF_U16(code), { { jt } }, { { jf } }, K3_BPF_U32(k) }
+ #endif
+ 

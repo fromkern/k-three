@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/bpf.h
++++ b/include/linux/bpf.h
+@@ -1580,5 +1580,5 @@
+ enum {
+ 	/* 100k bytes */
+-	BPF_STREAM_MAX_CAPACITY = 100000ULL,
++	BPF_STREAM_MAX_CAPACITY = 100000UL,
+ };
+ 

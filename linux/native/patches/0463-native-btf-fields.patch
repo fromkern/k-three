@@ -1,0 +1,222 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/btf.h
++++ b/include/uapi/linux/btf.h
+@@ -54,7 +54,22 @@
+ };
+ 
+-#define BTF_INFO_KIND(info)	(((info) >> 24) & 0x1f)
+-#define BTF_INFO_VLEN(info)	((info) & 0xffff)
+-#define BTF_INFO_KFLAG(info)	((info) >> 31)
++/* K3 BTF uses least significant octet first. Decode only a stable
++ * record with validated octets. */
++static inline unsigned long k3_btf_word(__u32 field)
++{
++	unsigned long value = 0;
++	int i;
++
++	for (i = 3; i >= 0; i--) {
++		if (field.octets[i] > 255)
++			__builtin_trap();
++		value = value * 256 + field.octets[i];
++	}
++	return value;
++}
++
++#define BTF_INFO_KIND(v)	(k3_btf_word(v) / 16777216 % 32)
++#define BTF_INFO_VLEN(v)	(k3_btf_word(v) % 65536)
++#define BTF_INFO_KFLAG(v)	(k3_btf_word(v) / 2147483648UL)
+ 
+ enum {
+@@ -91,12 +106,12 @@
+  * is the 32 bits arrangement:
+  */
+-#define BTF_INT_ENCODING(VAL)	(((VAL) & 0x0f000000) >> 24)
+-#define BTF_INT_OFFSET(VAL)	(((VAL) & 0x00ff0000) >> 16)
+-#define BTF_INT_BITS(VAL)	((VAL)  & 0x000000ff)
++#define BTF_INT_ENCODING(v)	(k3_btf_word(v) / 16777216 % 16)
++#define BTF_INT_OFFSET(v)	(k3_btf_word(v) / 65536 % 256)
++#define BTF_INT_BITS(v)	(k3_btf_word(v) % 256)
+ 
+ /* Attributes stored in the BTF_INT_ENCODING */
+-#define BTF_INT_SIGNED	(1 << 0)
+-#define BTF_INT_CHAR	(1 << 1)
+-#define BTF_INT_BOOL	(1 << 2)
++#define BTF_INT_SIGNED	1
++#define BTF_INT_CHAR	2
++#define BTF_INT_BOOL	4
+ 
+ /* BTF_KIND_ENUM is followed by multiple "struct btf_enum".
+@@ -137,6 +152,6 @@
+  * and bit_offset from btf_member.offset.
+  */
+-#define BTF_MEMBER_BITFIELD_SIZE(val)	((val) >> 24)
+-#define BTF_MEMBER_BIT_OFFSET(val)	((val) & 0xffffff)
++#define BTF_MEMBER_BITFIELD_SIZE(v)	(k3_btf_word(v) / 16777216)
++#define BTF_MEMBER_BIT_OFFSET(v)	(k3_btf_word(v) % 16777216)
+ 
+ /* BTF_KIND_FUNC_PROTO is followed by multiple "struct btf_param".
+--- a/include/linux/btf.h
++++ b/include/linux/btf.h
+@@ -191,5 +191,5 @@
+ #define BTF_SHOW_PTR_RAW	BTF_F_PTR_RAW
+ #define BTF_SHOW_ZERO		BTF_F_ZERO
+-#define BTF_SHOW_UNSAFE		(1ULL << 4)
++#define BTF_SHOW_UNSAFE		16U
+ 
+ void btf_type_seq_show(const struct btf *btf, u32 type_id, void *obj,
+@@ -267,8 +267,8 @@
+ static inline bool btf_type_is_small_int(const struct btf_type *t)
+ {
+-	return btf_type_is_int(t) && t->size <= sizeof(u64);
+-}
+-
+-static inline u8 btf_int_encoding(const struct btf_type *t)
++	return btf_type_is_int(t) && k3_btf_word(t->size) <= sizeof(u64);
++}
++
++static inline unsigned int btf_int_encoding(const struct btf_type *t)
+ {
+ 	return BTF_INT_ENCODING(*(u32 *)(t + 1));
+@@ -277,5 +277,5 @@
+ static inline bool btf_type_is_signed_int(const struct btf_type *t)
+ {
+-	return btf_type_is_int(t) && (btf_int_encoding(t) & BTF_INT_SIGNED);
++	return btf_type_is_int(t) && (btf_int_encoding(t) % 2);
+ }
+ 
+@@ -303,5 +303,5 @@
+ }
+ 
+-static inline u16 btf_kind(const struct btf_type *t)
++static inline unsigned int btf_kind(const struct btf_type *t)
+ {
+ 	return BTF_INFO_KIND(t->info);
+@@ -320,10 +320,17 @@
+ static inline u64 btf_enum64_value(const struct btf_enum64 *e)
+ {
+-	return ((u64)e->val_hi32 << 32) | e->val_lo32;
++	u64 result;
++	int i;
++
++	for (i = 0; i < 4; i++) {
++		result.octets[i] = e->val_lo32.octets[i];
++		result.octets[i + 4] = e->val_hi32.octets[i];
++	}
++	return result;
+ }
+ 
+ static inline bool btf_is_composite(const struct btf_type *t)
+ {
+-	u16 kind = btf_kind(t);
++	unsigned int kind = btf_kind(t);
+ 
+ 	return kind == BTF_KIND_STRUCT || kind == BTF_KIND_UNION;
+@@ -345,10 +352,10 @@
+ }
+ 
+-static inline u8 btf_int_offset(const struct btf_type *t)
++static inline unsigned int btf_int_offset(const struct btf_type *t)
+ {
+ 	return BTF_INT_OFFSET(*(u32 *)(t + 1));
+ }
+ 
+-static inline __u8 btf_int_bits(const struct btf_type *t)
++static inline unsigned int btf_int_bits(const struct btf_type *t)
+ {
+ 	return BTF_INT_BITS(*(__u32 *)(t + 1));
+@@ -400,5 +407,5 @@
+ static inline bool btf_type_is_struct(const struct btf_type *t)
+ {
+-	u8 kind = BTF_INFO_KIND(t->info);
++	unsigned int kind = BTF_INFO_KIND(t->info);
+ 
+ 	return kind == BTF_KIND_STRUCT || kind == BTF_KIND_UNION;
+@@ -415,15 +422,15 @@
+ }
+ 
+-static inline u16 btf_type_vlen(const struct btf_type *t)
++static inline unsigned int btf_type_vlen(const struct btf_type *t)
+ {
+ 	return BTF_INFO_VLEN(t->info);
+ }
+ 
+-static inline u16 btf_vlen(const struct btf_type *t)
++static inline unsigned int btf_vlen(const struct btf_type *t)
+ {
+ 	return btf_type_vlen(t);
+ }
+ 
+-static inline u16 btf_func_linkage(const struct btf_type *t)
++static inline unsigned int btf_func_linkage(const struct btf_type *t)
+ {
+ 	return BTF_INFO_VLEN(t->info);
+@@ -435,12 +442,12 @@
+ }
+ 
+-static inline u32 __btf_member_bit_offset(const struct btf_type *struct_type,
++static inline unsigned int __btf_member_bit_offset(const struct btf_type *struct_type,
+ 					  const struct btf_member *member)
+ {
+ 	return btf_type_kflag(struct_type) ? BTF_MEMBER_BIT_OFFSET(member->offset)
+-					   : member->offset;
+-}
+-
+-static inline u32 __btf_member_bitfield_size(const struct btf_type *struct_type,
++					   : k3_btf_word(member->offset);
++}
++
++static inline unsigned int __btf_member_bitfield_size(const struct btf_type *struct_type,
+ 					     const struct btf_member *member)
+ {
+@@ -454,5 +461,5 @@
+ }
+ 
+-static inline u32 btf_member_bit_offset(const struct btf_type *t, u32 member_idx)
++static inline unsigned int btf_member_bit_offset(const struct btf_type *t, unsigned int member_idx)
+ {
+ 	const struct btf_member *m = btf_members(t) + member_idx;
+@@ -461,5 +468,5 @@
+ }
+ 
+-static inline u32 btf_member_bitfield_size(const struct btf_type *t, u32 member_idx)
++static inline unsigned int btf_member_bitfield_size(const struct btf_type *t, unsigned int member_idx)
+ {
+ 	const struct btf_member *m = btf_members(t) + member_idx;
+@@ -506,17 +513,18 @@
+ static inline int btf_id_cmp_func(const void *a, const void *b)
+ {
+-	const int *pa = a, *pb = b;
+-
+-	return *pa - *pb;
++	long left = k3_btf_word(*(const u32 *)a);
++	long right = k3_btf_word(*(const u32 *)b);
++
++	return left - right;
+ }
+ 
+ static inline bool btf_id_set_contains(const struct btf_id_set *set, u32 id)
+ {
+-	return bsearch(&id, set->ids, set->cnt, sizeof(u32), btf_id_cmp_func) != NULL;
++	return bsearch(&id, set->ids, k3_btf_word(set->cnt), sizeof(u32), btf_id_cmp_func) != NULL;
+ }
+ 
+ static inline void *btf_id_set8_contains(const struct btf_id_set8 *set, u32 id)
+ {
+-	return bsearch(&id, set->pairs, set->cnt, sizeof(set->pairs[0]), btf_id_cmp_func);
++	return bsearch(&id, set->pairs, k3_btf_word(set->cnt), sizeof(set->pairs[0]), btf_id_cmp_func);
+ }
+ 
+@@ -583,5 +591,5 @@
+ 			      const struct btf_kfunc_id_set *s);
+ int register_btf_fmodret_id_set(const struct btf_kfunc_id_set *kset);
+-s32 btf_find_dtor_kfunc(struct btf *btf, u32 btf_id);
++int btf_find_dtor_kfunc(struct btf *btf, u32 btf_id);
+ int register_btf_id_dtor_kfuncs(const struct btf_id_dtor_kfunc *dtors, u32 add_cnt,
+ 				struct module *owner);
+@@ -650,5 +658,5 @@
+ 	return 0;
+ }
+-static inline s32 btf_find_dtor_kfunc(struct btf *btf, u32 btf_id)
++static inline int btf_find_dtor_kfunc(struct btf *btf, u32 btf_id)
+ {
+ 	return -ENOENT;

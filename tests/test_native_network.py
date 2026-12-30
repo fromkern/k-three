@@ -64,7 +64,7 @@ def build(work):
         raise ValueError("missing Linux IPv4 or generic checksum support")
     objects = []
     for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device", "k3-net-netlink",
-                 "k3-net-lookup", "k3-net-neighbour", "k3-net-dst"):
+                 "k3-net-lookup", "k3-net-neighbour", "k3-net-dst", "k3-net-bpf"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
@@ -121,3 +121,5 @@ if __name__ == "__main__":
                  objects["wire_bits"], *atomic]
         execute(route, tmp, "k3_net_dst", {})
         execute(route, tmp, "k3_net_fib", {})
+        execute([objects["k3-net-bpf"]], tmp, "k3_net_bpf", {})
+        execute([objects["k3-net-bpf"]], tmp, "k3_net_btf", {})

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/bpfptr.h
++++ b/include/linux/bpfptr.h
+@@ -16,18 +16,31 @@
+ static inline bpfptr_t KERNEL_BPFPTR(void *p)
+ {
+-	return (bpfptr_t) { .kernel = p, .is_kernel = true };
++	return KERNEL_SOCKPTR(p);
+ }
+ 
+ static inline bpfptr_t USER_BPFPTR(void __user *p)
+ {
+-	return (bpfptr_t) { .user = p };
++	return USER_SOCKPTR(p);
+ }
+ 
+-static inline bpfptr_t make_bpfptr(u64 addr, bool is_kernel)
++/* No pointer representation is available to signal an invalid external
++ * address. Require the caller to handle range errors before using *out. */
++static inline int k3_make_bpfptr(u64 addr, bool is_kernel, bpfptr_t *out)
+ {
++	unsigned long value = 0;
++	int i;
++
++	for (i = 7; i >= 0; i--) {
++		unsigned int byte = addr.octets[i];
++
++		if (byte > 255 || value > (ULONG_MAX - byte) / 256)
++			return -EFAULT;
++		value = value * 256 + byte;
++	}
+ 	if (is_kernel)
+-		return KERNEL_BPFPTR((void*) (uintptr_t) addr);
++		*out = KERNEL_BPFPTR((void *)value);
+ 	else
+-		return USER_BPFPTR(u64_to_user_ptr(addr));
++		*out = USER_BPFPTR((void __user *)value);
++	return 0;
+ }
+ 
+@@ -63,5 +76,5 @@
+ 					const void *src, size_t size)
+ {
+-	return copy_to_sockptr_offset((sockptr_t) dst, offset, src, size);
++	return copy_to_sockptr_offset(dst, offset, src, size);
+ }
+ 

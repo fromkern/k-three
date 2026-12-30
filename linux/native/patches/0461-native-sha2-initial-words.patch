@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/crypto/sha2.h
++++ b/include/crypto/sha2.h
+@@ -72,28 +72,41 @@
+ };
+ 
++/* Keep the standard initial words in Linux's fixed u32 storage. */
++static inline u32 k3_sha2_initial_word(unsigned long n)
++{
++	u32 field;
++	int i;
++
++	for (i = 0; i < 4; i++) {
++		field.octets[i] = n % 256;
++		n /= 256;
++	}
++	return field;
++}
++
+ static inline void sha224_block_init(struct crypto_sha256_state *sctx)
+ {
+-	sctx->state[0] = SHA224_H0;
+-	sctx->state[1] = SHA224_H1;
+-	sctx->state[2] = SHA224_H2;
+-	sctx->state[3] = SHA224_H3;
+-	sctx->state[4] = SHA224_H4;
+-	sctx->state[5] = SHA224_H5;
+-	sctx->state[6] = SHA224_H6;
+-	sctx->state[7] = SHA224_H7;
+-	sctx->count = 0;
++	sctx->state[0] = k3_sha2_initial_word(SHA224_H0);
++	sctx->state[1] = k3_sha2_initial_word(SHA224_H1);
++	sctx->state[2] = k3_sha2_initial_word(SHA224_H2);
++	sctx->state[3] = k3_sha2_initial_word(SHA224_H3);
++	sctx->state[4] = k3_sha2_initial_word(SHA224_H4);
++	sctx->state[5] = k3_sha2_initial_word(SHA224_H5);
++	sctx->state[6] = k3_sha2_initial_word(SHA224_H6);
++	sctx->state[7] = k3_sha2_initial_word(SHA224_H7);
++	sctx->count = (u64){ 0 };
+ }
+ 
+ static inline void sha256_block_init(struct crypto_sha256_state *sctx)
+ {
+-	sctx->state[0] = SHA256_H0;
+-	sctx->state[1] = SHA256_H1;
+-	sctx->state[2] = SHA256_H2;
+-	sctx->state[3] = SHA256_H3;
+-	sctx->state[4] = SHA256_H4;
+-	sctx->state[5] = SHA256_H5;
+-	sctx->state[6] = SHA256_H6;
+-	sctx->state[7] = SHA256_H7;
+-	sctx->count = 0;
++	sctx->state[0] = k3_sha2_initial_word(SHA256_H0);
++	sctx->state[1] = k3_sha2_initial_word(SHA256_H1);
++	sctx->state[2] = k3_sha2_initial_word(SHA256_H2);
++	sctx->state[3] = k3_sha2_initial_word(SHA256_H3);
++	sctx->state[4] = k3_sha2_initial_word(SHA256_H4);
++	sctx->state[5] = k3_sha2_initial_word(SHA256_H5);
++	sctx->state[6] = k3_sha2_initial_word(SHA256_H6);
++	sctx->state[7] = k3_sha2_initial_word(SHA256_H7);
++	sctx->count = (u64){ 0 };
+ }
+ 

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/asm-generic/rqspinlock.h
++++ b/include/asm-generic/rqspinlock.h
+@@ -20,5 +20,5 @@
+ 	union {
+ 		atomic_t val;
+-		u32 locked;
++		unsigned int locked;
+ 	};
+ };
+@@ -28,5 +28,5 @@
+  */
+ struct bpf_res_spin_lock {
+-	u32 val;
++	unsigned int val;
+ };
+ 
