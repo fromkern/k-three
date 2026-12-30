@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/include/asm/cache.h
++++ b/arch/k3/include/asm/cache.h
+@@ -21,4 +21,8 @@
+ #error K3 cacheline placement requires explicit object alignment
+ #endif
++/* Zero-storage offset markers, including at the start of a struct.
++ * These are named GNU empty structs, not flexible arrays. */
++#define __cacheline_group_begin(GROUP) struct { } __cacheline_group_begin__##GROUP
++#define __cacheline_group_end(GROUP) struct { } __cacheline_group_end__##GROUP
+ #define __cacheline_aligned __section(".data")
+ #define __ro_after_init __section(".data")
+--- a/include/linux/cache.h
++++ b/include/linux/cache.h
+@@ -130,7 +130,12 @@
+  * ``SMP_CACHE_BYTES``.
+  */
++#ifdef __K3_NATIVE_T27__
++#define __cacheline_group_align(...) ((__VA_ARGS__ + 0) ? (__VA_ARGS__ + 0) : SMP_CACHE_BYTES)
++#else
++#define __cacheline_group_align(...) ((__VA_ARGS__ + 0) ? : SMP_CACHE_BYTES)
++#endif
+ #define __cacheline_group_begin_aligned(GROUP, ...)		\
+ 	__cacheline_group_begin(GROUP)				\
+-	__aligned((__VA_ARGS__ + 0) ? : SMP_CACHE_BYTES)
++	__aligned(__cacheline_group_align(__VA_ARGS__))
+ 
+ /**
+@@ -146,5 +151,5 @@
+ 	__cacheline_group_end(GROUP) __aligned(sizeof(long));	\
+ 	struct { } __cacheline_group_pad__##GROUP		\
+-	__aligned((__VA_ARGS__ + 0) ? : SMP_CACHE_BYTES)
++	__aligned(__cacheline_group_align(__VA_ARGS__))
+ 
+ #ifndef CACHELINE_ASSERT_GROUP_MEMBER

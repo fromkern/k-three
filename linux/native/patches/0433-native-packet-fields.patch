@@ -1,0 +1,230 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/ip.h
++++ b/include/uapi/linux/ip.h
+@@ -86,5 +86,7 @@
+ 
+ struct iphdr {
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	__u8	version_ihl;
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+ 	__u8	ihl:4,
+ 		version:4;
+--- a/include/uapi/linux/ipv6.h
++++ b/include/uapi/linux/ipv6.h
+@@ -117,5 +117,7 @@
+ 
+ struct ipv6hdr {
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	__u8	version_priority;
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+ 	__u8			priority:4,
+ 				version:4;
+--- a/include/uapi/linux/icmp.h
++++ b/include/uapi/linux/icmp.h
+@@ -118,5 +118,7 @@
+ /* RFC 4884 extension struct: one per message */
+ struct icmp_ext_hdr {
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	__u8	version_reserved;
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+ 	__u8		reserved1:4,
+ 			version:4;
+--- a/include/uapi/linux/icmpv6.h
++++ b/include/uapi/linux/icmpv6.h
+@@ -24,5 +24,7 @@
+ 
+                 struct icmpv6_nd_advt {
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	__be32	flags_reserved;
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+                         __u32		reserved:5,
+                         		override:1,
+@@ -42,5 +44,7 @@
+                 struct icmpv6_nd_ra {
+ 			__u8		hop_limit;
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	__u8	flags;
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+ 			__u8		reserved:3,
+ 					router_pref:2,
+@@ -70,4 +74,10 @@
+ #define icmp6_maxdelay		icmp6_dataun.un_data16[0]
+ #define icmp6_datagram_len	icmp6_dataun.un_data8[0]
++#ifdef __K3_NATIVE_T27__
++#define icmp6_advt_flags_reserved	icmp6_dataun.u_nd_advt.flags_reserved
++#define icmp6_ra_flags		icmp6_dataun.u_nd_ra.flags
++#define icmp6_hop_limit		icmp6_dataun.u_nd_ra.hop_limit
++#define icmp6_rt_lifetime	icmp6_dataun.u_nd_ra.rt_lifetime
++#else
+ #define icmp6_router		icmp6_dataun.u_nd_advt.router
+ #define icmp6_solicited		icmp6_dataun.u_nd_advt.solicited
+@@ -79,4 +89,5 @@
+ #define icmp6_rt_lifetime	icmp6_dataun.u_nd_ra.rt_lifetime
+ #define icmp6_router_pref	icmp6_dataun.u_nd_ra.router_pref
++#endif
+ };
+ 
+--- a/include/uapi/linux/tcp.h
++++ b/include/uapi/linux/tcp.h
+@@ -28,5 +28,7 @@
+ 	__be32	seq;
+ 	__be32	ack_seq;
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	__u8	doff_flags[2];
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+ 	__u16	ae:1,
+ 		res1:3,
+@@ -72,4 +74,20 @@
+ #define tcp_flag_word(tp) (((union tcp_word_hdr *)(tp))->words[3])
+ 
++#ifdef __K3_NATIVE_T27__
++/* Numeric selectors for the network-order flags word. */
++enum {
++	TCP_FLAG_AE  = 0x01000000,
++	TCP_FLAG_CWR = 0x00800000,
++	TCP_FLAG_ECE = 0x00400000,
++	TCP_FLAG_URG = 0x00200000,
++	TCP_FLAG_ACK = 0x00100000,
++	TCP_FLAG_PSH = 0x00080000,
++	TCP_FLAG_RST = 0x00040000,
++	TCP_FLAG_SYN = 0x00020000,
++	TCP_FLAG_FIN = 0x00010000,
++	TCP_RESERVED_BITS = 0x0E000000,
++	TCP_DATA_OFFSET = 0xF0000000
++};
++#else
+ enum {
+ 	TCP_FLAG_AE  = __constant_cpu_to_be32(0x01000000),
+@@ -85,4 +103,5 @@
+ 	TCP_DATA_OFFSET = __constant_cpu_to_be32(0xF0000000)
+ };
++#endif
+ 
+ /*
+@@ -234,6 +253,10 @@
+ 	__u8	tcpi_backoff;
+ 	__u8	tcpi_options;
++#ifdef __K3_NATIVE_T27__
++	__u8	tcpi_wscale, tcpi_delivery;
++#else
+ 	__u8	tcpi_snd_wscale : 4, tcpi_rcv_wscale : 4;
+ 	__u8	tcpi_delivery_rate_app_limited:1, tcpi_fastopen_client_fail:2;
++#endif
+ 
+ 	__u32	tcpi_rto;
+@@ -394,11 +417,21 @@
+ 						 */
+ 
++#ifdef __K3_NATIVE_T27__
++/* Socket options have native alignment, independent of packet layout. */
++#define __TCP_AO_ALIGNMENT __alignof__(unsigned long)
++#else
++#define __TCP_AO_ALIGNMENT 8
++#endif
+ struct tcp_ao_add { /* setsockopt(TCP_AO_ADD_KEY) */
+ 	struct __kernel_sockaddr_storage addr;	/* peer's address for the key */
+ 	char	alg_name[64];		/* crypto hash algorithm to use */
+ 	__s32	ifindex;		/* L3 dev index for VRF */
++#ifdef __K3_NATIVE_T27__
++	__u32	key_flags;
++#else
+ 	__u32   set_current	:1,	/* set key as Current_key at once */
+ 		set_rnext	:1,	/* request it from peer with RNext_key */
+ 		reserved	:30;	/* must be 0 */
++#endif
+ 	__u16	reserved2;		/* padding, must be 0 */
+ 	__u8	prefix;			/* peer's address prefix */
+@@ -409,13 +442,17 @@
+ 	__u8	keylen;			/* length of ::key */
+ 	__u8	key[TCP_AO_MAXKEYLEN];
+-} __attribute__((aligned(8)));
++} __attribute__((aligned(__TCP_AO_ALIGNMENT)));
+ 
+ struct tcp_ao_del { /* setsockopt(TCP_AO_DEL_KEY) */
+ 	struct __kernel_sockaddr_storage addr;	/* peer's address for the key */
+ 	__s32	ifindex;		/* L3 dev index for VRF */
++#ifdef __K3_NATIVE_T27__
++	__u32	key_flags;
++#else
+ 	__u32   set_current	:1,	/* corresponding ::current_key */
+ 		set_rnext	:1,	/* corresponding ::rnext */
+ 		del_async	:1,	/* only valid for listen sockets */
+ 		reserved	:29;	/* must be 0 */
++#endif
+ 	__u16	reserved2;		/* padding, must be 0 */
+ 	__u8	prefix;			/* peer's address prefix */
+@@ -425,8 +462,11 @@
+ 	__u8	rnext;			/* KeyID to set as Rnext_key */
+ 	__u8	keyflags;		/* see TCP_AO_KEYF_ */
+-} __attribute__((aligned(8)));
++} __attribute__((aligned(__TCP_AO_ALIGNMENT)));
+ 
+ struct tcp_ao_info_opt { /* setsockopt(TCP_AO_INFO), getsockopt(TCP_AO_INFO) */
+ 	/* Here 'in' is for setsockopt(), 'out' is for getsockopt() */
++#ifdef __K3_NATIVE_T27__
++	__u32	key_flags;
++#else
+ 	__u32   set_current	:1,	/* in/out: corresponding ::current_key */
+ 		set_rnext	:1,	/* in/out: corresponding ::rnext */
+@@ -435,4 +475,5 @@
+ 		accept_icmps	:1,	/* in/out: accept incoming ICMPs */
+ 		reserved	:27;	/* must be 0 */
++#endif
+ 	__u16	reserved2;		/* padding, must be 0 */
+ 	__u8	current_key;		/* in/out: KeyID of Current_key */
+@@ -443,5 +484,5 @@
+ 	__u64	pkt_ao_required;	/* in/out: segments missing TCP-AO sign */
+ 	__u64	pkt_dropped_icmp;	/* in/out: ICMPs that were ignored */
+-} __attribute__((aligned(8)));
++} __attribute__((aligned(__TCP_AO_ALIGNMENT)));
+ 
+ struct tcp_ao_getsockopt { /* getsockopt(TCP_AO_GET_KEYS) */
+@@ -456,4 +497,7 @@
+ 					 * out: number of keys that matched
+ 					 */
++#ifdef __K3_NATIVE_T27__
++	__u16	key_flags;
++#else
+ 	__u16   is_current	:1,	/* in: match and dump Current_key,
+ 					 * out: the dumped key is Current_key
+@@ -465,4 +509,5 @@
+ 		get_all		:1,	/* in: dump all keys */
+ 		reserved	:13;	/* padding, must be 0 */
++#endif
+ 	__u8	sndid;			/* in/out: dump keys with SendID */
+ 	__u8	rcvid;			/* in/out: dump keys with RecvID */
+@@ -476,5 +521,5 @@
+ 	__u64	pkt_good;		/* out: verified segments */
+ 	__u64	pkt_bad;		/* out: segments that failed verification */
+-} __attribute__((aligned(8)));
++} __attribute__((aligned(__TCP_AO_ALIGNMENT)));
+ 
+ struct tcp_ao_repair { /* {s,g}etsockopt(TCP_AO_REPAIR) */
+@@ -483,5 +528,6 @@
+ 	__u32			snd_sne;
+ 	__u32			rcv_sne;
+-} __attribute__((aligned(8)));
++} __attribute__((aligned(__TCP_AO_ALIGNMENT)));
++#undef __TCP_AO_ALIGNMENT
+ 
+ /* setsockopt(fd, IPPROTO_TCP, TCP_ZEROCOPY_RECEIVE, ...) */
+--- a/include/net/addrconf.h
++++ b/include/net/addrconf.h
+@@ -35,4 +35,5 @@
+ 	union __packed {
+ 		__u8		flags;
++#ifndef __K3_NATIVE_T27__
+ 		struct __packed {
+ #if defined(__BIG_ENDIAN_BITFIELD)
+@@ -52,4 +53,5 @@
+ #endif
+ 		};
++#endif
+ 	};
+ 	__be32			valid;

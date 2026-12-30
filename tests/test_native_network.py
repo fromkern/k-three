@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: EUPL-1.2
+"""Exercise the Linux Internet checksum object and wire layouts in the K3 VM.
+
+Requires a network_defconfig workdir from probe-native-prepare.py. This checks
+packet construction in memory, not a socket, network transfer, or Linux boot.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+ASM = os.environ.get("K3ASM", ROOT / "build/k3asm")
+VM = os.environ.get("K3VM", ROOT / "build/k3vm")
+STACK = 2743 * 729  # End of the one stack page mapped by --stack.
+
+
+def checksum(data):
+    data += bytes(len(data) % 2)
+    total = sum(n for (n,) in struct.iter_unpack("!H", data))
+    while total >> 16:
+        total = (total & 65535) + (total >> 16)
+    return 65535 - total
+
+
+def expected_packets():
+    addresses = bytes([127, 0, 0, 1, 127, 0, 0, 2])
+    icmp = struct.pack("!BBHHH", 8, 0, 0, 0xabcd, 0x102) + bytes([255, 128, 1, 0, 27])
+    ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(icmp), 0x4567, 0x4000, 64, 1, 0) + addresses
+    tcp = struct.pack("!HHIIHHHH", 12345, 443, 0, 0, 0x5002, 65535, 0, 0)
+    pseudo = addresses + struct.pack("!BBH", 0, 6, len(tcp))
+
+    def fill(packet, offset, prefix=b""):
+        word = struct.pack("!H", checksum(prefix + packet))
+        return packet[:offset] + word + packet[offset + 2:]
+
+    return {"g_frame": fill(ip, 10) + fill(icmp, 2), "g_segment": fill(tcp, 16, pseudo)}
+
+
+def run(*args):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=180)
+    if result.returncode:
+        raise RuntimeError(f"{args[0]} failed ({result.returncode})\n"
+                           f"{result.stdout[-400:]}\n{result.stderr[-1500:]}")
+    return result.stdout
+
+
+def build(work):
+    source, out = work / "source", work / "out"
+    report = json.loads((work / "report.json").read_text())
+    if [(s["stage"], s["exit"]) for s in report["stages"]] != [
+        ("network_defconfig", 0), ("prepare", 0)
+    ]:
+        raise ValueError("expected a prepared network_defconfig shadow")
+    options = set((out / ".config").read_text().splitlines())
+    if not {"CONFIG_NET=y", "CONFIG_INET=y", "CONFIG_GENERIC_CSUM=y"} <= options:
+        raise ValueError("missing Linux IPv4 or generic checksum support")
+    unit = source / "arch/k3/lib/k3-net-wire.c"
+    if unit.resolve() != unit or unit.is_symlink():
+        raise ValueError("expected a private architecture directory")
+    shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
+    objects = ["arch/k3/lib/k3-net-wire.o", "lib/checksum.o"]
+    run("make", "-C", source, f"O={out}", "ARCH=k3", f"CC={ROOT}/tools/k3-linux-cc",
+        f"LD={ROOT}/tools/k3-linux-ld", *objects)
+    return [out / target for target in objects]
+
+
+def execute(objects, tmp):
+    entry, start = tmp / "entry.s", tmp / "entry.o"
+    entry.write_text(".global _start\n.extern fn_k3_net_wire\n"
+                     "_start: call fn_k3_net_wire\nhalt\n")
+    run(ASM, "-r", entry, "-o", start)
+    image, symbols = tmp / "wire.k3b", tmp / "wire.json"
+    for base in (1000000, (3 ** 27 - 1) // 2 + 1000):
+        run(sys.executable, ROOT / "tools/k3ld.py", "--assembler", ASM, "--base", str(base),
+            "--map", symbols, start, *objects, "-o", image)
+        exports = json.loads(symbols.read_text())["exports"]
+        dump = run(VM, "--control", "--no-syscalls", "--stack", str(STACK), "-d", "-m", image)
+        for line in ("r0 = 0\n", f"r7 = {STACK}\n", "status=halted "):
+            if line not in dump:
+                raise AssertionError(dump[:140] + dump[-100:])
+        memory = {int(k): int(v) for k, v in re.findall(r"mem\[(\d+)\] = (-?\d+)", dump)}
+        for name, expected in expected_packets().items():
+            actual = bytes(memory.get(exports[name] + i, 0) for i in range(len(expected)))
+            if actual != expected:
+                raise AssertionError(f"{name}: {actual.hex()} != {expected.hex()}")
+        print(f"base {base}: IPv4/ICMP and TCP memory match the wire oracle")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workdir", required=True, type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="k3-net-wire-") as directory:
+        execute(build(args.workdir.resolve()), Path(directory))

@@ -1,0 +1,294 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/Kconfig
++++ b/arch/k3/Kconfig
+@@ -8,4 +8,7 @@
+ config NO_IOPORT_MAP
+ 	def_bool y
++
++config GENERIC_CSUM
++	def_bool NET
+ 
+ config K3
+--- a/arch/k3/include/asm/checksum.h
++++ b/arch/k3/include/asm/checksum.h
+@@ -9,4 +9,7 @@
+ #define _ASM_K3_CHECKSUM_H
+ 
++#ifdef __K3_NATIVE_T27__
++#include <asm/k3_checksum.h>
++#else
+ #include <linux/types.h>
+ 
+@@ -24,4 +27,5 @@
+     return (__sum16)(~sum);
+ }
++#endif
+ 
+ #endif /* _ASM_K3_CHECKSUM_H */
+--- a/lib/checksum.c
++++ b/lib/checksum.c
+@@ -34,4 +34,7 @@
+ #include <asm/byteorder.h>
+ 
++#ifdef __K3_NATIVE_T27__
++#define do_csum k3_do_csum
++#endif
+ #ifndef do_csum
+ static unsigned int do_csum(const unsigned char *buff, int len)
+@@ -97,5 +100,9 @@
+ __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_put_be16(65535U - do_csum(iph, ihl*4));
++#else
+ 	return (__force __sum16)~do_csum(iph, ihl*4);
++#endif
+ }
+ EXPORT_SYMBOL(ip_fast_csum);
+@@ -116,4 +123,7 @@
+ __wsum csum_partial(const void *buff, int len, __wsum wsum)
+ {
++#ifdef __K3_NATIVE_T27__
++	return csum_add(wsum, k3_put_be32(do_csum(buff, len)));
++#else
+ 	unsigned int sum = (__force unsigned int)wsum;
+ 	unsigned int result = do_csum(buff, len);
+@@ -124,4 +134,5 @@
+ 		result += 1;
+ 	return (__force __wsum)result;
++#endif
+ }
+ EXPORT_SYMBOL(csum_partial);
+@@ -133,9 +144,23 @@
+ __sum16 ip_compute_csum(const void *buff, int len)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_put_be16(65535U - do_csum(buff, len));
++#else
+ 	return (__force __sum16)~do_csum(buff, len);
++#endif
+ }
+ EXPORT_SYMBOL(ip_compute_csum);
+ 
+ #ifndef csum_tcpudp_nofold
++#ifdef __K3_NATIVE_T27__
++__wsum csum_tcpudp_nofold(__be32 saddr, __be32 daddr, unsigned int len,
++			 unsigned int proto, __wsum sum)
++{
++	sum = csum_add(sum, saddr);
++	sum = csum_add(sum, daddr);
++	sum = csum_add(sum, k3_put_be32(len));
++	return csum_add(sum, k3_put_be32(k3_octet(proto)));
++}
++#else
+ static inline u32 from64to32(u64 x)
+ {
+@@ -161,4 +186,5 @@
+ 	return (__force __wsum)from64to32(s);
+ }
++#endif
+ EXPORT_SYMBOL(csum_tcpudp_nofold);
+ #endif
+--- a/include/net/checksum.h
++++ b/include/net/checksum.h
+@@ -24,4 +24,39 @@
+ #endif
+ 
++#ifdef __K3_NATIVE_T27__
++/* User cells can be wider than an octet. Fail before computing a
++ * checksum on invalid data, as for a failed user copy. */
++static inline __wsum k3_csum_user_data(const unsigned char *data, int len)
++{
++	int i;
++
++	for (i = 0; i < len; i++)
++		if (data[i] > 255)
++			return k3_put_be32(0);
++	return csum_partial(data, len, k3_put_be32(4294967295UL));
++}
++
++static inline __wsum csum_and_copy_from_user(const void __user *src, void *dst, int len)
++{
++	if (len < 0 || copy_from_user(dst, src, len))
++		return k3_put_be32(0);
++	return k3_csum_user_data(dst, len);
++}
++
++static inline __wsum csum_and_copy_to_user(const void *src, void __user *dst, int len)
++{
++	__wsum sum = k3_csum_user_data(src, len);
++
++	if (len < 0 || !k3_get_be32(sum) || copy_to_user(dst, src, len))
++		return k3_put_be32(0);
++	return sum;
++}
++
++static inline __wsum csum_partial_copy_nocheck(const void *src, void *dst, int len)
++{
++	memcpy(dst, src, len);
++	return csum_partial(dst, len, k3_put_be32(0));
++}
++#else
+ #ifndef _HAVE_ARCH_COPY_AND_CSUM_FROM_USER
+ static __always_inline
+@@ -55,4 +90,12 @@
+ }
+ #endif
++#endif
++
++#ifdef __K3_NATIVE_T27__
++/* Aggregate results use the native hidden return pointer. */
++#define __csum_inline inline
++#else
++#define __csum_inline __always_inline
++#endif
+ 
+ #ifndef HAVE_ARCH_CSUM_ADD
+@@ -65,4 +108,5 @@
+ #endif
+ 
++#ifndef __K3_NATIVE_T27__
+ static __always_inline __wsum csum_sub(__wsum csum, __wsum addend)
+ {
+@@ -83,4 +127,5 @@
+ }
+ 
++#endif
+ #ifndef HAVE_ARCH_CSUM_SHIFT
+ static __always_inline __wsum csum_shift(__wsum sum, int offset)
+@@ -93,5 +138,5 @@
+ #endif
+ 
+-static __always_inline __wsum
++static __csum_inline __wsum
+ csum_block_add(__wsum csum, __wsum csum2, int offset)
+ {
+@@ -99,10 +144,17 @@
+ }
+ 
+-static __always_inline __wsum
++static __csum_inline __wsum
+ csum_block_sub(__wsum csum, __wsum csum2, int offset)
+ {
++#ifdef __K3_NATIVE_T27__
++	return csum_block_add(csum, k3_csum_complement(csum2), offset);
++#else
+ 	return csum_block_add(csum, ~csum2, offset);
+-}
+-
++#endif
++}
++
++#ifdef __K3_NATIVE_T27__
++#define CSUM_MANGLED_0 k3_put_be16(65535U)
++#else
+ static __always_inline __wsum csum_unfold(__sum16 n)
+ {
+@@ -111,15 +163,26 @@
+ 
+ #define CSUM_MANGLED_0 ((__force __sum16)0xffff)
++#endif
+ 
+ static __always_inline void csum_replace_by_diff(__sum16 *sum, __wsum diff)
+ {
++#ifdef __K3_NATIVE_T27__
++	*sum = csum_fold(csum_add(diff, k3_csum_complement(csum_unfold(*sum))));
++#else
+ 	*sum = csum_fold(csum_add(diff, ~csum_unfold(*sum)));
++#endif
+ }
+ 
+ static __always_inline void csum_replace4(__sum16 *sum, __be32 from, __be32 to)
+ {
++#ifdef __K3_NATIVE_T27__
++	__wsum tmp = csum_sub(k3_csum_complement(csum_unfold(*sum)), from);
++
++	*sum = csum_fold(csum_add(tmp, to));
++#else
+ 	__wsum tmp = csum_sub(~csum_unfold(*sum), (__force __wsum)from);
+ 
+ 	*sum = csum_fold(csum_add(tmp, (__force __wsum)to));
++#endif
+ }
+ 
+@@ -132,5 +195,10 @@
+ static __always_inline void csum_replace2(__sum16 *sum, __be16 old, __be16 new)
+ {
++#ifdef __K3_NATIVE_T27__
++	*sum = k3_csum16_complement(csum16_add(csum16_sub(
++		k3_csum16_complement(*sum), old), new));
++#else
+ 	*sum = ~csum16_add(csum16_sub(~(*sum), old), new);
++#endif
+ }
+ 
+@@ -140,4 +208,5 @@
+ }
+ 
++#ifndef __K3_NATIVE_T27__
+ static inline unsigned short csum_from32to16(unsigned int sum)
+ {
+@@ -146,4 +215,5 @@
+ }
+ 
++#endif
+ struct sk_buff;
+ void inet_proto_csum_replace4(__sum16 *sum, struct sk_buff *skb,
+@@ -159,9 +229,13 @@
+ 			      __be16 from, __be16 to, bool pseudohdr)
+ {
++#ifdef __K3_NATIVE_T27__
++	inet_proto_csum_replace4(sum, skb, csum_unfold(from), csum_unfold(to), pseudohdr);
++#else
+ 	inet_proto_csum_replace4(sum, skb, (__force __be32)from,
+ 				 (__force __be32)to, pseudohdr);
+-}
+-
+-static __always_inline __wsum remcsum_adjust(void *ptr, __wsum csum,
++#endif
++}
++
++static __csum_inline __wsum remcsum_adjust(void *ptr, __wsum csum,
+ 					     int start, int offset)
+ {
+@@ -169,4 +243,8 @@
+ 	__wsum delta;
+ 
++#ifdef __K3_NATIVE_T27__
++	csum = csum_sub(csum, csum_partial(ptr, start, k3_put_be32(0)));
++	delta = csum_sub(csum_unfold(csum_fold(csum)), csum_unfold(*psum));
++#else
+ 	/* Subtract out checksum up to start */
+ 	csum = csum_sub(csum, csum_partial(ptr, start, 0));
+@@ -175,4 +253,5 @@
+ 	delta = csum_sub((__force __wsum)csum_fold(csum),
+ 			 (__force __wsum)*psum);
++#endif
+ 	*psum = csum_fold(csum);
+ 
+@@ -182,10 +261,19 @@
+ static __always_inline void remcsum_unadjust(__sum16 *psum, __wsum delta)
+ {
++#ifdef __K3_NATIVE_T27__
++	*psum = csum_fold(csum_sub(delta, csum_unfold(*psum)));
++#else
+ 	*psum = csum_fold(csum_sub(delta, (__force __wsum)*psum));
+-}
+-
+-static __always_inline __wsum wsum_negate(__wsum val)
+-{
++#endif
++}
++
++static __csum_inline __wsum wsum_negate(__wsum val)
++{
++#ifdef __K3_NATIVE_T27__
++	return k3_put_be32((4294967296UL - k3_get_be32(val)) % 4294967296UL);
++#else
+ 	return (__force __wsum)-((__force u32)val);
+-}
+-#endif
++#endif
++}
++#undef __csum_inline
++#endif

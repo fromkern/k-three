@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/igmp.h
++++ b/include/uapi/linux/igmp.h
+@@ -66,5 +66,7 @@
+ 	__sum16 csum;
+ 	__be32 group;
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	__u8 resv_s_qrv;
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+ 	__u8 qrv:3,
+ 	     suppress:1,
+--- a/include/uapi/linux/if_pppox.h
++++ b/include/uapi/linux/if_pppox.h
+@@ -24,5 +24,10 @@
+ #include <linux/socket.h>
+ #include <linux/if.h>
++#if defined(__K3_NATIVE_T27__) && defined(__KERNEL__)
++/* Only ETH_ALEN is needed by these UAPI declarations. */
++#include <uapi/linux/if_ether.h>
++#else
+ #include <linux/if_ether.h>
++#endif
+ #include <linux/if_pppol2tp.h>
+ #include <linux/in.h>
+@@ -139,5 +144,7 @@
+ 
+ struct pppoe_hdr {
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++#ifdef __K3_NATIVE_T27__
++	__u8 ver_type;
++#elif defined(__LITTLE_ENDIAN_BITFIELD)
+ 	__u8 type : 4;
+ 	__u8 ver : 4;
+--- a/include/net/macsec.h
++++ b/include/net/macsec.h
+@@ -47,5 +47,6 @@
+ typedef union pn {
+ 	struct {
+-#if defined(__LITTLE_ENDIAN_BITFIELD)
++/* An external K3 u64 stores its least significant octets first. */
++#if defined(__K3_NATIVE_T27__) || defined(__LITTLE_ENDIAN_BITFIELD)
+ 		u32 lower;
+ 		u32 upper;

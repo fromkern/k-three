@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/in.h
++++ b/include/linux/in.h
+@@ -18,4 +18,7 @@
+ #include <linux/errno.h>
+ #include <uapi/linux/in.h>
++#ifdef __K3_NATIVE_T27__
++#include <uapi/asm/k3_net.h>
++#endif
+ 
+ static inline int proto_ports_offset(int proto)
+@@ -38,15 +41,27 @@
+ static inline bool ipv4_is_loopback(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 16777216UL == 0x7f000000UL / 16777216UL;
++#else
+ 	return (addr & htonl(0xff000000)) == htonl(0x7f000000);
++#endif
+ }
+ 
+ static inline bool ipv4_is_multicast(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 268435456UL == 0xe0000000UL / 268435456UL;
++#else
+ 	return (addr & htonl(0xf0000000)) == htonl(0xe0000000);
++#endif
+ }
+ 
+ static inline bool ipv4_is_local_multicast(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 256UL == 0xe0000000UL / 256UL;
++#else
+ 	return (addr & htonl(0xffffff00)) == htonl(0xe0000000);
++#endif
+ }
+ 
+@@ -54,15 +69,27 @@
+ {
+ 	/* limited broadcast */
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) == INADDR_BROADCAST;
++#else
+ 	return addr == htonl(INADDR_BROADCAST);
++#endif
+ }
+ 
+ static inline bool ipv4_is_all_snoopers(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) == INADDR_ALLSNOOPERS_GROUP;
++#else
+ 	return addr == htonl(INADDR_ALLSNOOPERS_GROUP);
++#endif
+ }
+ 
+ static inline bool ipv4_is_zeronet(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) == 0;
++#else
+ 	return (addr == 0);
++#endif
+ }
+ 
+@@ -71,35 +98,63 @@
+ static inline bool ipv4_is_private_10(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 16777216UL == 0x0a000000UL / 16777216UL;
++#else
+ 	return (addr & htonl(0xff000000)) == htonl(0x0a000000);
++#endif
+ }
+ 
+ static inline bool ipv4_is_private_172(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 1048576UL == 0xac100000UL / 1048576UL;
++#else
+ 	return (addr & htonl(0xfff00000)) == htonl(0xac100000);
++#endif
+ }
+ 
+ static inline bool ipv4_is_private_192(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 65536UL == 0xc0a80000UL / 65536UL;
++#else
+ 	return (addr & htonl(0xffff0000)) == htonl(0xc0a80000);
++#endif
+ }
+ 
+ static inline bool ipv4_is_linklocal_169(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 65536UL == 0xa9fe0000UL / 65536UL;
++#else
+ 	return (addr & htonl(0xffff0000)) == htonl(0xa9fe0000);
++#endif
+ }
+ 
+ static inline bool ipv4_is_anycast_6to4(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 256UL == 0xc0586300UL / 256UL;
++#else
+ 	return (addr & htonl(0xffffff00)) == htonl(0xc0586300);
++#endif
+ }
+ 
+ static inline bool ipv4_is_test_192(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 256UL == 0xc0000200UL / 256UL;
++#else
+ 	return (addr & htonl(0xffffff00)) == htonl(0xc0000200);
++#endif
+ }
+ 
+ static inline bool ipv4_is_test_198(__be32 addr)
+ {
++#ifdef __K3_NATIVE_T27__
++	return k3_get_be32(addr) / 131072UL == 0xc6120000UL / 131072UL;
++#else
+ 	return (addr & htonl(0xfffe0000)) == htonl(0xc6120000);
++#endif
+ }
+ #endif	/* _LINUX_IN_H */

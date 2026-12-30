@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/sockptr.h
++++ b/include/linux/sockptr.h
+@@ -17,5 +17,9 @@
+ 		void __user	*user;
+ 	};
++#ifdef __K3_NATIVE_T27__
++	bool		is_kernel;
++#else
+ 	bool		is_kernel : 1;
++#endif
+ } sockptr_t;
+ 
+@@ -32,5 +36,13 @@
+ static inline sockptr_t USER_SOCKPTR(void __user *p)
+ {
++#ifdef __K3_NATIVE_T27__
++	sockptr_t ptr;
++
++	ptr.user = p;
++	ptr.is_kernel = false;
++	return ptr;
++#else
+ 	return (sockptr_t) { .user = p };
++#endif
+ }
+ 
