@@ -1,0 +1,460 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/snmp.h
++++ b/include/net/snmp.h
+@@ -46,5 +46,5 @@
+ struct ipstats_mib {
+ 	/* mibs[] must be first field of struct ipstats_mib */
+-	u64		mibs[IPSTATS_MIB_MAX];
++	u64_stats_t	mibs[IPSTATS_MIB_MAX];
+ 	struct u64_stats_sync syncp;
+ };
+@@ -151,5 +151,5 @@
+ 
+ 
+-#if BITS_PER_LONG==32
++/* The IP MIB uses sequence-protected native 54-trit counters. */
+ 
+ #define __SNMP_ADD_STATS64(mib, field, addend) 				\
+@@ -157,5 +157,5 @@
+ 		TYPEOF_UNQUAL(*mib) *ptr = raw_cpu_ptr(mib);		\
+ 		u64_stats_update_begin(&ptr->syncp);			\
+-		ptr->mibs[field] += addend;				\
++		u64_stats_add(&ptr->mibs[field], (addend));				\
+ 		u64_stats_update_end(&ptr->syncp);			\
+ 	} while (0)
+@@ -174,6 +174,6 @@
+ 		TYPEOF_UNQUAL(*mib) *ptr = raw_cpu_ptr(mib);		\
+ 		u64_stats_update_begin(&ptr->syncp);			\
+-		ptr->mibs[basefield##PKTS]++;				\
+-		ptr->mibs[basefield##OCTETS] += addend;			\
++		u64_stats_inc(&ptr->mibs[basefield##PKTS]);				\
++		u64_stats_add(&ptr->mibs[basefield##OCTETS], (addend));			\
+ 		u64_stats_update_end(&ptr->syncp);			\
+ 	} while (0)
+@@ -184,13 +184,4 @@
+ 		local_bh_enable();				\
+ 	} while (0)
+-#else
+-#define __SNMP_INC_STATS64(mib, field)		__SNMP_INC_STATS(mib, field)
+-#define SNMP_INC_STATS64(mib, field)		SNMP_INC_STATS(mib, field)
+-#define SNMP_DEC_STATS64(mib, field)		SNMP_DEC_STATS(mib, field)
+-#define __SNMP_ADD_STATS64(mib, field, addend)	__SNMP_ADD_STATS(mib, field, addend)
+-#define SNMP_ADD_STATS64(mib, field, addend)	SNMP_ADD_STATS(mib, field, addend)
+-#define SNMP_UPD_PO_STATS64(mib, basefield, addend) SNMP_UPD_PO_STATS(mib, basefield, addend)
+-#define __SNMP_UPD_PO_STATS64(mib, basefield, addend) __SNMP_UPD_PO_STATS(mib, basefield, addend)
+-#endif
+ 
+ #endif
+--- a/include/net/netns/ipv4.h
++++ b/include/net/netns/ipv4.h
+@@ -20,7 +20,15 @@
+ struct sock;
+ struct local_ports {
+-	u32		range;	/* high << 16 | low */
++	/* One atomic native word. Each endpoint is a 16-bit port number. */
++	unsigned int	range;
+ 	bool		warned;
+ };
++
++static inline unsigned int k3_port_range(unsigned int low, unsigned int high)
++{
++	if (low > high || high > 65535)
++		__builtin_trap();
++	return high * 65536U + low;
++}
+ 
+ struct ping_group_range {
+--- a/net/ipv4/af_inet.c
++++ b/net/ipv4/af_inet.c
+@@ -1781,5 +1781,5 @@
+ 	 * Set defaults for local port range
+ 	 */
+-	net->ipv4.ip_local_ports.range = 60999u << 16 | 32768u;
++	net->ipv4.ip_local_ports.range = k3_port_range(32768, 60999);
+ 
+ 	seqlock_init(&net->ipv4.ping_group_range.lock);
+--- a/net/ipv4/sysctl_net_ipv4.c
++++ b/net/ipv4/sysctl_net_ipv4.c
+@@ -59,5 +59,5 @@
+ static void set_local_port_range(struct net *net, unsigned int low, unsigned int high)
+ {
+-	bool same_parity = !((low ^ high) & 1);
++	bool same_parity = low % 2 == high % 2;
+ 
+ 	if (same_parity && !net->ipv4.ip_local_ports.warned) {
+@@ -65,5 +65,5 @@
+ 		pr_err_ratelimited("ip_local_port_range: prefer different parity for start/end values.\n");
+ 	}
+-	WRITE_ONCE(net->ipv4.ip_local_ports.range, high << 16 | low);
++	WRITE_ONCE(net->ipv4.ip_local_ports.range, k3_port_range(low, high));
+ }
+ 
+--- a/include/net/ip.h
++++ b/include/net/ip.h
+@@ -30,4 +30,5 @@
+ #include <net/route.h>
+ #include <net/snmp.h>
++#include <asm/k3_net_stats.h>
+ #include <net/flow.h>
+ #include <net/flow_dissector.h>
+@@ -48,5 +49,5 @@
+ 	int			iif;
+ 	struct ip_options	opt;		/* Compiled IP options		*/
+-	u16			flags;
++	unsigned int		flags;
+ 
+ #define IPSKB_FORWARDED		BIT(0)
+@@ -62,8 +63,8 @@
+ #define IPSKB_MCROUTE		BIT(10)
+ 
+-	u16			frag_max_size;
++	unsigned int		frag_max_size;
+ };
+ 
+-static inline bool ipv4_l3mdev_skb(u16 flags)
++static inline bool ipv4_l3mdev_skb(unsigned int flags)
+ {
+ 	return !!(flags & IPSKB_L3SLAVE);
+@@ -72,5 +73,5 @@
+ static inline unsigned int ip_hdrlen(const struct sk_buff *skb)
+ {
+-	return ip_hdr(skb)->ihl * 4;
++	return k3_low_nibble(ip_hdr(skb)->version_ihl) * 4;
+ }
+ 
+@@ -89,6 +90,6 @@
+ 	__u8			protocol;
+ 	__u8			ttl;
+-	__s16			tos;
+-	__u16			gso_size;
++	int			tos;
++	unsigned int		gso_size;
+ };
+ 
+@@ -102,5 +103,5 @@
+ {
+ 	*ipcm = (struct ipcm_cookie) {
+-		.tos = READ_ONCE(inet->tos),
++		.tos = k3_octet(READ_ONCE(inet->tos.octets[0])),
+ 	};
+ 
+@@ -109,5 +110,5 @@
+ 	ipcm->oif = READ_ONCE(inet->sk.sk_bound_dev_if);
+ 	ipcm->addr = inet->inet_saddr;
+-	ipcm->protocol = READ_ONCE(inet->inet_num);
++	ipcm->protocol = k3_net_byte(READ_ONCE(inet->inet_num.octets[0]));
+ }
+ 
+@@ -227,5 +228,5 @@
+ void ip_init(void);
+ int ip_append_data(struct sock *sk, struct flowi4 *fl4,
+-		   int getfrag(void *from, char *to, int offset, int len,
++		   int (*getfrag)(void *from, char *to, int offset, int len,
+ 			       int odd, struct sk_buff *skb),
+ 		   void *from, int len, int protolen,
+@@ -242,5 +243,5 @@
+ void ip_flush_pending_frames(struct sock *sk);
+ struct sk_buff *ip_make_skb(struct sock *sk, struct flowi4 *fl4,
+-			    int getfrag(void *from, char *to, int offset,
++			    int (*getfrag)(void *from, char *to, int offset,
+ 					int len, int odd, struct sk_buff *skb),
+ 			    void *from, int length, int transhdrlen,
+@@ -261,9 +262,9 @@
+ {
+ 	if (sock_flag(&inet->sk, SOCK_LOCALROUTE) ||
+-	    msg->msg_flags & MSG_DONTROUTE ||
++	    msg->msg_flags / MSG_DONTROUTE % 2 ||
+ 	    (ipc->opt && ipc->opt->opt.is_strictroute))
+-		return RT_SCOPE_LINK;
+-
+-	return RT_SCOPE_UNIVERSE;
++		return k3_net_byte(RT_SCOPE_LINK);
++
++	return k3_net_byte(RT_SCOPE_UNIVERSE);
+ }
+ 
+@@ -289,5 +290,5 @@
+ static inline __u8 ip_reply_arg_flowi_flags(const struct ip_reply_arg *arg)
+ {
+-	return (arg->flags & IP_REPLY_ARG_NOSRCCHECK) ? FLOWI_FLAG_ANYSRC : 0;
++	return k3_net_byte((arg->flags & IP_REPLY_ARG_NOSRCCHECK) ? FLOWI_FLAG_ANYSRC : 0);
+ }
+ 
+@@ -310,5 +311,5 @@
+ #define __NET_ADD_STATS(net, field, adnd) __SNMP_ADD_STATS((net)->mib.net_statistics, field, adnd)
+ 
+-static inline u64 snmp_get_cpu_field(void __percpu *mib, int cpu, int offt)
++static inline unsigned long snmp_get_cpu_field(void __percpu *mib, int cpu, int offt)
+ {
+ 	return  *(((unsigned long *)per_cpu_ptr(mib, cpu)) + offt);
+@@ -316,34 +317,36 @@
+ 
+ unsigned long snmp_fold_field(void __percpu *mib, int offt);
+-#if BITS_PER_LONG==32
+-u64 snmp_get_cpu_field64(void __percpu *mib, int cpu, int offct,
+-			 size_t syncp_offset);
+-u64 snmp_fold_field64(void __percpu *mib, int offt, size_t sync_off);
+-#else
+-static inline u64  snmp_get_cpu_field64(void __percpu *mib, int cpu, int offct,
+-					size_t syncp_offset)
+-{
+-	return snmp_get_cpu_field(mib, cpu, offct);
+-
+-}
+-
+-static inline u64 snmp_fold_field64(void __percpu *mib, int offt, size_t syncp_off)
+-{
+-	return snmp_fold_field(mib, offt);
+-}
+-#endif
+-
+-#define snmp_get_cpu_field64_batch_cnt(buff64, stats_list, cnt,	\
+-				       mib_statistic, offset)	\
+-{ \
+-	int i, c; \
+-	for_each_possible_cpu(c) { \
+-		for (i = 0; i < cnt; i++) \
+-			buff64[i] += snmp_get_cpu_field64( \
+-					mib_statistic, \
+-					c, stats_list[i].entry, \
+-					offset); \
+-	} \
+-}
++static inline __k3_u54 snmp_get_cpu_field64(void __percpu *mib, int cpu, int offt,
++					    size_t syncp_offset)
++{
++	void *base = per_cpu_ptr(mib, cpu);
++	struct u64_stats_sync *syncp = (struct u64_stats_sync *)(base + syncp_offset);
++	unsigned int start;
++	__k3_u54 value;
++
++	do {
++		start = u64_stats_fetch_begin(syncp);
++		value = u64_stats_read((u64_stats_t *)base + offt);
++	} while (u64_stats_fetch_retry(syncp, start));
++	return value;
++}
++
++static inline __k3_u54 snmp_fold_field64(void __percpu *mib, int offt, size_t sync_off)
++{
++	__k3_u54 sum = {0};
++	int cpu;
++
++	for_each_possible_cpu(cpu)
++		k3_net_count_add(&sum, snmp_get_cpu_field64(mib, cpu, offt, sync_off));
++	return sum;
++}
++
++#define snmp_get_cpu_field64_batch_cnt(buff64, stats_list, cnt, mib_statistic, offset) \
++	do { \
++		int i; \
++		for (i = 0; i < (cnt); i++) \
++			k3_net_count_add(&(buff64)[i], snmp_fold_field64( \
++				(mib_statistic), (stats_list)[i].entry, (offset))); \
++	} while (0)
+ 
+ #define snmp_get_cpu_field_batch_cnt(buff, stats_list, cnt, mib_statistic) \
+@@ -360,8 +363,8 @@
+ static inline void inet_get_local_port_range(const struct net *net, int *low, int *high)
+ {
+-	u32 range = READ_ONCE(net->ipv4.ip_local_ports.range);
+-
+-	*low = range & 0xffff;
+-	*high = range >> 16;
++	unsigned int range = READ_ONCE(net->ipv4.ip_local_ports.range);
++
++	*low = range % 65536;
++	*high = range / 65536;
+ }
+ bool inet_sk_get_local_port_range(const struct sock *sk, int *low, int *high);
+@@ -413,5 +416,5 @@
+ static inline bool ip_is_fragment(const struct iphdr *iph)
+ {
+-	return (iph->frag_off & htons(IP_MF | IP_OFFSET)) != 0;
++	return k3_get_be16(iph->frag_off) % IP_DF != 0;
+ }
+ 
+@@ -424,8 +427,12 @@
+ int ip_decrease_ttl(struct iphdr *iph)
+ {
+-	u32 check = (__force u32)iph->check;
+-	check += (__force u32)htons(0x0100);
+-	iph->check = (__force __sum16)(check + (check>=0xFFFF));
+-	return --iph->ttl;
++	unsigned int check = k3_get_be16(iph->check) + 256;
++	unsigned int ttl = k3_octet(iph->ttl.octets[0]);
++
++	/* Fold the end-around carry, including the negative zero case. */
++	iph->check = k3_put_be16((check + (check >= 65535)) % 65536);
++	ttl = (ttl + 255) % 256;
++	iph->ttl = k3_net_byte(ttl);
++	return ttl;
+ }
+ 
+@@ -445,5 +452,5 @@
+ int ip_dont_fragment(const struct sock *sk, const struct dst_entry *dst)
+ {
+-	u8 pmtudisc = READ_ONCE(inet_sk(sk)->pmtudisc);
++	unsigned int pmtudisc = k3_octet(READ_ONCE(inet_sk(sk)->pmtudisc.octets[0]));
+ 
+ 	return  pmtudisc == IP_PMTUDISC_DO ||
+@@ -454,5 +461,5 @@
+ static inline bool ip_sk_accept_pmtu(const struct sock *sk)
+ {
+-	u8 pmtudisc = READ_ONCE(inet_sk(sk)->pmtudisc);
++	unsigned int pmtudisc = k3_octet(READ_ONCE(inet_sk(sk)->pmtudisc.octets[0]));
+ 
+ 	return pmtudisc != IP_PMTUDISC_INTERFACE &&
+@@ -462,10 +469,10 @@
+ static inline bool ip_sk_use_pmtu(const struct sock *sk)
+ {
+-	return READ_ONCE(inet_sk(sk)->pmtudisc) < IP_PMTUDISC_PROBE;
++	return k3_octet(READ_ONCE(inet_sk(sk)->pmtudisc.octets[0])) < IP_PMTUDISC_PROBE;
+ }
+ 
+ static inline bool ip_sk_ignore_df(const struct sock *sk)
+ {
+-	u8 pmtudisc = READ_ONCE(inet_sk(sk)->pmtudisc);
++	unsigned int pmtudisc = k3_octet(READ_ONCE(inet_sk(sk)->pmtudisc.octets[0]));
+ 
+ 	return pmtudisc < IP_PMTUDISC_DO || pmtudisc == IP_PMTUDISC_OMIT;
+@@ -484,5 +491,5 @@
+ 	dev = dst_dev_rcu(dst);
+ 	net = dev_net_rcu(dev);
+-	if (READ_ONCE(net->ipv4.sysctl_ip_fwd_use_pmtu) ||
++	if (READ_ONCE(net->ipv4.sysctl_ip_fwd_use_pmtu.octets[0]) ||
+ 	    ip_mtu_locked(dst) ||
+ 	    !forwarding) {
+@@ -571,5 +578,5 @@
+ 	 * generator as much as we can.
+ 	 */
+-	if (sk && inet_sk(sk)->inet_daddr) {
++	if (sk && k3_get_be32(inet_sk(sk)->inet_daddr)) {
+ 		int val;
+ 
+@@ -584,9 +591,9 @@
+ 			val = atomic_fetch_add(segs, &inet_sk(sk)->inet_id);
+ 		}
+-		iph->id = htons(val);
++		iph->id = k3_put_be16((val % 65536 + 65536) % 65536);
+ 		return;
+ 	}
+-	if ((iph->frag_off & htons(IP_DF)) && !skb->ignore_df) {
+-		iph->id = 0;
++	if ((k3_get_be16(iph->frag_off) / IP_DF % 2) && !skb->ignore_df) {
++		iph->id = k3_put_be16(0);
+ 	} else {
+ 		/* Unfortunately we need the big hammer to get a suitable IPID */
+@@ -604,5 +611,5 @@
+ {
+ 	return csum_tcpudp_nofold(ip_hdr(skb)->saddr, ip_hdr(skb)->daddr,
+-				  skb->len, proto, 0);
++				  skb->len, proto, k3_put_be32(0));
+ }
+ 
+@@ -627,13 +634,10 @@
+ static inline void ip_eth_mc_map(__be32 naddr, char *buf)
+ {
+-	__u32 addr=ntohl(naddr);
+-	buf[0]=0x01;
+-	buf[1]=0x00;
+-	buf[2]=0x5e;
+-	buf[5]=addr&0xFF;
+-	addr>>=8;
+-	buf[4]=addr&0xFF;
+-	addr>>=8;
+-	buf[3]=addr&0x7F;
++	buf[0] = 1;
++	buf[1] = 0;
++	buf[2] = 0x5e;
++	buf[3] = k3_octet(naddr.octets[1]) % 128;
++	buf[4] = k3_octet(naddr.octets[2]);
++	buf[5] = k3_octet(naddr.octets[3]);
+ }
+ 
+@@ -645,6 +649,5 @@
+ static inline void ip_ib_mc_map(__be32 naddr, const unsigned char *broadcast, char *buf)
+ {
+-	__u32 addr;
+-	unsigned char scope = broadcast[5] & 0xF;
++	unsigned char scope = k3_octet(broadcast[5]) % 16;
+ 
+ 	buf[0]  = 0;		/* Reserved */
+@@ -652,7 +655,6 @@
+ 	buf[2]  = 0xff;
+ 	buf[3]  = 0xff;
+-	addr    = ntohl(naddr);
+ 	buf[4]  = 0xff;
+-	buf[5]  = 0x10 | scope;	/* scope from broadcast address */
++	buf[5]  = 0x10 + scope;	/* scope from broadcast address */
+ 	buf[6]  = 0x40;		/* IPv4 signature */
+ 	buf[7]  = 0x1b;
+@@ -665,16 +667,13 @@
+ 	buf[14] = 0;
+ 	buf[15] = 0;
+-	buf[19] = addr & 0xff;
+-	addr  >>= 8;
+-	buf[18] = addr & 0xff;
+-	addr  >>= 8;
+-	buf[17] = addr & 0xff;
+-	addr  >>= 8;
+-	buf[16] = addr & 0x0f;
++	buf[19] = k3_octet(naddr.octets[3]);
++	buf[18] = k3_octet(naddr.octets[2]);
++	buf[17] = k3_octet(naddr.octets[1]);
++	buf[16] = k3_octet(naddr.octets[0]) % 16;
+ }
+ 
+ static inline void ip_ipgre_mc_map(__be32 naddr, const unsigned char *broadcast, char *buf)
+ {
+-	if ((broadcast[0] | broadcast[1] | broadcast[2] | broadcast[3]) != 0)
++	if (broadcast[0] || broadcast[1] || broadcast[2] || broadcast[3])
+ 		memcpy(buf, broadcast, 4);
+ 	else
+@@ -688,6 +687,13 @@
+ static __inline__ void inet_reset_saddr(struct sock *sk)
+ {
+-	inet_sk(sk)->inet_saddr = 0;
+-	WRITE_ONCE(inet_sk(sk)->inet_rcv_saddr, 0);
++	struct inet_sock *inet = inet_sk(sk);
++	__be32 zero = k3_put_be32(0);
++	unsigned long irq;
++
++	inet->inet_saddr = zero;
++	/* inet_rcv_saddr occupies four cells. Publish the whole record on UP. */
++	irq = arch_local_irq_save();
++	inet->inet_rcv_saddr = zero;
++	arch_local_irq_restore(irq);
+ #if IS_ENABLED(CONFIG_IPV6)
+ 	if (sk->sk_family == PF_INET6) {
+@@ -712,10 +718,10 @@
+ static inline unsigned int ipv4_addr_hash(__be32 ip)
+ {
+-	return (__force unsigned int) ip;
++	return k3_b2_load((const u8 *)&ip);
+ }
+ 
+ static inline u32 __ipv4_addr_hash(const __be32 ip, const u32 initval)
+ {
+-	return jhash_1word((__force u32)ip, initval);
++	return jhash_1word(ip, initval);
+ }
+ 
+@@ -724,5 +730,7 @@
+ 				     unsigned int port)
+ {
+-	return jhash_1word((__force u32)saddr, net_hash_mix(net)) ^ port;
++	u32 hash = jhash_1word(saddr, net_hash_mix(net));
++
++	return k3_jhash_result(k3_b2_xor(k3_b2_load((const u8 *)&hash), port));
+ }
+ 
+@@ -756,5 +764,7 @@
+ 					     enum ip_defrag_users upper_bond)
+ {
+-	return user >= lower_bond && user <= upper_bond;
++	unsigned int value = k3_b2_load((const u8 *)&user);
++
++	return value >= lower_bond && value <= upper_bond;
+ }
+ 

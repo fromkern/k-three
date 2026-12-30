@@ -67,7 +67,7 @@ def build(work):
                  "k3-net-lookup", "k3-net-neighbour", "k3-net-dst", "k3-net-bpf",
                  "k3-net-socket", "k3-net-program", "k3-net-ether", "k3-net-compat",
                  "k3-net-queue", "k3-net-filter", "k3-net-formats", "k3-net-address",
-                 "k3-net-discovery", "k3-net-route"):
+                 "k3-net-discovery", "k3-net-route", "k3-net-ipv4"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
