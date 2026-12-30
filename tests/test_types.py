@@ -1142,6 +1142,23 @@ int main(void) {
     return map->ranges[0].start+storage[4];
 }
 """)
+    def test_alternate_flexible_views_of_last_union(self):
+        self.execute("""
+struct Pair { int first, last; };
+struct Program { int count; union {
+    struct { struct {} marker_a; struct Pair pairs[]; };
+    struct { struct {} marker_b; int cells[]; };
+}; };
+int storage[5];
+int main(void) {
+    struct Program *p=(struct Program *)storage;
+    if(sizeof(struct Program)!=1 || __builtin_offsetof(struct Program,pairs)!=1 ||
+       __builtin_offsetof(struct Program,cells)!=1)return -1;
+    p->pairs[1].last=19;
+    p->cells[0]=23;
+    return p->cells[3]+p->pairs[0].first;
+}
+""")
     def test_constant_offsetof_flexible_member(self):
         header = "struct Pair{int a,b;};struct Tail{int n;struct Pair data[];};"
         self.execute(header + """
@@ -1166,6 +1183,8 @@ if(cells[0]!=3 || cells[1]!=40 || cells[2]!=41 || cells[3]!=42)return -2;return 
 ''')
         for source in [
             'struct Bad{union{int x;struct{struct{} e;int data[];};};int after;};int main(void){return 42;}',
+            'struct Bad{union{struct{int a;int x[];};struct{int b;int y[];};};int after;};int main(void){return 42;}',
+            'struct Bad{int a;int x[],y;};int main(void){return 42;}',
             'struct Bad{int data[];};int main(void){return 42;}',
             'struct Bad{int count;int data[];int after;};int main(void){return 42;}',
             'union Bad{int count;int data[];};int main(void){return 42;}',

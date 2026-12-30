@@ -438,6 +438,7 @@ static int parse_type_specifier(void)
             /* A referenced record layout consumes no frame or initializer
              * words. Its field offsets obey the same image bound as arrays. */
             int layout_limit=g_sections ? K3_STATIC_LAYOUT_WORDS : K3_MAX_WORDS;
+            int last_member=0;
             while(cur_tok()->type!=TOK_RBRACE) {
                 if(cur_tok()->type==TOK_EOF) type_error("unterminated aggregate definition");
                 if(match_tok(TOK_SEMI)) continue; /* GNU empty member declaration */
@@ -446,6 +447,7 @@ static int parse_type_specifier(void)
                 if(match_tok(TOK_SEMI)) {
                     if(g_types[base].kind!=TY_STRUCT) type_error("anonymous member requires an aggregate");
                     struct_def *inner=&g_structs[g_types[base].base],*outer=&g_structs[si];
+                    last_member=outer->field_count;
                     if(inner->name[0] || !inner->complete) type_error("anonymous member requires an unnamed definition");
                     int words=type_words(base),origin=outer->is_union ? 0 : outer->total_size;
                     if(words>layout_limit-origin) type_error("anonymous aggregate exceeds compiler capacity");
@@ -479,6 +481,7 @@ static int parse_type_specifier(void)
                     parse_word_layout_attributes();
                     if(find_field(si,name->text)>=0) type_error("duplicate aggregate field");
                     struct_def *structure=&g_structs[si];
+                    last_member=structure->field_count;
                     reserve_field(structure);
                     int words=(g_types[member].kind==TY_ARRAY && g_types[member].count==0) ? 0 : type_words(member);
                     int origin=structure->is_union ? 0 : structure->total_size;
@@ -495,10 +498,12 @@ static int parse_type_specifier(void)
                 native_type field=g_types[g_structs[si].fields[i].type];
                 /* A union may contain a struct with a flexible tail (GNU
                  * DECLARE_FLEX_ARRAY). Its promoted tail is not a direct
-                 * union array. Enclosing structs must still end there. */
+                 * union array. All arms of a final anonymous union belong
+                 * to the same member, even after their names are promoted.
+                 * Each nested struct has already checked its own tail. */
                 if(field.kind==TY_ARRAY && field.count==0 &&
                    (g_structs[si].is_union ? !g_structs[si].fields[i].promoted :
-                    (i==0 && !g_structs[si].fields[i].promoted) || i!=g_structs[si].field_count-1))
+                    (i==0 && !g_structs[si].fields[i].promoted) || i<last_member))
                     type_error("flexible array requires a final member after named storage in a struct");
             }
             /* GNU empty aggregates have zero storage; incomplete tags remain errors. */
