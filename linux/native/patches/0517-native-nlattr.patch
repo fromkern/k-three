@@ -1,0 +1,359 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/lib/nlattr.c
++++ b/lib/nlattr.c
+@@ -16,4 +16,5 @@
+ #include <linux/types.h>
+ #include <net/netlink.h>
++#include <asm/k3_nla.h>
+ 
+ /* For these data types, attribute length should be exactly the given
+@@ -22,5 +23,5 @@
+  * to the user that the command is sending invalid data and needs to be fixed.
+  */
+-static const u8 nla_attr_len[NLA_TYPE_MAX+1] = {
++static const unsigned char nla_attr_len[NLA_TYPE_MAX+1] = {
+ 	[NLA_U8]	= sizeof(u8),
+ 	[NLA_U16]	= sizeof(u16),
+@@ -35,5 +36,5 @@
+ };
+ 
+-static const u8 nla_attr_minlen[NLA_TYPE_MAX+1] = {
++static const unsigned char nla_attr_minlen[NLA_TYPE_MAX+1] = {
+ 	[NLA_U8]	= sizeof(u8),
+ 	[NLA_U16]	= sizeof(u16),
+@@ -65,24 +66,9 @@
+ 
+ static int validate_nla_bitfield32(const struct nlattr *nla,
+-				   const u32 valid_flags_mask)
++				   const unsigned long valid_flags_mask)
+ {
+ 	const struct nla_bitfield32 *bf = nla_data(nla);
+ 
+-	if (!valid_flags_mask)
+-		return -EINVAL;
+-
+-	/*disallow invalid bit selector */
+-	if (bf->selector & ~valid_flags_mask)
+-		return -EINVAL;
+-
+-	/*disallow invalid bit values */
+-	if (bf->value & ~valid_flags_mask)
+-		return -EINVAL;
+-
+-	/*disallow valid bit values that are not selected*/
+-	if (bf->value & ~bf->selector)
+-		return -EINVAL;
+-
+-	return 0;
++	return k3_nla_bitfield_ok(bf, valid_flags_mask) ? 0 : -EINVAL;
+ }
+ 
+@@ -123,23 +109,23 @@
+ 		     (pt->min < 0 || pt->max < 0));
+ 
+-	range->min = 0;
++	range->min = k3_nla_number(0);
+ 
+ 	switch (pt->type) {
+ 	case NLA_U8:
+-		range->max = U8_MAX;
++		range->max = k3_nla_number(255L);
+ 		break;
+ 	case NLA_U16:
+ 	case NLA_BE16:
+ 	case NLA_BINARY:
+-		range->max = U16_MAX;
++		range->max = k3_nla_number(65535L);
+ 		break;
+ 	case NLA_U32:
+ 	case NLA_BE32:
+-		range->max = U32_MAX;
++		range->max = k3_nla_number(4294967295L);
+ 		break;
+ 	case NLA_U64:
+ 	case NLA_UINT:
+ 	case NLA_MSECS:
+-		range->max = U64_MAX;
++		range->max = k3_nla_number(-1);
+ 		break;
+ 	default:
+@@ -151,6 +137,6 @@
+ 	case NLA_VALIDATE_RANGE:
+ 	case NLA_VALIDATE_RANGE_WARN_TOO_LONG:
+-		range->min = pt->min;
+-		range->max = pt->max;
++		range->min = k3_nla_number(pt->min);
++		range->max = k3_nla_number(pt->max);
+ 		break;
+ 	case NLA_VALIDATE_RANGE_PTR:
+@@ -158,8 +144,8 @@
+ 		break;
+ 	case NLA_VALIDATE_MIN:
+-		range->min = pt->min;
++		range->min = k3_nla_number(pt->min);
+ 		break;
+ 	case NLA_VALIDATE_MAX:
+-		range->max = pt->max;
++		range->max = k3_nla_number(pt->max);
+ 		break;
+ 	default:
+@@ -178,11 +164,11 @@
+ 	switch (pt->type) {
+ 	case NLA_U8:
+-		value = nla_get_u8(nla);
++		value = k3_nla_number(k3_nl_word(nla_data(nla), 1));
+ 		break;
+ 	case NLA_U16:
+-		value = nla_get_u16(nla);
++		value = k3_nla_number(k3_nl_word(nla_data(nla), 2));
+ 		break;
+ 	case NLA_U32:
+-		value = nla_get_u32(nla);
++		value = k3_nla_number(k3_nl_word(nla_data(nla), 4));
+ 		break;
+ 	case NLA_U64:
+@@ -196,11 +182,11 @@
+ 		break;
+ 	case NLA_BINARY:
+-		value = nla_len(nla);
++		value = k3_nla_number(nla_len(nla));
+ 		break;
+ 	case NLA_BE16:
+-		value = ntohs(nla_get_be16(nla));
++		value = k3_nla_number(k3_get_be16(nla_get_be16(nla)));
+ 		break;
+ 	case NLA_BE32:
+-		value = ntohl(nla_get_be32(nla));
++		value = k3_nla_number(k3_get_be32(nla_get_be32(nla)));
+ 		break;
+ 	default:
+@@ -211,5 +197,5 @@
+ 
+ 	if (pt->validation_type == NLA_VALIDATE_RANGE_WARN_TOO_LONG &&
+-	    pt->type == NLA_BINARY && value > range.max) {
++	    pt->type == NLA_BINARY && k3_nla_compare(value.octets, range.max.octets, false) > 0) {
+ 		pr_warn_ratelimited("netlink: '%s': attribute type %d has an invalid length.\n",
+ 				    current->comm, pt->type);
+@@ -224,5 +210,6 @@
+ 	}
+ 
+-	if (value < range.min || value > range.max) {
++	if (k3_nla_compare(value.octets, range.min.octets, false) < 0 ||
++	    k3_nla_compare(value.octets, range.max.octets, false) > 0) {
+ 		bool binary = pt->type == NLA_BINARY;
+ 
+@@ -245,19 +232,19 @@
+ 	switch (pt->type) {
+ 	case NLA_S8:
+-		range->min = S8_MIN;
+-		range->max = S8_MAX;
++		range->min = k3_nla_signed_limit(1, false);
++		range->max = k3_nla_signed_limit(1, true);
+ 		break;
+ 	case NLA_S16:
+-		range->min = S16_MIN;
+-		range->max = S16_MAX;
++		range->min = k3_nla_signed_limit(2, false);
++		range->max = k3_nla_signed_limit(2, true);
+ 		break;
+ 	case NLA_S32:
+-		range->min = S32_MIN;
+-		range->max = S32_MAX;
++		range->min = k3_nla_signed_limit(4, false);
++		range->max = k3_nla_signed_limit(4, true);
+ 		break;
+ 	case NLA_S64:
+ 	case NLA_SINT:
+-		range->min = S64_MIN;
+-		range->max = S64_MAX;
++		range->min = k3_nla_signed_limit(8, false);
++		range->max = k3_nla_signed_limit(8, true);
+ 		break;
+ 	default:
+@@ -268,6 +255,6 @@
+ 	switch (pt->validation_type) {
+ 	case NLA_VALIDATE_RANGE:
+-		range->min = pt->min;
+-		range->max = pt->max;
++		range->min = k3_nla_signed(pt->min);
++		range->max = k3_nla_signed(pt->max);
+ 		break;
+ 	case NLA_VALIDATE_RANGE_PTR:
+@@ -275,8 +262,8 @@
+ 		break;
+ 	case NLA_VALIDATE_MIN:
+-		range->min = pt->min;
++		range->min = k3_nla_signed(pt->min);
+ 		break;
+ 	case NLA_VALIDATE_MAX:
+-		range->max = pt->max;
++		range->max = k3_nla_signed(pt->max);
+ 		break;
+ 	default:
+@@ -294,11 +281,11 @@
+ 	switch (pt->type) {
+ 	case NLA_S8:
+-		value = nla_get_s8(nla);
++		value = k3_nla_sign_extend(nla_data(nla), 1);
+ 		break;
+ 	case NLA_S16:
+-		value = nla_get_s16(nla);
++		value = k3_nla_sign_extend(nla_data(nla), 2);
+ 		break;
+ 	case NLA_S32:
+-		value = nla_get_s32(nla);
++		value = k3_nla_sign_extend(nla_data(nla), 4);
+ 		break;
+ 	case NLA_S64:
+@@ -314,5 +301,6 @@
+ 	nla_get_range_signed(pt, &range);
+ 
+-	if (value < range.min || value > range.max) {
++	if (k3_nla_compare(value.octets, range.min.octets, true) < 0 ||
++	    k3_nla_compare(value.octets, range.max.octets, true) > 0) {
+ 		NL_SET_ERR_MSG_ATTR_POL(extack, nla, pt,
+ 					"integer out of range");
+@@ -359,11 +347,11 @@
+ 	switch (pt->type) {
+ 	case NLA_U8:
+-		value = nla_get_u8(nla);
++		value = k3_nla_number(k3_nl_word(nla_data(nla), 1));
+ 		break;
+ 	case NLA_U16:
+-		value = nla_get_u16(nla);
++		value = k3_nla_number(k3_nl_word(nla_data(nla), 2));
+ 		break;
+ 	case NLA_U32:
+-		value = nla_get_u32(nla);
++		value = k3_nla_number(k3_nl_word(nla_data(nla), 4));
+ 		break;
+ 	case NLA_U64:
+@@ -374,8 +362,8 @@
+ 		break;
+ 	case NLA_BE16:
+-		value = ntohs(nla_get_be16(nla));
++		value = k3_nla_number(k3_get_be16(nla_get_be16(nla)));
+ 		break;
+ 	case NLA_BE32:
+-		value = ntohl(nla_get_be32(nla));
++		value = k3_nla_number(k3_get_be32(nla_get_be32(nla)));
+ 		break;
+ 	default:
+@@ -383,5 +371,5 @@
+ 	}
+ 
+-	if (value & ~(u64)pt->mask) {
++	if (!k3_nla_mask_ok(value, pt->mask)) {
+ 		NL_SET_ERR_MSG_ATTR(extack, nla, "reserved bit set");
+ 		return -EINVAL;
+@@ -395,5 +383,5 @@
+ 			struct netlink_ext_ack *extack, unsigned int depth)
+ {
+-	u16 strict_start_type = policy[0].strict_start_type;
++	unsigned int strict_start_type = policy[0].strict_start_type;
+ 	const struct nla_policy *pt;
+ 	int minlen = 0, attrlen = nla_len(nla), type = nla_type(nla);
+@@ -410,4 +398,8 @@
+ 
+ 	BUG_ON(pt->type > NLA_TYPE_MAX);
++
++	/* Netlink payloads, including nested attributes, carry octets. */
++	if (!k3_nl_header_valid(nla_data(nla), attrlen))
++		return -EINVAL;
+ 
+ 	if (nla_attr_len[pt->type] && attrlen != nla_attr_len[pt->type]) {
+@@ -423,5 +415,5 @@
+ 	if (validate & NL_VALIDATE_NESTED) {
+ 		if ((pt->type == NLA_NESTED || pt->type == NLA_NESTED_ARRAY) &&
+-		    !(nla->nla_type & NLA_F_NESTED)) {
++		    !(k3_nla_kind(nla) / NLA_F_NESTED % 2)) {
+ 			NL_SET_ERR_MSG_ATTR_POL(extack, nla, pt,
+ 						"NLA_F_NESTED is missing");
+@@ -429,5 +421,5 @@
+ 		}
+ 		if (pt->type != NLA_NESTED && pt->type != NLA_NESTED_ARRAY &&
+-		    pt->type != NLA_UNSPEC && (nla->nla_type & NLA_F_NESTED)) {
++		    pt->type != NLA_UNSPEC && (k3_nla_kind(nla) / NLA_F_NESTED % 2)) {
+ 			NL_SET_ERR_MSG_ATTR_POL(extack, nla, pt,
+ 						"NLA_F_NESTED not expected");
+@@ -621,5 +613,5 @@
+ 
+ 	nla_for_each_attr(nla, head, len, rem) {
+-		u16 type = nla_type(nla);
++		int type = nla_type(nla);
+ 
+ 		if (type == 0 || type > maxtype) {
+@@ -777,5 +769,5 @@
+ 	size_t len;
+ 
+-	if (dstsize == 0 || WARN_ON_ONCE(dstsize > U16_MAX))
++	if (dstsize == 0 || WARN_ON_ONCE(dstsize > 65535UL))
+ 		return -E2BIG;
+ 
+@@ -905,8 +897,8 @@
+ 
+ 	nla = skb_put(skb, nla_total_size(attrlen));
+-	nla->nla_type = attrtype;
+-	nla->nla_len = nla_attr_size(attrlen);
+-
+-	memset((unsigned char *) nla + nla->nla_len, 0, nla_padlen(attrlen));
++	nla->nla_type = k3_nl_encode16(attrtype);
++	nla->nla_len = k3_nl_encode16(nla_attr_size(attrlen));
++
++	memset((unsigned char *) nla + k3_nla_length(nla), 0, nla_padlen(attrlen));
+ 
+ 	return nla;
+--- a/include/net/netlink.h
++++ b/include/net/netlink.h
+@@ -12,5 +12,9 @@
+ 	u16 field = { 0 };
+ 
+-	if (!k3_wire_put(field.octets, 2, 0, 16, n))
++	for (int i = 0; i < 2; ++i) {
++		field.octets[i] = n % 256;
++		n /= 256;
++	}
++	if (n)
+ 		__builtin_trap();
+ 	return field;
+@@ -21,5 +25,9 @@
+ 	u32 field = { 0 };
+ 
+-	if (!k3_wire_put(field.octets, 4, 0, 32, n))
++	for (int i = 0; i < 4; ++i) {
++		field.octets[i] = n % 256;
++		n /= 256;
++	}
++	if (n)
+ 		__builtin_trap();
+ 	return field;
+@@ -391,6 +399,6 @@
+ 
+ 		/* private: use NLA_POLICY_*() to set */
+-		const u32 bitfield32_valid;
+-		const u32 mask;
++		const unsigned long bitfield32_valid;
++		const unsigned long mask;
+ 		const char *reject_message;
+ 		const struct nla_policy *nested_policy;
+--- a/include/uapi/linux/netlink.h
++++ b/include/uapi/linux/netlink.h
+@@ -124,8 +124,15 @@
+ static inline unsigned long k3_nl_word(const unsigned char *p, int size)
+ {
+-	unsigned long word;
+-
+-	if (!k3_wire_get(p, size, 0, size * 8, &word))
++	unsigned long word = 0;
++
++	if (size < 1 || size > 4)
+ 		__builtin_trap();
++	while (size) {
++		unsigned int octet = p[--size];
++
++		if (octet > 255)
++			__builtin_trap();
++		word = word * 256 + octet;
++	}
+ 	return word;
+ }

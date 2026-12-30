@@ -202,6 +202,7 @@ def main():
                 '0514-native-bpf-relocations.patch',
                 '0515-native-icmpv4.patch',
                 '0516-native-datagram.patch',
+                '0517-native-nlattr.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
