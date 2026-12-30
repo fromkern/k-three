@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/inet_hashtables.h
++++ b/include/net/inet_hashtables.h
+@@ -188,5 +188,5 @@
+ inet_lhash2_bucket(struct inet_hashinfo *h, u32 hash)
+ {
+-	return &h->lhash2[hash & h->lhash2_mask];
++	return &h->lhash2[k3_b2_load((const u8 *)&hash) % (h->lhash2_mask + 1)];
+ }
+ 
+@@ -195,5 +195,5 @@
+ 	unsigned int hash)
+ {
+-	return &hashinfo->ehash[hash & hashinfo->ehash_mask];
++	return &hashinfo->ehash[hash % (hashinfo->ehash_mask + 1)];
+ }
+ 
+@@ -202,5 +202,5 @@
+ 	unsigned int hash)
+ {
+-	return &hashinfo->ehash_locks[hash & hashinfo->ehash_locks_mask];
++	return &hashinfo->ehash_locks[hash % (hashinfo->ehash_locks_mask + 1)];
+ }
+ 
+@@ -246,8 +246,15 @@
+ 				      int l3mdev, const struct sock *sk);
+ 
+-static inline u32 inet_bhashfn(const struct net *net, const __u16 lport,
+-			       const u32 bhash_size)
+-{
+-	return (lport + net_hash_mix(net)) & (bhash_size - 1);
++static inline unsigned int k3_inet_port_number(__u16 num)
++{
++	return k3_octet(num.octets[0]) + 256 * k3_octet(num.octets[1]);
++}
++
++static inline unsigned int inet_bhashfn(const struct net *net, unsigned int lport,
++			       unsigned int bhash_size)
++{
++	u32 mix = net_hash_mix(net);
++
++	return (lport + k3_b2_load((const u8 *)&mix)) % 4294967296UL % bhash_size;
+ }
+ 
+@@ -264,5 +271,5 @@
+ #endif
+ 		hash = ipv4_portaddr_hash(net, sk->sk_rcv_saddr, port);
+-	return &hinfo->bhash2[hash & (hinfo->bhash_size - 1)];
++	return &hinfo->bhash2[k3_b2_load((const u8 *)&hash) % hinfo->bhash_size];
+ }
+ 
+@@ -278,5 +285,5 @@
+ 	}
+ #endif
+-	return sk->sk_rcv_saddr != htonl(INADDR_ANY);
++	return k3_get_be32(sk->sk_rcv_saddr) != INADDR_ANY;
+ }
+ 
+@@ -325,5 +332,5 @@
+ {
+ 	return __inet_lookup_listener(net, skb, doff, saddr, sport,
+-				      daddr, ntohs(dport), dif, sdif);
++				      daddr, k3_get_be16(dport), dif, sdif);
+ }
+ 
+@@ -337,23 +344,53 @@
+    fields in the same way.
+ */
+-#ifdef __BIG_ENDIAN
+-#define INET_COMBINED_PORTS(__sport, __dport) \
+-	((__force __portpair)(((__force __u32)(__be16)(__sport) << 16) | (__u32)(__dport)))
+-#else /* __LITTLE_ENDIAN */
+-#define INET_COMBINED_PORTS(__sport, __dport) \
+-	((__force __portpair)(((__u32)(__dport) << 16) | (__force __u32)(__be16)(__sport)))
+-#endif
+-
+-#ifdef __BIG_ENDIAN
+-#define INET_ADDR_COOKIE(__name, __saddr, __daddr) \
+-	const __addrpair __name = (__force __addrpair) ( \
+-				   (((__force __u64)(__be32)(__saddr)) << 32) | \
+-				   ((__force __u64)(__be32)(__daddr)))
+-#else /* __LITTLE_ENDIAN */
+-#define INET_ADDR_COOKIE(__name, __saddr, __daddr) \
+-	const __addrpair __name = (__force __addrpair) ( \
+-				   (((__force __u64)(__be32)(__daddr)) << 32) | \
+-				   ((__force __u64)(__be32)(__saddr)))
+-#endif /* __BIG_ENDIAN */
++/* Keep the two address records in network order. The remote port
++ * precedes the local host-order number in struct sock_common.
++ */
++static inline __portpair k3_inet_ports(__be16 remote, __u16 local)
++{
++	__portpair pair;
++
++	pair.octets[0] = remote.octets[0];
++	pair.octets[1] = remote.octets[1];
++	pair.octets[2] = local.octets[0];
++	pair.octets[3] = local.octets[1];
++	return pair;
++}
++
++static inline __addrpair k3_inet_cookie(__be32 src, __be32 dst)
++{
++	__addrpair pair;
++	unsigned int i;
++
++	for (i = 0; i < 4; ++i) {
++		pair.octets[i] = src.octets[i];
++		pair.octets[i + 4] = dst.octets[i];
++	}
++	return pair;
++}
++
++#define INET_COMBINED_PORTS(sport, dport) k3_inet_ports((sport), (dport))
++#define INET_ADDR_COOKIE(name, src, dst) const __addrpair name = k3_inet_cookie((src), (dst))
++
++static inline bool k3_inet_tuple_matches(const struct sock *sk,
++					 __addrpair cookie, __portpair ports)
++{
++	/* A single T27 load cannot snapshot the four-octet port pair.
++	 * Exclude local writers for the entire tuple on the UP target.
++	 */
++	unsigned long irq = arch_local_irq_save();
++	__portpair actual_ports = sk->sk_portpair;
++	__addrpair actual_cookie = sk->sk_addrpair;
++	unsigned int i;
++
++	arch_local_irq_restore(irq);
++	for (i = 0; i < 4; ++i)
++		if (actual_ports.octets[i] != ports.octets[i])
++			return false;
++	for (i = 0; i < 8; ++i)
++		if (actual_cookie.octets[i] != cookie.octets[i])
++			return false;
++	return true;
++}
+ 
+ static inline bool inet_match(const struct net *net, const struct sock *sk,
+@@ -362,6 +399,5 @@
+ {
+ 	if (!net_eq(sock_net(sk), net) ||
+-	    READ_ONCE(sk->sk_portpair) != ports ||
+-	    sk->sk_addrpair != cookie)
++	    !k3_inet_tuple_matches(sk, cookie, ports))
+ 	        return false;
+ 
+@@ -400,4 +436,13 @@
+ 				       inet_ehashfn_t *ehashfn);
+ 
++static inline __u16 k3_inet_local_port(__be16 dport)
++{
++	__u16 num;
++
++	num.octets[0] = k3_octet(dport.octets[1]);
++	num.octets[1] = k3_octet(dport.octets[0]);
++	return num;
++}
++
+ static inline struct sock *inet_lookup_established(struct net *net,
+ 						   const __be32 saddr, const __be16 sport,
+@@ -406,5 +451,5 @@
+ {
+ 	return __inet_lookup_established(net, saddr, sport, daddr,
+-					 ntohs(dport), dif, 0);
++					 k3_inet_local_port(dport), dif, 0);
+ }
+ 
+@@ -416,5 +461,5 @@
+ 					 bool *refcounted)
+ {
+-	u16 hnum = ntohs(dport);
++	__u16 hnum = k3_inet_local_port(dport);
+ 	struct sock *sk;
+ 
+@@ -426,5 +471,5 @@
+ 	*refcounted = false;
+ 	return __inet_lookup_listener(net, skb, doff, saddr,
+-				      sport, daddr, hnum, dif, sdif);
++				      sport, daddr, k3_get_be16(dport), dif, sdif);
+ }
+ 
+@@ -473,5 +518,5 @@
+ 
+ 	reuse_sk = inet_lookup_reuseport(net, sk, skb, doff,
+-					 saddr, sport, daddr, ntohs(dport),
++					 saddr, sport, daddr, k3_get_be16(dport),
+ 					 ehashfn);
+ 	if (!reuse_sk)
+--- a/include/net/raw.h
++++ b/include/net/raw.h
+@@ -19,4 +19,5 @@
+ #include <linux/hash.h>
+ #include <linux/icmp.h>
++#include <asm/k3_blake2s.h>
+ 
+ extern struct proto raw_prot;
+@@ -41,7 +42,10 @@
+ };
+ 
+-static inline u32 raw_hashfunc(const struct net *net, u32 proto)
++static inline unsigned int raw_hashfunc(const struct net *net, unsigned int proto)
+ {
+-	return hash_32(net_hash_mix(net) ^ proto, RAW_HTABLE_LOG);
++	u32 mix = net_hash_mix(net);
++
++	return hash_long(k3_b2_xor(k3_b2_load((const u8 *)&mix), proto),
++			 RAW_HTABLE_LOG);
+ }
+ 
+--- a/net/ipv4/inet_hashtables.c
++++ b/net/ipv4/inet_hashtables.c
+@@ -218,5 +218,5 @@
+ 	int bhash;
+ 
+-	bhash = inet_bhashfn(net, inet_sk(sk)->inet_num, hashinfo->bhash_size);
++	bhash = inet_bhashfn(net, k3_inet_port_number(inet_sk(sk)->inet_num), hashinfo->bhash_size);
+ 	head = &hashinfo->bhash[bhash];
+ 	head2 = inet_bhashfn_portaddr(hashinfo, sk, net, inet_sk(sk)->inet_num);
+@@ -253,5 +253,5 @@
+ {
+ 	struct inet_hashinfo *table = tcp_get_hashinfo(sk);
+-	unsigned short port = inet_sk(child)->inet_num;
++	unsigned short port = k3_inet_port_number(inet_sk(child)->inet_num);
+ 	struct inet_bind_hashbucket *head, *head2;
+ 	bool created_inet_bind_bucket = false;
+--- a/net/ipv4/inet_timewait_sock.c
++++ b/net/ipv4/inet_timewait_sock.c
+@@ -58,5 +58,5 @@
+ 
+ 	/* Disassociate with bind bucket. */
+-	bhead = &hashinfo->bhash[inet_bhashfn(twsk_net(tw), tw->tw_num,
++	bhead = &hashinfo->bhash[inet_bhashfn(twsk_net(tw), k3_inet_port_number(tw->tw_num),
+ 			hashinfo->bhash_size)];
+ 	bhead2 = inet_bhashfn_portaddr(hashinfo, (struct sock *)tw,
+@@ -124,5 +124,5 @@
+ 	   binding cache, even if it is closed.
+ 	 */
+-	bhead = &hashinfo->bhash[inet_bhashfn(twsk_net(tw), inet->inet_num,
++	bhead = &hashinfo->bhash[inet_bhashfn(twsk_net(tw), k3_inet_port_number(inet->inet_num),
+ 			hashinfo->bhash_size)];
+ 	bhead2 = inet_bhashfn_portaddr(hashinfo, sk, twsk_net(tw), inet->inet_num);
