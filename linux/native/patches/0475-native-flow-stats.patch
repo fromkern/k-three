@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/flow_offload.h
++++ b/include/net/flow_offload.h
+@@ -6,4 +6,5 @@
+ #include <linux/netlink.h>
+ #include <net/flow_dissector.h>
++#include <asm/k3_net_stats.h>
+ 
+ struct flow_match {
+@@ -217,5 +218,5 @@
+ 	FLOW_ACTION_HW_STATS_DISABLED =
+ 		BIT(FLOW_ACTION_HW_STATS_DISABLED_BIT),
+-	FLOW_ACTION_HW_STATS_DONT_CARE = BIT(FLOW_ACTION_HW_STATS_NUM_BITS) - 1,
++	FLOW_ACTION_HW_STATS_DONT_CARE = FLOW_ACTION_HW_STATS_ANY | FLOW_ACTION_HW_STATS_DISABLED,
+ };
+ 
+@@ -369,5 +370,5 @@
+ {
+ 	const struct flow_action_entry *action_entry;
+-	u8 last_hw_stats;
++	enum flow_action_hw_stats last_hw_stats;
+ 	int i;
+ 
+@@ -411,5 +412,5 @@
+ 
+ 	if (!check_allow_bit &&
+-	    ~action_entry->hw_stats & FLOW_ACTION_HW_STATS_ANY) {
++	    (action_entry->hw_stats & FLOW_ACTION_HW_STATS_ANY) != FLOW_ACTION_HW_STATS_ANY) {
+ 		NL_SET_ERR_MSG_MOD(extack, "Driver supports only default HW stats type \"any\"");
+ 		return false;
+@@ -458,9 +459,9 @@
+  * Return: true if only supported control flags are set, false otherwise.
+  */
+-static inline bool flow_rule_is_supp_control_flags(const u32 supp_flags,
+-						   const u32 ctrl_flags,
++static inline bool flow_rule_is_supp_control_flags(const unsigned int supp_flags,
++						   const unsigned int ctrl_flags,
+ 						   struct netlink_ext_ack *extack)
+ {
+-	if (likely((ctrl_flags & ~supp_flags) == 0))
++	if (likely((ctrl_flags & supp_flags) == ctrl_flags))
+ 		return true;
+ 
+@@ -480,9 +481,9 @@
+  * Return: true if only supported control flags are set, false otherwise.
+  */
+-static inline bool flow_rule_is_supp_enc_control_flags(const u32 supp_enc_flags,
+-						       const u32 enc_ctrl_flags,
++static inline bool flow_rule_is_supp_enc_control_flags(const unsigned int supp_enc_flags,
++						       const unsigned int enc_ctrl_flags,
+ 						       struct netlink_ext_ack *extack)
+ {
+-	if (likely((enc_ctrl_flags & ~supp_enc_flags) == 0))
++	if (likely((enc_ctrl_flags & supp_enc_flags) == enc_ctrl_flags))
+ 		return true;
+ 
+@@ -501,5 +502,5 @@
+  * Return: true if control flags are set, false otherwise.
+  */
+-static inline bool flow_rule_has_control_flags(const u32 ctrl_flags,
++static inline bool flow_rule_has_control_flags(const unsigned int ctrl_flags,
+ 					       struct netlink_ext_ack *extack)
+ {
+@@ -514,5 +515,5 @@
+  * Return: true if control flags are set, false otherwise.
+  */
+-static inline bool flow_rule_has_enc_control_flags(const u32 enc_ctrl_flags,
++static inline bool flow_rule_has_enc_control_flags(const unsigned int enc_ctrl_flags,
+ 						   struct netlink_ext_ack *extack)
+ {
+@@ -541,8 +542,8 @@
+ 
+ struct flow_stats {
+-	u64	pkts;
+-	u64	bytes;
+-	u64	drops;
+-	u64	lastused;
++	__k3_u54	pkts;
++	__k3_u54	bytes;
++	__k3_u54	drops;
++	__k3_u54	lastused;
+ 	enum flow_action_hw_stats used_hw_stats;
+ 	bool used_hw_stats_valid;
+@@ -550,12 +551,15 @@
+ 
+ static inline void flow_stats_update(struct flow_stats *flow_stats,
+-				     u64 bytes, u64 pkts,
+-				     u64 drops, u64 lastused,
++				     __k3_u54 bytes, __k3_u54 pkts,
++				     __k3_u54 drops, __k3_u54 lastused,
+ 				     enum flow_action_hw_stats used_hw_stats)
+ {
+-	flow_stats->pkts	+= pkts;
+-	flow_stats->bytes	+= bytes;
+-	flow_stats->drops	+= drops;
+-	flow_stats->lastused	= max_t(u64, flow_stats->lastused, lastused);
++	k3_net_count_add(&flow_stats->pkts, pkts);
++	k3_net_count_add(&flow_stats->bytes, bytes);
++	k3_net_count_add(&flow_stats->drops, drops);
++	if (flow_stats->lastused.high < lastused.high ||
++	    (flow_stats->lastused.high == lastused.high &&
++	     flow_stats->lastused.low < lastused.low))
++		flow_stats->lastused = lastused;
+ 
+ 	/* The driver should pass value with a maximum of one bit set.

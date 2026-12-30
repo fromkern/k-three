@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/drivers/net/loopback.c
++++ b/drivers/net/loopback.c
+@@ -57,4 +57,5 @@
+ #include <net/netdev_lock.h>
+ #include <linux/u64_stats_sync.h>
++#include <asm/k3_net_stats.h>
+ 
+ /* blackhole_netdev - a device used for dsts that are marked expired!
+@@ -102,12 +103,10 @@
+ void dev_lstats_read(struct net_device *dev, u64 *packets, u64 *bytes)
+ {
++	__k3_u54 count = { 0 }, length = { 0 };
+ 	int i;
+-
+-	*packets = 0;
+-	*bytes = 0;
+ 
+ 	for_each_possible_cpu(i) {
+ 		const struct pcpu_lstats *lb_stats;
+-		u64 tbytes, tpackets;
++		__k3_u54 tbytes, tpackets;
+ 		unsigned int start;
+ 
+@@ -118,7 +117,9 @@
+ 			tbytes = u64_stats_read(&lb_stats->bytes);
+ 		} while (u64_stats_fetch_retry(&lb_stats->syncp, start));
+-		*bytes   += tbytes;
+-		*packets += tpackets;
++		k3_net_count_add(&length, tbytes);
++		k3_net_count_add(&count, tpackets);
+ 	}
++	*packets = k3_net_count_export(count);
++	*bytes = k3_net_count_export(length);
+ }
+ EXPORT_SYMBOL(dev_lstats_read);
+@@ -139,5 +140,5 @@
+ static u32 always_on(struct net_device *dev)
+ {
+-	return 1;
++	return (u32){ { 1 } };
+ }
+ 
+@@ -183,12 +184,12 @@
+ 	netif_keep_dst(dev);
+ 	dev->hw_features	= NETIF_F_GSO_SOFTWARE;
+-	dev->features		= NETIF_F_SG | NETIF_F_FRAGLIST
+-		| NETIF_F_GSO_SOFTWARE
+-		| NETIF_F_HW_CSUM
+-		| NETIF_F_RXCSUM
+-		| NETIF_F_SCTP_CRC
+-		| NETIF_F_HIGHDMA
+-		| NETIF_F_VLAN_CHALLENGED
+-		| NETIF_F_LOOPBACK;
++	dev->features = k3_net_union(NETIF_F_SG, NETIF_F_FRAGLIST);
++	dev->features = k3_net_union(dev->features, NETIF_F_GSO_SOFTWARE);
++	dev->features = k3_net_union(dev->features, NETIF_F_HW_CSUM);
++	dev->features = k3_net_union(dev->features, NETIF_F_RXCSUM);
++	dev->features = k3_net_union(dev->features, NETIF_F_SCTP_CRC);
++	dev->features = k3_net_union(dev->features, NETIF_F_HIGHDMA);
++	dev->features = k3_net_union(dev->features, NETIF_F_VLAN_CHALLENGED);
++	dev->features = k3_net_union(dev->features, NETIF_F_LOOPBACK);
+ 	dev->ethtool_ops	= eth_ops;
+ 	dev->header_ops		= hdr_ops;

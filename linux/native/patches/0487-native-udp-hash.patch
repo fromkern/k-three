@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/udp.h
++++ b/include/linux/udp.h
+@@ -28,7 +28,11 @@
+ #define UDP_HTABLE_SIZE_MAX		65536
+ 
+-static inline u32 udp_hashfn(const struct net *net, u32 num, u32 mask)
+-{
+-	return (num + net_hash_mix(net)) & mask;
++static inline unsigned int udp_hashfn(const struct net *net, unsigned int num, unsigned int mask)
++{
++	u32 seed = net_hash_mix(net);
++	unsigned long hash = (num + k3_b2_load((const u8 *)&seed)) % 4294967296UL;
++
++	/* UDP bucket masks select low binary digits of the hash. */
++	return (hash + mask - k3_b2_xor(hash, mask)) / 2;
+ }
+ 
+@@ -131,5 +135,5 @@
+ 	assign_bit(UDP_FLAGS_##nr, &udp_sk(sk)->udp_flags, val)
+ 
+-#define UDP_MAX_SEGMENTS	(1 << 7UL)
++#define UDP_MAX_SEGMENTS	128U
+ 
+ #define udp_sk(ptr) container_of_const(ptr, struct udp_sock, inet.sk)

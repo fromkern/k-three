@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/request_sock.h
++++ b/include/net/request_sock.h
+@@ -15,4 +15,5 @@
+ #include <linux/spinlock.h>
+ #include <linux/types.h>
++#include <asm/k3_blake2s.h>
+ #include <linux/bug.h>
+ #include <linux/refcount.h>
+@@ -42,7 +43,7 @@
+ struct saved_syn {
+ 	struct rcu_head rcu;
+-	u32 mac_hdrlen;
+-	u32 network_hdrlen;
+-	u32 tcp_hdrlen;
++	unsigned int mac_hdrlen;
++	unsigned int network_hdrlen;
++	unsigned int tcp_hdrlen;
+ 	u8 data[];
+ };
+@@ -61,10 +62,10 @@
+ 	u16				mss;
+ 	u8				num_retrans; /* number of retransmits */
+-	u8				syncookie:1; /* True if
++	bool				syncookie; /* True if
+ 						      * 1) tcpopts needs to be encoded in
+ 						      *    TS of SYN+ACK
+ 						      * 2) ACK is validated by BPF kfunc.
+ 						      */
+-	u8				num_timeout:7; /* number of timeouts */
++	unsigned char				num_timeout; /* number of timeouts */
+ 	u32				ts_recent;
+ 	struct timer_list		rsk_timer;
+@@ -251,7 +252,7 @@
+  * We use this property to harden TCP stack while in NEW_SYN_RECV state.
+  */
+-static inline u32 tcp_synack_window(const struct request_sock *req)
+-{
+-	return min(req->rsk_rcv_wnd, 65535U);
++static inline unsigned int tcp_synack_window(const struct request_sock *req)
++{
++	return min_t(unsigned int, k3_b2_load((const u8 *)&req->rsk_rcv_wnd), 65535U);
+ }
+ #endif /* _REQUEST_SOCK_H */

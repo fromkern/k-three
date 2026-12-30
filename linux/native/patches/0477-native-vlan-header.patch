@@ -1,0 +1,271 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/if_vlan.h
++++ b/include/linux/if_vlan.h
+@@ -80,9 +80,23 @@
+ extern void vlan_ioctl_set(int (*hook)(struct net *, void __user *));
+ 
+-#define skb_vlan_tag_present(__skb)	(!!(__skb)->vlan_all)
+-#define skb_vlan_tag_get(__skb)		((__skb)->vlan_tci)
+-#define skb_vlan_tag_get_id(__skb)	((__skb)->vlan_tci & VLAN_VID_MASK)
+-#define skb_vlan_tag_get_cfi(__skb)	(!!((__skb)->vlan_tci & VLAN_CFI_MASK))
+-#define skb_vlan_tag_get_prio(__skb)	(((__skb)->vlan_tci & VLAN_PRIO_MASK) >> VLAN_PRIO_SHIFT)
++static inline u16 k3_vlan_host_tci(__be16 value)
++{
++	u16 result;
++
++	result.octets[0] = k3_octet(value.octets[1]);
++	result.octets[1] = k3_octet(value.octets[0]);
++	return result;
++}
++
++static inline unsigned int k3_vlan_tci(u16 field)
++{
++	return k3_octet(field.octets[0]) + 256 * k3_octet(field.octets[1]);
++}
++
++#define skb_vlan_tag_present(skb)	(!!k3_b2_load((const u8 *)&(skb)->vlan_all))
++#define skb_vlan_tag_get(skb)		k3_vlan_tci((skb)->vlan_tci)
++#define skb_vlan_tag_get_id(skb)	(skb_vlan_tag_get(skb) % 4096)
++#define skb_vlan_tag_get_cfi(skb)	(skb_vlan_tag_get(skb) / 4096 % 2)
++#define skb_vlan_tag_get_prio(skb)	(skb_vlan_tag_get(skb) / 8192)
+ 
+ static inline int vlan_get_rx_ctag_filter_info(struct net_device *dev)
+@@ -274,5 +288,5 @@
+ {
+ 	WARN_ON_ONCE(1);
+-	return 0;
++	return (u16){ 0 };
+ }
+ 
+@@ -280,5 +294,5 @@
+ {
+ 	WARN_ON_ONCE(1);
+-	return 0;
++	return (u16){ 0 };
+ }
+ 
+@@ -286,5 +300,5 @@
+ 					       u32 skprio)
+ {
+-	return 0;
++	return (u16){ 0 };
+ }
+ 
+@@ -328,7 +342,7 @@
+ static inline bool eth_type_vlan(__be16 ethertype)
+ {
+-	switch (ethertype) {
+-	case htons(ETH_P_8021Q):
+-	case htons(ETH_P_8021AD):
++	switch (k3_get_be16(ethertype)) {
++	case ETH_P_8021Q:
++	case ETH_P_8021AD:
+ 		return true;
+ 	default:
+@@ -340,7 +354,7 @@
+ 					   __be16 proto)
+ {
+-	if (proto == htons(ETH_P_8021Q) && features & NETIF_F_HW_VLAN_CTAG_TX)
++	if (k3_get_be16(proto) == ETH_P_8021Q && k3_net_intersects(features, NETIF_F_HW_VLAN_CTAG_TX))
+ 		return true;
+-	if (proto == htons(ETH_P_8021AD) && features & NETIF_F_HW_VLAN_STAG_TX)
++	if (k3_get_be16(proto) == ETH_P_8021AD && k3_net_intersects(features, NETIF_F_HW_VLAN_STAG_TX))
+ 		return true;
+ 	return false;
+@@ -360,5 +374,5 @@
+  */
+ static inline int __vlan_insert_inner_tag(struct sk_buff *skb,
+-					  __be16 vlan_proto, u16 vlan_tci,
++					  __be16 vlan_proto, unsigned int vlan_tci,
+ 					  unsigned int mac_len)
+ {
+@@ -395,5 +409,5 @@
+ 
+ 	/* now, the TCI */
+-	veth->h_vlan_TCI = htons(vlan_tci);
++	veth->h_vlan_TCI = k3_put_be16(vlan_tci);
+ 
+ 	return 0;
+@@ -412,5 +426,5 @@
+  */
+ static inline int __vlan_insert_tag(struct sk_buff *skb,
+-				    __be16 vlan_proto, u16 vlan_tci)
++				    __be16 vlan_proto, unsigned int vlan_tci)
+ {
+ 	return __vlan_insert_inner_tag(skb, vlan_proto, vlan_tci, ETH_HLEN);
+@@ -436,5 +450,5 @@
+ static inline struct sk_buff *vlan_insert_inner_tag(struct sk_buff *skb,
+ 						    __be16 vlan_proto,
+-						    u16 vlan_tci,
++						    unsigned int vlan_tci,
+ 						    unsigned int mac_len)
+ {
+@@ -466,5 +480,5 @@
+  */
+ static inline struct sk_buff *vlan_insert_tag(struct sk_buff *skb,
+-					      __be16 vlan_proto, u16 vlan_tci)
++					      __be16 vlan_proto, unsigned int vlan_tci)
+ {
+ 	return vlan_insert_inner_tag(skb, vlan_proto, vlan_tci, ETH_HLEN);
+@@ -487,5 +501,5 @@
+ static inline struct sk_buff *vlan_insert_tag_set_proto(struct sk_buff *skb,
+ 							__be16 vlan_proto,
+-							u16 vlan_tci)
++							unsigned int vlan_tci)
+ {
+ 	skb = vlan_insert_tag(skb, vlan_proto, vlan_tci);
+@@ -503,5 +517,5 @@
+ static inline void __vlan_hwaccel_clear_tag(struct sk_buff *skb)
+ {
+-	skb->vlan_all = 0;
++	skb->vlan_all = (u32){ 0 };
+ }
+ 
+@@ -545,8 +559,11 @@
+  */
+ static inline void __vlan_hwaccel_put_tag(struct sk_buff *skb,
+-					  __be16 vlan_proto, u16 vlan_tci)
++					  __be16 vlan_proto, unsigned int vlan_tci)
+ {
+ 	skb->vlan_proto = vlan_proto;
+-	skb->vlan_tci = vlan_tci;
++	if (vlan_tci > 65535)
++		__builtin_trap();
++	skb->vlan_tci.octets[0] = vlan_tci % 256;
++	skb->vlan_tci.octets[1] = vlan_tci / 256;
+ }
+ 
+@@ -565,5 +582,5 @@
+ 		return -ENODATA;
+ 
+-	*vlan_tci = ntohs(veth->h_vlan_TCI);
++	*vlan_tci = k3_vlan_host_tci(veth->h_vlan_TCI);
+ 	return 0;
+ }
+@@ -580,8 +597,8 @@
+ {
+ 	if (skb_vlan_tag_present(skb)) {
+-		*vlan_tci = skb_vlan_tag_get(skb);
++		*vlan_tci = skb->vlan_tci;
+ 		return 0;
+ 	} else {
+-		*vlan_tci = 0;
++		*vlan_tci = (u16){ 0 };
+ 		return -ENODATA;
+ 	}
+@@ -597,5 +614,5 @@
+ static inline int vlan_get_tag(const struct sk_buff *skb, u16 *vlan_tci)
+ {
+-	if (skb->dev->features & NETIF_F_HW_VLAN_CTAG_TX) {
++	if (k3_net_intersects(skb->dev->features, NETIF_F_HW_VLAN_CTAG_TX)) {
+ 		return __vlan_hwaccel_get_tag(skb, vlan_tci);
+ 	} else {
+@@ -628,5 +645,5 @@
+ 		if (vlan_depth) {
+ 			if (WARN_ON(vlan_depth < VLAN_HLEN))
+-				return 0;
++				return (__be16){ 0 };
+ 			vlan_depth -= VLAN_HLEN;
+ 		} else {
+@@ -639,5 +656,5 @@
+ 						sizeof(vhdr), &vhdr);
+ 			if (unlikely(!vh || !--parse_depth))
+-				return 0;
++				return (__be16){ 0 };
+ 
+ 			type = vh->h_vlan_encapsulated_proto;
+@@ -678,7 +695,7 @@
+ 	type = __vlan_get_protocol(skb, type, &maclen);
+ 
+-	if (type) {
++	if (k3_get_be16(type)) {
+ 		if (!pskb_may_pull(skb, maclen))
+-			type = 0;
++			type = (__be16){ 0 };
+ 		else if (depth)
+ 			*depth = maclen;
+@@ -692,10 +709,13 @@
+ static inline __be16 skb_protocol(const struct sk_buff *skb, bool skip_vlan)
+ {
+-	if (!skip_vlan)
++	if (!skip_vlan) {
+ 		/* VLAN acceleration strips the VLAN header from the skb and
+ 		 * moves it to skb->vlan_proto
+ 		 */
+-		return skb_vlan_tag_present(skb) ? skb->vlan_proto : skb->protocol;
+-
++		if (skb_vlan_tag_present(skb))
++			return skb->vlan_proto;
++		else
++			return skb->protocol;
++	}
+ 	return vlan_get_protocol(skb);
+ }
+@@ -705,5 +725,5 @@
+ {
+ 	__be16 proto;
+-	unsigned short *rawp;
++	unsigned char *rawp;
+ 
+ 	/*
+@@ -718,6 +738,6 @@
+ 	}
+ 
+-	rawp = (unsigned short *)(vhdr + 1);
+-	if (*rawp == 0xFFFF)
++	rawp = (unsigned char *)(vhdr + 1);
++	if (rawp[0] == 255 && rawp[1] == 255)
+ 		/*
+ 		 * This is a magic hack to spot IPX packets. Older Novell
+@@ -727,10 +747,10 @@
+ 		 * but does for the rest.
+ 		 */
+-		skb->protocol = htons(ETH_P_802_3);
++		skb->protocol = k3_put_be16(ETH_P_802_3);
+ 	else
+ 		/*
+ 		 * Real 802.2 LLC
+ 		 */
+-		skb->protocol = htons(ETH_P_802_2);
++		skb->protocol = k3_put_be16(ETH_P_802_2);
+ }
+ 
+@@ -749,5 +769,5 @@
+ 	struct vlan_hdr *vhdr = (struct vlan_hdr *)(skb->data + ETH_HLEN);
+ 
+-	*vlan_tci = ntohs(vhdr->h_vlan_TCI);
++	*vlan_tci = k3_vlan_host_tci(vhdr->h_vlan_TCI);
+ 
+ 	memmove(skb->data + VLAN_HLEN, skb->data, 2 * ETH_ALEN);
+@@ -818,7 +838,13 @@
+ 		 * have checksum offloading support.
+ 		 */
+-		features &= NETIF_F_SG | NETIF_F_HIGHDMA | NETIF_F_HW_CSUM |
+-			    NETIF_F_FRAGLIST | NETIF_F_HW_VLAN_CTAG_TX |
+-			    NETIF_F_HW_VLAN_STAG_TX;
++		netdev_features_t allowed = k3_net_union(NETIF_F_SG, NETIF_F_HIGHDMA);
++		int i;
++
++		allowed = k3_net_union(allowed, NETIF_F_HW_CSUM);
++		allowed = k3_net_union(allowed, NETIF_F_FRAGLIST);
++		allowed = k3_net_union(allowed, NETIF_F_HW_VLAN_CTAG_TX);
++		allowed = k3_net_union(allowed, NETIF_F_HW_VLAN_STAG_TX);
++		for (i = 0; i < K3_NET_WORDS; i++)
++			features.words[i] &= allowed.words[i];
+ 	}
+ 
+@@ -840,11 +866,7 @@
+ 						const struct vlan_hdr *h2)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
+-	return *(u32 *)h1 ^ *(u32 *)h2;
+-#else
+-	return ((__force u32)h1->h_vlan_TCI ^ (__force u32)h2->h_vlan_TCI) |
+-	       ((__force u32)h1->h_vlan_encapsulated_proto ^
+-		(__force u32)h2->h_vlan_encapsulated_proto);
+-#endif
++	return k3_get_be16(h1->h_vlan_TCI) != k3_get_be16(h2->h_vlan_TCI) ||
++	       k3_get_be16(h1->h_vlan_encapsulated_proto) !=
++	       k3_get_be16(h2->h_vlan_encapsulated_proto);
+ }
+ #endif /* !(_LINUX_IF_VLAN_H_) */

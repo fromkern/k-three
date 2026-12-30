@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -1124,5 +1124,5 @@
+ 		struct {
+ 			__be16	vlan_proto;
+-			unsigned short	vlan_tci;
++			__u16		vlan_tci;
+ 		};
+ 	};

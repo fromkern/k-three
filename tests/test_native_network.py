@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: EUPL-1.2
-"""Exercise the Linux Internet checksum object and wire layouts in the K3 VM.
+"""Build Linux loopback and exercise packet and socket helpers in the K3 VM.
 
 Requires a network_defconfig workdir from probe-native-prepare.py. This checks
 packet construction in memory, not a socket, network transfer, or Linux boot.
@@ -65,13 +65,15 @@ def build(work):
     objects = []
     for name in ("k3-net-wire", "k3-net-metadata", "k3-net-device", "k3-net-netlink",
                  "k3-net-lookup", "k3-net-neighbour", "k3-net-dst", "k3-net-bpf",
-                 "k3-net-socket", "k3-net-program"):
+                 "k3-net-socket", "k3-net-program", "k3-net-ether", "k3-net-compat",
+                 "k3-net-queue", "k3-net-filter", "k3-net-formats"):
         unit = source / "arch/k3/lib" / (name + ".c")
         if unit.resolve() != unit or unit.is_symlink():
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
-    objects.extend(["lib/checksum.o", "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
+    objects.extend(["drivers/net/loopback.o", "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
+                    "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
                     "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
                     "arch/k3/lib/atomic_linux.o", "arch/k3/lib/irqflags.o",
                     "arch/k3/lib/div54.o", "arch/k3/lib/preempt.o",
@@ -79,6 +81,24 @@ def build(work):
     run("make", "-C", source, f"O={out}", "ARCH=k3", f"CC={ROOT}/tools/k3-linux-cc",
         f"LD={ROOT}/tools/k3-linux-ld", *objects)
     return {Path(target).stem: out / target for target in objects}
+
+
+def check_loopback(path):
+    # Inspect the real driver separately. VM unit images have no replacement
+    # implementations of the receive queue or Ethernet protocol dispatcher.
+    sys.path.insert(0, str(ROOT / "tools"))
+    from k3ld import read_object
+    obj = read_object(path)
+    definitions = {s["name"] for s in obj["symbols"]}
+    for symbol in ("fn_loopback_xmit", "fn_dev_lstats_read", "g_loopback_net_ops"):
+        if symbol not in definitions:
+            raise AssertionError(f"missing loopback definition {symbol}")
+    edges = {(r["type"], r["symbol"]) for r in obj["relocations"]}
+    for edge in (("WRAP27", "fn_loopback_xmit"), ("REL17", "fn___netif_rx"),
+                 ("REL17", "fn_eth_type_trans")):
+        if edge not in edges:
+            raise AssertionError(f"missing loopback relocation {edge}")
+    print("loopback.o definitions and relocations verified")
 
 
 def execute(objects, tmp, test, packets):
@@ -108,6 +128,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="k3-net-wire-") as directory:
         objects = build(args.workdir.resolve())
+        check_loopback(objects["loopback"])
         tmp = Path(directory)
         atomic = [objects[key] for key in ("atomic_linux", "irqflags", "atomic", "control")]
         execute([objects["k3-net-wire"], objects["checksum"]], tmp,
@@ -128,3 +149,11 @@ if __name__ == "__main__":
         execute([objects["k3-net-program"]], tmp, "k3_net_program", {})
         execute([objects["k3-net-socket"], objects["preempt"], objects["bitops"], *atomic],
                 tmp, "k3_net_socket", {})
+        execute([objects["k3-net-ether"]], tmp, "k3_net_ether", {})
+        execute([objects["k3-net-compat"], objects["wire_bits"]], tmp, "k3_net_compat", {})
+        execute([objects["k3-net-formats"]], tmp, "k3_net_formats", {})
+        counters = [objects["math54"], objects["div54"], objects["preempt"],
+                    objects["bitops"], *atomic]
+        execute([objects["k3-net-queue"], *counters], tmp, "k3_net_queue", {})
+        execute([objects["k3-net-filter"], objects["bitmap_native"], *counters],
+                tmp, "k3_net_filter", {})

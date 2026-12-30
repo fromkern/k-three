@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/mptcp.h
++++ b/include/uapi/linux/mptcp.h
+@@ -92,5 +92,9 @@
+ 	__u32		size_kernel;			/* must be 0, set by kernel */
+ 	__u32		size_user;			/* size of one element in data[] */
+-} __attribute__((aligned(8)));
++}
++#ifndef __K3_NATIVE_T27__
++__attribute__((aligned(8)))
++#endif
++;
+ 
+ struct mptcp_subflow_addrs {
+--- a/include/net/if_inet6.h
++++ b/include/net/if_inet6.h
+@@ -242,5 +242,5 @@
+ 				  const unsigned char *broadcast, char *buf)
+ {
+-	unsigned char scope = broadcast[5] & 0xF;
++	unsigned char scope = broadcast[5] % 16;
+ 
+ 	buf[0]  = 0;		/* Reserved */
+@@ -249,5 +249,5 @@
+ 	buf[3]  = 0xff;
+ 	buf[4]  = 0xff;
+-	buf[5]  = 0x10 | scope;	/* scope from broadcast address */
++	buf[5]  = 0x10 + scope;	/* scope from broadcast address */
+ 	buf[6]  = 0x60;		/* IPv6 signature */
+ 	buf[7]  = 0x1b;
+@@ -264,6 +264,11 @@
+ 	} else {
+ 		/* v4mapped? */
+-		if ((addr->s6_addr32[0] | addr->s6_addr32[1] |
+-		     (addr->s6_addr32[2] ^ htonl(0x0000ffff))) != 0)
++		int i;
++
++		for (i = 0; i < 10; i++)
++			if (addr->s6_addr[i].octets[0])
++				return -EINVAL;
++		if (addr->s6_addr[10].octets[0] != 255 ||
++		    addr->s6_addr[11].octets[0] != 255)
+ 			return -EINVAL;
+ 		memcpy(buf, &addr->s6_addr32[3], 4);

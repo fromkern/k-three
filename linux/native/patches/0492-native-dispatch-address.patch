@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/bpf.h
++++ b/include/linux/bpf.h
+@@ -1339,5 +1339,5 @@
+ #endif
+ 
+-static __always_inline __bpfcall unsigned int bpf_dispatcher_nop_func(
++static inline __bpfcall unsigned int bpf_dispatcher_nop_func(
+ 	const void *ctx,
+ 	const struct bpf_insn *insnsi,

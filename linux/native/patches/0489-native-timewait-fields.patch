@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/inet_timewait_sock.h
++++ b/include/net/inet_timewait_sock.h
+@@ -68,10 +68,9 @@
+ 	__be16			tw_sport;
+ 	/* And these are ours. */
+-	unsigned int		tw_transparent  : 1,
+-				tw_flowlabel	: 20,
+-				tw_usec_ts	: 1,
+-				tw_connect_bind	: 1,
+-				tw_pad		: 1,	/* 1 bit hole */
+-				tw_tos		: 8;
++	bool			tw_transparent;
++	unsigned int		tw_flowlabel;
++	bool			tw_usec_ts;
++	bool			tw_connect_bind;
++	unsigned char		tw_tos;
+ 	u32			tw_txhash;
+ 	u32			tw_priority;

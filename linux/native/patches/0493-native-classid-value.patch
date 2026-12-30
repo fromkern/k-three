@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/cls_cgroup.h
++++ b/include/net/cls_cgroup.h
+@@ -83,5 +83,5 @@
+ static inline u32 task_get_classid(const struct sk_buff *skb)
+ {
+-	return 0;
++	return (u32){ 0 };
+ }
+ #endif /* CONFIG_CGROUP_NET_CLASSID */

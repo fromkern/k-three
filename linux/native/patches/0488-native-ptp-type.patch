@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/ptp_classify.h
++++ b/include/linux/ptp_classify.h
+@@ -228,5 +228,5 @@
+ 	 * executed since no available header from ptp_parse_header.
+ 	 */
+-	return PTP_MSGTYPE_SYNC;
++	return (u8){ { PTP_MSGTYPE_SYNC } };
+ }
+ static inline bool ptp_msg_is_sync(struct sk_buff *skb, unsigned int type)

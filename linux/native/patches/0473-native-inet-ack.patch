@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/netns/ipv4.h
++++ b/include/net/netns/ipv4.h
+@@ -190,5 +190,5 @@
+ 	u8 sysctl_tcp_comp_sack_nr;
+ 	u8 sysctl_tcp_backlog_ack_defer;
+-	u8 sysctl_tcp_pingpong_thresh;
++	unsigned char sysctl_tcp_pingpong_thresh;
+ 
+ 	u8 sysctl_tcp_retries1;
+--- a/include/net/inet_connection_sock.h
++++ b/include/net/inet_connection_sock.h
+@@ -91,9 +91,9 @@
+ 		struct timer_list mptcp_tout_timer;
+ 	};
+-	__u32			  icsk_rto;
+-	__u32                     icsk_rto_min;
+-	u32			  icsk_rto_max;
+-	__u32                     icsk_delack_max;
+-	__u32			  icsk_pmtu_cookie;
++	unsigned int			  icsk_rto;
++	unsigned int                     icsk_rto_min;
++	unsigned int			  icsk_rto_max;
++	unsigned int                     icsk_delack_max;
++	unsigned int			  icsk_pmtu_cookie;
+ 	unsigned char		  unhashed_state;
+ 	const struct tcp_congestion_ops *icsk_ca_ops;
+@@ -101,28 +101,28 @@
+ 	const struct tcp_ulp_ops  *icsk_ulp_ops;
+ 	void __rcu		  *icsk_ulp_data;
+-	unsigned int		  (*icsk_sync_mss)(struct sock *sk, u32 pmtu);
+-	__u8			  icsk_ca_state:5,
+-				  icsk_ca_initialized:1,
+-				  icsk_ca_setsockopt:1,
+-				  icsk_ca_dst_locked:1;
+-	__u8			  icsk_retransmits;
+-	__u8			  icsk_pending;
+-	__u8			  icsk_backoff;
+-	__u8			  icsk_syn_retries;
+-	__u8			  icsk_probes_out;
+-	__u16			  icsk_ext_hdr_len;
++	unsigned int		  (*icsk_sync_mss)(struct sock *sk, unsigned int pmtu);
++	unsigned char			  icsk_ca_state;
++	bool icsk_ca_initialized;
++	bool icsk_ca_setsockopt;
++	bool icsk_ca_dst_locked;
++	unsigned char			  icsk_retransmits;
++	unsigned char			  icsk_pending;
++	unsigned char			  icsk_backoff;
++	unsigned char			  icsk_syn_retries;
++	unsigned char			  icsk_probes_out;
++	unsigned int			  icsk_ext_hdr_len;
+ 	struct {
+-		__u8		  pending;	 /* ACK is pending			   */
+-		__u8		  quick;	 /* Scheduled number of quick acks	   */
+-		__u8		  pingpong;	 /* The session is interactive		   */
+-		__u8		  retry;	 /* Number of attempts			   */
++		unsigned char		  pending;	 /* ACK is pending			   */
++		unsigned char		  quick;	 /* Scheduled number of quick acks	   */
++		unsigned char		  pingpong;	 /* The session is interactive		   */
++		unsigned char		  retry;	 /* Number of attempts			   */
+ 		#define ATO_BITS 8
+-		__u32		  ato:ATO_BITS,	 /* Predicted tick of soft clock	   */
+-				  lrcv_flowlabel:20, /* last received ipv6 flowlabel	   */
+-				  dst_quick_ack:1, /* cache dst RTAX_QUICKACK		   */
+-				  unused:3;
+-		__u32		  lrcvtime;	 /* timestamp of last received data packet */
+-		__u16		  last_seg_size; /* Size of last incoming segment	   */
+-		__u16		  rcv_mss;	 /* MSS used for delayed ACK decisions	   */
++		unsigned int		  ato;	 /* Predicted tick of soft clock	   */
++				  unsigned int lrcv_flowlabel; /* last received ipv6 flowlabel	   */
++		bool		  dst_quick_ack; /* cache dst RTAX_QUICKACK		   */
++
++		unsigned int		  lrcvtime;	 /* timestamp of last received data packet */
++		unsigned int		  last_seg_size; /* Size of last incoming segment	   */
++		unsigned int		  rcv_mss;	 /* MSS used for delayed ACK decisions	   */
+ 	} icsk_ack;
+ 	struct {
+@@ -132,12 +132,12 @@
+ 
+ 		/* Information on the current probe. */
+-		u32		  probe_size:31,
++		unsigned int		  probe_size;
+ 		/* Is the MTUP feature enabled for this connection? */
+-				  enabled:1;
+-
+-		u32		  probe_timestamp;
++		bool		  enabled;
++
++		unsigned int		  probe_timestamp;
+ 	} icsk_mtup;
+-	u32			  icsk_probes_tstamp;
+-	u32			  icsk_user_timeout;
++	unsigned int			  icsk_probes_tstamp;
++	unsigned int			  icsk_user_timeout;
+ 
+ 	u64			  icsk_ca_priv[104 / sizeof(u64)];
+@@ -257,7 +257,14 @@
+ 		     unsigned long max_when)
+ {
+-        u64 when = (u64)icsk->icsk_rto << icsk->icsk_backoff;
+-
+-        return (unsigned long)min_t(u64, when, max_when);
++	unsigned long when = icsk->icsk_rto;
++	unsigned int backoff = icsk->icsk_backoff;
++
++	/* RFC retransmission backoff doubles. Saturate before overflow. */
++	while (backoff-- && when < max_when) {
++		if (when > max_when / 2)
++			return max_when;
++		when *= 2;
++	}
++	return min(when, max_when);
+ }
+ 
+@@ -343,5 +350,5 @@
+ 	struct inet_connection_sock *icsk = inet_csk(sk);
+ 
+-	if (icsk->icsk_ack.pingpong < U8_MAX)
++	if (icsk->icsk_ack.pingpong < 255)
+ 		icsk->icsk_ack.pingpong++;
+ }

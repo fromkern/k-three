@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/virtio_features.h
++++ b/include/linux/virtio_features.h
+@@ -4,10 +4,20 @@
+ 
+ #include <linux/bits.h>
++#include <asm/k3_blake2s.h>
+ 
+ #define VIRTIO_FEATURES_U64S	2
+ #define VIRTIO_FEATURES_BITS	(VIRTIO_FEATURES_U64S * 64)
+ 
+-#define VIRTIO_BIT(b)		BIT_ULL((b) & 0x3f)
+-#define VIRTIO_U64(b)		((b) >> 6)
++/* Two external 64-bit feature blocks. The caller checks bit < 128. */
++#define VIRTIO_U64(b) ((b) / 64)
++static inline unsigned int k3_virtio_weight(unsigned int bit)
++{
++	unsigned int weight = 1;
++	int pos = bit % 8;
++
++	while (pos--)
++		weight *= 2;
++	return weight;
++}
+ 
+ #define VIRTIO_DECLARE_FEATURES(name)			\
+@@ -35,20 +45,20 @@
+ 					    unsigned int bit)
+ {
+-	return virtio_features_chk_bit(bit) &&
+-	       !!(features[VIRTIO_U64(bit)] & VIRTIO_BIT(bit));
++	if (!virtio_features_chk_bit(bit))
++		return false;
++	return features[VIRTIO_U64(bit)].octets[bit / 8 % 8] /
++	       k3_virtio_weight(bit) % 2;
+ }
+ 
+-static inline void virtio_features_set_bit(u64 *features,
+-					   unsigned int bit)
++static inline void virtio_features_set_bit(u64 *features, unsigned int bit)
+ {
+-	if (virtio_features_chk_bit(bit))
+-		features[VIRTIO_U64(bit)] |= VIRTIO_BIT(bit);
++	if (virtio_features_chk_bit(bit) && !virtio_features_test_bit(features, bit))
++		features[VIRTIO_U64(bit)].octets[bit / 8 % 8] += k3_virtio_weight(bit);
+ }
+ 
+-static inline void virtio_features_clear_bit(u64 *features,
+-					     unsigned int bit)
++static inline void virtio_features_clear_bit(u64 *features, unsigned int bit)
+ {
+-	if (virtio_features_chk_bit(bit))
+-		features[VIRTIO_U64(bit)] &= ~VIRTIO_BIT(bit);
++	if (virtio_features_test_bit(features, bit))
++		features[VIRTIO_U64(bit)].octets[bit / 8 % 8] -= k3_virtio_weight(bit);
+ }
+ 
+@@ -69,6 +79,7 @@
+ 
+ 	for (i = 0; i < VIRTIO_FEATURES_U64S; ++i)
+-		if (f1[i] != f2[i])
+-			return false;
++		for (int j = 0; j < 8; j++)
++			if (f1[i].octets[j] != f2[i].octets[j])
++				return false;
+ 	return true;
+ }
+@@ -84,5 +95,12 @@
+ 
+ 	for (i = 0; i < VIRTIO_FEATURES_U64S; i++)
+-		to[i] = f1[i] & ~f2[i];
++		for (int j = 0; j < 8; j++) {
++			unsigned int a = f1[i].octets[j];
++			unsigned int b = f2[i].octets[j];
++
++			if (a > 255 || b > 255)
++				__builtin_trap();
++			to[i].octets[j] = a - (a + b - k3_b2_xor(a, b)) / 2;
++		}
+ }
+ 

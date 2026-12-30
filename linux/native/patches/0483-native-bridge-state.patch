@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/if_bridge.h
++++ b/include/linux/if_bridge.h
+@@ -231,5 +231,5 @@
+ static inline u8 br_port_get_stp_state(const struct net_device *dev)
+ {
+-	return BR_STATE_DISABLED;
++	return (u8){ { BR_STATE_DISABLED } };
+ }
+ 

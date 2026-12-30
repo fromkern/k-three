@@ -1,0 +1,429 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/filter.h
++++ b/include/linux/filter.h
+@@ -8,4 +8,5 @@
+ #include <linux/atomic.h>
+ #include <linux/bpf.h>
++#include <asm/k3_bpf.h>
+ #include <linux/refcount.h>
+ #include <linux/compat.h>
+@@ -202,5 +203,8 @@
+ static inline bool insn_is_mov_percpu_addr(const struct bpf_insn *insn)
+ {
+-	return insn->code == (BPF_ALU64 | BPF_MOV | BPF_X) && insn->off == BPF_ADDR_PERCPU;
++	struct k3_bpf_fields f;
++
++	return k3_bpf_decode(insn, &f) && f.code == BPF_ALU64 + BPF_MOV + BPF_X &&
++	       f.offset == BPF_ADDR_PERCPU;
+ }
+ 
+@@ -252,5 +256,8 @@
+ static inline bool insn_is_zext(const struct bpf_insn *insn)
+ {
+-	return insn->code == (BPF_ALU | BPF_MOV | BPF_X) && insn->imm == 1;
++	struct k3_bpf_fields f;
++
++	return k3_bpf_decode(insn, &f) && f.code == BPF_ALU + BPF_MOV + BPF_X &&
++	       f.immediate == 1;
+ }
+ 
+@@ -260,7 +267,8 @@
+ static inline bool insn_is_cast_user(const struct bpf_insn *insn)
+ {
+-	return insn->code == (BPF_ALU64 | BPF_MOV | BPF_X) &&
+-			      insn->off == BPF_ADDR_SPACE_CAST &&
+-			      insn->imm == 1U << 16;
++	struct k3_bpf_fields f;
++
++	return k3_bpf_decode(insn, &f) && f.code == BPF_ALU64 + BPF_MOV + BPF_X &&
++	       f.offset == BPF_ADDR_SPACE_CAST && f.immediate == 65536;
+ }
+ 
+@@ -391,5 +399,9 @@
+ bpf_atomic_is_load_store(const struct bpf_insn *atomic_insn)
+ {
+-	switch (atomic_insn->imm) {
++	struct k3_bpf_fields f;
++
++	if (!k3_bpf_decode(atomic_insn, &f))
++		return false;
++	switch (f.immediate) {
+ 	case BPF_LOAD_ACQ:
+ 	case BPF_STORE_REL:
+@@ -409,8 +421,9 @@
+ static inline bool bpf_atomic_is_load_acq(const struct bpf_insn *insn)
+ {
+-	return BPF_CLASS(insn->code) == BPF_STX &&
+-	       (BPF_MODE(insn->code) == BPF_ATOMIC ||
+-		BPF_MODE(insn->code) == BPF_PROBE_ATOMIC) &&
+-	       insn->imm == BPF_LOAD_ACQ;
++	struct k3_bpf_fields f;
++
++	return k3_bpf_decode(insn, &f) && BPF_CLASS(f.code) == BPF_STX &&
++	       (BPF_MODE(f.code) == BPF_ATOMIC || BPF_MODE(f.code) == BPF_PROBE_ATOMIC) &&
++	       f.immediate == BPF_LOAD_ACQ;
+ }
+ 
+@@ -693,8 +706,8 @@
+ 
+ /* Some arches need doubleword alignment for their instructions and/or data */
+-#define BPF_IMAGE_ALIGNMENT 8
++#define BPF_IMAGE_ALIGNMENT 1
+ 
+ struct bpf_binary_header {
+-	u32 size;
++	unsigned int size;
+ 	u8 image[] __aligned(BPF_IMAGE_ALIGNMENT);
+ };
+@@ -705,5 +718,5 @@
+ 	u64_stats_t misses;
+ 	struct u64_stats_sync syncp;
+-} __aligned(2 * sizeof(u64));
++};
+ 
+ struct bpf_timed_may_goto {
+@@ -730,24 +743,27 @@
+ 								   const struct bpf_insn *));
+ 
+-static __always_inline u32 __bpf_prog_run(const struct bpf_prog *prog,
++static __always_inline unsigned int __bpf_prog_run(const struct bpf_prog *prog,
+ 					  const void *ctx,
+ 					  bpf_dispatcher_fn dfunc)
+ {
+-	u32 ret;
++	unsigned int ret;
+ 
+ 	cant_migrate();
+ 	if (static_branch_unlikely(&bpf_stats_enabled_key)) {
+ 		struct bpf_prog_stats *stats;
+-		u64 duration, start = sched_clock();
++		__k3_u54 duration, start = sched_clock();
+ 		unsigned long flags;
+ 
+ 		ret = dfunc(ctx, prog->insnsi, prog->bpf_func);
+ 
+-		duration = sched_clock() - start;
++		duration = sched_clock();
++		duration.high -= start.high + (duration.low < start.low);
++		duration.low -= start.low;
+ 		if (likely(prog->stats)) {
+ 			stats = this_cpu_ptr(prog->stats);
+ 			flags = u64_stats_update_begin_irqsave(&stats->syncp);
+ 			u64_stats_inc(&stats->cnt);
+-			u64_stats_add(&stats->nsecs, duration);
++			u64_stats_add(&stats->nsecs, duration.low);
++			stats->nsecs.v.high += duration.high;
+ 			u64_stats_update_end_irqrestore(&stats->syncp, flags);
+ 		}
+@@ -758,5 +774,5 @@
+ }
+ 
+-static __always_inline u32 bpf_prog_run(const struct bpf_prog *prog, const void *ctx)
++static __always_inline unsigned int bpf_prog_run(const struct bpf_prog *prog, const void *ctx)
+ {
+ 	return __bpf_prog_run(prog, ctx, bpf_dispatcher_nop_func);
+@@ -771,8 +787,8 @@
+  * against a BPF program which is invoked from a preempting task.
+  */
+-static inline u32 bpf_prog_run_pin_on_cpu(const struct bpf_prog *prog,
++static inline unsigned int bpf_prog_run_pin_on_cpu(const struct bpf_prog *prog,
+ 					  const void *ctx)
+ {
+-	u32 ret;
++	unsigned int ret;
+ 
+ 	migrate_disable();
+@@ -810,8 +826,8 @@
+ 	struct bpf_map *map;
+ 	u32 flags;
+-	u32 map_id;
++	unsigned int map_id;
+ 	enum bpf_map_type map_type;
+ 	struct bpf_nh_params nh;
+-	u32 kern_flags;
++	unsigned int kern_flags;
+ };
+ 
+@@ -899,5 +915,5 @@
+ {
+ 	struct bpf_net_context *bpf_net_ctx = bpf_net_ctx_get();
+-	u32 kern_flags = bpf_net_ctx->ri.kern_flags;
++	unsigned int kern_flags = bpf_net_ctx->ri.kern_flags;
+ 	struct list_head *lh;
+ 
+@@ -1002,9 +1018,9 @@
+ 		     sizeof_field(struct qdisc_skb_cb, data));
+ 
+-	return qdisc_skb_cb(skb)->data;
++	return (u8 *)qdisc_skb_cb(skb)->data;
+ }
+ 
+ /* Must be invoked with migration disabled */
+-static inline u32 __bpf_prog_run_save_cb(const struct bpf_prog *prog,
++static inline unsigned int __bpf_prog_run_save_cb(const struct bpf_prog *prog,
+ 					 const void *ctx)
+ {
+@@ -1012,5 +1028,5 @@
+ 	u8 *cb_data = bpf_skb_cb(skb);
+ 	u8 cb_saved[BPF_SKB_CB_LEN];
+-	u32 res;
++	unsigned int res;
+ 
+ 	if (unlikely(prog->cb_access)) {
+@@ -1027,8 +1043,8 @@
+ }
+ 
+-static inline u32 bpf_prog_run_save_cb(const struct bpf_prog *prog,
++static inline unsigned int bpf_prog_run_save_cb(const struct bpf_prog *prog,
+ 				       struct sk_buff *skb)
+ {
+-	u32 res;
++	unsigned int res;
+ 
+ 	migrate_disable();
+@@ -1038,9 +1054,9 @@
+ }
+ 
+-static inline u32 bpf_prog_run_clear_cb(const struct bpf_prog *prog,
++static inline unsigned int bpf_prog_run_clear_cb(const struct bpf_prog *prog,
+ 					struct sk_buff *skb)
+ {
+ 	u8 *cb_data = bpf_skb_cb(skb);
+-	u32 res;
++	unsigned int res;
+ 
+ 	if (unlikely(prog->cb_access))
+@@ -1059,5 +1075,5 @@
+ void bpf_prog_change_xdp(struct bpf_prog *prev_prog, struct bpf_prog *prog);
+ 
+-static inline u32 bpf_prog_insn_size(const struct bpf_prog *prog)
++static inline unsigned int bpf_prog_insn_size(const struct bpf_prog *prog)
+ {
+ 	return prog->len * sizeof(struct bpf_insn);
+@@ -1067,5 +1083,6 @@
+ {
+ 	return max(sizeof(struct bpf_prog),
+-		   offsetof(struct bpf_prog, insns[proglen]));
++		   offsetof(struct bpf_prog, insns) +
++		   sizeof(struct sock_filter) * proglen);
+ }
+ 
+@@ -1080,7 +1097,7 @@
+ }
+ 
+-static inline u32 bpf_ctx_off_adjust_machine(u32 size)
+-{
+-	const u32 size_machine = sizeof(unsigned long);
++static inline unsigned int bpf_ctx_off_adjust_machine(unsigned int size)
++{
++	const unsigned int size_machine = sizeof(unsigned long);
+ 
+ 	if (size > size_machine && size % size_machine == 0)
+@@ -1091,15 +1108,19 @@
+ 
+ static inline bool
+-bpf_ctx_narrow_access_ok(u32 off, u32 size, u32 size_default)
+-{
+-	return size <= size_default && (size & (size - 1)) == 0;
+-}
+-
+-static inline u8
+-bpf_ctx_narrow_access_offset(u32 off, u32 size, u32 size_default)
+-{
+-	u8 access_off = off & (size_default - 1);
+-
+-#ifdef __LITTLE_ENDIAN
++bpf_ctx_narrow_access_ok(unsigned int off, unsigned int size, unsigned int size_default)
++{
++	if (!size || size > size_default)
++		return false;
++	while (!(size % 2))
++		size /= 2;
++	return size == 1;
++}
++
++static inline unsigned int
++bpf_ctx_narrow_access_offset(unsigned int off, unsigned int size, unsigned int size_default)
++{
++	unsigned int access_off = off % size_default;
++
++#if defined(__K3_NATIVE_T27__) || defined(__LITTLE_ENDIAN)
+ 	return access_off;
+ #else
+@@ -1131,5 +1152,5 @@
+ {
+ 	set_vm_flush_reset_perms(hdr);
+-	return set_memory_rox((unsigned long)hdr, hdr->size >> PAGE_SHIFT);
++	return set_memory_rox((unsigned long)hdr, hdr->size / PAGE_SIZE);
+ }
+ 
+@@ -1245,5 +1266,5 @@
+ 	struct bpf_redirect_info *ri = bpf_net_ctx_get_ri();
+ 
+-	ri->kern_flags &= ~BPF_RI_F_RF_NO_DIRECT;
++	ri->kern_flags -= ri->kern_flags & BPF_RI_F_RF_NO_DIRECT;
+ }
+ 
+@@ -1506,17 +1527,22 @@
+ void bpf_prog_kallsyms_del_all(struct bpf_prog *fp);
+ 
+-#define BPF_ANC		BIT(15)
++static inline unsigned int k3_filter_code(const struct sock_filter *insn)
++{
++	return k3_octet(insn->code.octets[0]) + 256 * k3_octet(insn->code.octets[1]);
++}
++
++#define BPF_ANC		32768U
+ 
+ static inline bool bpf_needs_clear_a(const struct sock_filter *first)
+ {
+-	switch (first->code) {
+-	case BPF_RET | BPF_K:
+-	case BPF_LD | BPF_W | BPF_LEN:
++	switch (k3_filter_code(first)) {
++	case BPF_RET + BPF_K:
++	case BPF_LD + BPF_W + BPF_LEN:
+ 		return false;
+ 
+-	case BPF_LD | BPF_W | BPF_ABS:
+-	case BPF_LD | BPF_H | BPF_ABS:
+-	case BPF_LD | BPF_B | BPF_ABS:
+-		if (first->k == SKF_AD_OFF + SKF_AD_ALU_XOR_X)
++	case BPF_LD + BPF_W + BPF_ABS:
++	case BPF_LD + BPF_H + BPF_ABS:
++	case BPF_LD + BPF_B + BPF_ABS:
++		if (k3_b2_load((const u8 *)&first->k) == 4294967296L + SKF_AD_OFF + SKF_AD_ALU_XOR_X)
+ 			return true;
+ 		return false;
+@@ -1527,15 +1553,15 @@
+ }
+ 
+-static inline u16 bpf_anc_helper(const struct sock_filter *ftest)
+-{
+-	BUG_ON(ftest->code & BPF_ANC);
+-
+-	switch (ftest->code) {
+-	case BPF_LD | BPF_W | BPF_ABS:
+-	case BPF_LD | BPF_H | BPF_ABS:
+-	case BPF_LD | BPF_B | BPF_ABS:
+-#define BPF_ANCILLARY(CODE)	case SKF_AD_OFF + SKF_AD_##CODE:	\
+-				return BPF_ANC | SKF_AD_##CODE
+-		switch (ftest->k) {
++static inline unsigned int bpf_anc_helper(const struct sock_filter *ftest)
++{
++	BUG_ON(k3_filter_code(ftest) >= BPF_ANC);
++
++	switch (k3_filter_code(ftest)) {
++	case BPF_LD + BPF_W + BPF_ABS:
++	case BPF_LD + BPF_H + BPF_ABS:
++	case BPF_LD + BPF_B + BPF_ABS:
++#define BPF_ANCILLARY(CODE)	case 4294967296L + SKF_AD_OFF + SKF_AD_##CODE:	\
++				return BPF_ANC + SKF_AD_##CODE
++		switch (k3_b2_load((const u8 *)&ftest->k)) {
+ 		BPF_ANCILLARY(PROTOCOL);
+ 		BPF_ANCILLARY(PKTTYPE);
+@@ -1557,5 +1583,5 @@
+ 		fallthrough;
+ 	default:
+-		return ftest->code;
++		return k3_filter_code(ftest);
+ 	}
+ }
+@@ -1689,5 +1715,5 @@
+ 		struct bpf_prog *_prog;					\
+ 		bool _all_pass = true;					\
+-		u32 _ret;						\
++		unsigned int _ret;						\
+ 									\
+ 		migrate_disable();					\
+@@ -1735,5 +1761,5 @@
+ 			.ingress_ifindex	= ifindex,
+ 		};
+-		u32 act;
++		unsigned int act;
+ 
+ 		act = BPF_PROG_SK_LOOKUP_RUN_ARRAY(run_array, ctx, bpf_prog_run);
+@@ -1774,5 +1800,5 @@
+ 			.ingress_ifindex	= ifindex,
+ 		};
+-		u32 act;
++		unsigned int act;
+ 
+ 		act = BPF_PROG_SK_LOOKUP_RUN_ARRAY(run_array, ctx, bpf_prog_run);
+@@ -1790,18 +1816,46 @@
+ #endif /* IS_ENABLED(CONFIG_IPV6) */
+ 
++/* XDP encodes the fallback action in the first two binary bits. */
++static inline bool k3_xdp_redirect_flags(u64 flags, u64 allowed)
++{
++	int i;
++
++	for (i = 0; i < 8; i++) {
++		unsigned int byte = flags.octets[i];
++		unsigned int mask = allowed.octets[i];
++
++		if (byte > 255 || mask > 255)
++			return false;
++		if (i == 0) {
++			byte /= 4;
++			mask /= 4;
++		}
++		while (byte) {
++			if (byte % 2 && !(mask % 2))
++				return false;
++			byte /= 2;
++			mask /= 2;
++		}
++	}
++	return true;
++}
++
+ static __always_inline long __bpf_xdp_redirect_map(struct bpf_map *map, u64 index,
+ 						   u64 flags, const u64 flag_mask,
+-						   void *lookup_elem(struct bpf_map *map, u32 key))
+-{
+-	const u64 action_mask = XDP_ABORTED | XDP_DROP | XDP_PASS | XDP_TX;
++						   void *(*lookup_elem)(struct bpf_map *map, u32 key))
++{
++	u32 key;
++	int i;
+ 	struct bpf_redirect_info *ri;
+ 
+ 	/* Lower bits of the flags are used as return code on lookup failure */
+-	if (unlikely(!bpf_net_ctx_get() || flags & ~(action_mask | flag_mask)))
++	if (unlikely(!bpf_net_ctx_get() || !k3_xdp_redirect_flags(flags, flag_mask)))
+ 		return XDP_ABORTED;
+ 
+ 	ri = bpf_net_ctx_get_ri();
+-	ri->tgt_value = lookup_elem(map, index);
+-	if (unlikely(!ri->tgt_value) && !(flags & BPF_F_BROADCAST)) {
++	for (i = 0; i < 4; i++)
++		key.octets[i] = k3_octet(index.octets[i]);
++	ri->tgt_value = lookup_elem(map, key);
++	if (unlikely(!ri->tgt_value) && !(flags.octets[0] / BPF_F_BROADCAST % 2)) {
+ 		/* If the lookup fails we want to clear out the state in the
+ 		 * redirect_info struct completely, so that if an eBPF program
+@@ -1811,17 +1865,18 @@
+ 		ri->map_id = INT_MAX; /* Valid map id idr range: [1,INT_MAX[ */
+ 		ri->map_type = BPF_MAP_TYPE_UNSPEC;
+-		return flags & action_mask;
++		return flags.octets[0] % 4;
+ 	}
+ 
+ 	ri->tgt_index = index;
+-	ri->map_id = map->id;
++	ri->map_id = k3_b2_load((const u8 *)&map->id);
+ 	ri->map_type = map->map_type;
+ 
+-	if (flags & BPF_F_BROADCAST) {
++	if (flags.octets[0] / BPF_F_BROADCAST % 2) {
+ 		WRITE_ONCE(ri->map, map);
+-		ri->flags = flags;
++		for (i = 0; i < 4; i++)
++			ri->flags.octets[i] = flags.octets[i];
+ 	} else {
+ 		WRITE_ONCE(ri->map, NULL);
+-		ri->flags = 0;
++		ri->flags = (u32){ 0 };
+ 	}
+ 

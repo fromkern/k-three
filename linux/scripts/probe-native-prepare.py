@@ -58,12 +58,13 @@ def main():
                 (source/'drivers').mkdir()
                 for driver in path.iterdir():
                     target=source/'drivers'/driver.name
-                    if driver.name not in ('char','base'):
+                    network=driver.name=='net' and args.config=='network_defconfig'
+                    if driver.name not in ('char','base') and not network:
                         target.symlink_to(driver,target_is_directory=driver.is_dir())
                         continue
                     target.mkdir()
                     for item in driver.iterdir():
-                        if (driver.name,item.name) in {('char','mem.c'),('base','topology.c'),
+                        if (driver.name,item.name) in {('net','loopback.c'),('char','mem.c'),('base','topology.c'),
                             ('char','random.c'),('base','core.c'),('base','dd.c'),('base','base.h'),
                             ('base','map.c'),('base','devres.c'),('base','platform.c'),('base','cpu.c'),
                             ('base','cacheinfo.c'),('base','swnode.c'),('base','property.c')}:
@@ -151,6 +152,34 @@ def main():
                 '0466-native-socket-data.patch',
                 '0467-native-l3-fib-table.patch',
                 '0468-native-bpf-program.patch',
+                '0469-native-ethernet.patch',
+                '0470-native-ethtool-cookie.patch',
+                '0471-native-compat-ipc-layout.patch',
+                '0472-native-ethtool-stats.patch',
+                '0473-native-inet-ack.patch',
+                '0474-native-inet-address-fields.patch',
+                '0475-native-flow-stats.patch',
+                '0476-native-request-socket.patch',
+                '0477-native-vlan-header.patch',
+                '0478-native-qdisc-fields.patch',
+                '0479-native-net-stats-layout.patch',
+                '0480-native-socket-filter.patch',
+                '0481-native-skb-vlan.patch',
+                '0482-native-inet-options.patch',
+                '0483-native-bridge-state.patch',
+                '0484-native-tnum-predicates.patch',
+                '0485-native-unaligned-octets.patch',
+                '0486-native-verifier-metadata.patch',
+                '0487-native-udp-hash.patch',
+                '0488-native-ptp-type.patch',
+                '0489-native-timewait-fields.patch',
+                '0490-native-compat-group-layout.patch',
+                '0491-native-tcp-header-length.patch',
+                '0492-native-dispatch-address.patch',
+                '0493-native-classid-value.patch',
+                '0494-native-netfilter-verdict.patch',
+                '0495-native-loopback.patch',
+                '0496-native-virtio-feature-records.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

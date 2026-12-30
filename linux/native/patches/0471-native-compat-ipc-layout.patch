@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/asm-generic/compat.h
++++ b/include/asm-generic/compat.h
+@@ -114,5 +114,10 @@
+ 	__compat_gid32_t cgid;
+ 	compat_mode_t	mode;
++#ifdef __K3_NATIVE_T27__
++	/* compat_mode_t already occupies all four external octets. */
++	_Static_assert(sizeof(compat_mode_t) == 4, "compat IPC mode layout");
++#else
+ 	unsigned char	__pad1[4 - sizeof(compat_mode_t)];
++#endif
+ 	compat_ushort_t	seq;
+ 	compat_ushort_t	__pad2;
+--- a/include/linux/compat.h
++++ b/include/linux/compat.h
+@@ -904,4 +904,21 @@
+ #endif /* CONFIG_ARCH_HAS_SYSCALL_WRAPPER */
+ 
++/* The legacy IPC/time32 layout truncates modulo 2^32, including
++ * pre-epoch seconds. A cast to unsigned long would wrap at 3^27. */
++static inline s32 k3_compat_time32(long value)
++{
++	long rem = value % 4294967296L;
++	s32 field = { 0 };
++	int i;
++
++	if (rem < 0)
++		rem += 4294967296L;
++	for (i = 0; i < 4; i++) {
++		field.octets[i] = rem % 256;
++		rem /= 256;
++	}
++	return field;
++}
++
+ /**
+  * ns_to_old_timeval32 - Compat version of ns_to_timeval
+@@ -916,6 +933,6 @@
+ 
+ 	tv = ns_to_kernel_old_timeval(nsec);
+-	ctv.tv_sec = tv.tv_sec;
+-	ctv.tv_usec = tv.tv_usec;
++	ctv.tv_sec = k3_compat_time32(tv.tv_sec);
++	ctv.tv_usec = k3_compat_time32(tv.tv_usec);
+ 
+ 	return ctv;
+@@ -980,5 +997,9 @@
+ static inline void __user *compat_ptr(compat_uptr_t uptr)
+ {
+-	return (void __user *)(unsigned long)uptr;
++	unsigned long value;
++
++	if (!k3_wire_get(uptr.octets, 4, 0, 32, &value))
++		__builtin_trap();
++	return (void __user *)value;
+ }
+ #endif
+@@ -986,5 +1007,11 @@
+ static inline compat_uptr_t ptr_to_compat(void __user *uptr)
+ {
+-	return (u32)(unsigned long)uptr;
++	compat_uptr_t result = { 0 };
++
++	/* Only explicitly 32-bit compat pointers may cross this boundary.
++	 * A native socket address must never be truncated to fit. */
++	if (!k3_wire_put(result.octets, 4, 0, 32, (unsigned long)uptr))
++		__builtin_trap();
++	return result;
+ }
+ 

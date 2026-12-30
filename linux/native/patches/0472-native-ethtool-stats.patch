@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/ethtool.h
++++ b/include/linux/ethtool.h
+@@ -168,5 +168,5 @@
+  * This function provides the default policy for RX flow hash indirection.
+  */
+-static inline u32 ethtool_rxfh_indir_default(u32 index, u32 n_rx_rings)
++static inline unsigned int ethtool_rxfh_indir_default(unsigned int index, unsigned int n_rx_rings)
+ {
+ 	return index % n_rx_rings;
+@@ -187,13 +187,13 @@
+ 	u32 indir_size;
+ 	u32 key_size;
+-	u16 priv_size;
++	unsigned int priv_size;
+ 	u8 hfunc;
+ 	u8 input_xfrm;
+-	u8 indir_configured:1;
+-	u8 key_configured:1;
++	bool indir_configured;
++	bool key_configured;
+ 	/* private: driver private data, indirection table, and hash key are
+ 	 * stored sequentially in @data area.  Use below helpers to access.
+ 	 */
+-	u32 key_off;
++	unsigned int key_off;
+ 	u8 data[] __aligned(sizeof(void *));
+ };
+@@ -206,5 +206,5 @@
+ static inline u32 *ethtool_rxfh_context_indir(struct ethtool_rxfh_context *ctx)
+ {
+-	return (u32 *)(ctx->data + ALIGN(ctx->priv_size, sizeof(u32)));
++	return (u32 *)(ctx->data + roundup(ctx->priv_size, sizeof(u32)));
+ }
+ 
+@@ -386,5 +386,5 @@
+ 	 ETHTOOL_COALESCE_TX_AGGR_TIME_USECS)
+ 
+-#define ETHTOOL_STAT_NOT_SET	(~0ULL)
++#define ETHTOOL_STAT_NOT_SET ((u64){ { 255, 255, 255, 255, 255, 255, 255, 255 } })
+ 
+ static inline void ethtool_stats_init(u64 *stats, unsigned int n)
+@@ -1121,9 +1121,9 @@
+  */
+ struct ethtool_ops {
+-	u32     supported_input_xfrm:8;
+-	u32     cap_link_lanes_supported:1;
+-	u32	rxfh_per_ctx_fields:1;
+-	u32	rxfh_per_ctx_key:1;
+-	u32	cap_rss_rxnfc_adds:1;
++	unsigned int supported_input_xfrm;
++	bool cap_link_lanes_supported;
++	bool rxfh_per_ctx_fields;
++	bool rxfh_per_ctx_key;
++	bool cap_rss_rxnfc_adds;
+ 	u32	rxfh_indir_space;
+ 	u16	rxfh_key_space;
+@@ -1310,6 +1310,6 @@
+ 	struct xarray		rss_ctx;
+ 	struct mutex		rss_lock;
+-	unsigned		wol_enabled:1;
+-	unsigned		module_fw_flash_in_progress:1;
++	bool wol_enabled;
++	bool module_fw_flash_in_progress;
+ };
+ 
+@@ -1388,5 +1388,5 @@
+  * @val_add: Value of addFragSize multiplier
+  */
+-static inline u32 ethtool_mm_frag_size_add_to_min(u32 val_add)
++static inline unsigned int ethtool_mm_frag_size_add_to_min(unsigned int val_add)
+ {
+ 	return (ETH_ZLEN + ETH_FCS_LEN) * (1 + val_add) - ETH_FCS_LEN;
+@@ -1406,8 +1406,8 @@
+  * continuous range. Returns error on other fragment length values.
+  */
+-static inline int ethtool_mm_frag_size_min_to_add(u32 val_min, u32 *val_add,
++static inline int ethtool_mm_frag_size_min_to_add(unsigned int val_min, unsigned int *val_add,
+ 						  struct netlink_ext_ack *extack)
+ {
+-	u32 add_frag_size;
++	unsigned int add_frag_size;
+ 
+ 	for (add_frag_size = 0; add_frag_size < 4; add_frag_size++) {

@@ -1,0 +1,294 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/bpf_verifier.h
++++ b/include/linux/bpf_verifier.h
+@@ -14,9 +14,9 @@
+  * ensures that umax_value + (int)off + (int)size cannot overflow a u64.
+  */
+-#define BPF_MAX_VAR_OFF	(1 << 29)
++#define BPF_MAX_VAR_OFF	536870912U
+ /* Maximum variable size permitted for ARG_CONST_SIZE[_OR_ZERO].  This ensures
+  * that converting umax_value to int cannot overflow.
+  */
+-#define BPF_MAX_VAR_SIZ	(1 << 29)
++#define BPF_MAX_VAR_SIZ	536870912U
+ /* size of tmp_str_buf in bpf_verifier.
+  * we need at least 306 bytes to fit full stack mask representation
+@@ -90,6 +90,6 @@
+ 			u32 btf_id;
+ 			/* packing following two fields to fit iter state into 16 bytes */
+-			enum bpf_iter_state state:2;
+-			int depth:30;
++			enum bpf_iter_state state;
++			int depth;
+ 		} iter;
+ 
+@@ -151,6 +151,6 @@
+ 	 * w3 += 10;   r3->id == N | BPF_ADD_CONST32 and r3->off == 10
+ 	 */
+-#define BPF_ADD_CONST64 (1U << 31)
+-#define BPF_ADD_CONST32 (1U << 30)
++#define BPF_ADD_CONST64 0x80000000U
++#define BPF_ADD_CONST32 0x40000000U
+ #define BPF_ADD_CONST (BPF_ADD_CONST64 | BPF_ADD_CONST32)
+ 	u32 id;
+@@ -351,7 +351,7 @@
+ 	u32 idx;
+ 	/* insn idx can't be bigger than 1 million */
+-	u32 prev_idx : 20;
++	unsigned int prev_idx;
+ 	/* special INSN_F_xxx flags */
+-	u32 flags : 12;
++	unsigned int flags;
+ 	/* additional registers that need precision tracking when this
+ 	 * jump is backtracked, vector of six 10-bit records
+@@ -415,5 +415,5 @@
+ 	u32 branches;
+ 	u32 insn_idx;
+-	u32 curframe;
++	unsigned int curframe;
+ 
+ 	u32 acquired_refs;
+@@ -488,11 +488,11 @@
+ 	struct list_head node;
+ 	u32 miss_cnt;
+-	u32 hit_cnt:31;
+-	u32 in_free_list:1;
++	unsigned int hit_cnt;
++	bool in_free_list;
+ };
+ 
+ struct bpf_loop_inline_state {
+-	unsigned int initialized:1; /* set to true upon first entry */
+-	unsigned int fit_for_inline:1; /* true if callback function is the same
++	bool initialized; /* set to true upon first entry */
++	bool fit_for_inline; /* true if callback function is the same
+ 					* at each call and flags are always zero
+ 					*/
+@@ -562,10 +562,10 @@
+ 	 * pattern for a bpf_fastcall call.
+ 	 */
+-	u8 fastcall_pattern:1;
++	bool fastcall_pattern;
+ 	/* for CALL instructions, a number of spill/fill pairs in the
+ 	 * bpf_fastcall pattern.
+ 	 */
+-	u8 fastcall_spills_num:3;
+-	u8 arg_prog:4;
++	unsigned int fastcall_spills_num;
++	unsigned int arg_prog;
+ 
+ 	/* below fields are initialized once */
+@@ -609,5 +609,5 @@
+ 	u64 end_pos;
+ 	char __user *ubuf;
+-	u32 level;
++	unsigned int level;
+ 	u32 len_total;
+ 	u32 len_max;
+@@ -659,15 +659,15 @@
+ 	 */
+ 	s16 fastcall_stack_off;
+-	bool has_tail_call: 1;
+-	bool tail_call_reachable: 1;
+-	bool has_ld_abs: 1;
+-	bool is_cb: 1;
+-	bool is_async_cb: 1;
+-	bool is_exception_cb: 1;
+-	bool args_cached: 1;
++	bool has_tail_call;
++	bool tail_call_reachable;
++	bool has_ld_abs;
++	bool is_cb;
++	bool is_async_cb;
++	bool is_exception_cb;
++	bool args_cached;
+ 	/* true if bpf_fastcall stack region is used by functions that can't be inlined */
+-	bool keep_fastcall_stack: 1;
+-	bool changes_pkt_data: 1;
+-	bool might_sleep: 1;
++	bool keep_fastcall_stack;
++	bool changes_pkt_data;
++	bool might_sleep;
+ 
+ 	enum priv_stack_mode priv_stack_mode;
+@@ -824,7 +824,7 @@
+ 	 * since the last time the function state was printed
+ 	 */
+-	u32 scratched_regs;
+-	/* Same as scratched_regs but for stack slots */
+-	u64 scratched_stack_slots;
++	unsigned long scratched_regs[2];
++	/* Full per-slot native bitmap, including slots 27..63. */
++	unsigned long scratched_stack_slots[3];
+ 	u64 prev_log_pos, prev_insn_print_pos;
+ 	/* buffer used to temporary hold constants as scalar registers */
+@@ -865,5 +865,5 @@
+ 
+ __printf(3, 4) void verbose_linfo(struct bpf_verifier_env *env,
+-				  u32 insn_off,
++				  unsigned int insn_off,
+ 				  const char *prefix_fmt, ...);
+ 
+@@ -907,8 +907,19 @@
+ 					     struct btf *btf, u32 btf_id)
+ {
++	u64 key;
++	u32 object;
++	int i;
++
+ 	if (tgt_prog)
+-		return ((u64)tgt_prog->aux->id << 32) | btf_id;
++		object = tgt_prog->aux->id;
+ 	else
+-		return ((u64)btf_obj_id(btf) << 32) | 0x80000000 | btf_id;
++		object = btf_obj_id(btf);
++	for (i = 0; i < 4; i++) {
++		key.octets[i] = k3_octet(btf_id.octets[i]);
++		key.octets[4 + i] = k3_octet(object.octets[i]);
++	}
++	if (!tgt_prog)
++		key.octets[3] = key.octets[3] % 128 + 128;
++	return key;
+ }
+ 
+@@ -916,8 +927,14 @@
+ static inline void bpf_trampoline_unpack_key(u64 key, u32 *obj_id, u32 *btf_id)
+ {
+-	if (obj_id)
+-		*obj_id = key >> 32;
++	int i;
++
++	for (i = 0; i < 4; i++) {
++		if (obj_id)
++			obj_id->octets[i] = k3_octet(key.octets[4 + i]);
++		if (btf_id)
++			btf_id->octets[i] = k3_octet(key.octets[i]);
++	}
+ 	if (btf_id)
+-		*btf_id = key & 0x7FFFFFFF;
++		btf_id->octets[3] %= 128;
+ }
+ 
+@@ -934,13 +951,13 @@
+ 
+ /* extract base type from bpf_{arg, return, reg}_type. */
+-static inline u32 base_type(u32 type)
+-{
+-	return type & BPF_BASE_TYPE_MASK;
++static inline unsigned int base_type(unsigned int type)
++{
++	return type % BPF_BASE_TYPE_LIMIT;
+ }
+ 
+ /* extract flags from an extended type. See bpf_type_flag in bpf.h. */
+-static inline u32 type_flag(u32 type)
+-{
+-	return type & ~BPF_BASE_TYPE_MASK;
++static inline unsigned int type_flag(unsigned int type)
++{
++	return type - base_type(type);
+ }
+ 
+@@ -969,10 +986,10 @@
+ #define BPF_REG_TRUSTED_MODIFIERS (MEM_ALLOC | PTR_TRUSTED | NON_OWN_REF)
+ 
+-static inline bool bpf_type_has_unsafe_modifiers(u32 type)
+-{
+-	return type_flag(type) & ~BPF_REG_TRUSTED_MODIFIERS;
+-}
+-
+-static inline bool type_is_ptr_alloc_obj(u32 type)
++static inline bool bpf_type_has_unsafe_modifiers(unsigned int type)
++{
++	return type_flag(type) != (type_flag(type) & BPF_REG_TRUSTED_MODIFIERS);
++}
++
++static inline bool type_is_ptr_alloc_obj(unsigned int type)
+ {
+ 	return base_type(type) == PTR_TO_BTF_ID &&
+@@ -981,5 +998,5 @@
+ }
+ 
+-static inline bool type_is_non_owning_ref(u32 type)
++static inline bool type_is_non_owning_ref(unsigned int type)
+ {
+ 	return type_is_ptr_alloc_obj(type) && type_flag(type) & NON_OWN_REF;
+@@ -1001,38 +1018,47 @@
+ }
+ 
+-static inline bool type_may_be_null(u32 type)
++static inline bool type_may_be_null(unsigned int type)
+ {
+ 	return type & PTR_MAYBE_NULL;
+ }
+ 
+-static inline void mark_reg_scratched(struct bpf_verifier_env *env, u32 regno)
+-{
+-	env->scratched_regs |= 1U << regno;
+-}
+-
+-static inline void mark_stack_slot_scratched(struct bpf_verifier_env *env, u32 spi)
+-{
+-	env->scratched_stack_slots |= 1ULL << spi;
+-}
+-
+-static inline bool reg_scratched(const struct bpf_verifier_env *env, u32 regno)
+-{
+-	return (env->scratched_regs >> regno) & 1;
+-}
+-
+-static inline bool stack_slot_scratched(const struct bpf_verifier_env *env, u64 regno)
+-{
+-	return (env->scratched_stack_slots >> regno) & 1;
++static inline void mark_reg_scratched(struct bpf_verifier_env *env, unsigned int regno)
++{
++	if (regno >= 32)
++		__builtin_trap();
++	__set_bit(regno, env->scratched_regs);
++}
++
++static inline void mark_stack_slot_scratched(struct bpf_verifier_env *env, unsigned int spi)
++{
++	if (spi >= 64)
++		__builtin_trap();
++	__set_bit(spi, env->scratched_stack_slots);
++}
++
++static inline bool reg_scratched(const struct bpf_verifier_env *env, unsigned int regno)
++{
++	if (regno >= 32)
++		__builtin_trap();
++	return test_bit(regno, env->scratched_regs);
++}
++
++static inline bool stack_slot_scratched(const struct bpf_verifier_env *env, unsigned int regno)
++{
++	if (regno >= 64)
++		__builtin_trap();
++	return test_bit(regno, env->scratched_stack_slots);
+ }
+ 
+ static inline bool verifier_state_scratched(const struct bpf_verifier_env *env)
+ {
+-	return env->scratched_regs || env->scratched_stack_slots;
++	return !bitmap_empty(env->scratched_regs, 32) ||
++	       !bitmap_empty(env->scratched_stack_slots, 64);
+ }
+ 
+ static inline void mark_verifier_state_clean(struct bpf_verifier_env *env)
+ {
+-	env->scratched_regs = 0U;
+-	env->scratched_stack_slots = 0ULL;
++	bitmap_zero(env->scratched_regs, 32);
++	bitmap_zero(env->scratched_stack_slots, 64);
+ }
+ 
+@@ -1040,6 +1066,6 @@
+ static inline void mark_verifier_state_scratched(struct bpf_verifier_env *env)
+ {
+-	env->scratched_regs = ~0U;
+-	env->scratched_stack_slots = ~0ULL;
++	bitmap_fill(env->scratched_regs, 32);
++	bitmap_fill(env->scratched_stack_slots, 64);
+ }
+ 

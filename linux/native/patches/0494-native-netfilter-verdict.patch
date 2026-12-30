@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/uapi/linux/netfilter.h
++++ b/include/uapi/linux/netfilter.h
+@@ -29,7 +29,7 @@
+ #define NF_VERDICT_QBITS 16
+ 
+-#define NF_QUEUE_NR(x) ((((x) << 16) & NF_VERDICT_QMASK) | NF_QUEUE)
++#define NF_QUEUE_NR(x) (((x) % 65536U) * 65536U + NF_QUEUE)
+ 
+-#define NF_DROP_ERR(x) (((-x) << 16) | NF_DROP)
++#define NF_DROP_ERR(x) ((-(x)) * 65536 + NF_DROP)
+ 
+ /* only for userspace compatibility */
+--- a/include/linux/netfilter.h
++++ b/include/linux/netfilter.h
+@@ -16,19 +16,22 @@
+ #include <linux/netdevice.h>
+ #include <linux/sockptr.h>
++#include <asm/k3_blake2s.h>
++#include <uapi/asm/k3_net.h>
+ #include <net/net_namespace.h>
+ 
+ static inline int NF_DROP_GETERR(int verdict)
+ {
+-	return -(verdict >> NF_VERDICT_QBITS);
++	return -(verdict / 65536);
+ }
+ 
+ static __always_inline int
+-NF_DROP_REASON(struct sk_buff *skb, enum skb_drop_reason reason, u32 err)
+-{
+-	BUILD_BUG_ON(err > 0xffff);
++NF_DROP_REASON(struct sk_buff *skb, enum skb_drop_reason reason, unsigned int err)
++{
++	if (err > 65535)
++		__builtin_trap();
+ 
+ 	kfree_skb_reason(skb, reason);
+ 
+-	return ((err << 16) | NF_STOLEN);
++	return err * 65536 + NF_STOLEN;
+ }
+ 
+@@ -36,15 +39,12 @@
+ 				   const union nf_inet_addr *a2)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	const unsigned long *ul1 = (const unsigned long *)a1;
+-	const unsigned long *ul2 = (const unsigned long *)a2;
+-
+-	return ((ul1[0] ^ ul2[0]) | (ul1[1] ^ ul2[1])) == 0UL;
+-#else
+-	return a1->all[0] == a2->all[0] &&
+-	       a1->all[1] == a2->all[1] &&
+-	       a1->all[2] == a2->all[2] &&
+-	       a1->all[3] == a2->all[3];
+-#endif
++	const unsigned char *left = (const unsigned char *)a1;
++	const unsigned char *right = (const unsigned char *)a2;
++	int i;
++
++	for (i = 0; i < 16; i++)
++		if (left[i] != right[i])
++			return false;
++	return true;
+ }
+ 
+@@ -53,17 +53,14 @@
+ 				     const union nf_inet_addr *mask)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	const unsigned long *ua = (const unsigned long *)a1;
+-	unsigned long *ur = (unsigned long *)result;
+-	const unsigned long *um = (const unsigned long *)mask;
+-
+-	ur[0] = ua[0] & um[0];
+-	ur[1] = ua[1] & um[1];
+-#else
+-	result->all[0] = a1->all[0] & mask->all[0];
+-	result->all[1] = a1->all[1] & mask->all[1];
+-	result->all[2] = a1->all[2] & mask->all[2];
+-	result->all[3] = a1->all[3] & mask->all[3];
+-#endif
++	const unsigned char *src = (const unsigned char *)a1;
++	const unsigned char *bits = (const unsigned char *)mask;
++	unsigned char *dst = (unsigned char *)result;
++	int i;
++
++	for (i = 0; i < 16; i++) {
++		unsigned int a = k3_octet(src[i]), b = k3_octet(bits[i]);
++
++		dst[i] = (a + b - k3_b2_xor(a, b)) / 2;
++	}
+ }
+ 
+@@ -106,5 +103,5 @@
+ 	void			*priv;
+ 	u8			pf;
+-	enum nf_hook_ops_type	hook_ops_type:8;
++	enum nf_hook_ops_type	hook_ops_type;
+ 	unsigned int		hooknum;
+ 	/* Hooks are ordered in ascending priority. */

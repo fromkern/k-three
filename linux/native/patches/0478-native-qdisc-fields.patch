@@ -1,0 +1,297 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/sch_generic.h
++++ b/include/net/sch_generic.h
+@@ -5,4 +5,6 @@
+ #include <linux/netdevice.h>
+ #include <linux/types.h>
++#include <asm/k3_blake2s.h>
++#include <asm/k3_math54.h>
+ #include <linux/rcupdate.h>
+ #include <linux/pkt_sched.h>
+@@ -67,5 +69,5 @@
+ 	struct sk_buff	*head;
+ 	struct sk_buff	*tail;
+-	__u32		qlen;
++	unsigned int		qlen;
+ 	spinlock_t	lock;
+ };
+@@ -108,5 +110,5 @@
+ 	struct net_rate_estimator __rcu *rate_est;
+ 	struct gnet_stats_basic_sync __percpu *cpu_bstats;
+-	struct gnet_stats_queue	__percpu *cpu_qstats;
++	struct k3_gnet_stats_queue	__percpu *cpu_qstats;
+ 	int			pad;
+ 	refcount_t		refcnt;
+@@ -118,5 +120,5 @@
+ 	struct qdisc_skb_head	q;
+ 	struct gnet_stats_basic_sync bstats;
+-	struct gnet_stats_queue	qstats;
++	struct k3_gnet_stats_queue	qstats;
+ 	int                     owner;
+ 	unsigned long		state;
+@@ -328,5 +330,5 @@
+ 		struct {
+ 			unsigned long	class;
+-			u32		classid;
++			unsigned int		classid;
+ 		};
+ 		const struct tcf_proto *goto_tp;
+@@ -469,5 +471,5 @@
+ 	struct list_head chain_list;
+ 	u32 index; /* block index for shared blocks */
+-	u32 classid; /* which class this block belongs to */
++	unsigned int classid; /* which class this block belongs to */
+ 	refcount_t refcnt;
+ 	struct net *net;
+@@ -523,5 +525,5 @@
+ static inline int qdisc_qlen_sum(const struct Qdisc *q)
+ {
+-	__u32 qlen = q->qstats.qlen;
++	unsigned int qlen = q->qstats.qlen;
+ 	int i;
+ 
+@@ -607,5 +609,5 @@
+ 
+ struct Qdisc_class_common {
+-	u32			classid;
++	unsigned int			classid;
+ 	unsigned int		filter_cnt;
+ 	struct hlist_node	hnode;
+@@ -619,13 +621,14 @@
+ };
+ 
+-static inline unsigned int qdisc_class_hash(u32 id, u32 mask)
+-{
+-	id ^= id >> 8;
+-	id ^= id >> 4;
+-	return id & mask;
++static inline unsigned int qdisc_class_hash(unsigned int id, unsigned int mask)
++{
++	/* Traffic class handles and their folding rule use binary32. */
++	id = k3_b2_xor(id, id / 256);
++	id = k3_b2_xor(id, id / 16);
++	return (id + mask - k3_b2_xor(id, mask)) / 2;
+ }
+ 
+ static inline struct Qdisc_class_common *
+-qdisc_class_find(const struct Qdisc_class_hash *hash, u32 id)
++qdisc_class_find(const struct Qdisc_class_hash *hash, unsigned int id)
+ {
+ 	struct Qdisc_class_common *cl;
+@@ -652,5 +655,5 @@
+ 	unsigned int res;
+ 
+-	if (check_add_overflow(cl->filter_cnt, 1, &res))
++	if (check_add_overflow(cl->filter_cnt, 1U, &res))
+ 		WARN(1, "Qdisc class overflow");
+ 
+@@ -662,5 +665,5 @@
+ 	unsigned int res;
+ 
+-	if (check_sub_overflow(cl->filter_cnt, 1, &res))
++	if (check_sub_overflow(cl->filter_cnt, 1U, &res))
+ 		WARN(1, "Qdisc class underflow");
+ 
+@@ -668,7 +671,7 @@
+ }
+ 
+-static inline int tc_classid_to_hwtc(struct net_device *dev, u32 classid)
+-{
+-	u32 hwtc = TC_H_MIN(classid) - TC_H_MIN_PRIORITY;
++static inline int tc_classid_to_hwtc(struct net_device *dev, unsigned int classid)
++{
++	unsigned int hwtc = classid % 65536 - TC_H_MIN_PRIORITY;
+ 
+ 	return (hwtc < netdev_get_num_tc(dev)) ? hwtc : -EINVAL;
+@@ -738,5 +741,5 @@
+ 			  void *type_data)
+ {
+-	q->flags &= ~TCQ_F_OFFLOADED;
++	q->flags -= q->flags & TCQ_F_OFFLOADED;
+ 	return 0;
+ }
+@@ -908,5 +911,5 @@
+ 
+ static inline void _bstats_update(struct gnet_stats_basic_sync *bstats,
+-				  __u64 bytes, __u64 packets)
++				  unsigned long bytes, unsigned long packets)
+ {
+ 	u64_stats_update_begin(&bstats->syncp);
+@@ -980,15 +983,15 @@
+ }
+ 
+-static inline void qstats_drop_inc(struct gnet_stats_queue *qstats)
++static inline void qstats_drop_inc(struct k3_gnet_stats_queue *qstats)
+ {
+ 	WRITE_ONCE(qstats->drops, qstats->drops + 1);
+ }
+ 
+-static inline void qstats_cpu_drop_inc(struct gnet_stats_queue __percpu *qstats)
++static inline void qstats_cpu_drop_inc(struct k3_gnet_stats_queue __percpu *qstats)
+ {
+ 	this_cpu_inc(qstats->drops);
+ }
+ 
+-static inline void qstats_overlimit_inc(struct gnet_stats_queue *qstats)
++static inline void qstats_overlimit_inc(struct k3_gnet_stats_queue *qstats)
+ {
+ 	qstats->overlimits++;
+@@ -1012,13 +1015,13 @@
+ static inline int qdisc_qstats_copy(struct gnet_dump *d, struct Qdisc *sch)
+ {
+-	__u32 qlen = qdisc_qlen_sum(sch);
++	unsigned int qlen = qdisc_qlen_sum(sch);
+ 
+ 	return gnet_stats_copy_queue(d, sch->cpu_qstats, &sch->qstats, qlen);
+ }
+ 
+-static inline void qdisc_qstats_qlen_backlog(struct Qdisc *sch,  __u32 *qlen,
+-					     __u32 *backlog)
+-{
+-	struct gnet_stats_queue qstats = { 0 };
++static inline void qdisc_qstats_qlen_backlog(struct Qdisc *sch,  unsigned int *qlen,
++					     unsigned int *backlog)
++{
++	struct k3_gnet_stats_queue qstats = { 0 };
+ 
+ 	gnet_stats_add_queue(&qstats, sch->cpu_qstats, &sch->qstats);
+@@ -1029,5 +1032,5 @@
+ static inline void qdisc_purge_queue(struct Qdisc *sch)
+ {
+-	__u32 qlen, backlog;
++	unsigned int qlen, backlog;
+ 
+ 	qdisc_qstats_qlen_backlog(sch, &qlen, &backlog);
+@@ -1119,11 +1122,11 @@
+ struct tc_skb_cb {
+ 	struct qdisc_skb_cb qdisc_cb;
+-	u32 drop_reason;
++	enum skb_drop_reason drop_reason;
+ 
+ 	u16 zone; /* Only valid if post_ct = true */
+ 	u16 mru;
+-	u8 post_ct:1;
+-	u8 post_ct_snat:1;
+-	u8 post_ct_dnat:1;
++	bool post_ct;
++	bool post_ct_snat;
++	bool post_ct_dnat;
+ };
+ 
+@@ -1335,25 +1338,47 @@
+ }
+ 
++/* The rate multiplier is a fixed-point fraction with a base-two
++ * denominator. Multiply in native T54, then divide numerically. */
++static inline __k3_u54 k3_psched_scale(unsigned long units, unsigned long mult,
++				       unsigned int shift)
++{
++	__k3_u54 amount = { units, 0 }, factor = { mult, 0 };
++	__k3_u54 ns;
++
++	if (shift >= 64)
++		__builtin_trap();
++	k3_u54_mul_wrap(&amount, &factor, &ns);
++	while (shift >= 32) {
++		k3_u54_div_word(&ns, 4294967296UL);
++		shift -= 32;
++	}
++	if (shift) {
++		unsigned long divisor = 1;
++
++		while (shift--)
++			divisor *= 2;
++		k3_u54_div_word(&ns, divisor);
++	}
++	return ns;
++}
++
+ struct psched_ratecfg {
+-	u64	rate_bytes_ps; /* bytes per second */
+-	u32	mult;
+-	u16	overhead;
+-	u16	mpu;
+-	u8	linklayer;
+-	u8	shift;
+-};
+-
+-static inline u64 psched_l2t_ns(const struct psched_ratecfg *r,
+-				unsigned int len)
++	__k3_u54 rate_bytes_ps;
++	unsigned int mult;
++	unsigned int overhead;
++	unsigned int mpu;
++	unsigned int linklayer;
++	unsigned int shift;
++};
++
++static inline __k3_u54 psched_l2t_ns(const struct psched_ratecfg *r,
++				      unsigned int len)
+ {
+ 	len += r->overhead;
+-
+ 	if (len < r->mpu)
+ 		len = r->mpu;
+-
+ 	if (unlikely(r->linklayer == TC_LINKLAYER_ATM))
+-		return ((u64)(DIV_ROUND_UP(len,48)*53) * r->mult) >> r->shift;
+-
+-	return ((u64)len * r->mult) >> r->shift;
++		len = DIV_ROUND_UP(len, 48) * 53;
++	return k3_psched_scale(len, r->mult, r->shift);
+ }
+ 
+@@ -1365,27 +1390,29 @@
+ 					  const struct psched_ratecfg *r)
+ {
++	unsigned long rate = r->rate_bytes_ps.low;
++	int i;
++
+ 	memset(res, 0, sizeof(*res));
+-
+-	/* legacy struct tc_ratespec has a 32bit @rate field
+-	 * Qdisc using 64bit rate should add new attributes
+-	 * in order to maintain compatibility.
+-	 */
+-	res->rate = min_t(u64, r->rate_bytes_ps, ~0U);
+-
++	if (r->rate_bytes_ps.high || rate > 4294967295UL)
++		rate = 4294967295UL;
++	for (i = 0; i < 4; i++) {
++		res->rate.octets[i] = rate % 256;
++		rate /= 256;
++	}
+ 	res->overhead = r->overhead;
+ 	res->mpu = r->mpu;
+-	res->linklayer = (r->linklayer & TC_LINKLAYER_MASK);
++	res->linklayer.octets[0] = r->linklayer % 16;
+ }
+ 
+ struct psched_pktrate {
+-	u64	rate_pkts_ps; /* packets per second */
+-	u32	mult;
+-	u8	shift;
+-};
+-
+-static inline u64 psched_pkt2t_ns(const struct psched_pktrate *r,
+-				  unsigned int pkt_num)
+-{
+-	return ((u64)pkt_num * r->mult) >> r->shift;
++	__k3_u54 rate_pkts_ps;
++	unsigned int mult;
++	unsigned int shift;
++};
++
++static inline __k3_u54 psched_pkt2t_ns(const struct psched_pktrate *r,
++				       unsigned int pkt_num)
++{
++	return k3_psched_scale(pkt_num, r->mult, r->shift);
+ }
+ 
+@@ -1399,5 +1426,5 @@
+ 	struct tcf_block *block;
+ 	struct gnet_stats_basic_sync __percpu *cpu_bstats;
+-	struct gnet_stats_queue	__percpu *cpu_qstats;
++	struct k3_gnet_stats_queue	__percpu *cpu_qstats;
+ 	unsigned long rcu_state;
+ };

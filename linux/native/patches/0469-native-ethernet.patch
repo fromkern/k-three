@@ -1,0 +1,528 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/linux/etherdevice.h
++++ b/include/linux/etherdevice.h
+@@ -21,6 +21,5 @@
+ #include <linux/netdevice.h>
+ #include <linux/random.h>
+-#include <linux/crc32.h>
+-#include <linux/unaligned.h>
++#include <asm/k3_blake2s.h>
+ #include <asm/bitsperlong.h>
+ 
+@@ -97,12 +96,12 @@
+ 
+ /* Reserved Ethernet Addresses per IEEE 802.1Q */
+-static const u8 eth_reserved_addr_base[ETH_ALEN] __aligned(2) =
++static const unsigned char eth_reserved_addr_base[ETH_ALEN] =
+ { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
+ #define eth_stp_addr eth_reserved_addr_base
+ 
+-static const u8 eth_ipv4_mcast_addr_base[ETH_ALEN] __aligned(2) =
++static const unsigned char eth_ipv4_mcast_addr_base[ETH_ALEN] =
+ { 0x01, 0x00, 0x5e, 0x00, 0x00, 0x00 };
+ 
+-static const u8 eth_ipv6_mcast_addr_base[ETH_ALEN] __aligned(2) =
++static const unsigned char eth_ipv6_mcast_addr_base[ETH_ALEN] =
+ { 0x33, 0x33, 0x00, 0x00, 0x00, 0x00 };
+ 
+@@ -116,16 +115,12 @@
+  * Please note: addr must be aligned to u16.
+  */
+-static inline bool is_link_local_ether_addr(const u8 *addr)
+-{
+-	__be16 *a = (__be16 *)addr;
+-	static const __be16 *b = (const __be16 *)eth_reserved_addr_base;
+-	static const __be16 m = cpu_to_be16(0xfff0);
+-
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
+-	return (((*(const u32 *)addr) ^ (*(const u32 *)b)) |
+-		(__force int)((a[2] ^ b[2]) & m)) == 0;
+-#else
+-	return ((a[0] ^ b[0]) | (a[1] ^ b[1]) | ((a[2] ^ b[2]) & m)) == 0;
+-#endif
++static inline bool is_link_local_ether_addr(const unsigned char *addr)
++{
++	int i;
++
++	for (i = 0; i < ETH_ALEN - 1; i++)
++		if (addr[i] != eth_reserved_addr_base[i])
++			return false;
++	return addr[5] < 16;
+ }
+ 
+@@ -138,13 +133,12 @@
+  * Please note: addr must be aligned to u16.
+  */
+-static inline bool is_zero_ether_addr(const u8 *addr)
+-{
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
+-	return ((*(const u32 *)addr) | (*(const u16 *)(addr + 4))) == 0;
+-#else
+-	return (*(const u16 *)(addr + 0) |
+-		*(const u16 *)(addr + 2) |
+-		*(const u16 *)(addr + 4)) == 0;
+-#endif
++static inline bool is_zero_ether_addr(const unsigned char *addr)
++{
++	int i;
++
++	for (i = 0; i < ETH_ALEN; i++)
++		if (addr[i] != 0)
++			return false;
++	return true;
+ }
+ 
+@@ -156,29 +150,12 @@
+  * By definition the broadcast address is also a multicast address.
+  */
+-static inline bool is_multicast_ether_addr(const u8 *addr)
+-{
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
+-	u32 a = *(const u32 *)addr;
+-#else
+-	u16 a = *(const u16 *)addr;
+-#endif
+-#ifdef __BIG_ENDIAN
+-	return 0x01 & (a >> ((sizeof(a) * 8) - 8));
+-#else
+-	return 0x01 & a;
+-#endif
+-}
+-
+-static inline bool is_multicast_ether_addr_64bits(const u8 *addr)
+-{
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-#ifdef __BIG_ENDIAN
+-	return 0x01 & ((*(const u64 *)addr) >> 56);
+-#else
+-	return 0x01 & (*(const u64 *)addr);
+-#endif
+-#else
++static inline bool is_multicast_ether_addr(const unsigned char *addr)
++{
++	return k3_octet(addr[0]) % 2;
++}
++
++static inline bool is_multicast_ether_addr_64bits(const unsigned char *addr)
++{
+ 	return is_multicast_ether_addr(addr);
+-#endif
+ }
+ 
+@@ -189,7 +166,7 @@
+  * Return: true if the address is a local address.
+  */
+-static inline bool is_local_ether_addr(const u8 *addr)
+-{
+-	return 0x02 & addr[0];
++static inline bool is_local_ether_addr(const unsigned char *addr)
++{
++	return k3_octet(addr[0]) / 2 % 2;
+ }
+ 
+@@ -202,9 +179,12 @@
+  * Please note: addr must be aligned to u16.
+  */
+-static inline bool is_broadcast_ether_addr(const u8 *addr)
+-{
+-	return (*(const u16 *)(addr + 0) &
+-		*(const u16 *)(addr + 2) &
+-		*(const u16 *)(addr + 4)) == 0xffff;
++static inline bool is_broadcast_ether_addr(const unsigned char *addr)
++{
++	int i;
++
++	for (i = 0; i < ETH_ALEN; i++)
++		if (addr[i] != 255)
++			return false;
++	return true;
+ }
+ 
+@@ -215,5 +195,5 @@
+  * Return: true if the address is a unicast address.
+  */
+-static inline bool is_unicast_ether_addr(const u8 *addr)
++static inline bool is_unicast_ether_addr(const unsigned char *addr)
+ {
+ 	return !is_multicast_ether_addr(addr);
+@@ -231,5 +211,5 @@
+  * Please note: addr must be aligned to u16.
+  */
+-static inline bool is_valid_ether_addr(const u8 *addr)
++static inline bool is_valid_ether_addr(const unsigned char *addr)
+ {
+ 	/* FF:FF:FF:FF:FF:FF is a multicast address so we don't need to
+@@ -248,10 +228,5 @@
+ static inline bool eth_proto_is_802_3(__be16 proto)
+ {
+-#ifndef __BIG_ENDIAN
+-	/* if CPU is little endian mask off bits representing LSB */
+-	proto &= htons(0xFF00);
+-#endif
+-	/* cast both to u16 and compare since LSB can be ignored */
+-	return (__force u16)proto >= (__force u16)htons(ETH_P_802_3_MIN);
++	return k3_get_be16(proto) >= ETH_P_802_3_MIN;
+ }
+ 
+@@ -263,9 +238,8 @@
+  * and has the local assigned bit set.
+  */
+-static inline void eth_random_addr(u8 *addr)
++static inline void eth_random_addr(unsigned char *addr)
+ {
+ 	get_random_bytes(addr, ETH_ALEN);
+-	addr[0] &= 0xfe;	/* clear multicast bit */
+-	addr[0] |= 0x02;	/* set local assignment bit (IEEE802) */
++	addr[0] = k3_octet(addr[0]) / 4 * 4 + 2;
+ }
+ 
+@@ -276,5 +250,5 @@
+  * Assign the broadcast address to the given address array.
+  */
+-static inline void eth_broadcast_addr(u8 *addr)
++static inline void eth_broadcast_addr(unsigned char *addr)
+ {
+ 	memset(addr, 0xff, ETH_ALEN);
+@@ -287,5 +261,5 @@
+  * Assign the zero address to the given address array.
+  */
+-static inline void eth_zero_addr(u8 *addr)
++static inline void eth_zero_addr(unsigned char *addr)
+ {
+ 	memset(addr, 0x00, ETH_ALEN);
+@@ -303,5 +277,5 @@
+ static inline void eth_hw_addr_random(struct net_device *dev)
+ {
+-	u8 addr[ETH_ALEN];
++	unsigned char addr[ETH_ALEN];
+ 
+ 	eth_random_addr(addr);
+@@ -318,5 +292,28 @@
+ static inline u32 eth_hw_addr_crc(struct netdev_hw_addr *ha)
+ {
+-	return ether_crc(ETH_ALEN, ha->addr);
++	/* ether_crc = bitrev32(crc32_le(~0, addr, ETH_ALEN)).
++	 * Process each octet least-significant bit first, keeping the
++	 * register in the final (non-reflected) order. No final complement. */
++	unsigned long crc = 4294967295UL;
++	u32 result = { 0 };
++	int i, j;
++
++	for (i = 0; i < ETH_ALEN; i++) {
++		unsigned int octet = k3_octet(ha->addr[i]);
++
++		for (j = 0; j < 8; j++) {
++			int tap = (crc >= 2147483648UL) != (octet % 2);
++
++			crc = (crc * 2) % 4294967296UL;
++			if (tap)
++				crc = k3_b2_xor(crc, 0x04c11db7);
++			octet /= 2;
++		}
++	}
++	for (i = 0; i < 4; i++) {
++		result.octets[i] = crc % 256;
++		crc /= 256;
++	}
++	return result;
+ }
+ 
+@@ -328,17 +325,10 @@
+  * Please note: dst & src must both be aligned to u16.
+  */
+-static inline void ether_addr_copy(u8 *dst, const u8 *src)
+-{
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
+-	*(u32 *)dst = *(const u32 *)src;
+-	*(u16 *)(dst + 4) = *(const u16 *)(src + 4);
+-#else
+-	u16 *a = (u16 *)dst;
+-	const u16 *b = (const u16 *)src;
+-
+-	a[0] = b[0];
+-	a[1] = b[1];
+-	a[2] = b[2];
+-#endif
++static inline void ether_addr_copy(unsigned char *dst, const unsigned char *src)
++{
++	int i;
++
++	for (i = 0; i < ETH_ALEN; i++)
++		dst[i] = src[i];
+ }
+ 
+@@ -350,5 +340,5 @@
+  * Assign given address to the net_device, addr_assign_type is not changed.
+  */
+-static inline void eth_hw_addr_set(struct net_device *dev, const u8 *addr)
++static inline void eth_hw_addr_set(struct net_device *dev, const unsigned char *addr)
+ {
+ 	__dev_addr_set(dev, addr, ETH_ALEN);
+@@ -379,17 +369,12 @@
+  * Please note: addr1 & addr2 must both be aligned to u16.
+  */
+-static inline bool ether_addr_equal(const u8 *addr1, const u8 *addr2)
+-{
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
+-	u32 fold = ((*(const u32 *)addr1) ^ (*(const u32 *)addr2)) |
+-		   ((*(const u16 *)(addr1 + 4)) ^ (*(const u16 *)(addr2 + 4)));
+-
+-	return fold == 0;
+-#else
+-	const u16 *a = (const u16 *)addr1;
+-	const u16 *b = (const u16 *)addr2;
+-
+-	return ((a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2])) == 0;
+-#endif
++static inline bool ether_addr_equal(const unsigned char *addr1, const unsigned char *addr2)
++{
++	int i;
++
++	for (i = 0; i < ETH_ALEN; i++)
++		if (addr1[i] != addr2[i])
++			return false;
++	return true;
+ }
+ 
+@@ -408,17 +393,7 @@
+  */
+ 
+-static inline bool ether_addr_equal_64bits(const u8 *addr1, const u8 *addr2)
+-{
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	u64 fold = (*(const u64 *)addr1) ^ (*(const u64 *)addr2);
+-
+-#ifdef __BIG_ENDIAN
+-	return (fold >> 16) == 0;
+-#else
+-	return (fold << 16) == 0;
+-#endif
+-#else
++static inline bool ether_addr_equal_64bits(const unsigned char *addr1, const unsigned char *addr2)
++{
+ 	return ether_addr_equal(addr1, addr2);
+-#endif
+ }
+ 
+@@ -432,11 +407,7 @@
+  * Please note: Use only when any Ethernet address may not be u16 aligned.
+  */
+-static inline bool ether_addr_equal_unaligned(const u8 *addr1, const u8 *addr2)
+-{
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
++static inline bool ether_addr_equal_unaligned(const unsigned char *addr1, const unsigned char *addr2)
++{
+ 	return ether_addr_equal(addr1, addr2);
+-#else
+-	return memcmp(addr1, addr2, ETH_ALEN) == 0;
+-#endif
+ }
+ 
+@@ -451,32 +422,39 @@
+  * Using a mask with all bits set is a slower ether_addr_equal.
+  */
+-static inline bool ether_addr_equal_masked(const u8 *addr1, const u8 *addr2,
+-					   const u8 *mask)
++static inline bool ether_addr_equal_masked(const unsigned char *addr1, const unsigned char *addr2,
++					   const unsigned char *mask)
+ {
+ 	int i;
+ 
+ 	for (i = 0; i < ETH_ALEN; i++) {
+-		if ((addr1[i] ^ addr2[i]) & mask[i])
+-			return false;
++		unsigned int bits = k3_octet(mask[i]);
++		unsigned int a = k3_octet(addr1[i]), b = k3_octet(addr2[i]);
++
++		while (bits) {
++			if (bits % 2 && a % 2 != b % 2)
++				return false;
++			a /= 2;
++			b /= 2;
++			bits /= 2;
++		}
+ 	}
+-
+ 	return true;
+ }
+ 
+-static inline bool ether_addr_is_ipv4_mcast(const u8 *addr)
+-{
+-	u8 mask[ETH_ALEN] = { 0xff, 0xff, 0xff, 0x80, 0x00, 0x00 };
++static inline bool ether_addr_is_ipv4_mcast(const unsigned char *addr)
++{
++	unsigned char mask[ETH_ALEN] = { 0xff, 0xff, 0xff, 0x80, 0x00, 0x00 };
+ 
+ 	return ether_addr_equal_masked(addr, eth_ipv4_mcast_addr_base, mask);
+ }
+ 
+-static inline bool ether_addr_is_ipv6_mcast(const u8 *addr)
+-{
+-	u8 mask[ETH_ALEN] = { 0xff, 0xff, 0x00, 0x00, 0x00, 0x00 };
++static inline bool ether_addr_is_ipv6_mcast(const unsigned char *addr)
++{
++	unsigned char mask[ETH_ALEN] = { 0xff, 0xff, 0x00, 0x00, 0x00, 0x00 };
+ 
+ 	return ether_addr_equal_masked(addr, eth_ipv6_mcast_addr_base, mask);
+ }
+ 
+-static inline bool ether_addr_is_ip_mcast(const u8 *addr)
++static inline bool ether_addr_is_ip_mcast(const unsigned char *addr)
+ {
+ 	return ether_addr_is_ipv4_mcast(addr) ||
+@@ -490,12 +468,11 @@
+  * Return: a u64 value of the address
+  */
+-static inline u64 ether_addr_to_u64(const u8 *addr)
+-{
+-	u64 u = 0;
++static inline u64 ether_addr_to_u64(const unsigned char *addr)
++{
++	u64 u = { 0 };
+ 	int i;
+ 
+ 	for (i = 0; i < ETH_ALEN; i++)
+-		u = u << 8 | addr[i];
+-
++		u.octets[ETH_ALEN - 1 - i] = k3_octet(addr[i]);
+ 	return u;
+ }
+@@ -506,11 +483,30 @@
+  * @addr: Pointer to a six-byte array to contain the Ethernet address
+  */
+-static inline void u64_to_ether_addr(u64 u, u8 *addr)
++static inline void u64_to_ether_addr(u64 u, unsigned char *addr)
++{
++	int i;
++
++	for (i = 0; i < ETH_ALEN; i++)
++		addr[i] = k3_octet(u.octets[ETH_ALEN - 1 - i]);
++}
++
++/* A 48-bit MAC does not fit a T27 cell. Carry in network order,
++ * including a borrow for negative offsets without negating LONG_MIN. */
++static inline void k3_eth_addr_add(unsigned char *addr, long offset)
+ {
+ 	int i;
+ 
+ 	for (i = ETH_ALEN - 1; i >= 0; i--) {
+-		addr[i] = u & 0xff;
+-		u = u >> 8;
++		long sum = (long)k3_octet(addr[i]) + offset % 256;
++
++		offset /= 256;
++		if (sum < 0) {
++			sum += 256;
++			offset--;
++		} else if (sum >= 256) {
++			sum -= 256;
++			offset++;
++		}
++		addr[i] = sum;
+ 	}
+ }
+@@ -521,10 +517,7 @@
+  * @addr: Pointer to a six-byte array containing Ethernet address to decrement
+  */
+-static inline void eth_addr_dec(u8 *addr)
+-{
+-	u64 u = ether_addr_to_u64(addr);
+-
+-	u--;
+-	u64_to_ether_addr(u, addr);
++static inline void eth_addr_dec(unsigned char *addr)
++{
++	k3_eth_addr_add(addr, -1);
+ }
+ 
+@@ -533,10 +526,7 @@
+  * @addr: Pointer to a six-byte array containing Ethernet address to increment.
+  */
+-static inline void eth_addr_inc(u8 *addr)
+-{
+-	u64 u = ether_addr_to_u64(addr);
+-
+-	u++;
+-	u64_to_ether_addr(u, addr);
++static inline void eth_addr_inc(unsigned char *addr)
++{
++	k3_eth_addr_add(addr, 1);
+ }
+ 
+@@ -547,10 +537,7 @@
+  * @addr: Pointer to a six-byte array containing Ethernet address to increment.
+  */
+-static inline void eth_addr_add(u8 *addr, long offset)
+-{
+-	u64 u = ether_addr_to_u64(addr);
+-
+-	u += offset;
+-	u64_to_ether_addr(u, addr);
++static inline void eth_addr_add(unsigned char *addr, long offset)
++{
++	k3_eth_addr_add(addr, offset);
+ }
+ 
+@@ -567,5 +554,5 @@
+  */
+ static inline bool is_etherdev_addr(const struct net_device *dev,
+-				    const u8 addr[6 + 2])
++				    const unsigned char addr[6 + 2])
+ {
+ 	struct netdev_hw_addr *ha;
+@@ -597,25 +584,11 @@
+ static inline unsigned long compare_ether_header(const void *a, const void *b)
+ {
+-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
+-	unsigned long fold;
+-
+-	/*
+-	 * We want to compare 14 bytes:
+-	 *  [a0 ... a13] ^ [b0 ... b13]
+-	 * Use two long XOR, ORed together, with an overlap of two bytes.
+-	 *  [a0  a1  a2  a3  a4  a5  a6  a7 ] ^ [b0  b1  b2  b3  b4  b5  b6  b7 ] |
+-	 *  [a6  a7  a8  a9  a10 a11 a12 a13] ^ [b6  b7  b8  b9  b10 b11 b12 b13]
+-	 * This means the [a6 a7] ^ [b6 b7] part is done two times.
+-	*/
+-	fold = *(unsigned long *)a ^ *(unsigned long *)b;
+-	fold |= *(unsigned long *)(a + 6) ^ *(unsigned long *)(b + 6);
+-	return fold;
+-#else
+-	u32 *a32 = (u32 *)((u8 *)a + 2);
+-	u32 *b32 = (u32 *)((u8 *)b + 2);
+-
+-	return (*(u16 *)a ^ *(u16 *)b) | (a32[0] ^ b32[0]) |
+-	       (a32[1] ^ b32[1]) | (a32[2] ^ b32[2]);
+-#endif
++	const unsigned char *left = a, *right = b;
++	int i;
++
++	for (i = 0; i < ETH_HLEN; i++)
++		if (left[i] != right[i])
++			return 1;
++	return 0;
+ }
+ 
+@@ -630,12 +603,16 @@
+  * addresses for all their ports. addr_assign_type is not changed.
+  */
+-static inline void eth_hw_addr_gen(struct net_device *dev, const u8 *base_addr,
++static inline void eth_hw_addr_gen(struct net_device *dev, const unsigned char *base_addr,
+ 				   unsigned int id)
+ {
+-	u64 u = ether_addr_to_u64(base_addr);
+-	u8 addr[ETH_ALEN];
+-
+-	u += id;
+-	u64_to_ether_addr(u, addr);
++	unsigned char addr[ETH_ALEN];
++
++	ether_addr_copy(addr, base_addr);
++	/* Reduce the unsigned ID one octet at a time, even above LONG_MAX. */
++	if (id > 3812798742493UL) {
++		k3_eth_addr_add(addr, 3812798742493L);
++		id -= 3812798742493UL;
++	}
++	k3_eth_addr_add(addr, id);
+ 	eth_hw_addr_set(dev, addr);
+ }
