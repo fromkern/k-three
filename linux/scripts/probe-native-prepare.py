@@ -185,6 +185,7 @@ def main():
                 '0499-native-neighbour-hashes.patch',
                 '0500-native-route-keys.patch',
                 '0501-native-ipv4-packet-path.patch',
+                '0502-native-protocol-registration.patch',
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):

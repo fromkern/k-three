@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/include/net/protocol.h
++++ b/include/net/protocol.h
+@@ -41,10 +41,7 @@
+ 	int			(*err_handler)(struct sk_buff *skb, u32 info);
+ 
+-	unsigned int		no_policy:1,
+-				/* does the protocol do more stringent
+-				 * icmp tag validation than simple
+-				 * socket lookup?
+-				 */
+-				icmp_strict_tag_validation:1;
++	bool			no_policy;
++	/* Does the protocol validate ICMP tags beyond socket lookup? */
++	bool			icmp_strict_tag_validation;
+ 	u32			secret;
+ };
+@@ -89,7 +86,7 @@
+ 	unsigned char	 flags;      /* See INET_PROTOSW_* below.  */
+ };
+-#define INET_PROTOSW_REUSE 0x01	     /* Are ports automatically reusable? */
+-#define INET_PROTOSW_PERMANENT 0x02  /* Permanent protocols are unremovable. */
+-#define INET_PROTOSW_ICSK      0x04  /* Is this an inet_connection_sock? */
++#define INET_PROTOSW_REUSE BIT(0)	     /* Are ports automatically reusable? */
++#define INET_PROTOSW_PERMANENT BIT(1)  /* Permanent protocols are unremovable. */
++#define INET_PROTOSW_ICSK      BIT(2)  /* Is this an inet_connection_sock? */
+ 
+ extern struct net_protocol __rcu *inet_protos[MAX_INET_PROTOS];
+--- a/net/ipv4/protocol.c
++++ b/net/ipv4/protocol.c
+@@ -24,4 +24,5 @@
+ #include <linux/spinlock.h>
+ #include <net/protocol.h>
++#include <asm/k3_net.h>
+ 
+ struct net_protocol __rcu *inet_protos[MAX_INET_PROTOS] __read_mostly;
+@@ -32,5 +33,5 @@
+ int inet_add_protocol(const struct net_protocol *prot, unsigned char protocol)
+ {
+-	return !cmpxchg((const struct net_protocol **)&inet_protos[protocol],
++	return !cmpxchg((const struct net_protocol **)&inet_protos[k3_octet(protocol)],
+ 			NULL, prot) ? 0 : -1;
+ }
+@@ -39,5 +40,5 @@
+ int inet_add_offload(const struct net_offload *prot, unsigned char protocol)
+ {
+-	return !cmpxchg((const struct net_offload **)&inet_offloads[protocol],
++	return !cmpxchg((const struct net_offload **)&inet_offloads[k3_octet(protocol)],
+ 			NULL, prot) ? 0 : -1;
+ }
+@@ -48,5 +49,5 @@
+ 	int ret;
+ 
+-	ret = (cmpxchg((const struct net_protocol **)&inet_protos[protocol],
++	ret = (cmpxchg((const struct net_protocol **)&inet_protos[k3_octet(protocol)],
+ 		       prot, NULL) == prot) ? 0 : -1;
+ 
+@@ -61,5 +62,5 @@
+ 	int ret;
+ 
+-	ret = (cmpxchg((const struct net_offload **)&inet_offloads[protocol],
++	ret = (cmpxchg((const struct net_offload **)&inet_offloads[k3_octet(protocol)],
+ 		       prot, NULL) == prot) ? 0 : -1;
+ 

@@ -73,7 +73,7 @@ def build(work):
             raise ValueError("expected a private architecture directory")
         shutil.copyfile(ROOT / "tests/linux" / unit.name, unit)
         objects.append(f"arch/k3/lib/{name}.o")
-    objects.extend(["drivers/net/loopback.o", "lib/kobject_uevent.o",
+    objects.extend(["drivers/net/loopback.o", "net/ipv4/protocol.o", "lib/kobject_uevent.o",
                     "lib/checksum.o", "arch/k3/lib/bitmap_native.o",
                     "arch/k3/lib/alloc_math.o", "arch/k3/lib/bitops.o",
                     "arch/k3/lib/wire_bits.o", "arch/k3/lib/math54.o",
@@ -85,11 +85,12 @@ def build(work):
     return {Path(target).stem: out / target for target in objects}
 
 
-def check_loopback(path):
-    # Inspect the real driver separately. VM unit images have no replacement
-    # implementations of the receive queue or Ethernet protocol dispatcher.
+def check_network_objects(objects):
+    # The VM units have no replacements for the receive queue, Ethernet
+    # dispatcher or RCU synchronization. Inspect their Kbuild callers here.
     sys.path.insert(0, str(ROOT / "tools"))
     from k3ld import read_object
+    path = objects["loopback"]
     obj = read_object(path)
     definitions = {s["name"] for s in obj["symbols"]}
     for symbol in ("fn_loopback_xmit", "fn_dev_lstats_read", "g_loopback_net_ops"):
@@ -101,6 +102,22 @@ def check_loopback(path):
         if edge not in edges:
             raise AssertionError(f"missing loopback relocation {edge}")
     print("loopback.o definitions and relocations verified")
+
+    obj = read_object(objects["protocol"])
+    definitions = {s["name"] for s in obj["symbols"] if s["global"]}
+    for name in ("g_inet_protos", "g_inet_offloads", "fn_inet_add_protocol",
+                 "fn_inet_del_protocol", "fn_inet_add_offload", "fn_inet_del_offload"):
+        if name not in definitions:
+            raise AssertionError(f"missing protocol definition {name}")
+    edges = [(r["type"], r["symbol"]) for r in obj["relocations"]]
+    for table in ("g_inet_protos", "g_inet_offloads"):
+        if edges.count(("ABS27", table)) < 2:
+            raise AssertionError(f"incomplete references to {table}")
+    for symbol, count in (("fn_synchronize_net", 2), ("fn_arch_local_irq_save", 4),
+                          ("fn_arch_local_irq_restore", 4)):
+        if edges.count(("REL17", symbol)) < count:
+            raise AssertionError(f"incomplete protocol synchronization via {symbol}")
+    print("protocol.o registration and synchronization relocations verified")
 
 
 def execute(objects, tmp, test, packets):
@@ -130,7 +147,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="k3-net-wire-") as directory:
         objects = build(args.workdir.resolve())
-        check_loopback(objects["loopback"])
+        check_network_objects(objects)
         tmp = Path(directory)
         atomic = [objects[key] for key in ("atomic_linux", "irqflags", "atomic", "control")]
         execute([objects["k3-net-wire"], objects["checksum"]], tmp,
