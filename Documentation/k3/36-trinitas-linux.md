@@ -87,8 +87,8 @@ The redirect run traced 41 opens, 29 `dup` calls, 75 `dup3` calls and
 nine child releases. Each run writes `execution.json`, `instructions.log`
 and `guest.stdout` in its capture directory.
 
-The [syscall audit](../../tests/test_linux_syscalls.py) found 81 routes
-among 87 declared selectors and 73 distinct strong syscall targets.
+The [syscall audit](../../tests/test_linux_syscalls.py) found 82 routes
+among 88 declared selectors and 73 distinct strong syscall targets.
 These counts describe linkage. The guest tests exercise a subset.
 `mbind`, `get_mempolicy`, `set_mempolicy`, `ioprio_get`, `ioprio_set` and
 `k3_entropy` return `-ENOSYS` in this configuration. See the

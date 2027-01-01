@@ -210,6 +210,7 @@ def main():
             ):
                 apply_patch(name)
         if args.config in ('trinitas_defconfig','network_defconfig'):
+            apply_patch('0522-native-activity.patch')
             configs = source/'arch/k3/configs'
             config = (configs/'boot_defconfig').read_text() + '\nCONFIG_K3_INITRAMFS=y\n'
             if args.config == 'network_defconfig':

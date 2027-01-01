@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+--- a/arch/k3/kernel/sys_k3.c
++++ b/arch/k3/kernel/sys_k3.c
+@@ -17,6 +17,7 @@
+ #include <uapi/asm/k3_hwprobe.h>
+ #include <uapi/asm/k3_process.h>
+ #include <asm/k3_platform_calls.h>
++#include <asm/k3_activity.h>
+ #include <uapi/linux/time.h>
+ #include <asm/unistd.h>
+ #include <uapi/asm/k3_directory.h>
+@@ -88,6 +89,9 @@
+     case __NR_k3_halt:
+         return sys_reboot(LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_HALT, NULL);
+     case __NR_k3_uptime: return k3_uptime_ms();
++    case __NR_k3_activity:
++        return k3_sys_activity((struct k3_activity __user *)regs->r1,
++                               regs->r2, regs->r4);
+     case __NR_k3_leds: return k3_panel_leds(regs->r1);
+     case __NR_k3_disk_dma: return k3_disk_transfer(regs->r1, (long __user *)regs->r2, regs->r4);
+     case __NR_k3_vram_flush: return k3_display_flush();

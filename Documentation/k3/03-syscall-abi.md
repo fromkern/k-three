@@ -86,6 +86,7 @@ r7. An unknown selector or a different explicit user trap returns `-ENOSYS`.
 | 196 | statx | directory descriptor | path | pointer to three argument cells |
 | 197 | utimensat | directory descriptor | path | pointer to two argument cells |
 | 205 | k3_hwprobe | writable record | record size in cells | |
+| 206 | k3_activity | writable record | record size in cells | first process index |
 
 These are the calls used by the Trinitas console profile. See the
 [native dispatcher](../../linux/arch/k3/kernel/sys_k3.c),
@@ -134,6 +135,18 @@ register geometry come from the K3 processor definition. The timer
 settings describe guest time and cannot measure host CPU frequency.
 The kernel returns `-EINVAL` for an unsupported size and `-EFAULT` on a
 failed copy to the caller.
+
+The initramfs profile exposes [`k3_activity`](../../linux/arch/k3/include/uapi/asm/k3_activity.h)
+to callers with `CAP_SYS_PTRACE`. Its 221 cells contain three cumulative CPU
+time counters in milliseconds, the visible process count, the returned row
+count and up to twelve rows of PID, Linux state and 16 name cells. Pass the
+zero-based process offset in r4. The UP kernel snapshots the 54-trit
+nanosecond counters with local IRQs masked. User includes nice, system
+includes IRQ and softirq, and idle includes I/O wait. It enumerates process
+leaders under RCU before copying the result to the caller. An offset beyond
+the list returns zero rows. Process membership can change between reads.
+Wrong size or negative offset returns `-EINVAL`, insufficient privilege
+`-EPERM`, unrepresentable milliseconds `-EOVERFLOW` and failed copy `-EFAULT`.
 
 The [vector](../../linux/arch/k3/kernel/entry.S) saves the seven general
 registers on the trusted kernel stack and records the original mode, SP
