@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -179,14 +180,29 @@ static int net_receive(void *user, uint8_t *data, size_t capacity)
     return n > 0 && n <= (ssize_t)capacity ? (int)n : -1;
 }
 
-static bool net_socket(int fd)
+static bool unix_socket(int fd, int kind)
 {
     struct sockaddr_storage peer;
     int type;
     socklen_t n = sizeof(type), length = sizeof(peer);
     return getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &n) == 0 &&
-           type == SOCK_DGRAM && getpeername(fd, (struct sockaddr *)&peer, &length) == 0 &&
+           type == kind && getpeername(fd, (struct sockaddr *)&peer, &length) == 0 &&
            peer.ss_family == AF_UNIX;
+}
+
+/* A single connected local packet channel. Permanently retire it after
+ * a transport failure so a late reply cannot satisfy another request. */
+static int crypto_request(void *user, uint8_t *buf, size_t n, size_t capacity)
+{
+    int *fd = user;
+    struct pollfd p = { .fd = *fd, .events = POLLIN };
+    if (*fd >= 0 && send(*fd, buf, n, MSG_DONTWAIT | MSG_NOSIGNAL) == (ssize_t)n &&
+        poll(&p, 1, 5000) > 0 && (p.revents & POLLIN)) {
+        ssize_t got = recv(*fd, buf, capacity, MSG_DONTWAIT | MSG_TRUNC);
+        if (got > 0 && got <= (ssize_t)capacity) return (int)got;
+    }
+    *fd = -1;
+    return -1;
 }
 
 static volatile sig_atomic_t terminal_signal;
@@ -262,7 +278,7 @@ static bool send_frame(void *user, const uint8_t *pixels, size_t count)
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--framebuffer-wide] [--stack ADDRESS] [--disk PATH] [--net-fd N] [--memory-limit BYTES] [-s max_steps] program.k3\n"
+            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--framebuffer-wide] [--stack ADDRESS] [--disk PATH] [--net-fd N] [--crypto-fd N] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
             "      --trace-pc N report fetches at address N (repeat for up to 1024 addresses)\n"
             "  -d, --dump       print registers after the program stops\n"
@@ -273,6 +289,7 @@ static void usage(const char *prog)
             "      --uart-terminal use unbuffered terminal input, no host syscalls (Ctrl-] stops VM)\n"
             "      --framebuffer-wide select 486x324 instead of 324x216 at reset\n"
             "      --framebuffer-fd N send indexed frames to an inherited descriptor (N >= 3)\n"
+            "      --crypto-fd N attach a trusted primitive accelerator (Unix seqpacket)\n"
             "      --net-fd N   connect K3NIC to a connected Unix datagram socket (N >= 3)\n"
             "      --disk PATH  create or open a persistent T27 disk image\n"
             "      --control    enable supervisor MMU/trap control device\n"
@@ -291,7 +308,7 @@ int main(int argc, char **argv)
     bool enable_syscalls = true;
     bool terminal = false;
     bool enable_control = false;
-    int frame_fd = -1, net_fd = -1;
+    int frame_fd = -1, net_fd = -1, crypto_fd = -1;
     bool wide_frame = false;
     unsigned long long max_steps = 1000000;
     const char *path = NULL, *disk_path = NULL;
@@ -336,12 +353,22 @@ int main(int argc, char **argv)
             char *end; const char *arg = argv[++i];
             stack_address = strtoull(arg, &end, 10);
             if (*arg == '-' || end == arg || *end || stack_address > K3_ADDRESS_MAX || !stack_address) return 1;
+        } else if (strcmp(argv[i], "--crypto-fd") == 0 && i + 1 < argc) {
+            char *end;
+            const char *arg = argv[++i];
+            long fd = strtol(arg, &end, 10);
+            if (crypto_fd >= 0 || *arg < '0' || *arg > '9' || *end || fd < 3 ||
+                fd > INT_MAX || !unix_socket((int)fd, SOCK_SEQPACKET)) {
+                fprintf(stderr, "k3vm: invalid crypto descriptor\n");
+                return 1;
+            }
+            crypto_fd = (int)fd;
         } else if (strcmp(argv[i], "--net-fd") == 0 && i + 1 < argc) {
             char *end;
             const char *arg = argv[++i];
             long fd = strtol(arg, &end, 10);
             if (net_fd >= 0 || *arg < '0' || *arg > '9' || *end || fd < 3 ||
-                fd > INT_MAX || !net_socket((int)fd)) {
+                fd > INT_MAX || !unix_socket((int)fd, SOCK_DGRAM)) {
                 fprintf(stderr, "k3vm: invalid network descriptor\n");
                 return 1;
             }
@@ -402,6 +429,10 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 1;
     }
+    if (crypto_fd >= 0 && (!enable_io || crypto_fd == frame_fd || crypto_fd == net_fd)) {
+        fprintf(stderr, "k3vm: crypto requires MMIO and a dedicated descriptor\n");
+        return 1;
+    }
     if (net_fd >= 0 && (!enable_io || net_fd == frame_fd)) {
         fprintf(stderr, "k3vm: K3NIC requires MMIO and a dedicated descriptor\n");
         return 1;
@@ -434,6 +465,7 @@ int main(int argc, char **argv)
     if (enable_io) {
         k3_io_init();
         if (wide_frame) k3_io_set_wide_frame(true);
+        if (crypto_fd >= 0) k3_io_set_crypto(crypto_request, &crypto_fd);
         if (net_fd >= 0) k3_io_set_network(net_send, net_receive, &net_fd);
         if (disk_path && !k3_io_disk_attach(disk_path)) {
             fprintf(stderr, "k3vm: disk unavailable, locked or invalid: %s\n", disk_path);

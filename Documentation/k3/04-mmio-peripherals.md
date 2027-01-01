@@ -27,6 +27,9 @@ operations reject device ranges rather than bypassing device protection.
 | 6143 | Write the exact buffered length to submit, or 0 to cancel. Read 1 for success, 0 for idle or -1 for failure |
 | 6144 | Poll remaining receive length or write 0 to discard the latched frame |
 | 6145 | Consume one receive octet, read only |
+| 6146 | K3Crypto attachment, 1 if configured and 0 otherwise |
+| 6147 | Append one input octet or consume one result octet |
+| 6148 | Write an operation number, or 0 to reset. Read remaining result length, or -1 on failure |
 
 ## K3NIC Ethernet
 
@@ -43,6 +46,37 @@ N at least 3. Reads and writes are nonblocking. Each datagram contains
 one complete frame. The socket is independent of the framebuffer sink.
 Only attach a trusted peer. The [KNet guest driver](../../linux/NETWORKING.md)
 implements ARP, routing and transport checks in supervisor code.
+
+## K3Crypto primitive accelerator
+
+The optional [reference device](../../tools/k3crypto.py) receives one
+operation at a time on a private connected Unix seqpacket descriptor
+(`--crypto-fd N`). The kernel serializes access. Reset before each request,
+write up to 24,576 octets at 6147 and submit at 6148. Read the length
+before consuming the result. Reset on every exit. Invalid data, commands,
+overruns and reads past the result fault. A transport failure retires the
+channel. Each local packet begins with the operation number on request
+or a success flag on reply. A failed request has no result bytes.
+
+The [KNET_CRYPTO ABI](../../linux/arch/k3/include/uapi/asm/k3_crypto.h)
+uses native pointers and word counts. Only primitive operands use octets.
+In the table, a field is a two-octet big-endian length followed by the
+specified number of octets.
+
+| Op | Input | Output |
+|---|---|---|
+| 1 | Empty | 32 OS random octets |
+| 2 | X25519 private key | Raw public key |
+| 3 | X25519 private key and peer public key | Shared secret |
+| 4 | Message | SHA-256 digest |
+| 5 | 32-octet key and message | HMAC-SHA256 |
+| 6, 7 | AES-128 key, 12-octet nonce, nonempty AAD field, payload | GCM seal or authenticated open, 16-octet tag appended on seal |
+| 8 | DNS name field, then up to eight DER certificate fields, leaf first | Verified leaf SubjectPublicKeyInfo in DER |
+| 9 | Scheme (1 for P-256 ECDSA, 2 for RSA-PSS), public key field, signature field, message | Empty on successful SHA-256 signature verification |
+
+The device is trusted with keys and plaintext. The Python backend uses the
+host clock and trust bundle. It has no connection or TLS session state.
+See [Trinitas HTTPS](../../linux/NETWORKING.md#https) for guest behavior.
 
 ## Graphics framebuffer
 

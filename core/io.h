@@ -109,7 +109,15 @@
 #define K3_MMIO_NET_TX          6143
 #define K3_MMIO_NET_RX          6144
 #define K3_MMIO_NET_RX_DATA     6145
-#define K3_MMIO_WORDS           (K3_MMIO_NET_RX_DATA + 1 - K3_MMIO_BASE)
+#define K3_MMIO_CRYPTO_CAP      6146
+#define K3_MMIO_CRYPTO_DATA     6147
+#define K3_MMIO_CRYPTO_CMD      6148
+#define K3_MMIO_WORDS           (K3_MMIO_CRYPTO_CMD + 1 - K3_MMIO_BASE)
+#define K3_CRYPTO_MAX           24576
+/* In-place synchronous request. First octet is the command on input,
+ * then the success flag on output. Return the total response size. */
+typedef int (*k3_crypto_fn)(void *user, uint8_t *data, size_t count, size_t capacity);
+void k3_io_set_crypto(k3_crypto_fn execute, void *user);
 #define K3_NET_FRAME_MAX        1514
 /* Nonblocking packet callbacks. Receive returns zero for no packet,
  * a negative value on transport failure, or the full datagram length. */

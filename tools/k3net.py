@@ -41,12 +41,26 @@ def gateway(capture=None):
                         router.kill()
 
 
+@contextmanager
+def devices(capture=None):
+    """Attach the same Ethernet and optional crypto devices to either console."""
+    try:
+        from k3crypto import accelerator
+    except ImportError:
+        print('K3Crypto unavailable. HTTPS requires Python cryptography with X.509 verification.', file=sys.stderr)
+        with gateway(capture) as fd:
+            yield ['--net-fd', str(fd)], (fd,)
+    else:
+        with gateway(capture) as fd, accelerator() as crypto:
+            yield ['--net-fd', str(fd), '--crypto-fd', str(crypto)], (fd, crypto)
+
+
 def main():
     # Ctrl-] is VINTR while K3VM owns the terminal. Only the VM handles it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     vm = Path(__file__).resolve().parents[1]/'build/k3vm'
-    with gateway() as fd:
-        return subprocess.call([vm, '--net-fd', str(fd), *sys.argv[1:]], pass_fds=(fd,))
+    with devices() as (options, fds):
+        return subprocess.call([vm, *options, *sys.argv[1:]], pass_fds=fds)
 
 
 if __name__ == '__main__':

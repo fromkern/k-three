@@ -422,6 +422,48 @@ static int supply_packet(void *user, uint8_t *data, size_t capacity)
     return n;
 }
 
+static int check_primitive(void *user, uint8_t *buf, size_t n, size_t capacity)
+{
+    CHECK(capacity == K3_CRYPTO_MAX + 1);
+    CHECK(n == 2 && buf[0] == 4 && buf[1] == 255);
+    int result = *(int *)user;
+    buf[0] = 1;
+    buf[1] = 128;
+    return result;
+}
+
+static void test_crypto(void)
+{
+    k3_vm vm;
+    bt_word out;
+    int reply = 2;
+    k3_io_init();
+    k3_vm_init(&vm, NULL);
+    k3_io_attach(&vm);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_CRYPTO_CAP), 0);
+    CHECK(!register_write(&vm, K3_MMIO_CRYPTO_CMD, 1));
+    k3_io_set_crypto(check_primitive, &reply);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_CRYPTO_CAP), 1);
+    CHECK(!register_write(&vm, K3_MMIO_CRYPTO_DATA, -1));
+    CHECK(!register_write(&vm, K3_MMIO_CRYPTO_DATA, 256));
+    CHECK(!register_write(&vm, K3_MMIO_CRYPTO_CMD, 10));
+    for (int i = 0; i < 3; i++) {
+        CHECK(register_write(&vm, K3_MMIO_CRYPTO_DATA, 255));
+        CHECK(register_write(&vm, K3_MMIO_CRYPTO_CMD, 4));
+        CHECK(!register_write(&vm, K3_MMIO_CRYPTO_DATA, 255));
+        CHECK_EQ_I64(register_read(&vm, K3_MMIO_CRYPTO_CMD), i ? -1 : 1);
+        if (!i)
+            CHECK_EQ_I64(register_read(&vm, K3_MMIO_CRYPTO_DATA), 128);
+        CHECK(!k3_vm_read(&vm, K3_MMIO_CRYPTO_DATA, K3_MEM_R, &out));
+        CHECK(register_write(&vm, K3_MMIO_CRYPTO_CMD, 0));
+        reply = i ? -1 : K3_CRYPTO_MAX + 2;
+    }
+    vm.mode = K3_MODE_USER;
+    CHECK(!k3_vm_read(&vm, K3_MMIO_CRYPTO_CAP, K3_MEM_R, &out));
+    k3_vm_destroy(&vm);
+    k3_io_init();
+}
+
 static void test_network(void)
 {
     struct net_fixture fixture = {0};
@@ -965,6 +1007,7 @@ int main(void)
     test_hardware_interrupts();
     test_instruction_timer();
     test_network();
+    test_crypto();
     test_framebuffer();
     test_disk_controller();
     test_disk_persistence();

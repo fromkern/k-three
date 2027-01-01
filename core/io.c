@@ -531,9 +531,61 @@ static bool nic_write(k3_addr reg, const bt_word *word)
     }
 }
 
+static struct {
+    uint8_t buffer[K3_CRYPTO_MAX + 1];
+    size_t used, pos;
+    int remaining;
+    k3_crypto_fn execute;
+    void *user;
+} accelerator;
+
+void k3_io_set_crypto(k3_crypto_fn execute, void *user)
+{
+    memset(&accelerator, 0, sizeof(accelerator));
+    accelerator.execute = execute;
+    accelerator.user = user;
+}
+
+static bool crypto_read(k3_addr reg, bt_word *out)
+{
+    if (reg == K3_MMIO_CRYPTO_CAP)
+        return bt_word_from_i64(accelerator.execute != NULL, out);
+    if (reg == K3_MMIO_CRYPTO_CMD)
+        return bt_word_from_i64(accelerator.remaining, out);
+    if (accelerator.remaining <= 0) return false;
+    accelerator.remaining--;
+    return bt_word_from_i64(accelerator.buffer[++accelerator.pos], out);
+}
+
+static bool crypto_write(k3_addr reg, const bt_word *word)
+{
+    int64_t value;
+    if (!accelerator.execute || !bt_word_to_i64(word, &value) || value < 0) return false;
+    if (reg == K3_MMIO_CRYPTO_DATA) {
+        if (accelerator.remaining || accelerator.used == K3_CRYPTO_MAX || value > 255)
+            return false;
+        accelerator.buffer[++accelerator.used] = (uint8_t)value;
+        return true;
+    }
+    if (reg != K3_MMIO_CRYPTO_CMD || value > 9) return false;
+    if (!value) {
+        k3_io_set_crypto(accelerator.execute, accelerator.user);
+        return true;
+    }
+    if (accelerator.remaining) return false;
+    accelerator.buffer[0] = (uint8_t)value;
+    int n = accelerator.execute(accelerator.user, accelerator.buffer, accelerator.used + 1,
+                                sizeof(accelerator.buffer));
+    accelerator.used = accelerator.pos = 0;
+    accelerator.remaining = n > 0 && n <= K3_CRYPTO_MAX + 1 && accelerator.buffer[0] == 1
+                          ? n - 1 : -1;
+    return true;
+}
+
 void k3_io_init(void)
 {
     k3_io_set_network(NULL, NULL, NULL);
+    k3_io_set_crypto(NULL, NULL);
     k3_io_set_wide_frame(false);
     s_device_count = 0;
     s_leds = 0;
@@ -583,6 +635,8 @@ bool k3_io_mmio_read(void *user, k3_vm *vm, k3_addr address, bt_word *out)
         return fb_read(address, out);
     if (address >= K3_MMIO_NET_LINK && address <= K3_MMIO_NET_RX_DATA)
         return nic_read(address, out);
+    if (address >= K3_MMIO_CRYPTO_CAP && address <= K3_MMIO_CRYPTO_CMD)
+        return crypto_read(address, out);
 
     /* Check standard peripheral range */
     if (address >= K3_MMIO_BASE && address <= (K3_MMIO_BASE + 31)) {
@@ -619,6 +673,8 @@ bool k3_io_mmio_write(void *user, k3_vm *vm, k3_addr address, const bt_word *val
         return fb_write(address, value);
     if (address >= K3_MMIO_NET_LINK && address <= K3_MMIO_NET_RX_DATA)
         return nic_write(address, value);
+    if (address >= K3_MMIO_CRYPTO_CAP && address <= K3_MMIO_CRYPTO_CMD)
+        return crypto_write(address, value);
 
     /* Check standard peripheral range */
     if (address >= K3_MMIO_BASE && address <= (K3_MMIO_BASE + 31)) {
