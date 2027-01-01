@@ -93,6 +93,46 @@ def verify_wire(path, targets, dns):
         require(not dns_packets, 'unrequested UDP traffic')
 
 
+def capture_guest(args, pcs, challenge, user_names):
+    out = args.out.resolve()
+    capture = args.output/'wire.pcap'
+    trace = args.output/'instructions.log'
+    master, slave = pty.openpty()
+    try:
+        with gateway(capture) as fd, trace.open('wb') as err, (args.output/'guest.stdout').open('wb') as log:
+            cmd = [ROOT/'build/k3vm', '--control', '--uart-terminal', '--net-fd', str(fd),
+                   '--memory-limit', '134217728', '-s', '4000000000']
+            for pc in pcs.values():
+                cmd.extend(['--trace-pc', str(pc)])
+            with subprocess.Popen([*cmd, args.image], stdin=slave, stdout=subprocess.PIPE,
+                                  stderr=err, pass_fds=(fd,), start_new_session=True,
+                                  preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
+                try:
+                    result = interact(vm, master, log, challenge)
+                finally:
+                    if vm.poll() is None:
+                        vm.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+    hits = dict.fromkeys(pcs, 0)
+    previous = 0
+    for line in trace.read_text().splitlines():
+        fields = dict(token.split('=', 1) for token in line.split())
+        step = int(fields['fetched'])
+        require(previous < step <= result['instructions'], 'invalid instruction count')
+        previous = step
+        name = next(k for k in pcs if pcs[k] == int(fields['pc']))
+        user = name in user_names
+        require(fields['after_mode'] == ('user' if user else 'kernel') and
+                (int(fields['after_asid']) > 0) == user, name)
+        hits[name] += 1
+    result.update(pcs=pcs, hits=hits, sha256={
+        f.name: hashlib.sha256(f.read_bytes()).hexdigest()
+        for f in [args.image, out/'System.map', out/'init.map.json', capture, trace]})
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
@@ -124,8 +164,6 @@ def main():
             result['dns'] = record[1].decode()
         return result
 
-    capture = args.output/'wire.pcap'
-    trace = args.output/'instructions.log'
     pcs = {}
     symbols = {'fn_start_kernel', 'fn_knet_resolve', 'fn_knet_arp_input',
                'fn_knet_eth_send', 'fn_knet_eth_input'}
@@ -138,45 +176,14 @@ def main():
     pcs['fn_knet_ping'] = init['exports']['fn_knet_ping']
     pcs['fn_knet_dns'] = init['exports']['fn_knet_dns']
     require(len(set(pcs.values())) == len(pcs), 'ambiguous watch points')
-    master, slave = pty.openpty()
-    try:
-        with gateway(capture) as fd, trace.open('wb') as err, (args.output/'guest.stdout').open('wb') as log:
-            cmd = [ROOT/'build/k3vm', '--control', '--uart-terminal', '--net-fd', str(fd),
-                   '--memory-limit', '134217728', '-s', '4000000000']
-            for pc in pcs.values():
-                cmd.extend(['--trace-pc', str(pc)])
-            with subprocess.Popen([*cmd, args.image], stdin=slave, stdout=subprocess.PIPE,
-                                  stderr=err, pass_fds=(fd,), start_new_session=True,
-                                  preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
-                try:
-                    result = interact(vm, master, log, challenge)
-                finally:
-                    if vm.poll() is None:
-                        vm.kill()
-    finally:
-        os.close(master)
-        os.close(slave)
-    verify_wire(capture, targets, bytes(map(int, result['dns'].split('.'))) if args.dns else None)
-    hits = dict.fromkeys(pcs, 0)
-    previous = 0
-    for line in trace.read_text().splitlines():
-        fields = dict(token.split('=', 1) for token in line.split())
-        step = int(fields['fetched'])
-        require(previous < step <= result['instructions'], 'invalid instruction count')
-        previous = step
-        name = next(k for k in pcs if pcs[k] == int(fields['pc']))
-        user = name in ('fn_knet_ping', 'fn_knet_dns')
-        require(fields['after_mode'] == ('user' if user else 'kernel') and
-                (int(fields['after_asid']) > 0) == user, name)
-        hits[name] += 1
+    result = capture_guest(args, pcs, challenge, ('fn_knet_ping', 'fn_knet_dns'))
+    hits = result['hits']
+    verify_wire(args.output/'wire.pcap', targets, bytes(map(int, result['dns'].split('.'))) if args.dns else None)
     total = len(targets) + args.dns
     require(hits['fn_start_kernel'] == 1 and hits['fn_knet_ping'] == len(targets) and
             hits['fn_knet_dns'] == int(args.dns) and hits['fn_knet_resolve'] == total and
             hits['fn_knet_arp_input'] >= total and hits['fn_knet_eth_send'] >= total*2 and
             hits['fn_knet_eth_input'] >= total, repr(hits))
-    result.update(pcs=pcs, hits=hits, sha256={
-        f.name: hashlib.sha256(f.read_bytes()).hexdigest()
-        for f in [args.image, out/'System.map', out/'init.map.json', capture, trace]})
     (args.output/'execution.json').write_text(json.dumps(result, indent=2)+'\n')
     print('PASS: guest ARP, Ethernet, IPv4 and ICMP, matched wire capture and VM trace',
           result.get('dns', ''))
