@@ -9,3 +9,6 @@ struct ku_workspace kbox_workspace;
 struct ksh_console terminal;
 struct ksh_environment shell_env;
 char shell_path[K3_PATH_MAX];
+
+#define K3_TLS_STORAGE
+#include "tls13.h"

@@ -104,13 +104,48 @@ Use `wget -O another.html http://example.com/` for a different name or
 `-O -` for stdout. Existing files are preserved. Files on the default
 RAM filesystem last until shutdown.
 
-Only plain HTTP 200 downloads are supported. The parser handles
+Only HTTP 200 downloads are supported. The parser handles
 Content-Length, chunked transfer coding and close-delimited bodies.
 It rejects ambiguous framing, encoded content and incomplete fixed-length
 or chunked responses. It attempts to remove a partial file on failure.
 The size limits are 1,457 octets per header line, 19,683 octets for the
-header block and 531,441 octets for the decoded body. There is no TLS,
+header block and 531,441 octets for the decoded body. There is no
 automatic redirect handling, resumable download or decompression.
+
+### HTTPS
+
+Start with `make boot-knet KNET_NAT=1` and use an unused output path.
+
+```sh
+wget https://example.com
+cat index.html
+```
+
+The [TLS 1.3 client](user/tls13.c) runs in ksh and kbox. It builds a
+ClientHello with SNI, processes fragmented handshake messages, derives
+traffic keys, verifies CertificateVerify and Finished, and protects
+HTTP records with per-direction keys and sequence numbers. It requests
+connection closure and requires authenticated close_notify before
+reporting a saved file. The profile uses X25519, AES-128-GCM/SHA-256
+and ECDSA P-256 or RSA-PSS/SHA-256 server signatures. HTTPS requires
+a DNS name. There is no TLS 1.2 fallback, HTTP downgrade, client
+authentication, key update, resumption or early data. The handshake
+transcript is bounded to 19,683 octets.
+
+The launcher attaches a trusted
+[K3Crypto device](../Documentation/k3/04-mmio-peripherals.md#k3crypto-primitive-accelerator)
+when Python `cryptography` with the X.509 verification API is available
+(tested with 51.0.1). Rebuild K3VM and the guest together. The reference
+device uses host OS randomness, cryptographic primitives, the host clock
+and a PEM CA bundle from the default OpenSSL trust paths. It checks the
+server chain, validity and DNS identity. It receives keys and plaintext,
+so the host must be trusted. No host HTTP client or host TLS connection
+is involved. An unavailable device, unsupported profile, invalid certificate,
+bad signature or record authentication failure prevents a successful
+download. These checks do not include online revocation checking. This
+experimental client has not undergone a security audit.
+
+### TCP
 
 The [TCP client](arch/k3/kernel/knet_tcp.c) runs in the guest kernel.
 The guest builds the SYN, ACK, payload and FIN segments and verifies
@@ -122,13 +157,13 @@ does not issue HTTP requests or create guest files.
 One outbound stream reserves the polled Ethernet interface at a time.
 The client uses cumulative ACKs, a 2,920-cell receive window and one
 unacknowledged outbound segment of up to 536 octets, reduced for a
-smaller peer MSS. It re-ACKs gaps and trims overlaps. It can retransmit
-unacknowledged data twice with increasing timeouts. This is a limited
-client without an out-of-order queue, zero-window probes, persistent
-TIME_WAIT tracking or a background receive worker. Use it for controlled
-experiments. Neither the DNS answer nor the HTTP contents are authenticated.
-The ephemeral port and initial sequence number use the guest random
-provider with the repeatability limitations described below.
+smaller peer MSS. A circular receive buffer keeps out-of-order octets
+within the window, acknowledges the contiguous prefix, and orders FIN
+after missing data. A peer FIN still allows local writes. Zero-window
+probes use one real byte and the same bounded retry policy as ordinary
+data. The client can retransmit unacknowledged data twice with increasing
+timeouts. It has no persistent TIME_WAIT tracking or background receive
+worker. DNS and plain HTTP have no cryptographic authentication.
 
 ### Guest interface
 
@@ -142,11 +177,12 @@ provider with the repeatability limitations described below.
   [KNET_STATS](arch/k3/include/uapi/asm/k3_knet.h) use native T27 words.
   IPv4 headers have 20 octets. Fragments and IP options are unsupported.
   Raw datagrams are limited to 729 cells. The `KNET_FLOW` ioctl draws a
-  16-bit identifier and a port from 49152 through 65535 using the guest
-  random provider.
-  These values are suggestions for a request, without a port reservation.
-  Two fresh VM runs repeated the same DNS ID and source port. Do not rely
-  on unpredictable identifiers or use this prototype for trusted resolution.
+  16-bit identifier and a port from 49152 through 65535. These are
+  suggestions without a port reservation. With K3Crypto attached, DNS
+  IDs, ephemeral ports and TCP initial sequence numbers use its OS random
+  source. Without it the guest provider can repeat across boots. TLS
+  always requires the accelerator. Failure of an attached provider
+  propagates to the caller.
   UDP requests require a checksum. IPv4 UDP responses may omit it.
 * Each raw file description owns a mutex and one packet buffer. Loopback
   delivers the request to IPv4 input. ICMP builds an Echo Reply in the
@@ -205,6 +241,23 @@ python3 -B tests/test_knet_http.py --local --out build/knet-linux/out \
     --output build/knet-http-local
 python3 -B tests/test_knet_http.py --out build/knet-linux/out \
     --output build/knet-http-live
+```
+
+The native parser suite also checks TCP reordering, overlap, zero and
+255 octets, FIN behind a gap, window bounds and sequence wrap. For the
+optional accelerator, run the offline crypto tests followed by two
+opt-in network tests. The HTTPS test checks guest PC traces, SNI,
+encrypted records, TCP closure and file readback. The plaintext cannot
+be compared directly to encrypted packets. The rejection test uses a
+private, unrelated trust root for one run and checks that the guest sends
+no HTTP request and creates no file.
+
+```sh
+python3 -B tests/test_k3crypto.py
+python3 -B tests/test_knet_http.py --https --out build/knet-linux/out \
+    --output build/knet-https
+python3 -B tests/test_knet_http.py --reject-chain --out build/knet-linux/out \
+    --output build/knet-https-reject
 ```
 
 ## Upstream Linux networking

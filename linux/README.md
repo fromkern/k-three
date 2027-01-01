@@ -112,7 +112,9 @@ ARP and outbound ICMP, UDP and TCP through a user-mode NAT gateway.
 Run `make boot-knet KNET_NAT=1` with the KNet build. In ksh,
 `wget http://example.com` saves the response to a new `index.html`.
 The [HTTP client](NETWORKING.md#http-downloads) supports one connection
-at a time. TLS and a general socket API are still missing.
+at a time. With the optional K3Crypto peripheral,
+`wget https://example.com` uses the [guest TLS 1.3 client](NETWORKING.md#https)
+and the host trust store. A general socket API is still missing.
 
 The separate upstream Linux `NET` and `INET` port uses `network_defconfig`.
 Kbuild compiles its ping socket, IPv4 protocol registration and loopback

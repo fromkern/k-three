@@ -5,6 +5,7 @@
 static int parse_headers(const char *text, struct framing *f)
 {
     struct reader r;
+    r.secure = 0;
     r.pos = 0;
     r.end = tr_strlen(text);
     if (r.end >= sizeof(r.data))
@@ -23,7 +24,10 @@ int check_http(void)
     if (!url_parse(&u, "http://127.0.0.1:8080/page?q=ok") || u.port != 8080 ||
         tr_strcmp(u.path, "/page?q=ok"))
         return 2;
-    if (url_parse(&u, "https://example.com") || url_parse(&u, "http://a:0") ||
+    if (!url_parse(&u, "https://example.com") || !u.secure || u.port != 443 ||
+        !url_parse(&u, "https://host:8443/a") || u.port != 8443 || tr_strcmp(u.path, "/a"))
+        return 10;
+    if (url_parse(&u, "ftp://example.com") || url_parse(&u, "http://a:0") ||
         url_parse(&u, "http://host:65536/x") || url_parse(&u, "http://user@host/") ||
         url_parse(&u, "http://host/\r\nX: injected"))
         return 3;

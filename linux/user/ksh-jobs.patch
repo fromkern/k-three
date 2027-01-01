@@ -161,8 +161,10 @@
 +#include "k3_jobs.h"
  #include "trlinux.h"
  /* Keep the bounded buffers off the process stack and all mutable storage
-@@ -12,2 +13,4 @@
+@@ -12,2 +13,6 @@
  char shell_line[KSH_CONSOLE_INPUT];
  char shell_path[K3_PATH_MAX];
 +struct k3_job_table jobs;
 +struct k3_redirects redirects[KSH_COMMANDS];
++#define K3_TLS_STORAGE
++#include "tls13.h"

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: EUPL-1.2
 """Boot KNet on a private Ethernet link. External traffic is opt-in."""
 import argparse
+from contextlib import nullcontext
 import fcntl
 import hashlib
 import json
@@ -93,19 +94,27 @@ def verify_wire(path, targets, dns):
         require(not dns_packets, 'unrequested UDP traffic')
 
 
-def capture_guest(args, pcs, challenge, user_names):
+def capture_guest(args, pcs, challenge, user_names, *, crypto=False):
     out = args.out.resolve()
     capture = args.output/'wire.pcap'
     trace = args.output/'instructions.log'
+    device = nullcontext()
+    if crypto:
+        from k3crypto import accelerator
+        device = accelerator()
     master, slave = pty.openpty()
     try:
-        with gateway(capture) as fd, trace.open('wb') as err, (args.output/'guest.stdout').open('wb') as log:
+        with device as accel, gateway(capture) as fd, trace.open('wb') as err, (args.output/'guest.stdout').open('wb') as log:
             cmd = [ROOT/'build/k3vm', '--control', '--uart-terminal', '--net-fd', str(fd),
                    '--memory-limit', '134217728', '-s', '4000000000']
+            fds = (fd,)
+            if accel is not None:
+                fds += (accel,)
+                cmd.extend(['--crypto-fd', str(accel)])
             for pc in pcs.values():
                 cmd.extend(['--trace-pc', str(pc)])
             with subprocess.Popen([*cmd, args.image], stdin=slave, stdout=subprocess.PIPE,
-                                  stderr=err, pass_fds=(fd,), start_new_session=True,
+                                  stderr=err, pass_fds=fds, start_new_session=True,
                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
                 try:
                     result = interact(vm, master, log, challenge)

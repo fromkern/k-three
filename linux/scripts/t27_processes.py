@@ -17,6 +17,9 @@ from k3ld import link, read_object, PAGE_CELLS
 def compile_user(source, output, *defines, align=False):
     output.parent.mkdir(exist_ok=True, parents=True)
     assembly = output.with_suffix('.s')
+    # These units include large zero-fill network or document buffers.
+    if source.name in ('storage.c', 'kbox_storage.c', 'kwm_storage.c'):
+        defines = (*defines, '--sections')
     subprocess.run([sys.executable, ROOT/'tools/k3native.py', source,
                     '--library', '--link-symbols', '-DTRINITAS_LINUX=1', *defines,
                     '-Iklibc/include', '-Ikinit/include', '-Iksh/include',
@@ -68,6 +71,7 @@ def build(work, services=False):
         objects[name] = obj
     if services:
         objects['kctl'] = compile_user(TR/'kctl/src/linux.c', build_dir/'kctl.k3o', *mode)
+    objects['tls13'] = compile_user(ROOT/'linux/user/tls13.c', build_dir/'tls13.k3o')
     objects['wget'] = compile_user(ROOT/'linux/user/wget.c', build_dir/'wget.k3o')
     objects['dns'] = compile_user(ROOT/'linux/user/dns.c', build_dir/'dns.k3o')
     objects['ping'] = compile_user(ROOT/'linux/user/ping.c', build_dir/'ping.k3o')
@@ -98,7 +102,7 @@ def build(work, services=False):
                    cwd=shell, check=True, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(build_dir)))
     fetch = compile_user(shell/'kfetch.c', shell/'kfetch.k3o')
     inputs.append(fetch)
-    inputs.extend([objects['ping'], objects['dns'], objects['wget']])
+    inputs.extend([objects['ping'], objects['dns'], objects['tls13'], objects['wget']])
     inputs.append(compile_user(ROOT/'linux/user/kbox.c', build_dir/'kbox.k3o', *mode))
     if services:
         inputs.append(compile_user(TR/'kinit/linux/kstatd.c', build_dir/'kstatd.k3o'))

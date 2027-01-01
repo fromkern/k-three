@@ -2,6 +2,7 @@
 /* Small HTTP/1.x client for Trinitas. Stream bytes through the guest VFS.
  * Enforce a bounded header and body even for an untrusted peer. */
 #include "ping.h"
+#include "tls13.h"
 #include "ku_system.h"
 #include <asm/k3_knet.h>
 #include <asm/k3_process.h>
@@ -13,13 +14,13 @@
 
 struct url {
     char host[254];
-    int port;
+    int port, secure;
     const char *path;
 };
 
 struct reader {
     long fd;
-    int pos, end;
+    int pos, end, secure;
     char data[536];
 };
 
@@ -37,9 +38,10 @@ static int wget_error(const struct tr_io *io, const char *message)
 static int url_parse(struct url *url, const char *text)
 {
     int i = 0;
-    if (tr_strncmp(text, "http://", 7))
+    url->secure = !tr_strncmp(text, "https://", 8);
+    if (!url->secure && tr_strncmp(text, "http://", 7))
         return 0;
-    text += 7;
+    text += url->secure ? 8 : 7;
     while (*text && *text != '/' && *text != ':') {
         int c = *text++;
         if (i >= 253 || !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
@@ -50,7 +52,7 @@ static int url_parse(struct url *url, const char *text)
     if (!i)
         return 0;
     url->host[i] = 0;
-    url->port = 80;
+    url->port = url->secure ? 443 : 80;
     if (*text == ':') {
         text++;
         url->port = 0;
@@ -77,12 +79,14 @@ static int http_get(const struct tr_io *io, long fd, const struct url *url)
     ku_add(&request, url->path);
     ku_add(&request, " HTTP/1.1\r\nHost: ");
     ku_add(&request, url->host);
-    if (url->port != 80) {
+    if (url->port != (url->secure ? 443 : 80)) {
         ku_add(&request, ":");
         ku_number(&request, url->port);
     }
     ku_add(&request, "\r\nUser-Agent: Trinitas-wget/1\r\nAccept: */*\r\n");
     ku_add(&request, "Accept-Encoding: identity\r\nConnection: close\r\n\r\n");
+    if (url->secure)
+        return request.used > 0 && tls_write(request.text, request.used);
     return request.used > 0 && tr_write_all(io, fd, request.text, request.used) == request.used;
 }
 
@@ -92,7 +96,10 @@ static int refill(struct reader *r)
 {
     if (r->pos == r->end) {
         r->pos = 0;
-        r->end = tr_syscall(__NR_read, r->fd, (long)r->data, sizeof(r->data));
+        if (r->secure)
+            r->end = tls_read(r->data, sizeof(r->data));
+        else
+            r->end = tr_syscall(__NR_read, r->fd, (long)r->data, sizeof(r->data));
     }
     return r->end - r->pos;
 }
@@ -263,7 +270,7 @@ static long chunked_body(const struct tr_io *io, struct reader *r, long file)
     }
 }
 
-static int http_save(const struct tr_io *io, long fd, const char *name)
+static int http_save(const struct tr_io *io, long fd, const char *name, int secure)
 {
     struct reader r;
     struct framing f;
@@ -271,9 +278,12 @@ static int http_save(const struct tr_io *io, long fd, const char *name)
     int stream = !tr_strcmp(name, "-");
     long file, count;
     r.fd = fd;
+    r.secure = secure;
     r.pos = 0;
     r.end = 0;
     if (!http_headers(&r, &f)) {
+        if (r.secure && r.end < 0)
+            return wget_error(io, "wget: TLS response failed\n");
         if (r.end == -110)
             return wget_error(io, "wget: TCP receive timed out\n");
         if (r.end < 0)
@@ -284,6 +294,10 @@ static int http_save(const struct tr_io *io, long fd, const char *name)
     if (file < 0)
         return wget_error(io, "wget: cannot create output file (use a new name)\n");
     count = f.chunked ? chunked_body(io, &r, file) : body_bytes(io, &r, file, f.length);
+    /* We requested Connection: close. Consume the authenticated EOF
+     * even when HTTP framing gave us the length before the peer alert. */
+    if (secure && count >= 0 && (r.pos != r.end || tls_read(r.data, 1) != 0))
+        count = -1;
     if (!stream && tr_syscall(__NR_close, file, 0, 0))
         count = -1;
     if (count < 0) {
@@ -294,6 +308,8 @@ static int http_save(const struct tr_io *io, long fd, const char *name)
     if (stream)
         return 0;
     out.used = 0;
+    if (secure)
+        ku_add(&out, "TLS 1.3 verified\n");
     ku_add(&out, "HTTP 200 OK\nSaved ");
     ku_add(&out, name);
     ku_add(&out, " (");
@@ -314,7 +330,7 @@ int knet_wget(const struct tr_io *io, int argc, char **argv)
     else if (argc != 2)
         name = "";
     if (!*name || !url_parse(&url, argv[argc-1])) {
-        wget_error(io, "usage: wget [-O FILE|-] http://HOST[:PORT][/PATH]\n");
+        wget_error(io, "usage: wget [-O FILE|-] http[s]://HOST[:PORT][/PATH]\n");
         return 2;
     }
     fd = tr_open(KNET_DEVICE, 2, 0);
@@ -322,6 +338,8 @@ int knet_wget(const struct tr_io *io, int argc, char **argv)
         return wget_error(io, "wget: cannot open /dev/knet\n");
     peer.port = url.port;
     peer.address = knet_parse_address(url.host);
+    if (url.secure && peer.address >= 0)
+        status = wget_error(io, "wget: HTTPS requires a DNS name\n");
     if (peer.address < 0)
         status = knet_lookup(io, fd, url.host, 16843009, &peer.address);
     if (!status) {
@@ -334,10 +352,30 @@ int knet_wget(const struct tr_io *io, int argc, char **argv)
             status = wget_error(io, "wget: connection timed out\n");
         else if (result)
             status = wget_error(io, "wget: TCP connect failed\n");
-        else if (!http_get(io, fd, &url))
-            status = wget_error(io, "wget: request failed\n");
-        else
-            status = http_save(io, fd, name);
+        else {
+            int stage = url.secure ? tls_start(io, fd, url.host) : 0;
+            if (stage == 1)
+                status = wget_error(io, "wget: K3Crypto unavailable\n");
+            else if (stage == 6)
+                status = wget_error(io, "wget: TLS certificate verification failed\n");
+            else if (stage) {
+                struct ku_report err;
+                err.used = 0;
+                ku_add(&err, "wget: TLS handshake failed at stage ");
+                ku_number(&err, stage);
+                ku_add(&err, "\n");
+                if (err.used > 0)
+                    tr_write_all(io, 2, err.text, err.used);
+                status = 1;
+            } else {
+                if (!http_get(io, fd, &url))
+                    status = wget_error(io, "wget: request failed\n");
+                else
+                    status = http_save(io, fd, name, url.secure);
+                if (url.secure)
+                    tls_stop();
+            }
+        }
     }
     if (tr_syscall(__NR_close, fd, 0, 0))
         return wget_error(io, "wget: close failed\n");

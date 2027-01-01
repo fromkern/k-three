@@ -6,6 +6,7 @@
 #include <linux/random.h>
 #include <linux/uaccess.h>
 #include "knet_tcp.h"
+#include "knet_crypto.h"
 
 #define TX_MSS 536
 #define RX_MSS (KNET_ETH_MTU - 40)
@@ -16,33 +17,16 @@
 #define PSH 8
 #define ACK 16
 #define URG 32
-#define SEQ_SPACE 4294967296L
+#include "knet_rx.h"
 
 struct knet_stream {
     struct knet_link link;
     int local_port, remote_port, ip_id;
-    int mss, window, established, eof, error;
-    long una, next, rcv;
-    int buffered;
-    int data[WINDOW];
+    int mss, window, established, error;
+    long una, next;
+    struct knet_rx rx;
     int in[KNET_ETH_MTU], out[40 + TX_MSS];
 };
-
-/* Sequence numbers are native T27 values. Wrap only the protocol field. */
-static long advance(long seq, int count)
-{
-    return (seq + count) % SEQ_SPACE;
-}
-
-static long distance(long seq, long base)
-{
-    long d = seq - base;
-    if (d >= SEQ_SPACE / 2)
-        d -= SEQ_SPACE;
-    if (d < -SEQ_SPACE / 2)
-        d += SEQ_SPACE;
-    return d;
-}
 
 static int flag(int flags, int selector)
 {
@@ -59,10 +43,10 @@ static int knet_tcp_emit(struct knet_stream *s, int flags, long seq, int size)
     knet_put16(tcp, s->local_port);
     knet_put16(tcp + 2, s->remote_port);
     knet_put_address(tcp + 4, seq);
-    knet_put_address(tcp + 8, s->rcv);
+    knet_put_address(tcp + 8, s->rx.next);
     tcp[12] = h / 4 * 16;
     tcp[13] = flags;
-    knet_put16(tcp + 14, WINDOW - s->buffered);
+    knet_put16(tcp + 14, WINDOW - s->rx.buffered);
     knet_put16(tcp + 16, 0);
     knet_put16(tcp + 18, 0);
     if (flags == SYN) {
@@ -110,14 +94,14 @@ static int tcp_options(struct knet_stream *s, const int *tcp, int end)
     return 0;
 }
 
-/* Drop gaps and re-ACK the next expected sequence. Skip a retransmitted
- * prefix, never delivering duplicate bytes or advancing over a gap. */
+/* Accept reordered bytes within the advertised window. ACK only the
+ * contiguous prefix and never advance the transmit side across a gap. */
 static int knet_tcp_input(struct knet_stream *s, int n)
 {
     const int *tcp = s->in + KNET_IP_LEN;
-    int h = tcp[12] / 16 * 4, flags = tcp[13], i;
+    int h = tcp[12] / 16 * 4, flags = tcp[13];
     int size = n - KNET_IP_LEN - h;
-    long seq, ack, delta;
+    long seq, ack;
     if (knet_get16(tcp) != s->remote_port || knet_get16(tcp + 2) != s->local_port)
         return 0;
     seq = knet_address(tcp + 4);
@@ -131,35 +115,26 @@ static int knet_tcp_input(struct knet_stream *s, int n)
             return 0;
         s->established = 1;
         seq = advance(seq, 1);
-        s->rcv = seq;
+        s->rx.next = seq;
     } else {
         if (flag(flags, RST))
-            return seq == s->rcv ? -ECONNRESET : 0;
-        if (flag(flags, SYN) || !flag(flags, ACK) || distance(seq, s->rcv) > 0 ||
+            return seq == s->rx.next ? -ECONNRESET : 0;
+        if (flag(flags, SYN) || !flag(flags, ACK) ||
+            (seq != s->rx.next && distance(seq, s->rx.next) >= WINDOW - s->rx.buffered) ||
             distance(ack, s->next) > 0)
             return tcp_acknowledge(s);
-        if (distance(seq, s->rcv) + size + flag(flags, FIN) < 0)
+        if (distance(seq, s->rx.next) + size + flag(flags, FIN) < 0)
             return tcp_acknowledge(s);
     }
     if (flag(flags, URG))
         return -EOPNOTSUPP;
-    if (distance(ack, s->una) >= 0 && seq == s->rcv) {
+    if (distance(ack, s->una) >= 0 && seq == s->rx.next) {
         s->una = ack;
         s->window = knet_get16(tcp + 14);
     }
     if (!size && !flag(flags, SYN) && !flag(flags, FIN))
         return 0;
-    if (s->eof)
-        return tcp_acknowledge(s);
-    delta = distance(s->rcv, seq);
-    for (i = delta; i < size && s->buffered < WINDOW; i++) {
-        s->data[s->buffered++] = tcp[h + i];
-        s->rcv = advance(s->rcv, 1);
-    }
-    if (flag(flags, FIN) && s->rcv == advance(seq, size) && s->buffered < WINDOW) {
-        s->rcv = advance(s->rcv, 1);
-        s->eof = 1;
-    }
+    knet_rx_queue(&s->rx, seq, tcp + h, size, flag(flags, FIN));
     return tcp_acknowledge(s);
 }
 
@@ -223,8 +198,16 @@ int knet_tcp_connect(struct knet_stream **out, struct knet_stats *stats,
     }
     s->mss = TX_MSS;
     s->remote_port = peer->port;
-    s->local_port = 49152 + k3_get_random_below(16384);
-    s->next = k3_get_random_below(SEQ_SPACE);
+    ret = knet_random_flow(&s->local_port, &s->next);
+    if (ret < 0) {
+        knet_link_release(&s->link);
+        kfree(s);
+        return ret;
+    }
+    if (!ret) {
+        s->local_port = 49152 + k3_get_random_below(16384);
+        s->next = k3_get_random_below(SEQ_SPACE);
+    }
     s->una = s->next;
     ret = tcp_send_wait(s, SYN, 0);
     if (ret) {
@@ -243,14 +226,14 @@ int knet_tcp_write(struct knet_stream *s, const char __user *p, size_t n)
         return 0;
     if (s->error)
         return s->error;
-    if (s->eof)
-        return -EPIPE;
-    if (!s->window)
-        return -EAGAIN;
+    /* A peer FIN closes only its sending half. CLOSE_WAIT may still
+     * transmit bytes (including the local TLS close_notify). */
     if (n > s->mss)
         n = s->mss;
+    /* Probe a zero window with one real byte. tcp_send_wait retains
+     * its sequence and retries until acknowledged or timed out. */
     if (n > s->window)
-        n = s->window;
+        n = s->window ? s->window : 1;
     if (copy_from_user(s->out + 40, p, n))
         return -EFAULT;
     for (i = 0; i < n; i++)
@@ -264,10 +247,10 @@ int knet_tcp_write(struct knet_stream *s, const char __user *p, size_t n)
 
 int knet_tcp_read(struct knet_stream *s, char __user *p, size_t n)
 {
-    int i, ret, start = knet_clock();
+    int ret, start = knet_clock();
     if (s->error)
         return s->error;
-    while (!s->buffered && !s->eof) {
+    while (!s->rx.buffered && !s->rx.eof) {
         ret = tcp_poll_one(s, start, 8000);
         if (ret) {
             if (ret != -EINTR)
@@ -275,30 +258,31 @@ int knet_tcp_read(struct knet_stream *s, char __user *p, size_t n)
             return ret;
         }
     }
-    if (!s->buffered)
+    if (!s->rx.buffered)
         return 0;
-    if (n > s->buffered)
-        n = s->buffered;
-    if (copy_to_user(p, s->data, n))
+    if (n > s->rx.buffered)
+        n = s->rx.buffered;
+    /* A wrap is returned as two ordinary short reads. */
+    if (n > WINDOW - s->rx.head)
+        n = WINDOW - s->rx.head;
+    if (copy_to_user(p, s->rx.data + s->rx.head, n))
         return -EFAULT;
-    s->buffered -= n;
-    for (i = 0; i < s->buffered; i++)
-        s->data[i] = s->data[n + i];
-    if (!s->eof)
+    knet_rx_consume(&s->rx, n);
+    if (!s->rx.eof)
         s->error = tcp_acknowledge(s);
     return n;
 }
 
 void knet_tcp_close(struct knet_stream *s)
 {
-    if (s->buffered || s->error) {
+    if (s->rx.buffered || s->error) {
         if (s->error != -ECONNRESET)
             knet_tcp_emit(s, RST + ACK, s->next, 0);
     } else if (!tcp_send_wait(s, ACK + FIN, 0)) {
         int start = knet_clock();
-        while (!s->eof && !s->buffered && !tcp_poll_one(s, start, 2400))
+        while (!s->rx.eof && !s->rx.buffered && !tcp_poll_one(s, start, 2400))
             continue;
-        if (s->buffered)
+        if (s->rx.buffered)
             knet_tcp_emit(s, RST + ACK, s->next, 0);
     }
     knet_link_release(&s->link);

@@ -9,6 +9,7 @@
 #include <linux/mutex.h>
 #include <linux/uaccess.h>
 #include "knet_tcp.h"
+#include "knet_crypto.h"
 
 struct knet_endpoint {
     struct mutex lock;
@@ -154,6 +155,8 @@ static long knet_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
     struct knet_endpoint *ep = file->private_data;
     int ret;
+    if (cmd == KNET_CRYPTO)
+        return knet_crypto_call(arg);
     if (cmd == KNET_CONNECT) {
         struct knet_peer peer;
         if (!k3_fmode_has(&file->f_mode, FMODE_READ) ||
@@ -173,8 +176,16 @@ static long knet_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
     }
     if (cmd == KNET_FLOW) {
         struct knet_flow flow;
-        flow.id = k3_get_random_below(65536);
-        flow.port = 49152 + k3_get_random_below(16384);
+        long seq;
+        ret = knet_random_flow(&flow.port, &seq);
+        if (ret < 0)
+            return ret;
+        if (ret)
+            flow.id = seq % 65536;
+        else {
+            flow.id = k3_get_random_below(65536);
+            flow.port = 49152 + k3_get_random_below(16384);
+        }
         return copy_to_user((void __user *)arg, &flow, sizeof(flow)) ? -EFAULT : 0;
     }
     if (cmd != KNET_STATS)
