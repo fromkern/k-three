@@ -97,7 +97,21 @@ static void visit(View *t, const char *name)
         list(t);
     } else if (st.mode / 4096 == TR_DT_REG) {
         long used = 0, n = 0;
-        long fd = tr_open(name, TR_O_NOFOLLOW + TR_O_NONBLOCK, 0);
+        long fd;
+        if (web_file(name)) {
+            char path[256];
+            int len = tr_strlen(b->path);
+            if (len + 1 + tr_strlen(name) >= sizeof(path)) {
+                b->error = "Path too long";
+                return;
+            }
+            tr_strcpy_checked(path, sizeof(path), b->path);
+            if (len != 1) path[len++] = '/';
+            tr_strcpy_checked(path + len, sizeof(path) - len, name);
+            web_open(t, path);
+            return;
+        }
+        fd = tr_open(name, TR_O_NOFOLLOW + TR_O_NONBLOCK, 0);
         if (fd < 0) {
             b->error = "File open failed";
             return;

@@ -4,9 +4,24 @@
 
 /* Retain logical lines in a cell ring. A layout change never inserts
  * permanent line breaks into command output. */
+/* Four six-trit lanes fit a positive T27 word. Each lane covers ASCII
+ * and the extra 243 used for highlighted fields. Keep all 6561 cells. */
+static long place(int position)
+{
+    int lane = position % 4;
+    return lane == 0 ? 1 : lane == 1 ? 729 : lane == 2 ? 531441 : 387420489;
+}
+
+int kwm_log_cell(View *t, int position)
+{
+    return t->log[position/4] / place(position) % 729;
+}
+
 static void append(View *t, int c)
 {
-    t->log[t->head] = c;
+    long unit = place(t->head);
+    long *word = t->log + t->head/4;
+    *word += (c - *word / unit % 729) * unit;
     t->head = (t->head + 1) % SCROLL;
     if (t->used < SCROLL)
         t->used++;
@@ -65,7 +80,7 @@ void kwm_print(View *t, const char *s)
 
 static int at(View *t, int index)
 {
-    return t->log[(SCROLL + t->head - t->used + index) % SCROLL];
+    return kwm_log_cell(t, (SCROLL + t->head - t->used + index) % SCROLL);
 }
 
 static int term_rows(View *t)
@@ -76,6 +91,7 @@ static int term_rows(View *t)
 void prompt(View *t, int active)
 {
     int x = t->x + 7, y = t->y + t->h - 14;
+    if (desk.i3) y = t->y + 20 + 9*t->painted_rows;
     int width = (t->w - 14) / 6 - 2;
     int start = t->cursor >= width ? t->cursor - width + 1 : 0;
     rect(x, y, t->w - 14, 8, BLACK);
@@ -85,7 +101,7 @@ void prompt(View *t, int active)
         rect(x + 12 + (t->cursor - start)*6, y + 7, 5, 1, GOLD);
 }
 
-static int max_scroll(View *t, int cols)
+static int output_rows(View *t, int cols)
 {
     int rows = 0, n = 0;
     for (int i = 0; i < t->used; i++) {
@@ -97,7 +113,7 @@ static int max_scroll(View *t, int cols)
         }
     }
     rows += (n + cols - 1) / cols;
-    return rows > term_rows(t) ? rows - term_rows(t) : 0;
+    return rows;
 }
 
 void terminal_draw(View *t, int active)
@@ -105,7 +121,7 @@ void terminal_draw(View *t, int active)
     int cols = (t->w - 14) / 6, end = t->used, row = 0;
     int x = t->x + 7;
     int skip;
-    if (t->welcome) {
+    if (t->welcome && !desk.i3) {
         int cx = t->x + t->w/2;
         int y = t->y + t->h/2 - 33;
         int scale = t->w >= 260 && t->h >= 190 ? 4 : 2;
@@ -118,8 +134,13 @@ void terminal_draw(View *t, int active)
         prompt(t, active);
         return;
     }
-    if (t->scroll)
-        t->scroll = bound(t->scroll, 0, max_scroll(t, cols));
+    int bottom = t->y + t->h - 25;
+    if (desk.i3 || t->scroll) {
+        int total = output_rows(t, cols);
+        t->painted_rows = bound(total, 0, term_rows(t));
+        t->scroll = bound(t->scroll, 0, total - t->painted_rows);
+        if (desk.i3) bottom = t->y + 20 + (t->painted_rows-1)*9;
+    }
     skip = t->scroll;
     while (end && row < term_rows(t)) {
         int last = at(t, end - 1) == '\n' ? end - 1 : end;
@@ -137,7 +158,7 @@ void terminal_draw(View *t, int active)
             for (int i = 0; i < cols && begin + i < last; i++) {
                 int c = at(t, begin + i);
                 if (c % 243 != ' ')
-                    glyph(x + i*6, t->y + t->h - 25 - row*9, c % 243, c >= 243 ? GOLD : ink);
+                    glyph(x + i*6, bottom - row*9, c % 243, c >= 243 ? GOLD : ink);
             }
             row++;
         }
@@ -213,14 +234,14 @@ static void child(char **args, char **envp, int *pipe)
     __builtin_trap();
 }
 
-static void external(struct terminal_window *term, char **args, char **envp)
+static int external(View *term, char **args, char **envp, int download)
 {
-    int pipe[2], status = 0;
+    int pipe[2], status = 0, used = 0;
     long pid, ret;
     char buffer[81];
     if (tr_syscall(__NR_pipe, (long)pipe, 0, 0)) {
-        kwm_print(term, "pipe failed\n");
-        return;
+        if (!download) kwm_print(term, "pipe failed\n");
+        return -1;
     }
     pid = tr_syscall(__NR_fork, 0, 0, 0);
     if (!pid)
@@ -228,8 +249,8 @@ static void external(struct terminal_window *term, char **args, char **envp)
     tr_close_input(0, pipe[1]);
     if (pid < 0) {
         tr_close_input(0, pipe[0]);
-        kwm_print(term, "fork failed\n");
-        return;
+        if (!download) kwm_print(term, "fork failed\n");
+        return -1;
     }
     for (;;) {
         ret = tr_syscall(__NR_read, pipe[0], (long)buffer, 81);
@@ -237,14 +258,25 @@ static void external(struct terminal_window *term, char **args, char **envp)
             continue;
         if (ret <= 0)
             break;
-        output(term, buffer, ret);
+        if (download) {
+            /* Drain even an oversized response so wget can finish and
+             * report framing, write and TLS errors before any rendering. */
+            if (ret <= WEB_SOURCE - used) {
+                tr_memcpy(web_source + used, buffer, ret);
+                used += ret;
+            } else used = WEB_SOURCE + 1;
+        } else output(term, buffer, ret);
     }
-    if (ret < 0)
-        kwm_print(term, "pipe read failed\n");
+    if (ret < 0) {
+        if (!download) kwm_print(term, "pipe read failed\n");
+        used = -1;
+    }
     tr_close_input(0, pipe[0]);
     do {
         ret = tr_syscall(__NR_waitpid, pid, (long)&status, 0);
     } while (ret == -4);
+    if (download)
+        return ret != pid || status ? -1 : used;
     if (term->used && at(term, term->used - 1) != '\n')
         newline(term);
     if (ret != pid)
@@ -256,6 +288,18 @@ static void external(struct terminal_window *term, char **args, char **envp)
         kwm_print(term, number);
         newline(term);
     }
+    return 0;
+}
+
+int kwm_download(View *t, char *url)
+{
+    char *args[5];
+    args[0] = "wget";
+    args[1] = "-O";
+    args[2] = "-";
+    args[3] = url;
+    args[4] = 0;
+    return external(t, args, desk.envp, 1);
 }
 
 /* The two consoles keep independent paths and scrollback. Only one
@@ -296,7 +340,10 @@ void kwm_command(struct terminal_window *term, char **envp)
     if (!tr_strcmp(args[0], "clear")) {
         term->head = term->used = 0;
     } else if (!tr_strcmp(args[0], "help")) {
-        kwm_print(term, "kfetch uname uptime free pid id ping dns wget\nls cd pwd echo cat head tail\ngrep wc mkdir touch rm cp mv\nclear exit   PgUp scroll\nUp/Down history   Alt+Z zoom\n");
+        kwm_print(term, "kfetch uname uptime free pid id ping dns wget\nkweb [path or URL]\nls cd pwd echo cat head tail\ngrep wc mkdir touch rm cp mv\nclear exit   PgUp scroll\nUp/Down history   Alt+Z zoom\n");
+    } else if (!tr_strcmp(args[0], "kweb")) {
+        if (n > 2) kwm_print(term, "usage: kweb [path or URL]\n");
+        else web_open(term, n == 2 ? args[1] : WEB_HOME);
     } else if (!tr_strcmp(args[0], "kfetch")) {
         struct tr_io io;
         if (tr_native_io(&io)) {
@@ -319,6 +366,6 @@ void kwm_command(struct terminal_window *term, char **envp)
         kwm_print(term, term->path);
         newline(term);
     } else {
-        external(term, args, envp);
+        external(term, args, envp, 0);
     }
 }

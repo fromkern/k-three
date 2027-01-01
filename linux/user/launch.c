@@ -35,10 +35,12 @@ int k3_launch(int argc, char **argv, char **envp,
         argv++;
         argc--;
     } else if (!argc || (argv[0][0] != '/' && argv[0][0] != '.' &&
-                         tr_strcmp(argv[0], "kwm"))) {
+                         tr_strcmp(argv[0], "kwm") && tr_strcmp(argv[0], "kweb") &&
+                         tr_strcmp(argv[0], "i3") && tr_strcmp(argv[0], "tde"))) {
         return ku_app(argc, argv, envp, platform, workspace);
     }
-    path = !tr_strcmp(argv[0], "kwm") ? "/bin/kwm" :
+    path = (!tr_strcmp(argv[0], "kwm") || !tr_strcmp(argv[0], "kweb") ||
+            !tr_strcmp(argv[0], "i3") || !tr_strcmp(argv[0], "tde")) ? "/bin/kwm" :
            argv[0][0] == '/' || argv[0][0] == '.' ? argv[0] : "/bin/kbox";
     exec_error = tr_syscall(__NR_execve, (long)path, (long)argv, (long)envp);
     result = 0;

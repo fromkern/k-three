@@ -82,6 +82,11 @@ void tr_linux_start(int argc, char **argv, char **envp)
 {
     struct k3fb_info info;
     int rc = 1;
+    int web = argc && !tr_strcmp(argv[0], "kweb");
+    int direct = argc && !tr_strcmp(argv[0], "i3");
+    int desktop = argc && !tr_strcmp(argv[0], "tde");
+    desk.tde = desktop || (!web && argc == 2 && !tr_strcmp(argv[1], "--tde"));
+    desk.i3 = desk.tde || direct || (!web && argc == 2 && !tr_strcmp(argv[1], "--i3"));
     desk.fd = tr_open("/dev/fb0", 2, 0);
     if (desk.fd < 0)
         report("kwm: open /dev/fb0 failed\n");
@@ -95,7 +100,11 @@ void tr_linux_start(int argc, char **argv, char **envp)
     }
     if (!desk.width)
         rc = 1;
-    else if (argc == 2 && !tr_strcmp(argv[1], "--check")) {
+    else if (desktop && argc > 1)
+        report("usage: tde\n");
+    else if (direct && argc > 1)
+        report("usage: i3\n");
+    else if (!web && argc == 2 && !tr_strcmp(argv[1], "--check")) {
         rc = probe(desk.fd);
         if (rc)
             report("kwm: framebuffer check failed\n");
@@ -103,12 +112,14 @@ void tr_linux_start(int argc, char **argv, char **envp)
             report(desk.width == 324 ? "fb0: 324x216" : "fb0: 486x324");
             report(", 27 colors, pixel readback and bounds verified\n");
         }
-    } else if (argc > 1) {
-        report("usage: kwm [--check]\n");
+    } else if (web && argc > 2) {
+        report("usage: kweb [path or URL]\n");
+    } else if (!web && !desk.i3 && argc > 1) {
+        report("usage: kwm [--check|--i3|--tde]\n");
     } else if (info.attached != 1) {
         report("kwm: no display attached, start with make boot-kwm\n");
     } else {
-        rc = kwm_run(envp);
+        rc = kwm_run(envp, web ? (argc == 2 ? argv[1] : WEB_HOME) : 0);
         if (rc)
             report("kwm: display or console I/O failed\n");
     }

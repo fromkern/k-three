@@ -33,12 +33,31 @@ class DisplayBoundary(unittest.TestCase):
 
     def test_keys(self):
         for sym, char, code in [('F2', 'Return', b'\r'), ('F3', 'Tab', b'\t'),
-                                ('F4', 'f', b'f'), ('F5', 'r', b'r'), ('F6', 'q', b'q')]:
+                                ('F4', 'f', b'f'), ('F5', 'r', b'r'), ('F6', 'q', b'q'),
+                                ('F12', '6', b'6')]:
             self.assertEqual(lcd.keysym(sym, '', False), b'\x1b' + code)
             self.assertEqual(lcd.keysym(char, char if len(char) == 1 else '', True),
                              b'\x1b' + code)
         self.assertEqual(lcd.keysym('q', 'q', False), b'q')
         self.assertEqual(lcd.keysym('BackSpace', '', False), b'\x7f')
+
+    def test_modifier_transport(self):
+        for sym, char, shift, packet in [
+                ('Down', '', False, b'\x1b!B'), ('Left', '', True, b'\x1b^D'),
+                ('semicolon', ';', False, b'\x1b!;'), ('colon', ':', True, b'\x1b^;'),
+                ('J', 'J', True, b'\x1b^j'), ('Return', '', False, b'\x1b!\r'),
+                ('space', ' ', True, b'\x1b^ '), ('parenright', ')', True, b'\x1b^0'),
+                ('exclam', '!', True, b'\x1b^1'), ('6', '6', False, b'\x1b!6'),
+                ('Shift_L', '', False, b''), ('F12', '', False, b'\x1b6')]:
+            self.assertEqual(lcd.modified_key(sym, char, shift), packet)
+
+    def test_shifted_x11_digit_row(self):
+        for keys in ("!'^+%&/()=", "!@#$%^&*()"):
+            for code, (symbol, digit) in enumerate(zip(keys, "1234567890"), 10):
+                self.assertEqual(lcd.modified_key(symbol, symbol, True, code),
+                                 b'\x1b^' + digit.encode())
+        self.assertEqual(lcd.modified_key('plus', '+', True, 21), b'\x1b^+')
+        self.assertEqual(lcd.modified_key('3', '3', False, 12), b'\x1b!3')
 
     def test_wide(self):
         frame = bytes([26]) * (486 * 324)

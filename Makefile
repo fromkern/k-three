@@ -412,6 +412,22 @@ $(BUILD)/math_probe: tests/math_probe.c $(LIB) core/ternary.h
 $(BUILD)/math_probe_debug: tests/math_probe.c $(BUILD)/ternary_debug.o core/ternary.h
 	$(CC) $(STD) $(WARNFLAGS) $(DEBUG_FLAGS) $(CPPFLAGS) $(INCLUDES) $< $(BUILD)/ternary_debug.o -o $@
 
+KWM_TREE_SRC := tests/linux/kwm_tree_stress.c linux/user/kwm.c linux/user/kwm_tree.c \
+                linux/user/kwm_storage.c trinitas/klibc/src/string.c
+KWM_TREE_FLAGS := -ffunction-sections -fdata-sections -Wl,--gc-sections \
+                  -Ilinux/user -Ilinux/arch/k3/include/uapi -Itrinitas/klibc/include
+.PHONY: kwm-tree-test kwm-tree-debug
+kwm-tree-test: | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(CPPFLAGS) $(CFLAGS) $(KWM_TREE_FLAGS) $(KWM_TREE_SRC) -o $(BUILD)/kwm_tree_test
+	$(BUILD)/kwm_tree_test
+
+kwm-tree-debug: | $(BUILD)
+	$(CC) $(STD) $(WARNFLAGS) $(CPPFLAGS) $(DEBUG_FLAGS) $(KWM_TREE_FLAGS) $(KWM_TREE_SRC) -o $(BUILD)/kwm_tree_debug
+	$(ASAN_ENV) $(BUILD)/kwm_tree_debug
+
+test: kwm-tree-test
+debug: kwm-tree-debug
+
 linux-tools-test:
 	python3 tests/test_linux_tools.py
 	python3 tests/test_t27_initramfs.py
@@ -579,8 +595,8 @@ boot-kwm: VMLINUX_WORK ?= $(if $(wildcard $(BUILD)/kwm-linux/out/vmlinux.k3b),$(
 boot-kwm: $(BUILD)/k3vm
 	@test -f "$(VMLINUX_WORK)/out/kwm.map.json" && test -f "$(VMLINUX_WORK)/out/vmlinux.k3b" || { \
 		echo 'Build first with linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 "$(BUILD)/kwm-linux"' >&2; exit 1; }
-	@echo 'Type kwm at ksh$$ to open the desktop. Ctrl-] stops K3VM.'
-	python3 tools/k3display.py $(if $(filter 1,$(KWM_WIDE)),--wide) $(if $(and $(wildcard $(VMLINUX_WORK)/out/ksh.map.json),$(SERVICES_DISK)),--disk "$(SERVICES_DISK)") "$(VMLINUX_WORK)/out/vmlinux.k3b"
+	@echo 'Type tde, i3, kwm or kweb at ksh$$ to open the desktop. Ctrl-] stops K3VM.'
+	python3 -B tools/k3display.py $(if $(filter 1,$(KNET_NAT)),--net) $(if $(filter 1,$(KWM_WIDE)),--wide) $(if $(and $(wildcard $(VMLINUX_WORK)/out/ksh.map.json),$(SERVICES_DISK)),--disk "$(SERVICES_DISK)") "$(VMLINUX_WORK)/out/vmlinux.k3b"
 
 TRINITAS_WORK ?= $(BUILD)/linux-trinitas
 boot-trinitas: $(BUILD)/k3vm

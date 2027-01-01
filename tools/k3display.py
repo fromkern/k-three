@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: EUPL-1.2
 """Linux terminal and pixel sink for K3VM. Guest code owns all rendering."""
 import argparse
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import signal
@@ -31,7 +32,7 @@ def keysym(sym, char, alt):
     shortcuts = {'F2': b'\x1b\r', 'F3': b'\x1b\t', 'F4': b'\x1bf',
                  'F5': b'\x1br', 'F6': b'\x1bq'}
     shortcuts.update({'F1': b'\x1b1', 'F7': b'\x1b2', 'F8': b'\x1b3',
-                      'F9': b'\x1b4', 'F10': b'\x1b5', 'F11': b'\x1bz',
+                      'F9': b'\x1b4', 'F10': b'\x1b5', 'F11': b'\x1bz', 'F12': b'\x1b6',
                       'Up': b'\x1b[A', 'Down': b'\x1b[B', 'Right': b'\x1b[C',
                       'Left': b'\x1b[D', 'Prior': b'\x1b[5~', 'Next': b'\x1b[6~',
                       'Home': b'\x1b[H', 'End': b'\x1b[F', 'Delete': b'\x1b[3~'})
@@ -40,9 +41,35 @@ def keysym(sym, char, alt):
     special = {'Return': b'\r', 'KP_Enter': b'\r', 'Tab': b'\t',
                'BackSpace': b'\x7f', 'Escape': b'\x1b\x1b'}
     key = special.get(sym, char.encode('ascii', 'ignore'))
-    if alt and len(key) == 1 and key.lower() in b'qfrz12345+-=jk\r\t':
+    if alt and len(key) == 1 and key.lower() in b'qfrz123456+-=jk\r\t':
         return b'\x1b' + key.lower()
     return key
+
+
+def modified_key(sym, char, shift, x11_code=None):
+    """Preserve modifier state on the UART. The guest assigns actions."""
+    arrows = {'Up': 'A', 'Down': 'B', 'Right': 'C', 'Left': 'D'}
+    digits = ('parenright', 'exclam', 'at', 'numbersign', 'dollar', 'percent',
+              'asciicircum', 'ampersand', 'asterisk', 'parenleft')
+    if sym in arrows:
+        key = arrows[sym].encode()
+    elif shift and x11_code is not None and 10 <= x11_code <= 19:
+        # X11 evdev AE01..AE10. Shifted punctuation varies by layout
+        # (e.g. ^ is Shift+3 on Turkish Q and Shift+6 on US keyboards).
+        key = b'1234567890'[x11_code-10:x11_code-9]
+    elif shift and sym in digits:
+        key = str(digits.index(sym)).encode()
+    elif sym in ('colon', 'semicolon'):
+        key = b';'
+    elif sym == 'space':
+        key = b' '
+    elif len(sym) == 1 and sym.isascii() and sym.isalnum():
+        key = sym.lower().encode()
+    else:
+        key = keysym(sym, char, False)
+        if len(key) != 1:
+            return key
+    return (b'\x1b^' if shift else b'\x1b!') + key
 
 
 def button(x, y, scale, release, size=(WIDTH, HEIGHT)):
@@ -65,7 +92,11 @@ class Display:
         root.resizable(False, False)
         root.withdraw()
         root.bind('<KeyPress>', lambda e: send(keysym(e.keysym, e.char, False)))
-        root.bind('<Alt-KeyPress>', lambda e: send(keysym(e.keysym, e.char, True)))
+        x11 = root.tk.call('tk', 'windowingsystem') == 'x11'
+        for modifier in ('Alt', 'Mod4'):
+            root.bind(f'<{modifier}-KeyPress>', lambda e: send(modified_key(e.keysym, e.char, False)))
+            root.bind(f'<{modifier}-Shift-KeyPress>', lambda e: send(
+                modified_key(e.keysym, e.char, True, e.keycode if x11 else None)))
         self.screen.bind('<Button-1>', lambda e: send(button(e.x, e.y, scale, False, size)))
         self.screen.bind('<ButtonRelease-1>', lambda e: send(button(e.x, e.y, scale, True, size)))
         self.screen.bind('<Button-4>', lambda e: send(b'\x1b[5~'))
@@ -92,6 +123,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
+    parser.add_argument('--net', action='store_true', help='attach KNet user-mode NAT and optional K3Crypto')
     parser.add_argument('--disk', type=Path, help='attach the persistent T27 guest disk')
     parser.add_argument('--wide', action='store_true', help='select the 486x324 scanout')
     parser.add_argument('--scale', type=int, choices=range(1, 7))
@@ -109,7 +141,10 @@ def main():
         command.append('--framebuffer-wide')
     if args.disk:
         command.extend(['--disk', str(args.disk)])
-    command.append(str(args.image))
+    network = nullcontext(([], ()))
+    if args.net:
+        from k3net import devices
+        network = devices()
     saved = termios.tcgetattr(0)
     errors = []
     quitting = False
@@ -132,7 +167,9 @@ def main():
     try:
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGHUP, stop)
-        with subprocess.Popen(command, stdin=subprocess.PIPE, bufsize=0, pass_fds=(sink,)) as guest:
+        with network as (options, fds), subprocess.Popen(
+                [*command, *options, str(args.image)], stdin=subprocess.PIPE,
+                bufsize=0, pass_fds=(sink, *fds)) as guest:
             os.close(sink)
             sink = -1
             try:

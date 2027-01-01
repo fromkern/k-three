@@ -49,6 +49,7 @@ def build(work, services=False):
     build_dir = work/'user'
     profile = tr_tool('build_linux', build_dir)
     tr_tool('rootfs', build_dir).create(0)
+    shutil.copytree(ROOT/'linux/user/web', build_dir/'rootfs/web')
     # The Linux console has its own process model. Apply its integration
     # changes to private inputs, leaving the standalone ksh build intact.
     shell = build_dir / 'shell'
@@ -124,6 +125,7 @@ def build(work, services=False):
               'klibc/src/string.c', 'klibc/src/linux.c', 'klibc/src/stat.c')]
     inputs.extend([objects['kutils/src/system.c'], fetch])
     for unit in ('kwm_main', 'kwm_shell', 'kwm_info', 'kwm_files', 'kwm_calc',
+                 'kweb_html', 'kweb', 'kwm_tree', 'kwm_i3', 'tde', 'tde_art',
                  'kwm_draw', 'kwm', 'kwm_storage'):
         inputs.append(compile_user(ROOT/'linux/user'/(unit+'.c'), build_dir/(unit+'.k3o'),
                                    align=unit == 'kwm_storage'))
