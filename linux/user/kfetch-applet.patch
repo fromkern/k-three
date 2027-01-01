@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: EUPL-1.2
+--- a/kfetch.c
++++ b/kfetch.c
+@@ -200,5 +200,3 @@
+-    field(&out, plain, TUX_ROW_6, "Shell   ");
+-    ku_add(&out, "ksh (PID ");
++    field(&out, plain, TUX_ROW_6, "PID     ");
+     ku_number(&out, pid);
+-    ku_add(&out, ")");
+     field(&out, plain, TUX_ROW_7, "Terminal");

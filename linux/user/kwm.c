@@ -1,222 +1,38 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 #include "kwm.h"
-#include "kwm_font.h"
 
-#define BLACK 0
-#define NAVY 1
-#define SEA 4
-#define MINT 17
-#define WHITE 26
-#define GRAY 13
-#define CYAN 8
-#define GOLD 24
-#define PEACH 22
-
-static void flush(void)
+int bound(int n, int lo, int hi)
 {
-    if (desk.batch.count && !desk.failed &&
-        tr_syscall(__NR_ioctl, desk.fd, K3FB_RECTS, (long)&desk.batch))
-        desk.failed = 1;
-    desk.batch.count = 0;
+    return n < lo ? lo : n > hi ? hi : n;
 }
 
-static void rect(int x, int y, int width, int height, int color)
+static void geometry(void)
 {
-    struct k3fb_rect *r = &desk.batch.rects[desk.batch.count++];
-    r->x = x;
-    r->y = y;
-    r->width = width;
-    r->height = height;
-    r->color = color;
-    if (desk.batch.count == K3FB_MAX_RECTS)
-        flush();
-}
-
-static void present(void)
-{
-    flush();
-    if (!desk.failed && tr_syscall(__NR_ioctl, desk.fd, K3FB_PRESENT, 0))
-        desk.failed = 1;
-}
-
-static void glyph(int x, int y, int c, int color)
-{
-    int col;
-    if (c < 32 || c > 126)
-        c = '?';
-    for (col = 0; col < 5; col++) {
-        int bits = kwm_glyphs[c - 32][col];
-        int row = 0;
-        while (bits) {
-            int begin;
-            while (bits % 3 == 0) {
-                row++;
-                bits /= 3;
-            }
-            begin = row;
-            while (bits % 3 == 1) {
-                row++;
-                bits /= 3;
-            }
-            rect(x + col, y + begin, 1, row - begin, color);
-        }
-    }
-}
-
-static void text(int x, int y, const char *s, int ink, int limit)
-{
-    while (*s && limit-- > 0) {
-        if (*s != ' ')
-            glyph(x, y, *s, ink);
-        s++;
-        x += 6;
-    }
-}
-
-static void number(int x, int y, long value, int ink, int limit)
-{
-    char buf[27];
-    if (tr_format_long(value, buf, sizeof(buf)) >= 0)
-        text(x, y, buf, ink, limit);
-}
-
-static void clock_pair(int x, int n)
-{
-    glyph(x, 5, '0' + n / 10, WHITE);
-    glyph(x + 6, 5, '0' + n % 10, WHITE);
-}
-
-static void panel(void)
-{
-    struct tr_sysinfo sys;
-    struct k3_hwprobe_v1 cpu;
-    int ok = !tr_sysinfo(&sys);
-    int hw = !tr_hwprobe(&cpu);
-    int i;
-    rect(0, 0, 324, 17, BLACK);
-    rect(0, 16, 324, 1, CYAN);
-    for (i = 0; i < 3; i++)
-        rect(6 + 4*i, 8 - 2*i, 3, 4 + 2*i, i == 0 ? PEACH : i == 1 ? GOLD : CYAN);
-    text(23, 5, "KWM", WHITE, 3);
-    text(53, 5, desk.floating ? "FLOAT" : "TILE", MINT, 5);
-    if (hw) {
-        text(101, 5, "CPU T", GRAY, 5);
-        number(131, 5, cpu.word_trits, WHITE, 3);
-    }
-    if (ok && sys.totalram) {
-        int used = 100 - (sys.freeram * 100 / sys.totalram);
-        text(158, 5, "RAM", GRAY, 3);
-        rect(182, 6, 37, 5, SEA);
-        if (used >= 3)
-            rect(182, 6, used * 37 / 100, 5, GOLD);
-        number(225, 5, used, WHITE, 3);
-        glyph(244, 5, '%', GRAY);
-        clock_pair(270, sys.uptime / 3600 % 100);
-        glyph(282, 5, ':', GRAY);
-        clock_pair(288, sys.uptime / 60 % 60);
-        glyph(300, 5, ':', GRAY);
-        clock_pair(306, sys.uptime % 60);
-    }
-    rect(0, 201, 324, 15, BLACK);
-    text(6, 205, "ALT", GOLD, 3);
-    text(32, 205, "ENTER New   TAB Focus   F Layout   Q Close", WHITE, 48);
-    if (desk.count == 1 && !desk.floating) {
-        struct tr_utsname name;
-        rect(217, 26, 101, 169, BLACK);
-        rect(215, 24, 101, 169, NAVY);
-        rect(215, 24, 101, 15, MINT);
-        text(223, 28, "SYSTEM", BLACK, 6);
-        if (!tr_uname(&name)) {
-            text(223, 50, name.sysname, WHITE, 14);
-            text(223, 61, name.release, CYAN, 14);
-        }
-        if (hw) {
-            text(223, 79, "PAGE CELLS", GRAY, 10);
-            number(223, 90, cpu.page_cells, WHITE, 10);
-        }
-        if (ok) {
-            text(223, 108, "TASKS", GRAY, 5);
-            number(223, 119, sys.procs, WHITE, 10);
-        }
-        text(223, 137, "RGB / 27", GRAY, 8);
-        for (i = 0; i < 27; i++)
-            rect(223 + (i % 9)*9, 150 + (i / 9)*10, 8, 9, i);
-    }
-}
-
-static void prompt(struct terminal_window *t, int active)
-{
-    int x = t->x + 7, y = t->y + t->h - 14;
-    int width = (t->w - 14)/6 - 3;
-    int start = t->length > width ? t->length - width : 0;
-    rect(x, y, t->w - 14, 8, BLACK);
-    glyph(x, y, '$', CYAN);
-    text(x + 12, y, t->input + start, WHITE, width);
-    if (active)
-        rect(x + 12 + (t->length - start)*6, y, 5, 8, GOLD);
-}
-
-static void window(int id)
-{
-    struct terminal_window *t = &desk.term[id];
-    int active = id == desk.focus;
-    int x = t->x, y = t->y, w = t->w, h = t->h;
-    int color = active ? CYAN : GRAY;
-    int i, offset = 0, cols = (w - 14) / 6;
-    if (!t->visible)
-        return;
-    rect(x + 2, y + 2, w, h, BLACK);
-    rect(x, y, w, h, color);
-    rect(x + 1, y + 15, w - 2, h - 16, BLACK);
-    text(x + 6, y + 4, id ? "02" : "01", BLACK, 2);
-    text(x + 25, y + 4, t->path, BLACK, (w - 46) / 6);
-    glyph(x + w - 12, y + 4, 'x', BLACK);
-    prompt(t, active);
-    /* Wrap the original history again after a tile change. */
-    for (i = 1; i < LINES && offset < (h - 36)/9; i++) {
-        char *line = t->lines[(t->row + LINES - i) % LINES];
-        int len = tr_strlen(line);
-        int begin = len ? (len - 1) / cols * cols : 0;
-        while (begin >= 0 && offset < (h - 36)/9) {
-            int ink = line[0] == '$' ? MINT : WHITE;
-            text(x + 7, y + h - 25 - offset*9, line + begin, ink, cols);
-            offset++;
-            begin -= cols;
-        }
-    }
-}
-
-static void redraw(void)
-{
-    int i;
-    rect(0, 0, 324, 216, SEA);
-    for (i = 0; i < 2; i++) {
-        struct terminal_window *t = &desk.term[i];
-        if (!desk.floating) {
-            t->x = desk.count == 1 || !i ? 7 : 165;
+    int screen = desk.width - 15;
+    int left = bound(desk.split, MIN_W, screen - 7 - MIN_W);
+    desk.split = left;
+    for (int id = 0; id < 2; id++) {
+        View *t = &desk.term[id];
+        if (!t->visible)
+            continue;
+        if (desk.floating && !desk.zoom) {
+            t->x = t->fx;
+            t->y = t->fy;
+            t->w = t->fw;
+            t->h = t->fh;
+        } else {
+            t->x = 7;
             t->y = 24;
-            t->w = desk.count == 1 ? 201 : 151;
-            t->h = 169;
-        }
-    }
-    panel();
-    window(1 - desk.focus);
-    window(desk.focus);
-    present();
-}
-
-static void layout(int floating)
-{
-    int i;
-    desk.floating = floating;
-    desk.pressed = 0;
-    if (floating) {
-        for (i = 0; i < 2; i++) {
-            struct terminal_window *t = &desk.term[i];
-            t->x = 13 + i * 78;
-            t->y = 29 + i * 28;
-            t->w = 216;
-            t->h = 132;
+            t->h = desk.height - 47;
+            if (desk.zoom)
+                t->w = screen;
+            else if (desk.count == 1)
+                t->w = screen - 7 - rail_width();
+            else {
+                t->w = id ? screen - 7 - left : left;
+                if (id)
+                    t->x += left + 7;
+            }
         }
     }
 }
@@ -224,28 +40,55 @@ static void layout(int floating)
 static void open_window(void)
 {
     int id = desk.term[0].visible ? 1 : 0;
-    struct terminal_window *t = &desk.term[id];
+    View *t = &desk.term[id];
     if (desk.count == 2)
         return;
     tr_memset((char *)t, 0, sizeof(*t));
+    t->log = id ? log_b : log_a;
+    t->files = id ? &files_b : &files_a;
+    tr_memset((char *)t->files, 0, sizeof(*t->files));
     if (desk.count)
         tr_strcpy_checked(t->path, sizeof(t->path), desk.term[desk.focus].path);
     else if (tr_getcwd(t->path, sizeof(t->path)) < 0)
         tr_strcpy_checked(t->path, sizeof(t->path), "/");
     t->visible = 1;
+    t->app = TERMINAL;
+    t->fx = 13 + id * (desk.width == 324 ? 78 : 110);
+    t->fy = 29 + id * 28;
+    t->fw = desk.width * 2 / 3;
+    t->fh = desk.height - 80;
+    t->busy = -1;
     desk.focus = id;
     desk.count++;
-    kwm_print(t, "K-THREE / terminal\nType help for commands.\n");
-    if (desk.floating)
-        layout(1);
+    desk.zoom = 0;
+    t->welcome = 1;
 }
 
 static void close_window(void)
 {
     desk.term[desk.focus].visible = 0;
     desk.focus = 1 - desk.focus;
-    desk.pressed = 0;
+    desk.pressed = desk.zoom = 0;
     desk.count--;
+}
+
+static void choose(int app)
+{
+    View *t = &desk.term[desk.focus];
+    t->app = app;
+    if (app == FILES)
+        browser_open(t);
+}
+
+static void resize(View *t, int dx, int dy)
+{
+    if (desk.zoom)
+        return;
+    if (desk.floating) {
+        t->fw = bound(t->fw + dx, MIN_W, desk.width - 2 - t->fx);
+        t->fh = bound(t->fh + dy, MIN_H, desk.height - 17 - t->fy);
+    } else if (desk.count == 2)
+        desk.split += desk.focus ? -dx : dx;
 }
 
 static int key(void)
@@ -258,113 +101,272 @@ static int key(void)
     return n == 1 ? c : -1;
 }
 
+/* Never alter the inherited console flags. Poll a separate open file
+ * while the monitor has focus and sleep between attempts. T27 Linux
+ * timespec stores two seconds limbs and a nanosecond cell. */
+#define REFRESH (-11)
+static int event(void)
+{
+    long start, now, n;
+    long delay[3] = { 0, 0, 1000000 };
+    char c;
+    if (!desk.live || desk.pressed)
+        return key();
+    start = tr_syscall(__NR_k3_uptime, 0, 0, 0);
+    while (start >= 0) {
+        n = tr_syscall(__NR_read, desk.live, (long)&c, 1);
+        if (n == 1)
+            return c;
+        if (n != -11 && n != -4)
+            return -1;
+        now = tr_syscall(__NR_k3_uptime, 0, 0, 0);
+        if (now < start)
+            break;
+        if (now - start >= 40)
+            return REFRESH;
+        n = tr_syscall(__NR_nanosleep, (long)delay, 0, 0);
+        if (n && n != -4)
+            break;
+    }
+    tr_close_input(0, desk.live);
+    desk.live = 0;
+    return key();
+}
+
 static int coordinate(void)
 {
-    int i, n = 0;
-    for (i = 0; i < 3; i++) {
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
         int c = key();
         if (c < '0' || c > '9')
             return -1;
-        n = 10*n + c - '0';
+        n = n * 10 + c - '0';
     }
     return n;
 }
 
-static int close_hit(struct terminal_window *t, int x, int y)
+#define CLOSE 1
+#define MOVE 2
+#define RESIZE 3
+#define DIVIDER 4
+#define ZOOM 5
+#define BACK 6
+#define LAUNCH 100
+#define BUTTON 200
+#define FILE_ROW 400
+
+static int hit(View *t, int x, int y)
 {
-    return x >= t->x + t->w - 17 && x < t->x + t->w &&
-           y >= t->y && y < t->y + 15;
+    int dx = x - t->x, dy = y - t->y;
+    if (dx < 0 || dy < 0 || dx >= t->w || dy >= t->h)
+        return 0;
+    if (dy < 15) {
+        if (dx >= t->w - 17)
+            return CLOSE;
+        if (dx >= t->w - 32)
+            return ZOOM;
+        return desk.floating && !desk.zoom ? MOVE : 0;
+    }
+    if (desk.floating && !desk.zoom && dx >= t->w - 11 && dy >= t->h - 11)
+        return RESIZE;
+    if (t->app == CALC) {
+        int k = calc_hit(t, x, y);
+        if (k)
+            return BUTTON + k;
+    } else if (t->app == FILES) {
+        if (dy < 31 && dx < 22)
+            return BACK;
+        if (!t->files->reading && dy >= 32 && (dy - 32)/13 < t->files->count)
+            return FILE_ROW + (dy - 32)/13;
+    }
+    return 0;
+}
+
+static int launcher(int x, int y)
+{
+    if (y >= 2 && y < 15 && x >= 46 && x < 251)
+        return LAUNCH + 1 + (x - 46) / 41;
+    return 0;
 }
 
 static void mouse(int release)
 {
-    int x = coordinate(), y = coordinate(), i;
+    int x = coordinate(), y = coordinate();
     int pressed = desk.pressed;
+    View *t = &desk.term[desk.focus];
     desk.pressed = 0;
-    if (x < 0 || x >= 324 || y < 0 || y >= 216)
+    if (x < 0 || x >= desk.width || y < 0 || y >= desk.height)
         return;
     if (release) {
-        struct terminal_window *t = &desk.term[desk.focus];
-        /* Consume the entire click before returning the UART to ksh. */
-        if (pressed == -1 && close_hit(t, x, y))
-            close_window();
-        else if (pressed == 1) {
-            int nx = x - desk.grab_x;
-            int ny = y - desk.grab_y;
-            t->x = nx < 0 ? 0 : nx > 322 - t->w ? 322 - t->w : nx;
-            t->y = ny < 17 ? 17 : ny > 199 - t->h ? 199 - t->h : ny;
+        if (!pressed)
+            return;
+        if (pressed == MOVE) {
+            t->fx = bound(x - desk.grab_x, 0, desk.width - 2 - t->fw);
+            t->fy = bound(y - desk.grab_y, 17, desk.height - 17 - t->fh);
+        } else if (pressed == RESIZE)
+            resize(t, x - desk.grab_x, y - desk.grab_y);
+        else if (pressed == DIVIDER)
+            desk.split += x - desk.grab_x;
+        else if (pressed == launcher(x, y))
+            choose(pressed - LAUNCH);
+        else if (pressed == hit(t, x, y)) {
+            if (pressed == CLOSE)
+                close_window();
+            else if (pressed == ZOOM)
+                desk.zoom = !desk.zoom;
+            else if (pressed == BACK)
+                browser_key(t, LEFT);
+            else if (pressed >= FILE_ROW) {
+                t->files->selected = pressed - FILE_ROW;
+                browser_key(t, RIGHT);
+            } else if (pressed >= BUTTON)
+                calc_key(t, pressed - BUTTON);
         }
         return;
     }
-    for (i = 0; i < 2; i++) {
+    desk.pressed = launcher(x, y);
+    if (desk.pressed)
+        return;
+    desk.grab_x = x;
+    desk.grab_y = y;
+    if (!desk.zoom && !desk.floating && desk.count == 2 &&
+        x >= 7 + desk.split && x < 14 + desk.split && y >= 24 && y < desk.height - 23) {
+        desk.pressed = DIVIDER;
+        return;
+    }
+    for (int i = 0; i < (desk.zoom ? 1 : 2); i++) {
         int id = i ? 1 - desk.focus : desk.focus;
-        struct terminal_window *t = &desk.term[id];
+        t = &desk.term[id];
         if (t->visible && x >= t->x && x < t->x + t->w &&
             y >= t->y && y < t->y + t->h) {
             desk.focus = id;
-            if (y < t->y + 15) {
-                if (close_hit(t, x, y))
-                    desk.pressed = -1;
-                else if (desk.floating) {
-                    desk.pressed = 1;
-                    desk.grab_x = x - t->x;
-                    desk.grab_y = y - t->y;
-                }
+            desk.pressed = hit(t, x, y);
+            if (desk.pressed == MOVE) {
+                desk.grab_x -= t->x;
+                desk.grab_y -= t->y;
             }
             break;
         }
     }
 }
 
+static int escape_key(void)
+{
+    int c = key();
+    if (c == 'A') return UP;
+    if (c == 'B') return DOWN;
+    if (c == 'C') return RIGHT;
+    if (c == 'D') return LEFT;
+    if (c == 'H') return HOME;
+    if (c == 'F') return END;
+    if ((c == '3' || c == '5' || c == '6') && key() == '~')
+        return c == '3' ? DEL : c == '5' ? PAGE_UP : PAGE_DOWN;
+    return 0;
+}
+
+static void shortcut(View *t, int c)
+{
+    if (c != 'R')
+        desk.pressed = 0;
+    if (c == 'q')
+        close_window();
+    else if (c == 'f') {
+        desk.floating = !desk.floating;
+        desk.zoom = 0;
+    } else if (c == 'z')
+        desk.zoom = !desk.zoom;
+    else if (c == '\r' || c == '\n')
+        open_window();
+    else if (c == '\t' && desk.count == 2)
+        desk.focus = 1 - desk.focus;
+    else if (c == 'M' || c == 'R')
+        mouse(c == 'R');
+    else if (c >= '1' && c <= '5')
+        choose(c - '0');
+    else if (c == '-' || c == '+' || c == '=')
+        resize(t, c == '-' ? -12 : 12, 0);
+    else if (c == 'j' || c == 'k')
+        resize(t, 0, c == 'j' ? -9 : 9);
+    else if (c == 'r' && t->app == FILES)
+        browser_open(t);
+}
+
+static void update(void)
+{
+    View *t = &desk.term[desk.focus];
+    geometry();
+    if (t->app == MONITOR) {
+        if (!desk.live) {
+            int fd = tr_open("/dev/console", TR_O_NONBLOCK, 0);
+            if (fd > 0)
+                desk.live = fd;
+        }
+        refresh_activity(t);
+    } else if (desk.live) {
+        tr_close_input(0, desk.live);
+        desk.live = 0;
+    }
+    redraw();
+}
+
 int kwm_run(char **envp)
 {
+    desk.hardware = !tr_hwprobe(&desk.cpu);
+    desk.kernel = !tr_uname(&desk.uts);
+    desk.split = (desk.width - 22) / 2;
     open_window();
-    redraw();
+    update();
     while (desk.count && !desk.failed) {
-        struct terminal_window *t = &desk.term[desk.focus];
-        int c = key();
-        if (c < 0)
+        View *t = &desk.term[desk.focus];
+        int c = event();
+        if (c == -1)
             break;
         if (c == 27) {
             c = key();
-            if (c != 'R')
-                desk.pressed = 0;
-            if (c == 'q')
-                close_window();
-            else if (c == 'f')
-                layout(!desk.floating);
-            else if (c == '\r' || c == '\n')
-                open_window();
-            else if (c == '\t' && desk.count == 2)
-                desk.focus = 1 - desk.focus;
-            else if (c == 'M' || c == 'R')
-                mouse(c == 'R');
-            else if (c != 'r')
-                continue;
-        } else if (c == '\r' || c == '\n') {
-            if (!tr_strcmp(t->input, "exit"))
-                close_window();
-            else
-                kwm_command(t, envp);
-            t->length = 0;
-            t->input[0] = 0;
-        } else {
-            if ((c == 8 || c == 127) && t->length)
-                t->length--;
-            else if (c >= 32 && c <= 126 && t->length < INPUT - 1)
-                t->input[t->length++] = c;
-            else
-                continue;
-            t->input[t->length] = 0;
-            prompt(t, 1);
-            present();
-            continue;
+            if (c == '[')
+                c = escape_key();
+            else if (c != 27) {
+                shortcut(t, c);
+                c = REFRESH;
+            }
+        }
+        if (c != REFRESH) {
+            desk.pressed = 0;
+            if (t->app == TERMINAL) {
+                if (c == '\r' || c == '\n') {
+                    if (!tr_strcmp(t->input, "exit"))
+                        close_window();
+                    else
+                        kwm_command(t, envp);
+                    t->length = t->cursor = 0;
+                    t->input[0] = 0;
+                } else {
+                    int scroll = t->scroll;
+                    edit(t, c);
+                    if (!scroll && !t->scroll) {
+                        prompt(t, 1);
+                        present();
+                        continue;
+                    }
+                }
+            } else if (t->app == CALC)
+                calc_key(t, c);
+            else if (t->app == FILES)
+                browser_key(t, c);
+            else if (t->app == MONITOR) {
+                int step = c == UP ? -1 : c == DOWN ? 1 : c == PAGE_UP ? -process_rows(t) :
+                           c == PAGE_DOWN ? process_rows(t) : 0;
+                int max = t->sample.total - process_rows(t);
+                t->process_top = c == HOME || max <= 0 ? 0 : bound(t->process_top + step, 0, max);
+            }
         }
         if (desk.count)
-            redraw();
+            update();
     }
+    if (desk.live)
+        tr_close_input(0, desk.live);
     if (!desk.failed) {
-        rect(0, 0, 324, 216, BLACK);
+        rect(0, 0, desk.width, desk.height, BLACK);
         present();
     }
     return desk.failed;

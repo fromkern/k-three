@@ -2,6 +2,8 @@
 #include "kutils_app.h"
 #include "ku_system.h"
 #include "trlinux.h"
+#include "ksh_storage.h"
+#include "kfetch.h"
 
 extern struct ku_workspace kbox_workspace;
 #ifdef K3_SERVICES
@@ -43,6 +45,27 @@ static int command(int argc, char **argv, char **envp)
         }
         ku_add(&out, "\n");
         return ku_flush(&platform.io, &out);
+    }
+    if (!tr_strcmp(argv[0], "kfetch")) {
+        const char *term = 0;
+        for (int i = 0; envp && envp[i]; i++)
+            if (!tr_strncmp(envp[i], "TERM=", 5))
+                term = envp[i] + 5;
+        return kfetch_run(&platform.io, argc, argv, term, 1);
+    }
+    if (!tr_strcmp(argv[0], "ls") || !tr_strcmp(argv[0], "mkdir") ||
+        !tr_strcmp(argv[0], "touch") || !tr_strcmp(argv[0], "rm") ||
+        !tr_strcmp(argv[0], "mv") || !tr_strcmp(argv[0], "cp")) {
+        struct ksh_command cmd;
+        if (argc > KSH_ARGS)
+            return 2;
+        cmd.argc = argc;
+        for (int i = 0; i < argc; i++)
+            if (tr_strcpy_checked(cmd.args[i], KSH_WORD, argv[i]))
+                return 2;
+        if (tr_native_io(&terminal.raw))
+            return 125;
+        return !tr_strcmp(argv[0], "ls") ? ksh_ls(&cmd) : ksh_files(&cmd);
     }
     if (!tr_strcmp(argv[0], "uname"))
         return ku_uname(&platform.io, argc, argv);

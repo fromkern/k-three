@@ -85,6 +85,16 @@ def build(work, services=False):
     inputs = [objects[name] for name in ('klibc/src/start.s', 'klibc/src/io.c',
               'klibc/src/string.c', 'klibc/src/linux.c', 'kutils/src/app.c',
               'kutils/src/text.c', 'kutils/src/system.c')]
+    # Reuse ksh's actual filesystem applets and give the standalone kfetch
+    # process its own identity without changing the console's built-in.
+    inputs.extend(objects[name] for name in ('klibc/src/stat.c',
+                  'ksh/src/directory.c', 'ksh/src/files.c', 'ksh/src/listing.c'))
+    inputs.append(profile.compile_source('ksh/src/parser.c'))
+    shutil.copyfile(TR/'kfetch/src/linux.c', shell/'kfetch.c')
+    subprocess.run(['git', 'apply', '--whitespace=error', ROOT/'linux/user/kfetch-applet.patch'],
+                   cwd=shell, check=True, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(build_dir)))
+    fetch = compile_user(shell/'kfetch.c', shell/'kfetch.k3o')
+    inputs.append(fetch)
     inputs.append(compile_user(ROOT/'linux/user/kbox.c', build_dir/'kbox.k3o', *mode))
     if services:
         inputs.append(compile_user(TR/'kinit/linux/kstatd.c', build_dir/'kstatd.k3o'))
@@ -98,8 +108,10 @@ def build(work, services=False):
 
     # KWM runs as its own T27X process with a private RW segment.
     inputs = [objects[name] for name in ('klibc/src/start.s', 'klibc/src/io.c',
-              'klibc/src/string.c', 'klibc/src/linux.c')]
-    for unit in ('kwm_main', 'kwm_shell', 'kwm', 'kwm_storage'):
+              'klibc/src/string.c', 'klibc/src/linux.c', 'klibc/src/stat.c')]
+    inputs.extend([objects['kutils/src/system.c'], fetch])
+    for unit in ('kwm_main', 'kwm_shell', 'kwm_info', 'kwm_files', 'kwm_calc',
+                 'kwm_draw', 'kwm', 'kwm_storage'):
         inputs.append(compile_user(ROOT/'linux/user'/(unit+'.c'), build_dir/(unit+'.k3o'),
                                    align=unit == 'kwm_storage'))
     cells, entry, symbols = link(inputs, base, 'start')

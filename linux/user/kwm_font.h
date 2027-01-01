@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: EUPL-1.2 */
 /* Original 5 by 7 pixel font. Each column is a T27 cell with seven
  * base-three digits, starting at the top. A one draws foreground ink.
+ * Pack groups of three and two columns for the mask ioctl.
  * Write the columns vertically as decimal 0/1 strings for editing. */
 #ifndef KWM_FONT_H
 #define KWM_FONT_H
 #define COLUMN(n) (((n) / 1000000) + ((n) / 100000 % 10) * 3 + \
     ((n) / 10000 % 10) * 9 + ((n) / 1000 % 10) * 27 + \
     ((n) / 100 % 10) * 81 + ((n) / 10 % 10) * 243 + ((n) % 10) * 729)
-#define G(a,b,c,d,e) {COLUMN(a),COLUMN(b),COLUMN(c),COLUMN(d),COLUMN(e)}
-static const int kwm_glyphs[][5] = {
+#define G(a,b,c,d,e) {COLUMN(a)+2187L*COLUMN(b)+4782969L*COLUMN(c), COLUMN(d)+2187L*COLUMN(e)}
+static const long kwm_glyphs[][2] = {
     G(0,0,0,0,0), /* space */
     G(0,0,1111101,0,0),
     G(0,1100000,0,1100000,0),

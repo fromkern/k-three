@@ -3,27 +3,110 @@
 #define KWM_H
 #include <asm/k3_fb.h>
 #include <asm/k3_process.h>
+#include <asm/k3_activity.h>
 #include "trklibc.h"
 #include "trlinux.h"
 
-#define COLS 50
-#define LINES 17
+#define BLACK 0
+#define NAVY 1
+#define SEA 4
+#define MINT 17
+#define WHITE 26
+#define GRAY 13
+#define CYAN 8
+#define GOLD 24
+#define PEACH 22
+#define ICE 14
+
 #define INPUT 96
-struct terminal_window {
-    int visible, x, y, w, h;
-    int row, column, length;
-    char lines[LINES][COLS + 1];
-    char input[INPUT];
-    char path[256];
+#define HISTORY 9
+#define SCROLL 6561
+#define FILE_ROWS 12
+#define PREVIEW 1458
+#define TERMINAL 1
+#define MONITOR 2
+#define FILES 3
+#define CALC 4
+#define ABOUT 5
+#define MIN_W 140
+#define MIN_H 136
+
+struct browser {
+    char path[256], names[FILE_ROWS][256], preview[PREVIEW + 1];
+    int types[FILE_ROWS];
+    int first, count, more, selected, reading, scroll, truncated;
+    const char *error;
 };
+struct calculator {
+    long value, left;
+    int op, fresh, ternary, error;
+};
+struct terminal_window {
+    int visible, app, x, y, w, h;
+    int fx, fy, fw, fh;
+    char path[256], *log;
+    int head, used, scroll, length, cursor;
+    char input[INPUT], draft[INPUT], history[HISTORY][INPUT];
+    int saved, recall, next, welcome;
+    struct browser *files;
+    struct calculator calc;
+    int process_top, activity, busy, user;
+    struct k3_activity sample;
+};
+typedef struct terminal_window View;
 struct desktop {
-    int fd, failed, focus, floating, count;
+    int width, height, fd, failed, focus, floating, count, zoom, split;
     int pressed, grab_x, grab_y;
     struct k3fb_batch batch;
-    struct terminal_window term[2];
+    struct k3fb_stamps stamps;
+    View term[2];
+    struct tr_sysinfo sys;
+    struct k3_hwprobe_v1 cpu;
+    struct tr_utsname uts;
+    int memory, hardware, kernel;
+    int used_percent, live;
 };
 extern struct desktop desk;
-void kwm_command(struct terminal_window *term, char **envp);
-void kwm_print(struct terminal_window *term, const char *s);
+extern char log_a[SCROLL], log_b[SCROLL];
+extern struct browser files_a, files_b;
+
+int bound(int n, int lo, int hi);
+void rect(int x, int y, int w, int h, int color);
+void glyph(int x, int y, int c, int ink);
+void large(int x, int y, const char *s, int ink, int scale);
+void text(int x, int y, const char *s, int ink, int limit);
+void number(int x, int y, long value, int ink, int limit);
+void meter(int x, int y, int w, int value, int color);
+void uptime(int x, int y);
+void present(void);
+void redraw(void);
+int rail_width(void);
+void prompt(View *t, int active);
+void terminal_draw(View *t, int active);
+void kwm_command(View *t, char **envp);
+void kwm_print(View *t, const char *s);
+void edit(View *t, int key);
+void browser_open(View *t);
+void browser_key(View *t, int key);
+void browser_draw(View *t);
+void calc_draw(View *t);
+void calc_key(View *t, int key);
+int calc_hit(View *t, int x, int y);
+void refresh_activity(View *t);
+int process_rows(View *t);
+int percent(long part, long total);
+void monitor_draw(View *t);
+void about_draw(View *t);
 int kwm_run(char **envp);
+
+/* Negative codes are private to the guest's UART decoder. */
+#define UP (-2)
+#define DOWN (-3)
+#define LEFT (-4)
+#define RIGHT (-5)
+#define PAGE_UP (-6)
+#define PAGE_DOWN (-7)
+#define HOME (-8)
+#define END (-9)
+#define DEL (-10)
 #endif
