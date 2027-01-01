@@ -31,6 +31,27 @@ class DisplayBoundary(unittest.TestCase):
             with self.assertRaises(ValueError):
                 lcd.ppm(pixels)
 
+    def test_partial_upload(self):
+        width, height = 7, 5
+        base = bytearray(width * height)
+        self.assertEqual(lcd.changed_rows(None, base, width), (0, height))
+        self.assertEqual(lcd.changed_rows(bytes(base), base, width), (0, 0))
+        for start in range(height):
+            for end in range(start, height):
+                frame = base.copy()
+                frame[start*width] = 1
+                frame[(end+1)*width-1] = 26
+                top, bottom = lcd.changed_rows(base, frame, width)
+                self.assertEqual((top, bottom), (start, end+1))
+                band = frame[top*width:bottom*width]
+                pixels = lcd.ppm(band, (width, bottom-top)).split(b'\n', 3)[3]
+                self.assertEqual(pixels, b''.join(lcd.PALETTE[i] for i in band))
+        for bad in (bytes(3), bytes(7), b''):
+            with self.assertRaises(ValueError):
+                lcd.changed_rows(base, bad, width)
+        with self.assertRaises(ValueError):
+            lcd.ppm(bytearray([0, 255, 0]), (3, 1))
+
     def test_keys(self):
         for sym, char, code in [('F2', 'Return', b'\r'), ('F3', 'Tab', b'\t'),
                                 ('F4', 'f', b'f'), ('F5', 'r', b'r'), ('F6', 'q', b'q'),

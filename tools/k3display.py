@@ -15,6 +15,8 @@ FRAME = WIDTH * HEIGHT
 WIDE = (486, 324)
 LEVELS = (0, 128, 255)
 PALETTE = [bytes((r, g, b)) for r in LEVELS for g in LEVELS for b in LEVELS]
+VALID = bytes(range(len(PALETTE)))
+CHANNELS = tuple(bytes(color[i] for color in PALETTE).ljust(256, b'\0') for i in range(3))
 
 
 def default_scale(width, height, size=(WIDTH, HEIGHT)):
@@ -23,9 +25,28 @@ def default_scale(width, height, size=(WIDTH, HEIGHT)):
 
 
 def ppm(pixels, size=(WIDTH, HEIGHT)):
-    if len(pixels) != size[0] * size[1] or max(pixels) >= len(PALETTE):
+    if len(pixels) != size[0] * size[1] or pixels.translate(None, VALID):
         raise ValueError('invalid K3 framebuffer')
-    return (b'P6\n%d %d\n255\n' % size) + b''.join(PALETTE[i] for i in pixels)
+    rgb = bytearray(3 * len(pixels))
+    for i, table in enumerate(CHANNELS):
+        rgb[i::3] = pixels.translate(table)
+    return b'P6\n%d %d\n255\n' % size + rgb
+
+
+def changed_rows(previous, frame, width):
+    """Return the half-open scanline range that needs a new Tk upload."""
+    if width <= 0 or not frame or len(frame) % width or (
+            previous is not None and len(previous) != len(frame)):
+        raise ValueError('invalid scanline geometry')
+    if previous == frame:
+        return 0, 0
+    start, end = 0, len(frame)
+    if previous is not None:
+        while previous[start:start+width] == frame[start:start+width]:
+            start += width
+        while previous[end-width:end] == frame[end-width:end]:
+            end -= width
+    return start // width, end // width
 
 
 def keysym(sym, char, alt):
@@ -86,7 +107,9 @@ class Display:
         self.size = size
         self.length = size[0] * size[1]
         self.pending = bytearray()
-        self.screen = tk.Label(root, borderwidth=0, highlightthickness=0)
+        self.previous = None
+        self.image = tk.PhotoImage(master=root, width=size[0]*scale, height=size[1]*scale)
+        self.screen = tk.Label(root, image=self.image, borderwidth=0, highlightthickness=0)
         self.screen.pack()
         root.title('K-THREE / framebuffer 0')
         root.resizable(False, False)
@@ -108,10 +131,18 @@ class Display:
         while len(self.pending) >= self.length:
             frame = self.pending[:self.length]
             del self.pending[:self.length]
-            image = self.photo_image(master=self.root, data=ppm(frame, self.size), format='PPM').zoom(self.scale)
-            self.screen.configure(image=image)
-            self.image = image
-            if not any(frame):
+            width = self.size[0]
+            top, bottom = changed_rows(self.previous, frame, width)
+            if top == bottom:
+                continue
+            # Transport is still full-frame. Only upload the changed band
+            # into the stable scaled image. Tk never interprets guest UI.
+            data = ppm(frame[top*width:bottom*width], (width, bottom-top))
+            patch = self.photo_image(master=self.root, data=data, format='PPM')
+            self.root.tk.call(str(self.image), 'copy', str(patch),
+                              '-to', 0, top*self.scale, '-zoom', self.scale, self.scale)
+            self.previous = frame
+            if frame.count(0) == self.length:
                 self.root.withdraw()
             elif self.root.state() == 'withdrawn':
                 self.root.deiconify()
