@@ -223,6 +223,7 @@ def main():
     suite = parser.add_mutually_exclusive_group()
     suite.add_argument('--jobs', action='store_true', help='exercise kernel job control')
     suite.add_argument('--redirect', action='store_true', help='exercise file redirection')
+    suite.add_argument('--knet', action='store_true', help='exercise native IPv4 loopback')
     args = parser.parse_args()
     calls, challenge = CALLS, process_commands
     if args.jobs:
@@ -240,6 +241,10 @@ def main():
                           for n in ('vmlinux', 'init', 'kbox')]
     check_vmlinux(args, watch_points(kernel, init))
     names = process_symbols(out, kernel, calls)
+    if args.knet:
+        from linux_knet_probe import knet_commands, knet_symbols, raw_probe_disk, verify_knet
+        challenge = knet_commands
+        names.update(knet_symbols(out, init, box))
     entry = init['entry']
     returned = init['exports']['fn_tr_syscall'] + 1
     require(box['entry'] == entry and box['exports']['fn_tr_syscall']+1 == returned,
@@ -248,6 +253,8 @@ def main():
                '134217728', '-s', '4000000000']
     for pc in [*names.values(), entry, returned]:
         command.extend(['--trace-pc', str(pc)])
+    if args.knet:
+        command.extend(['--disk', str(raw_probe_disk(out.resolve().parent, args.output.resolve()))])
     command.append(str(args.image))
     def fingerprints():
         return {name: hashlib.sha256((out/name).read_bytes()).hexdigest()
@@ -272,7 +279,9 @@ def main():
     finally:
         os.close(master)
         os.close(slave)
-    if args.redirect:
+    if args.knet:
+        result['network_trace'] = verify_knet(trace, names, result['instructions'])
+    elif args.redirect:
         result['redirect_trace'] = verify_redirects(trace, names, entry, returned)
     elif args.jobs:
         result['job_trace'] = verify_jobs(trace, names, entry, returned)
@@ -282,6 +291,9 @@ def main():
     require(hashes == fingerprints(), 'inputs changed during execution')
     result['sha256'] = hashes
     (args.output/'execution.json').write_text(json.dumps(result, indent=2)+'\n')
+    if args.knet:
+        print('PASS: Trinitas ping, IPv4/ICMP loopback, raw packets and isolation')
+        return
     if args.redirect:
         print('PASS: ordered file redirects, append, stderr, exec and background pipes')
         return
