@@ -7,7 +7,7 @@
 #define KNET_ENETUNREACH 101
 #define KNET_O_RDWR 2
 
-static long parse_address(const char *p)
+long knet_parse_address(const char *p)
 {
     long address = 0;
     int i;
@@ -37,7 +37,7 @@ static void ping_request(int *ip, int n, long dst, int id, int seq)
 {
     int i;
     int *icmp = ip + KNET_IP_LEN;
-    knet_ipv4_header(ip, n, seq, KNET_LOCAL, dst);
+    knet_ipv4_header(ip, n, seq, dst / 16777216 == 127 ? KNET_LOCAL : KNET_HOST, dst);
     icmp[0] = KNET_ECHO_REQUEST;
     icmp[1] = 0;
     knet_put16(icmp + 2, 0);
@@ -56,10 +56,10 @@ static int ping_matches(const int *request, const int *reply, int n)
         if (reply[i] < 0 || reply[i] > 255)
             return 0;
     if (reply[0] != 69 || knet_get16(reply + 2) != n ||
-        knet_get16(reply + 6) != 16384 || !reply[8] || reply[9] != KNET_ICMP ||
+        (knet_get16(reply + 6) != 0 && knet_get16(reply + 6) != 16384) || !reply[8] || reply[9] != KNET_ICMP ||
         knet_checksum(reply, KNET_IP_LEN) ||
         knet_address(reply + 12) != knet_address(request + 16) ||
-        knet_address(reply + 16) != KNET_LOCAL ||
+        knet_address(reply + 16) != knet_address(request + 12) ||
         icmp[0] != KNET_ECHO_REPLY || icmp[1] ||
         knet_checksum(icmp, n - KNET_IP_LEN))
         return 0;
@@ -90,6 +90,10 @@ static int ping_session(const struct tr_io *io, long fd, long dst, int count,
         result = tr_syscall(__NR_write, fd, (long)request, n);
         if (result == -KNET_ENETUNREACH)
             return ping_error(io, "ping: network unreachable\n", 1);
+        if (result == -110)
+            return ping_error(io, "ping: echo timed out\n", 1);
+        if (result == -113)
+            return ping_error(io, "ping: ARP resolution failed\n", 1);
         if (result != n)
             return ping_error(io, "ping: KNet transmit failed\n", 1);
         sent++;
@@ -129,7 +133,7 @@ static int ping_session(const struct tr_io *io, long fd, long dst, int count,
     if (verbose) {
         if (tr_syscall(__NR_ioctl, fd, KNET_STATS, (long)&stats))
             return ping_error(io, "ping: KNet statistics unavailable\n", 1);
-        ku_add(&out, "lo tx=");
+        ku_add(&out, dst / 16777216 == 127 ? "lo tx=" : "eth0 tx=");
         ku_number(&out, stats.tx_packets);
         ku_add(&out, " rx=");
         ku_number(&out, stats.rx_packets);
@@ -163,7 +167,7 @@ int knet_ping(const struct tr_io *io, int argc, char **argv)
     }
     if (i != argc - 1)
         return ping_error(io, usage, 2);
-    dst = parse_address(argv[i]);
+    dst = knet_parse_address(argv[i]);
     if (dst < 0)
         return ping_error(io, usage, 2);
     fd = tr_open(KNET_DEVICE, KNET_O_RDWR, 0);

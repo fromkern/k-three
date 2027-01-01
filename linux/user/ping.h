@@ -3,4 +3,6 @@
 #define K3_PING_H
 #include "trklibc.h"
 int knet_ping(const struct tr_io *io, int argc, char **argv);
+long knet_parse_address(const char *p);
+int knet_dns(const struct tr_io *io, int argc, char **argv);
 #endif

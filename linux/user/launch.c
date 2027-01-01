@@ -20,6 +20,8 @@ int k3_launch(int argc, char **argv, char **envp,
     if (argc && kc_command(argv[0]))
         return kc_run(argc, argv, envp, &platform->io);
 #endif
+    if (argc && !tr_strcmp(argv[0], "dns"))
+        return knet_dns(&platform->io, argc, argv);
     if (argc && !tr_strcmp(argv[0], "ping"))
         return knet_ping(&platform->io, argc, argv);
     if (argc && !tr_strcmp(argv[0], "run")) {
