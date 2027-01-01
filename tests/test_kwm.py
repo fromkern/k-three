@@ -34,7 +34,8 @@ def check_output(image, token, left=14):
                 require(pixel == expected, f'terminal output mismatch for {token!r} at {pos}')
 
 
-def exercise(vm, master, frames, dest):
+def exercise(vm, master, frames, dest, wide=False, files=False):
+    pixels = 486*324 if wide else PIXELS
     deadline = time.monotonic() + 600
     uart = bytearray()
     buf = bytearray()
@@ -60,11 +61,11 @@ def exercise(vm, master, frames, dest):
         require(os.write(master, data) == len(data), 'short key write')
 
     def frame(name=None):
-        while len(buf) < PIXELS:
+        while len(buf) < pixels:
             receive()
-            require(len(buf) >= PIXELS or not uart.endswith(PROMPT), 'kwm exited before present')
-        image = bytes(buf[:PIXELS])
-        del buf[:PIXELS]
+            require(len(buf) >= pixels or not uart.endswith(PROMPT), 'kwm exited before present')
+        image = bytes(buf[:pixels])
+        del buf[:pixels]
         require(max(image) < 27, 'bad RGB index')
         if name:
             (dest/(name + '.rgb3')).write_bytes(image)
@@ -89,6 +90,12 @@ def exercise(vm, master, frames, dest):
     send(b'kwm\r')
     receive()
     first = frame('desktop')
+    if files:
+        from kwm_showcase import file_ops
+        return file_ops(vm, send, frame, run, receive, uart, shots)
+    if wide:
+        from kwm_showcase import showcase
+        return showcase(vm, first, send, frame, run, receive, uart, shots)
     require(set(first) == set(range(27)) and first[24 * WIDTH + 7] == 8,
             'missing palette or focused window')
     token = secrets.token_hex(3)
@@ -167,7 +174,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--wide', action='store_true', help='run the 486x324 application and layout suite')
+    parser.add_argument('--file-ops', action='store_true', help='exercise native filesystem commands in a wide RAM session')
     args = parser.parse_args()
+    if args.file_ops:
+        args.wide = True
     out, dest = args.out.resolve(), args.output.resolve()
     dest.mkdir(parents=True)
     args.vmlinux = out/'vmlinux'
@@ -178,6 +189,12 @@ def main():
     check_vmlinux(args, watch_points(kernel, init))
     names = ['start', 'fn_start_kernel', 'fn_k3fb_init', 'fn_k3fb_read', 'fn_k3fb_write',
              'fn_k3fb_ioctl', 'fn_k3fb_rects', 'fn_sys_execve', 'fn_release_task']
+    if args.wide:
+        names.extend(['fn_k3fb_stamps', 'fn_sys_getdents', 'fn_sys_statx'])
+        if args.file_ops:
+            names.extend(['fn_sys_mkdir', 'fn_sys_rename', 'fn_sys_unlink', 'fn_sys_utimensat'])
+        else:
+            names.append('fn_k3_sys_activity')
     pcs = {}
     for line in (out/'System.map').read_text().splitlines():
         addr, kind, name = line.split()
@@ -199,6 +216,8 @@ def main():
     saved = termios.tcgetattr(slave)
     command = [str(ROOT/'build/k3vm'), '--control', '--uart-terminal', '--memory-limit',
                '134217728', '-s', '4000000000', '--framebuffer-fd', str(sink)]
+    if args.wide:
+        command.append('--framebuffer-wide')
     for pc in pcs.values():
         command.extend(['--trace-pc', str(pc)])
     command.append(str(args.image))
@@ -209,7 +228,7 @@ def main():
                                   start_new_session=True, pass_fds=(sink,),
                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
                 try:
-                    result = exercise(vm, master, frames, dest)
+                    result = exercise(vm, master, frames, dest, args.wide, args.file_ops)
                 finally:
                     if vm.poll() is None:
                         vm.kill()
@@ -221,6 +240,9 @@ def main():
     require(hashes() == original, 'inputs changed during execution')
     result.update(sha256=original, trace_pcs=pcs)
     (dest/'execution.json').write_text(json.dumps(result, indent=2)+'\n')
+    if args.wide:
+        print('PASS: KWM applications on the wide guest framebuffer')
+        return
     print('PASS: T27 framebuffer, child command, tiling, focus, drag and shell return')
 
 
