@@ -11,45 +11,53 @@ import termios
 
 WIDTH, HEIGHT = 324, 216
 FRAME = WIDTH * HEIGHT
+WIDE = (486, 324)
 LEVELS = (0, 128, 255)
 PALETTE = [bytes((r, g, b)) for r in LEVELS for g in LEVELS for b in LEVELS]
 
 
-def default_scale(width, height):
+def default_scale(width, height, size=(WIDTH, HEIGHT)):
     # Leave space for the window frame and desktop panel.
-    return max(1, min(3, (width - 16) // WIDTH, (height - 64) // HEIGHT))
+    return max(1, min(3, (width - 16) // size[0], (height - 64) // size[1]))
 
 
-def ppm(pixels):
-    if len(pixels) != FRAME or max(pixels) >= len(PALETTE):
+def ppm(pixels, size=(WIDTH, HEIGHT)):
+    if len(pixels) != size[0] * size[1] or max(pixels) >= len(PALETTE):
         raise ValueError('invalid K3 framebuffer')
-    return b'P6\n324 216\n255\n' + b''.join(PALETTE[i] for i in pixels)
+    return (b'P6\n%d %d\n255\n' % size) + b''.join(PALETTE[i] for i in pixels)
 
 
 def keysym(sym, char, alt):
     shortcuts = {'F2': b'\x1b\r', 'F3': b'\x1b\t', 'F4': b'\x1bf',
                  'F5': b'\x1br', 'F6': b'\x1bq'}
+    shortcuts.update({'F1': b'\x1b1', 'F7': b'\x1b2', 'F8': b'\x1b3',
+                      'F9': b'\x1b4', 'F10': b'\x1b5', 'F11': b'\x1bz',
+                      'Up': b'\x1b[A', 'Down': b'\x1b[B', 'Right': b'\x1b[C',
+                      'Left': b'\x1b[D', 'Prior': b'\x1b[5~', 'Next': b'\x1b[6~',
+                      'Home': b'\x1b[H', 'End': b'\x1b[F', 'Delete': b'\x1b[3~'})
     if sym in shortcuts:
         return shortcuts[sym]
     special = {'Return': b'\r', 'KP_Enter': b'\r', 'Tab': b'\t',
-               'BackSpace': b'\x7f', 'Escape': b'\x1b'}
+               'BackSpace': b'\x7f', 'Escape': b'\x1b\x1b'}
     key = special.get(sym, char.encode('ascii', 'ignore'))
-    if alt and key.lower() in (b'q', b'f', b'r', b'\r', b'\t'):
+    if alt and len(key) == 1 and key.lower() in b'qfrz12345+-=jk\r\t':
         return b'\x1b' + key.lower()
     return key
 
 
-def button(x, y, scale, release):
-    x = max(0, min(WIDTH - 1, x // scale))
-    y = max(0, min(HEIGHT - 1, y // scale))
+def button(x, y, scale, release, size=(WIDTH, HEIGHT)):
+    x = max(0, min(size[0] - 1, x // scale))
+    y = max(0, min(size[1] - 1, y // scale))
     return (b'\x1bR' if release else b'\x1bM') + f'{x:03}{y:03}'.encode()
 
 
 class Display:
-    def __init__(self, root, scale, send):
+    def __init__(self, root, scale, send, size=(WIDTH, HEIGHT)):
         import tkinter as tk
         self.photo_image = tk.PhotoImage
         self.root, self.scale = root, scale
+        self.size = size
+        self.length = size[0] * size[1]
         self.pending = bytearray()
         self.screen = tk.Label(root, borderwidth=0, highlightthickness=0)
         self.screen.pack()
@@ -58,17 +66,20 @@ class Display:
         root.withdraw()
         root.bind('<KeyPress>', lambda e: send(keysym(e.keysym, e.char, False)))
         root.bind('<Alt-KeyPress>', lambda e: send(keysym(e.keysym, e.char, True)))
-        self.screen.bind('<Button-1>', lambda e: send(button(e.x, e.y, scale, False)))
-        self.screen.bind('<ButtonRelease-1>', lambda e: send(button(e.x, e.y, scale, True)))
+        self.screen.bind('<Button-1>', lambda e: send(button(e.x, e.y, scale, False, size)))
+        self.screen.bind('<ButtonRelease-1>', lambda e: send(button(e.x, e.y, scale, True, size)))
+        self.screen.bind('<Button-4>', lambda e: send(b'\x1b[5~'))
+        self.screen.bind('<Button-5>', lambda e: send(b'\x1b[6~'))
         root.protocol('WM_DELETE_WINDOW', lambda: send(b'\x1bq'))
 
     def feed(self, data):
         self.pending.extend(data)
-        while len(self.pending) >= FRAME:
-            frame = self.pending[:FRAME]
-            del self.pending[:FRAME]
-            self.image = self.photo_image(master=self.root, data=ppm(frame), format='PPM').zoom(self.scale)
-            self.screen.configure(image=self.image)
+        while len(self.pending) >= self.length:
+            frame = self.pending[:self.length]
+            del self.pending[:self.length]
+            image = self.photo_image(master=self.root, data=ppm(frame, self.size), format='PPM').zoom(self.scale)
+            self.screen.configure(image=image)
+            self.image = image
             if not any(frame):
                 self.root.withdraw()
             elif self.root.state() == 'withdrawn':
@@ -82,6 +93,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
     parser.add_argument('--disk', type=Path, help='attach the persistent T27 guest disk')
+    parser.add_argument('--wide', action='store_true', help='select the 486x324 scanout')
     parser.add_argument('--scale', type=int, choices=range(1, 7))
     args = parser.parse_args()
     if not os.isatty(0):
@@ -92,6 +104,9 @@ def main():
     frames, sink = os.pipe()
     command = [str(vm), '--no-syscalls', '--control', '--memory-limit', '134217728',
                '--framebuffer-fd', str(sink), '-s', '0']
+    size = WIDE if args.wide else (WIDTH, HEIGHT)
+    if args.wide:
+        command.append('--framebuffer-wide')
     if args.disk:
         command.extend(['--disk', str(args.disk)])
     command.append(str(args.image))
@@ -146,8 +161,8 @@ def main():
                             root.createfilehandler(uart, tk.WRITABLE, drain)
                         pending.extend(data)
 
-                scale = args.scale or default_scale(root.winfo_screenwidth(), root.winfo_screenheight())
-                display = Display(root, scale, send)
+                scale = args.scale or default_scale(root.winfo_screenwidth(), root.winfo_screenheight(), size)
+                display = Display(root, scale, send, size)
 
                 def receive_frame(fd, mask):
                     data = os.read(fd, 65536)

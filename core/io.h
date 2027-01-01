@@ -88,6 +88,8 @@
 /* Graphics controller. Each pixel is one native three-trit RGB index. */
 #define K3_FB_WIDTH             324
 #define K3_FB_HEIGHT            216
+#define K3_FB_WIDE_WIDTH        486
+#define K3_FB_WIDE_HEIGHT       324
 #define K3_FB_COLORS            27
 #define K3_FB_PIXELS            (K3_FB_WIDTH * K3_FB_HEIGHT)
 #define K3_MMIO_FB_WIDTH        6130
@@ -105,6 +107,8 @@
 
 /* Host display transport only. The frame is borrowed during this call. */
 typedef bool (*k3_frame_sink)(void *user, const uint8_t *pixels, size_t count);
+/* Select scanout geometry before boot. Also clears the controller. */
+void k3_io_set_wide_frame(bool wide);
 void k3_io_set_frame_sink(k3_frame_sink sink, void *user);
 
 #define K3_MMIO_MAX_DEVICES     16

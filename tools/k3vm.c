@@ -236,7 +236,7 @@ static bool send_frame(void *user, const uint8_t *pixels, size_t count)
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--stack ADDRESS] [--disk PATH] [--memory-limit BYTES] [-s max_steps] program.k3\n"
+            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--framebuffer-wide] [--stack ADDRESS] [--disk PATH] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
             "      --trace-pc N report fetches at address N (repeat for up to 1024 addresses)\n"
             "  -d, --dump       print registers after the program stops\n"
@@ -245,6 +245,7 @@ static void usage(const char *prog)
             "      --no-io      disable host syscalls and standard peripherals\n"
             "      --no-syscalls disable host syscalls and keep MMIO devices\n"
             "      --uart-terminal use unbuffered terminal input, no host syscalls (Ctrl-] stops VM)\n"
+            "      --framebuffer-wide select 486x324 instead of 324x216 at reset\n"
             "      --framebuffer-fd N send indexed frames to an inherited descriptor (N >= 3)\n"
             "      --disk PATH  create or open a persistent T27 disk image\n"
             "      --control    enable supervisor MMU/trap control device\n"
@@ -264,6 +265,7 @@ int main(int argc, char **argv)
     bool terminal = false;
     bool enable_control = false;
     int frame_fd = -1;
+    bool wide_frame = false;
     unsigned long long max_steps = 1000000;
     const char *path = NULL, *disk_path = NULL;
     static bt_word default_image[K3_IMAGE_MAX_WORDS];
@@ -307,6 +309,8 @@ int main(int argc, char **argv)
             char *end; const char *arg = argv[++i];
             stack_address = strtoull(arg, &end, 10);
             if (*arg == '-' || end == arg || *end || stack_address > K3_ADDRESS_MAX || !stack_address) return 1;
+        } else if (strcmp(argv[i], "--framebuffer-wide") == 0) {
+            wide_frame = true;
         } else if (strcmp(argv[i], "--framebuffer-fd") == 0 && i + 1 < argc) {
             char *end;
             const char *arg = argv[++i];
@@ -361,7 +365,7 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 1;
     }
-    if (frame_fd >= 0 && !enable_io) {
+    if ((frame_fd >= 0 || wide_frame) && !enable_io) {
         fprintf(stderr, "k3vm: framebuffer requires MMIO\n");
         return 1;
     }
@@ -388,6 +392,7 @@ int main(int argc, char **argv)
 
     if (enable_io) {
         k3_io_init();
+        if (wide_frame) k3_io_set_wide_frame(true);
         if (disk_path && !k3_io_disk_attach(disk_path)) {
             fprintf(stderr, "k3vm: disk unavailable, locked or invalid: %s\n", disk_path);
             if (large) free(words);

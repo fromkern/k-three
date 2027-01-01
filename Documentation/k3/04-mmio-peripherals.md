@@ -16,8 +16,8 @@ operations reject device ranges rather than bypassing device protection.
 | 6020..6025 | Disk sector/DMA/count/command/status/capacity |
 | 6026..6029 | Text display control, dimensions, GUI request stub |
 | 6030..6129 | 20-by-5 text VRAM |
-| 6130..6132 | Pixel width 324, height 216 and 27 colors, read only |
-| 6133 | Linear pixel cursor, 0 through 69984 |
+| 6130..6132 | Pixel width, height and 27 colors, read only |
+| 6133 | Linear pixel cursor, 0 through width × height |
 | 6134 | Pixel data, auto-increment on read or write |
 | 6135..6138 | Rectangle x, y, width and height, write only |
 | 6139 | Write a color to fill the rectangle |
@@ -26,15 +26,16 @@ operations reject device ranges rather than bypassing device protection.
 ## Graphics framebuffer
 
 The supervisor addresses one pixel per T27 access. Row zero is at the top.
-Color indices are `9R + 3G + B` with each channel in 0..2. All 69,984
-pixels start black. The cursor stops one past the last pixel. Further
+Color indices are `9R + 3G + B` with each channel in 0..2. Reset selects
+324×216 (69,984 pixels). Passing `--framebuffer-wide` to K3VM selects
+486×324 (157,464 pixels) before boot. All pixels start black. The cursor stops one past the last pixel. Further
 data accesses fault until repositioned. A fill requires positive extents
 fully inside the display and leaves the cursor unchanged. Invalid register
 accesses fault without drawing.
 
 K3VM's optional `--framebuffer-fd N` accepts an inherited writable descriptor
-at least 3. Each present sends one row-major frame of 69,984 octet-valued
-indices at this host boundary. Frame writes can block until the consumer
+at least 3. Each present sends one row-major frame of width × height
+octet-valued indices at this host boundary. Frame writes can block until the consumer
 reads them. The display receives no guest pointers or drawing commands.
 The text device and UART remain independent.
 

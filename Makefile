@@ -567,11 +567,12 @@ boot-vmlinux: $(BUILD)/k3vm
 		echo 'Build first with linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 "$(VMLINUX_WORK)"' >&2; exit 1; }
 	$(call run_linux_uart,$(VMLINUX_WORK)/out/vmlinux.k3b)
 
+KWM_WIDE ?= 0
 boot-kwm: $(BUILD)/k3vm
 	@test -f "$(VMLINUX_WORK)/out/kwm.map.json" && test -f "$(VMLINUX_WORK)/out/vmlinux.k3b" || { \
 		echo 'Build the KWM image with linux/scripts/build-trinitas.sh --vmlinux first.' >&2; exit 1; }
 	@echo 'Type kwm at ksh$$ to open the desktop. Ctrl-] stops K3VM.'
-	python3 tools/k3display.py $(if $(and $(wildcard $(VMLINUX_WORK)/out/ksh.map.json),$(SERVICES_DISK)),--disk "$(SERVICES_DISK)") "$(VMLINUX_WORK)/out/vmlinux.k3b"
+	python3 tools/k3display.py $(if $(filter 1,$(KWM_WIDE)),--wide) $(if $(and $(wildcard $(VMLINUX_WORK)/out/ksh.map.json),$(SERVICES_DISK)),--disk "$(SERVICES_DISK)") "$(VMLINUX_WORK)/out/vmlinux.k3b"
 
 TRINITAS_WORK ?= $(BUILD)/linux-trinitas
 boot-trinitas: $(BUILD)/k3vm

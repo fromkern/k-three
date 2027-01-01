@@ -40,6 +40,17 @@ class DisplayBoundary(unittest.TestCase):
         self.assertEqual(lcd.keysym('q', 'q', False), b'q')
         self.assertEqual(lcd.keysym('BackSpace', '', False), b'\x7f')
 
+    def test_wide(self):
+        frame = bytes([26]) * (486 * 324)
+        self.assertEqual(lcd.ppm(frame, lcd.WIDE), b'P6\n486 324\n255\n' + b'\xff' * (3*len(frame)))
+        self.assertEqual(lcd.button(971, 647, 2, True, lcd.WIDE), b'\x1bR485323')
+        self.assertEqual(lcd.default_scale(1366, 768, lcd.WIDE), 2)
+        with self.assertRaises(ValueError):
+            lcd.ppm(frame)
+        for key, seq in [('Up', '[A'), ('Next', '[6~'), ('Escape', '\x1b'),
+                         ('F8', '3'), ('F11', 'z'), ('Delete', '[3~')]:
+            self.assertEqual(lcd.keysym(key, '', False), b'\x1b' + seq.encode())
+
     def test_pointer(self):
         self.assertEqual(lcd.button(-1, -12, 3, False), b'\x1bM000000')
         self.assertEqual(lcd.button(305, 307, 3, False), b'\x1bM101102')

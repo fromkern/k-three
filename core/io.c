@@ -375,12 +375,20 @@ static bool standard_peripheral_write(k3_vm *vm, k3_addr address, const bt_word 
 /* Indexed device RAM is separate from CPU memory and the text console.
  * A completed transfer leaves the cursor one past the last pixel. */
 static struct {
-    uint8_t pixels[K3_FB_PIXELS];
+    uint8_t pixels[K3_FB_WIDE_WIDTH * K3_FB_WIDE_HEIGHT];
+    size_t stride, rows;
     size_t cursor, x, y, width, height;
     int status;
     k3_frame_sink sink;
     void *user;
 } fb;
+
+void k3_io_set_wide_frame(bool wide)
+{
+    memset(&fb, 0, sizeof(fb));
+    fb.stride = wide ? K3_FB_WIDE_WIDTH : K3_FB_WIDTH;
+    fb.rows = wide ? K3_FB_WIDE_HEIGHT : K3_FB_HEIGHT;
+}
 
 void k3_io_set_frame_sink(k3_frame_sink sink, void *user)
 {
@@ -393,12 +401,12 @@ static bool fb_read(k3_addr reg, bt_word *out)
 {
     int64_t value;
     switch (reg) {
-    case K3_MMIO_FB_WIDTH: value = K3_FB_WIDTH; break;
-    case K3_MMIO_FB_HEIGHT: value = K3_FB_HEIGHT; break;
+    case K3_MMIO_FB_WIDTH: value = (int64_t)fb.stride; break;
+    case K3_MMIO_FB_HEIGHT: value = (int64_t)fb.rows; break;
     case K3_MMIO_FB_COLORS: value = K3_FB_COLORS; break;
     case K3_MMIO_FB_CURSOR: value = (int64_t)fb.cursor; break;
     case K3_MMIO_FB_PIXEL:
-        if (fb.cursor >= K3_FB_PIXELS) return false;
+        if (fb.cursor >= (fb.stride * fb.rows)) return false;
         value = fb.pixels[fb.cursor++];
         break;
     case K3_MMIO_FB_PRESENT: value = fb.status; break;
@@ -410,42 +418,42 @@ static bool fb_read(k3_addr reg, bt_word *out)
 static bool fb_write(k3_addr reg, const bt_word *word)
 {
     int64_t value;
-    if (!bt_word_to_i64(word, &value) || value < 0 || value > K3_FB_PIXELS)
+    if (!bt_word_to_i64(word, &value) || value < 0 || value > (int64_t)(fb.stride * fb.rows))
         return false;
     size_t n = (size_t)value;
     switch (reg) {
     case K3_MMIO_FB_CURSOR: fb.cursor = n; break;
     case K3_MMIO_FB_PIXEL:
-        if (n >= K3_FB_COLORS || fb.cursor >= K3_FB_PIXELS) return false;
+        if (n >= K3_FB_COLORS || fb.cursor >= (fb.stride * fb.rows)) return false;
         fb.pixels[fb.cursor++] = (uint8_t)n;
         break;
     case K3_MMIO_FB_X:
-        if (n >= K3_FB_WIDTH) return false;
+        if (n >= fb.stride) return false;
         fb.x = n;
         break;
     case K3_MMIO_FB_Y:
-        if (n >= K3_FB_HEIGHT) return false;
+        if (n >= fb.rows) return false;
         fb.y = n;
         break;
     case K3_MMIO_FB_W:
-        if (!n || n > K3_FB_WIDTH) return false;
+        if (!n || n > fb.stride) return false;
         fb.width = n;
         break;
     case K3_MMIO_FB_H:
-        if (!n || n > K3_FB_HEIGHT) return false;
+        if (!n || n > fb.rows) return false;
         fb.height = n;
         break;
     case K3_MMIO_FB_FILL:
         if (n >= K3_FB_COLORS || !fb.width || !fb.height ||
-            fb.width > K3_FB_WIDTH - fb.x || fb.height > K3_FB_HEIGHT - fb.y)
+            fb.width > fb.stride - fb.x || fb.height > fb.rows - fb.y)
             return false;
         for (size_t row = fb.y; row < fb.y + fb.height; ++row)
-            memset(fb.pixels + row * K3_FB_WIDTH + fb.x, (int)n, fb.width);
+            memset(fb.pixels + row * fb.stride + fb.x, (int)n, fb.width);
         break;
     case K3_MMIO_FB_PRESENT:
         if (n != 1) return false;
         if (fb.sink)
-            fb.status = fb.sink(fb.user, fb.pixels, sizeof(fb.pixels)) ? 1 : -1;
+            fb.status = fb.sink(fb.user, fb.pixels, fb.stride * fb.rows) ? 1 : -1;
         break;
     default: return false;
     }
@@ -454,7 +462,7 @@ static bool fb_write(k3_addr reg, const bt_word *word)
 
 void k3_io_init(void)
 {
-    memset(&fb, 0, sizeof(fb));
+    k3_io_set_wide_frame(false);
     s_device_count = 0;
     s_leds = 0;
     s_uart_ctrl = 0;

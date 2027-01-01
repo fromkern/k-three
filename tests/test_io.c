@@ -407,6 +407,16 @@ static bool verify_frame(void *opaque, const uint8_t *pixels, size_t count)
     return ++*calls == 1;
 }
 
+static bool verify_wide(void *opaque, const uint8_t *pixels, size_t count)
+{
+    int *calls = opaque;
+    CHECK(count == 486 * 324);
+    CHECK(pixels[count - 1] == 17 && pixels[count - 487] == 17);
+    CHECK(pixels[count - 2] == 0 && pixels[0] == 0);
+    ++*calls;
+    return true;
+}
+
 static void test_framebuffer(void)
 {
     k3_vm vm;
@@ -455,6 +465,21 @@ static void test_framebuffer(void)
     k3_io_reset();
     CHECK_EQ_I64(register_read(&vm, K3_MMIO_FB_PIXEL), 0);
     CHECK_EQ_I64(register_read(&vm, K3_MMIO_FB_PRESENT), 0);
+    k3_io_set_wide_frame(true);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_FB_WIDTH), 486);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_FB_HEIGHT), 324);
+    CHECK(register_write(&vm, K3_MMIO_FB_X, 485));
+    CHECK(register_write(&vm, K3_MMIO_FB_Y, 322));
+    CHECK(register_write(&vm, K3_MMIO_FB_W, 1));
+    CHECK(register_write(&vm, K3_MMIO_FB_H, 3));
+    CHECK(!register_write(&vm, K3_MMIO_FB_FILL, 17));
+    CHECK(register_write(&vm, K3_MMIO_FB_H, 2));
+    CHECK(register_write(&vm, K3_MMIO_FB_FILL, 17));
+    k3_io_set_frame_sink(verify_wide, &calls);
+    CHECK(register_write(&vm, K3_MMIO_FB_PRESENT, 1));
+    CHECK_EQ_I64(calls, 3);
+    k3_io_reset();
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_FB_WIDTH), 324);
     k3_vm_destroy(&vm);
 }
 
