@@ -4,6 +4,7 @@
 #include "trlinux.h"
 #include "ksh_storage.h"
 #include "kfetch.h"
+#include "ping.h"
 
 extern struct ku_workspace kbox_workspace;
 #ifdef K3_SERVICES
@@ -46,6 +47,8 @@ static int command(int argc, char **argv, char **envp)
         ku_add(&out, "\n");
         return ku_flush(&platform.io, &out);
     }
+    if (!tr_strcmp(argv[0], "ping"))
+        return knet_ping(&platform.io, argc, argv);
     if (!tr_strcmp(argv[0], "kfetch")) {
         const char *term = 0;
         for (int i = 0; envp && envp[i]; i++)

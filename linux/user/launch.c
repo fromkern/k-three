@@ -2,6 +2,7 @@
 #include "ksh_storage.h"
 #include "trlinux.h"
 #include "k3_jobs.h"
+#include "ping.h"
 #ifdef K3_SERVICES
 #include "kcontrol.h"
 #endif
@@ -19,6 +20,8 @@ int k3_launch(int argc, char **argv, char **envp,
     if (argc && kc_command(argv[0]))
         return kc_run(argc, argv, envp, &platform->io);
 #endif
+    if (argc && !tr_strcmp(argv[0], "ping"))
+        return knet_ping(&platform->io, argc, argv);
     if (argc && !tr_strcmp(argv[0], "run")) {
         if (argc < 2 || !argv[1][0]) {
             const char *usage = "usage: run APPLET|/path [args...]\n";

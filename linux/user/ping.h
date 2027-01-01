@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+#ifndef K3_PING_H
+#define K3_PING_H
+#include "trklibc.h"
+int knet_ping(const struct tr_io *io, int argc, char **argv);
+#endif

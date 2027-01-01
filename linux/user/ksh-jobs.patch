@@ -7,7 +7,7 @@
 +#include "k3_jobs.h"
  #include "trlinux.h"
  #include "kfetch.h"
-@@ -124,10 +125,15 @@
+@@ -124,10 +125,16 @@
  }
 
 -static int run_command(struct ksh_command *cmd)
@@ -19,6 +19,7 @@
      if (!tr_strcmp(name, "help"))
          return emit(1, "ksh: help pid cd pwd ls kfetch export unset NAME=value\n"
 +                       "jobs: run jobs fg bg kill sleep | & < > >> 2>\n"
++                       "network: ping [-v] [-c count] [-s size] IPv4\n"
 +#ifdef K3_SERVICES
 +                       "services: kctl journalctl krun kanalyze klog khostctl ktimectl\n"
 +#endif

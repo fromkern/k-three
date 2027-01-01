@@ -296,7 +296,7 @@ void kwm_command(struct terminal_window *term, char **envp)
     if (!tr_strcmp(args[0], "clear")) {
         term->head = term->used = 0;
     } else if (!tr_strcmp(args[0], "help")) {
-        kwm_print(term, "kfetch uname uptime free pid id\nls cd pwd echo cat head tail\ngrep wc mkdir touch rm cp mv\nclear exit   PgUp scroll\nUp/Down history   Alt+Z zoom\n");
+        kwm_print(term, "kfetch uname uptime free pid id ping\nls cd pwd echo cat head tail\ngrep wc mkdir touch rm cp mv\nclear exit   PgUp scroll\nUp/Down history   Alt+Z zoom\n");
     } else if (!tr_strcmp(args[0], "kfetch")) {
         struct tr_io io;
         if (tr_native_io(&io)) {
