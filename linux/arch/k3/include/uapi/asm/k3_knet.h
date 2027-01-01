@@ -13,11 +13,20 @@
 #define KNET_HOST 167772687L   /* 10.0.2.15/24 */
 #define KNET_ROUTER 167772674L /* 10.0.2.2 */
 #define KNET_ICMP 1
+#define KNET_TCP 6
 #define KNET_UDP 17
 #define KNET_ECHO_REQUEST 8
 #define KNET_ECHO_REPLY 0
 #define KNET_STATS 0x4b41
 #define KNET_FLOW 0x4b42
+
+/* A successful active open changes this file description to a stream.
+ * Address and port are native numbers, not packed sockaddr fields. */
+#define KNET_CONNECT 0x4b43
+struct knet_peer {
+    long address;
+    int port;
+};
 
 struct knet_flow {
     int id, port;
@@ -66,14 +75,19 @@ static inline int knet_checksum(const int *p, int length)
     return 65535 - sum;
 }
 
-/* IPv4 pseudo-header and UDP message, including the checksum on input. */
-static inline int knet_udp_checksum(const int *ip, int length)
+/* IPv4 pseudo-header and transport data, including the checksum on input. */
+static inline int knet_transport_checksum(const int *ip, int length)
 {
-    long sum = 65535 - knet_checksum(ip + 12, 8) + KNET_UDP + length;
+    long sum = 65535 - knet_checksum(ip + 12, 8) + ip[9] + length;
     sum += 65535 - knet_checksum(ip + KNET_IP_LEN, length);
     while (sum >= 65536)
         sum = sum / 65536 + sum % 65536;
     return 65535 - sum;
+}
+
+static inline int knet_udp_checksum(const int *ip, int length)
+{
+    return knet_transport_checksum(ip, length);
 }
 
 static inline void knet_ip_header(int *ip, int length, int id, long src, long dst, int protocol)

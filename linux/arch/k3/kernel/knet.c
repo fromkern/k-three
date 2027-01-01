@@ -8,11 +8,12 @@
 #include <linux/random.h>
 #include <linux/mutex.h>
 #include <linux/uaccess.h>
-#include "knet_eth.h"
+#include "knet_tcp.h"
 
 struct knet_endpoint {
     struct mutex lock;
     struct knet_stats stats;
+    struct knet_stream *stream;
     int pending;
     int packet[KNET_MTU];
 };
@@ -108,10 +109,15 @@ static ssize_t knet_write(struct file *file, const char __user *p, size_t n, lof
 {
     struct knet_endpoint *ep = file->private_data;
     int ret;
-    if (n < KNET_HEADERS || n > KNET_MTU)
-        return -EMSGSIZE;
     mutex_lock(&ep->lock);
-    if (ep->pending)
+    if (ep->stream) {
+        ret = knet_tcp_write(ep->stream, p, n);
+        mutex_unlock(&ep->lock);
+        return ret;
+    }
+    if (n < KNET_HEADERS || n > KNET_MTU)
+        ret = -EMSGSIZE;
+    else if (ep->pending)
         ret = -EAGAIN;
     else if (copy_from_user(ep->packet, p, n))
         ret = -EFAULT;
@@ -128,7 +134,9 @@ static ssize_t knet_read(struct file *file, char __user *p, size_t n, loff_t *po
     if (!n)
         return 0;
     mutex_lock(&ep->lock);
-    if (!ep->pending)
+    if (ep->stream)
+        ret = knet_tcp_read(ep->stream, p, n);
+    else if (!ep->pending)
         ret = -EAGAIN;
     else if (n < ep->pending)
         ret = -EMSGSIZE;
@@ -146,6 +154,23 @@ static long knet_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
     struct knet_endpoint *ep = file->private_data;
     int ret;
+    if (cmd == KNET_CONNECT) {
+        struct knet_peer peer;
+        if (!k3_fmode_has(&file->f_mode, FMODE_READ) ||
+            !k3_fmode_has(&file->f_mode, FMODE_WRITE))
+            return -EBADF;
+        if (copy_from_user(&peer, (void __user *)arg, sizeof(peer)))
+            return -EFAULT;
+        mutex_lock(&ep->lock);
+        if (ep->stream)
+            ret = -EISCONN;
+        else if (ep->pending)
+            ret = -EBUSY;
+        else
+            ret = knet_tcp_connect(&ep->stream, &ep->stats, &peer);
+        mutex_unlock(&ep->lock);
+        return ret;
+    }
     if (cmd == KNET_FLOW) {
         struct knet_flow flow;
         flow.id = k3_get_random_below(65536);
@@ -176,7 +201,10 @@ static int knet_open(struct inode *inode, struct file *file)
 
 static int knet_release(struct inode *inode, struct file *file)
 {
-    kfree(file->private_data);
+    struct knet_endpoint *ep = file->private_data;
+    if (ep->stream)
+        knet_tcp_close(ep->stream);
+    kfree(ep);
     return 0;
 }
 

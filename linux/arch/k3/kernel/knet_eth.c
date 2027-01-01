@@ -14,9 +14,10 @@
 #define MAC_LEN 6
 #define ARP_LEN 28
 static DEFINE_MUTEX(link_lock);
+static struct knet_link *owner;
 static const int mac[MAC_LEN] = { 2, 84, 39, 39, 0, 1 };
 static const int broadcast[MAC_LEN] = { 255, 255, 255, 255, 255, 255 };
-static int frame[ETH_LEN + KNET_MTU];
+static int frame[ETH_LEN + KNET_ETH_MTU];
 
 static int equal_cells(const int *a, const int *b, int n)
 {
@@ -105,7 +106,7 @@ static int knet_eth_receive(int start, int timeout)
         return -EIO;
     if (!n)
         return 0;
-    if (n < ETH_LEN || n > ETH_LEN + KNET_MTU) {
+    if (n < ETH_LEN || n > ETH_LEN + KNET_ETH_MTU) {
         k3_iowrite_word(0, REG(3));
         return 0;
     }
@@ -152,6 +153,12 @@ static int knet_validate(const int *ip, int n, int reply)
             return -EBADMSG;
         return 0;
     }
+    if (ip[9] == KNET_TCP) {
+        if (len < 20 || msg[12] / 16 < 5 || msg[12] / 16 * 4 > len ||
+            knet_transport_checksum(ip, len))
+            return -EBADMSG;
+        return 0;
+    }
     if (ip[9] != KNET_UDP)
         return -EPROTONOSUPPORT;
     if (!knet_get16(msg) || !knet_get16(msg + 2) || knet_get16(msg + 4) != len)
@@ -170,7 +177,8 @@ static int knet_eth_input(int *ip, int sent, int received)
     if (received < ETH_LEN + KNET_HEADERS || !equal_cells(frame, mac, MAC_LEN))
         return 0;
     n = knet_get16(reply + 2);
-    if (n < KNET_HEADERS || n > received - ETH_LEN || reply[9] != ip[9] ||
+    if (n < KNET_HEADERS || n > KNET_MTU || n > received - ETH_LEN ||
+        reply[9] != ip[9] ||
         knet_address(reply + 12) != knet_address(ip + 16) ||
         knet_address(reply + 16) != KNET_HOST || knet_validate(reply, n, 1))
         return 0;
@@ -222,14 +230,22 @@ static int knet_exchange_locked(int *ip, int length, struct knet_stats *stats)
     return -ETIMEDOUT;
 }
 
-int knet_eth_exchange(int *ip, int length, struct knet_stats *stats)
+static int route_invalid(long dst)
 {
-    long dst = knet_address(ip + 16);
-    int ret;
     if (k3_ioread_word(REG(0)) != 1 || dst < 16777216 || dst >= 3758096384L ||
         dst == KNET_HOST || (dst / 256 == KNET_HOST / 256 &&
-                             (! (dst % 256) || dst % 256 == 255)))
+                             (!(dst % 256) || dst % 256 == 255)))
+        return 1;
+    return 0;
+}
+
+int knet_eth_exchange(int *ip, int length, struct knet_stats *stats)
+{
+    int ret;
+    if (route_invalid(knet_address(ip + 16)))
         return -ENETUNREACH;
+    if (ip[9] == KNET_TCP)
+        return -EPROTONOSUPPORT;
     if (knet_address(ip + 12) != KNET_HOST)
         return -EADDRNOTAVAIL;
     ret = knet_validate(ip, length, 0);
@@ -237,7 +253,82 @@ int knet_eth_exchange(int *ip, int length, struct knet_stats *stats)
         return ret;
     if (mutex_lock_interruptible(&link_lock))
         return -EINTR;
-    ret = knet_exchange_locked(ip, length, stats);
+    ret = owner ? -EBUSY : knet_exchange_locked(ip, length, stats);
     mutex_unlock(&link_lock);
     return ret;
+}
+
+int knet_clock(void)
+{
+    return k3_ioread_word((const volatile void *)6004UL);
+}
+
+int knet_link_reserve(struct knet_link *link)
+{
+    int ret;
+    long dst = link->remote;
+    if (route_invalid(dst) || dst / 16777216 == 127)
+        return -ENETUNREACH;
+    if (mutex_lock_interruptible(&link_lock))
+        return -EINTR;
+    ret = owner ? -EBUSY : knet_resolve(dst / 256 == KNET_HOST / 256 ?
+                                       dst : KNET_ROUTER, link->mac);
+    if (!ret)
+        owner = link;
+    mutex_unlock(&link_lock);
+    return ret;
+}
+
+void knet_link_release(struct knet_link *link)
+{
+    mutex_lock(&link_lock);
+    if (owner == link)
+        owner = NULL;
+    mutex_unlock(&link_lock);
+}
+
+/* The owning file's mutex serializes callers. link_lock is never held
+ * over a userspace return or a TCP wait. */
+int knet_link_write(struct knet_link *link, const int *ip, int n)
+{
+    int ret;
+    if (owner != link || n < 40 || n > KNET_ETH_MTU)
+        return -EINVAL;
+    ret = knet_eth_send(link->mac, ETH_IP, ip, n);
+    if (!ret)
+        link->stats->tx_packets++;
+    return ret;
+}
+
+int knet_link_read(struct knet_link *link, int *ip, int start, int timeout)
+{
+    const int *payload = frame + ETH_LEN;
+    int i;
+    if (owner != link)
+        return -EINVAL;
+    for (i = 0; i < 531441; i++) {
+        int len, n = knet_eth_receive(start, timeout);
+        if (n < 0)
+            return n;
+        if (!n)
+            continue;
+        if (knet_get16(frame + 12) == ETH_ARP) {
+            int ret = knet_arp_input(n, 0, NULL);
+            if (ret < 0)
+                return ret;
+            continue;
+        }
+        if (n < ETH_LEN + 40 || knet_get16(frame + 12) != ETH_IP ||
+            !equal_cells(frame, mac, MAC_LEN) || payload[9] != KNET_TCP)
+            continue;
+        len = knet_get16(payload + 2);
+        if (len < 40 || len > n - ETH_LEN ||
+            knet_address(payload + 12) != link->remote ||
+            knet_address(payload + 16) != KNET_HOST || knet_validate(payload, len, 1))
+            continue;
+        copy_cells(ip, payload, len);
+        link->stats->rx_packets++;
+        return len;
+    }
+    return -ETIMEDOUT;
 }
