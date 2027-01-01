@@ -10,10 +10,18 @@
 #define KNET_ECHO_LEN 8
 #define KNET_HEADERS (KNET_IP_LEN + KNET_ECHO_LEN)
 #define KNET_LOCAL 2130706433L  /* 127.0.0.1 */
+#define KNET_HOST 167772687L   /* 10.0.2.15/24 */
+#define KNET_ROUTER 167772674L /* 10.0.2.2 */
 #define KNET_ICMP 1
+#define KNET_UDP 17
 #define KNET_ECHO_REQUEST 8
 #define KNET_ECHO_REPLY 0
 #define KNET_STATS 0x4b41
+#define KNET_FLOW 0x4b42
+
+struct knet_flow {
+    int id, port;
+};
 
 struct knet_stats {
     long tx_packets, rx_packets, echo_requests, echo_replies;
@@ -58,7 +66,17 @@ static inline int knet_checksum(const int *p, int length)
     return 65535 - sum;
 }
 
-static inline void knet_ipv4_header(int *ip, int length, int id, long src, long dst)
+/* IPv4 pseudo-header and UDP message, including the checksum on input. */
+static inline int knet_udp_checksum(const int *ip, int length)
+{
+    long sum = 65535 - knet_checksum(ip + 12, 8) + KNET_UDP + length;
+    sum += 65535 - knet_checksum(ip + KNET_IP_LEN, length);
+    while (sum >= 65536)
+        sum = sum / 65536 + sum % 65536;
+    return 65535 - sum;
+}
+
+static inline void knet_ip_header(int *ip, int length, int id, long src, long dst, int protocol)
 {
     ip[0] = 4 * 16 + 5;
     ip[1] = 0;
@@ -66,10 +84,15 @@ static inline void knet_ipv4_header(int *ip, int length, int id, long src, long 
     knet_put16(ip + 4, id);
     knet_put16(ip + 6, 16384); /* Don't fragment. */
     ip[8] = 64;
-    ip[9] = KNET_ICMP;
+    ip[9] = protocol;
     knet_put16(ip + 10, 0);
     knet_put_address(ip + 12, src);
     knet_put_address(ip + 16, dst);
     knet_put16(ip + 10, knet_checksum(ip, KNET_IP_LEN));
+}
+
+static inline void knet_ipv4_header(int *ip, int length, int id, long src, long dst)
+{
+    knet_ip_header(ip, length, id, src, dst, KNET_ICMP);
 }
 #endif

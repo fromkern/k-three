@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: EUPL-1.2
-/* KNet loopback for the T27 initramfs. Each open owns a single in-flight
+/* KNet endpoints for the T27 initramfs. Each open owns a single in-flight
  * datagram. The synchronous interface needs neither a worker nor IRQs. */
 #include <linux/init.h>
 #include <linux/fs.h>
 #include <linux/init_syscalls.h>
 #include <linux/slab.h>
+#include <linux/random.h>
 #include <linux/mutex.h>
 #include <linux/uaccess.h>
-#include <uapi/asm/k3_knet.h>
+#include "knet_eth.h"
 
 struct knet_endpoint {
     struct mutex lock;
@@ -83,6 +84,13 @@ static int knet_ipv4_output(struct knet_endpoint *ep, int n)
     for (i = 0; i < n; i++)
         if (ep->packet[i] < 0 || ep->packet[i] > 255)
             return -EINVAL;
+    if (knet_address(ep->packet + 16) / 16777216 != 127) {
+        int received = knet_eth_exchange(ep->packet, n, &ep->stats);
+        if (received < 0)
+            return received;
+        ep->pending = received;
+        return KNET_DELIVER;
+    }
     if (knet_address(ep->packet + 12) != KNET_LOCAL)
         return -EADDRNOTAVAIL;
 
@@ -138,6 +146,12 @@ static long knet_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
     struct knet_endpoint *ep = file->private_data;
     int ret;
+    if (cmd == KNET_FLOW) {
+        struct knet_flow flow;
+        flow.id = k3_get_random_below(65536);
+        flow.port = 49152 + k3_get_random_below(16384);
+        return copy_to_user((void __user *)arg, &flow, sizeof(flow)) ? -EFAULT : 0;
+    }
     if (cmd != KNET_STATS)
         return -ENOIOCTLCMD;
     mutex_lock(&ep->lock);
