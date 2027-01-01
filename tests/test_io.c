@@ -397,6 +397,86 @@ static int64_t register_read(k3_vm *vm, k3_addr address)
     return bt_word_value(&word);
 }
 
+struct net_fixture {
+    int size;
+    unsigned sent;
+};
+
+static bool collect_packet(void *user, const uint8_t *data, size_t n)
+{
+    struct net_fixture *fixture = user;
+    CHECK(n == K3_NET_FRAME_MAX);
+    CHECK(data[0] == 0 && data[255] == 255 && data[n-1] == (n-1) % 256);
+    fixture->sent++;
+    return fixture->sent == 1;
+}
+
+static int supply_packet(void *user, uint8_t *data, size_t capacity)
+{
+    struct net_fixture *fixture = user;
+    int n = fixture->size;
+    CHECK(capacity == K3_NET_FRAME_MAX);
+    fixture->size = 0;
+    for (int i = 0; i < n && (size_t)i < capacity; i++)
+        data[i] = (uint8_t)(255 - i % 256);
+    return n;
+}
+
+static void test_network(void)
+{
+    struct net_fixture fixture = {0};
+    k3_vm vm;
+    bt_word value;
+    k3_io_init();
+    k3_vm_init(&vm, NULL);
+    k3_io_attach(&vm);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_LINK), 0);
+    CHECK(!register_write(&vm, K3_MMIO_NET_TX_DATA, 0));
+    CHECK(!k3_io_register_device(K3_MMIO_NET_RX_DATA, 1, custom_dev_read, custom_dev_write, NULL));
+    k3_io_set_network(collect_packet, supply_packet, &fixture);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_LINK), 1);
+    CHECK(!register_write(&vm, K3_MMIO_NET_TX_DATA, 256));
+    CHECK(!register_write(&vm, K3_MMIO_NET_TX_DATA, -1));
+    CHECK(!register_write(&vm, K3_MMIO_NET_TX, K3_WORD_MAX));
+    CHECK(register_write(&vm, K3_MMIO_NET_TX_DATA, 1));
+    CHECK(!register_write(&vm, K3_MMIO_NET_TX, 1));
+    CHECK(register_write(&vm, K3_MMIO_NET_TX, 0));
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < K3_NET_FRAME_MAX; i++)
+            CHECK(register_write(&vm, K3_MMIO_NET_TX_DATA, i % 256));
+        CHECK(!register_write(&vm, K3_MMIO_NET_TX_DATA, 1));
+        CHECK(!register_write(&vm, K3_MMIO_NET_TX, 14));
+        CHECK(register_write(&vm, K3_MMIO_NET_TX, K3_NET_FRAME_MAX));
+        CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_TX), pass ? -1 : 1);
+    }
+    CHECK(fixture.sent == 2);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX), 0);
+    CHECK(!k3_vm_read(&vm, K3_MMIO_NET_RX_DATA, K3_MEM_R, &value));
+    fixture.size = K3_NET_FRAME_MAX + 1;
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX), -1);
+    fixture.size = 13;
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX), -1);
+    fixture.size = K3_NET_FRAME_MAX;
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX), K3_NET_FRAME_MAX);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX_DATA), 255);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX), K3_NET_FRAME_MAX-1);
+    CHECK(!register_write(&vm, K3_MMIO_NET_RX, 1));
+    CHECK(register_write(&vm, K3_MMIO_NET_RX, 0));
+    fixture.size = 14;
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX), 14);
+    for (int i = 0; i < 14; i++)
+        CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX_DATA), 255-i);
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_RX), 0);
+    CHECK(!k3_vm_read(&vm, K3_MMIO_NET_LINK, K3_MEM_X, &value));
+    vm.mode = K3_MODE_USER;
+    CHECK(!k3_vm_read(&vm, K3_MMIO_NET_LINK, K3_MEM_R, &value));
+    CHECK(!register_write(&vm, K3_MMIO_NET_TX_DATA, 44));
+    vm.mode = K3_MODE_KERNEL;
+    k3_io_reset();
+    CHECK_EQ_I64(register_read(&vm, K3_MMIO_NET_LINK), 0);
+    k3_vm_destroy(&vm);
+}
+
 static bool verify_frame(void *opaque, const uint8_t *pixels, size_t count)
 {
     int *calls = opaque;
@@ -884,6 +964,7 @@ int main(void)
     test_custom_device();
     test_hardware_interrupts();
     test_instruction_timer();
+    test_network();
     test_framebuffer();
     test_disk_controller();
     test_disk_persistence();

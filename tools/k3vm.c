@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "disasm.h"
@@ -163,6 +164,31 @@ static void trace_instruction(const k3_vm *vm)
             vm->asid, vm->mode == K3_MODE_USER ? "user" : "kernel");
 }
 
+/* The peer transports exactly one Ethernet frame per datagram. It is
+ * selected explicitly by the caller, never discovered on a host network. */
+static bool net_send(void *user, const uint8_t *data, size_t count)
+{
+    return send(*(int *)user, data, count, MSG_DONTWAIT | MSG_NOSIGNAL) == (ssize_t)count;
+}
+
+static int net_receive(void *user, uint8_t *data, size_t capacity)
+{
+    ssize_t n = recv(*(int *)user, data, capacity, MSG_DONTWAIT | MSG_TRUNC);
+    if (n < 0)
+        return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? 0 : -1;
+    return n > 0 && n <= (ssize_t)capacity ? (int)n : -1;
+}
+
+static bool net_socket(int fd)
+{
+    struct sockaddr_storage peer;
+    int type;
+    socklen_t n = sizeof(type), length = sizeof(peer);
+    return getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &n) == 0 &&
+           type == SOCK_DGRAM && getpeername(fd, (struct sockaddr *)&peer, &length) == 0 &&
+           peer.ss_family == AF_UNIX;
+}
+
 static volatile sig_atomic_t terminal_signal;
 
 static void interrupt_terminal(int signum)
@@ -236,7 +262,7 @@ static bool send_frame(void *user, const uint8_t *pixels, size_t count)
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--framebuffer-wide] [--stack ADDRESS] [--disk PATH] [--memory-limit BYTES] [-s max_steps] program.k3\n"
+            "usage: %s [-t | --trace-pc ADDRESS ...] [-d] [-m] [-q] [--no-io | --no-syscalls | --uart-terminal] [--control] [--framebuffer-fd N] [--framebuffer-wide] [--stack ADDRESS] [--disk PATH] [--net-fd N] [--memory-limit BYTES] [-s max_steps] program.k3\n"
             "  -t, --trace      print each executed instruction to stderr\n"
             "      --trace-pc N report fetches at address N (repeat for up to 1024 addresses)\n"
             "  -d, --dump       print registers after the program stops\n"
@@ -247,6 +273,7 @@ static void usage(const char *prog)
             "      --uart-terminal use unbuffered terminal input, no host syscalls (Ctrl-] stops VM)\n"
             "      --framebuffer-wide select 486x324 instead of 324x216 at reset\n"
             "      --framebuffer-fd N send indexed frames to an inherited descriptor (N >= 3)\n"
+            "      --net-fd N   connect K3NIC to a connected Unix datagram socket (N >= 3)\n"
             "      --disk PATH  create or open a persistent T27 disk image\n"
             "      --control    enable supervisor MMU/trap control device\n"
             "  -s, --steps N    step limit (default 1000000)\n",
@@ -264,7 +291,7 @@ int main(int argc, char **argv)
     bool enable_syscalls = true;
     bool terminal = false;
     bool enable_control = false;
-    int frame_fd = -1;
+    int frame_fd = -1, net_fd = -1;
     bool wide_frame = false;
     unsigned long long max_steps = 1000000;
     const char *path = NULL, *disk_path = NULL;
@@ -309,6 +336,16 @@ int main(int argc, char **argv)
             char *end; const char *arg = argv[++i];
             stack_address = strtoull(arg, &end, 10);
             if (*arg == '-' || end == arg || *end || stack_address > K3_ADDRESS_MAX || !stack_address) return 1;
+        } else if (strcmp(argv[i], "--net-fd") == 0 && i + 1 < argc) {
+            char *end;
+            const char *arg = argv[++i];
+            long fd = strtol(arg, &end, 10);
+            if (net_fd >= 0 || *arg < '0' || *arg > '9' || *end || fd < 3 ||
+                fd > INT_MAX || !net_socket((int)fd)) {
+                fprintf(stderr, "k3vm: invalid network descriptor\n");
+                return 1;
+            }
+            net_fd = (int)fd;
         } else if (strcmp(argv[i], "--framebuffer-wide") == 0) {
             wide_frame = true;
         } else if (strcmp(argv[i], "--framebuffer-fd") == 0 && i + 1 < argc) {
@@ -365,6 +402,10 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 1;
     }
+    if (net_fd >= 0 && (!enable_io || net_fd == frame_fd)) {
+        fprintf(stderr, "k3vm: K3NIC requires MMIO and a dedicated descriptor\n");
+        return 1;
+    }
     if ((frame_fd >= 0 || wide_frame) && !enable_io) {
         fprintf(stderr, "k3vm: framebuffer requires MMIO\n");
         return 1;
@@ -393,6 +434,7 @@ int main(int argc, char **argv)
     if (enable_io) {
         k3_io_init();
         if (wide_frame) k3_io_set_wide_frame(true);
+        if (net_fd >= 0) k3_io_set_network(net_send, net_receive, &net_fd);
         if (disk_path && !k3_io_disk_attach(disk_path)) {
             fprintf(stderr, "k3vm: disk unavailable, locked or invalid: %s\n", disk_path);
             if (large) free(words);

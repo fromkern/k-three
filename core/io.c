@@ -460,8 +460,80 @@ static bool fb_write(k3_addr reg, const bt_word *word)
     return true;
 }
 
+static struct {
+    uint8_t tx[K3_NET_FRAME_MAX], rx[K3_NET_FRAME_MAX];
+    size_t used, cursor, available;
+    int status;
+    k3_net_send_fn send;
+    k3_net_recv_fn receive;
+    void *user;
+} nic;
+
+void k3_io_set_network(k3_net_send_fn send, k3_net_recv_fn receive, void *user)
+{
+    memset(&nic, 0, sizeof(nic));
+    if (send && receive) {
+        nic.send = send;
+        nic.receive = receive;
+        nic.user = user;
+    }
+}
+
+static bool nic_read(k3_addr reg, bt_word *out)
+{
+    int value;
+    switch (reg) {
+    case K3_MMIO_NET_LINK: value = nic.send != NULL; break;
+    case K3_MMIO_NET_TX: value = nic.status; break;
+    case K3_MMIO_NET_RX:
+        if (!nic.available && nic.receive) {
+            int n = nic.receive(nic.user, nic.rx, sizeof(nic.rx));
+            if (n && (n < 14 || n > K3_NET_FRAME_MAX))
+                return bt_word_from_i64(-1, out);
+            nic.available = (size_t)n;
+            nic.cursor = 0;
+        }
+        value = (int)nic.available;
+        break;
+    case K3_MMIO_NET_RX_DATA:
+        if (!nic.available) return false;
+        value = nic.rx[nic.cursor++];
+        nic.available--;
+        break;
+    default: return false;
+    }
+    return bt_word_from_i64(value, out);
+}
+
+static bool nic_write(k3_addr reg, const bt_word *word)
+{
+    int64_t value;
+    if (!bt_word_to_i64(word, &value) || value < 0) return false;
+    switch (reg) {
+    case K3_MMIO_NET_TX_DATA:
+        if (!nic.send || value > 255 || nic.used >= sizeof(nic.tx)) return false;
+        nic.tx[nic.used++] = (uint8_t)value;
+        return true;
+    case K3_MMIO_NET_TX:
+        if (!value) {
+            nic.status = 0;
+        } else {
+            if (!nic.send || value < 14 || value != (int64_t)nic.used) return false;
+            nic.status = nic.send(nic.user, nic.tx, nic.used) ? 1 : -1;
+        }
+        nic.used = 0;
+        return true;
+    case K3_MMIO_NET_RX:
+        if (value) return false;
+        nic.available = 0;
+        return true;
+    default: return false;
+    }
+}
+
 void k3_io_init(void)
 {
+    k3_io_set_network(NULL, NULL, NULL);
     k3_io_set_wide_frame(false);
     s_device_count = 0;
     s_leds = 0;
@@ -509,6 +581,8 @@ bool k3_io_mmio_read(void *user, k3_vm *vm, k3_addr address, bt_word *out)
 
     if (address >= K3_MMIO_FB_WIDTH && address <= K3_MMIO_FB_PRESENT)
         return fb_read(address, out);
+    if (address >= K3_MMIO_NET_LINK && address <= K3_MMIO_NET_RX_DATA)
+        return nic_read(address, out);
 
     /* Check standard peripheral range */
     if (address >= K3_MMIO_BASE && address <= (K3_MMIO_BASE + 31)) {
@@ -543,6 +617,8 @@ bool k3_io_mmio_write(void *user, k3_vm *vm, k3_addr address, const bt_word *val
 
     if (address >= K3_MMIO_FB_WIDTH && address <= K3_MMIO_FB_PRESENT)
         return fb_write(address, value);
+    if (address >= K3_MMIO_NET_LINK && address <= K3_MMIO_NET_RX_DATA)
+        return nic_write(address, value);
 
     /* Check standard peripheral range */
     if (address >= K3_MMIO_BASE && address <= (K3_MMIO_BASE + 31)) {

@@ -103,7 +103,19 @@
 #define K3_MMIO_FB_H            6138
 #define K3_MMIO_FB_FILL         6139
 #define K3_MMIO_FB_PRESENT      6140
-#define K3_MMIO_WORDS           (K3_MMIO_FB_PRESENT + 1 - K3_MMIO_BASE)
+/* K3NIC Ethernet II, one wire octet per cell, no preamble or FCS. */
+#define K3_MMIO_NET_LINK        6141
+#define K3_MMIO_NET_TX_DATA     6142
+#define K3_MMIO_NET_TX          6143
+#define K3_MMIO_NET_RX          6144
+#define K3_MMIO_NET_RX_DATA     6145
+#define K3_MMIO_WORDS           (K3_MMIO_NET_RX_DATA + 1 - K3_MMIO_BASE)
+#define K3_NET_FRAME_MAX        1514
+/* Nonblocking packet callbacks. Receive returns zero for no packet,
+ * a negative value on transport failure, or the full datagram length. */
+typedef bool (*k3_net_send_fn)(void *user, const uint8_t *data, size_t count);
+typedef int (*k3_net_recv_fn)(void *user, uint8_t *data, size_t capacity);
+void k3_io_set_network(k3_net_send_fn send, k3_net_recv_fn receive, void *user);
 
 /* Host display transport only. The frame is borrowed during this call. */
 typedef bool (*k3_frame_sink)(void *user, const uint8_t *pixels, size_t count);
