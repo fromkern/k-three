@@ -4,7 +4,9 @@
 ## KNet on Trinitas
 
 The regular Trinitas `vmlinux` profile includes KNet, a synchronous
-guest IPv4 implementation with loopback, ICMP Echo and UDP request/reply.
+guest IPv4 implementation with loopback, ICMP Echo, UDP request/reply
+and an outbound TCP client.
+
 `make boot-knet` starts with the Ethernet link disconnected. Network
 access is opt-in. Both modes run the same T27 kernel and programs.
 
@@ -70,7 +72,7 @@ The [guest driver](arch/k3/kernel/knet_eth.c) uses MAC `02:54:27:27:00:01`
 and address `10.0.2.15/24`. It resolves a local neighbor or the default
 router `10.0.2.2` with ARP for every exchange. One polled transaction
 owns the link at a time. The driver handles ARP requests during that
-transaction and checks incoming IPv4, ICMP or UDP packets before delivery.
+transaction and checks IPv4 and transport checksums before delivery.
 A successful external ping counts one transmitted and one received IP
 packet. Timeouts use the device's monotonic millisecond counter. The
 guest's instruction-driven clock has a different resolution, so the
@@ -81,13 +83,57 @@ defaults to 1.1.1.1. It checks the server, ports, query ID and question,
 bounds compressed names and accepts the first matching A record, including
 an in-order CNAME chain. Addresses may change between queries. The client
 supports classic replies up to 512 DNS octets. It has no TCP fallback
-or DNSSEC validation. KNet has no TCP, listening sockets, DHCP, IPv6 or
+or DNSSEC validation. KNet has no listening sockets, DHCP, IPv6 or
 general Linux socket ABI.
+
+### HTTP downloads
+
+Boot with `make boot-knet KNET_NAT=1`. In Trinitas, use a directory
+where `index.html` does not exist.
+
+```sh
+wget http://example.com
+cat index.html
+```
+
+[The wget applet](user/wget.c) sends an HTTP/1.1 GET with the Host header,
+identity encoding and a request to close the connection. It accepts a
+numeric IPv4 host or uses the guest DNS resolver at 1.1.1.1. Optional
+ports and paths are supported. The default output is always `index.html`.
+Use `wget -O another.html http://example.com/` for a different name or
+`-O -` for stdout. Existing files are preserved. Files on the default
+RAM filesystem last until shutdown.
+
+Only plain HTTP 200 downloads are supported. The parser handles
+Content-Length, chunked transfer coding and close-delimited bodies.
+It rejects ambiguous framing, encoded content and incomplete fixed-length
+or chunked responses. It attempts to remove a partial file on failure.
+The size limits are 1,457 octets per header line, 19,683 octets for the
+header block and 531,441 octets for the decoded body. There is no TLS,
+automatic redirect handling, resumable download or decompression.
+
+The [TCP client](arch/k3/kernel/knet_tcp.c) runs in the guest kernel.
+The guest builds the SYN, ACK, payload and FIN segments and verifies
+the remote tuple, sequence numbers and checksums. The user-mode NAT
+gateway relays the connection to the outside network. An Ethernet capture
+at K3NIC shows the guest side of this connection. The Python launcher
+does not issue HTTP requests or create guest files.
+
+One outbound stream reserves the polled Ethernet interface at a time.
+The client uses cumulative ACKs, a 2,920-cell receive window and one
+unacknowledged outbound segment of up to 536 octets, reduced for a
+smaller peer MSS. It re-ACKs gaps and trims overlaps. It can retransmit
+unacknowledged data twice with increasing timeouts. This is a limited
+client without an out-of-order queue, zero-window probes, persistent
+TIME_WAIT tracking or a background receive worker. Use it for controlled
+experiments. Neither the DNS answer nor the HTTP contents are authenticated.
+The ephemeral port and initial sequence number use the guest random
+provider with the repeatability limitations described below.
 
 ### Guest interface
 
 * [KNet](arch/k3/kernel/knet.c) registers a mode 0600 character device
-  at `/dev/knet`. Open it read/write. One write submits one complete IPv4
+  at `/dev/knet`. Open it read/write. In raw mode one write submits one IPv4
   datagram. For loopback use source 127.0.0.1 and destination 127.0.0.1
   through 127.255.255.254. External packets must use source 10.0.2.15.
   With the link detached, external requests return `ENETUNREACH`.
@@ -95,18 +141,27 @@ general Linux socket ABI.
   fields use network order. Lengths, pointers and the four counters in
   [KNET_STATS](arch/k3/include/uapi/asm/k3_knet.h) use native T27 words.
   IPv4 headers have 20 octets. Fragments and IP options are unsupported.
-  The MTU is 729 cells. The `KNET_FLOW` ioctl draws a 16-bit identifier
-  and a port from 49152 through 65535 using the guest random provider.
+  Raw datagrams are limited to 729 cells. The `KNET_FLOW` ioctl draws a
+  16-bit identifier and a port from 49152 through 65535 using the guest
+  random provider.
   These values are suggestions for a request, without a port reservation.
   Two fresh VM runs repeated the same DNS ID and source port. Do not rely
   on unpredictable identifiers or use this prototype for trusted resolution.
   UDP requests require a checksum. IPv4 UDP responses may omit it.
-* Each open file description owns a mutex and one packet buffer. Loopback
+* Each raw file description owns a mutex and one packet buffer. Loopback
   delivers the request to IPv4 input. ICMP builds an Echo Reply in the
   owned buffer and sends it through routing, loopback and input again.
   One read consumes the complete response. Empty reads and writes with
   an unread reply return `EAGAIN`. A short read buffer returns `EMSGSIZE`
   and preserves the reply. Statistics are per open file description.
+* `KNET_CONNECT` takes a pointer to `struct knet_peer` containing a
+  numeric IPv4 address and port in native words. On success, the file
+  description switches from datagrams to a connected TCP stream. Read
+  and write may return partial counts. Read returns zero at orderly EOF.
+  Final release closes the connection. Other external exchanges return
+  `EBUSY` while the stream owns the interface. The TCP receive path accepts
+  up to 1,500 IPv4 octets in a 1,514-octet Ethernet frame, independently
+  of the raw API limit. The advertised receive MSS is 1,460 octets.
 
 ### Guest regression
 
@@ -121,8 +176,9 @@ python3 -B tests/test_linux_processes.py --knet --out build/knet-linux/out \
     --output build/knet-evidence
 ```
 
-The offline DNS test covers both T27 pointer polarities, truncated
-records, compression loops, mismatched questions and CNAMEs. The gateway
+The offline DNS and HTTP parser tests cover both T27 pointer polarities,
+truncated records, compression loops, mismatched questions, CNAMEs,
+invalid URLs and conflicting HTTP body lengths. The gateway
 test compares the guest output and symbol trace with an independent
 Ethernet capture. By default it only contacts the private router. Add
 `--ping` and `--dns` to request one external ping and one example.com
@@ -132,6 +188,23 @@ lookup at 1.1.1.1. The two flags work independently.
 python3 -B tests/test_knet_native.py --workdir build/knet-linux
 python3 -B tests/test_knet_gateway.py --out build/knet-linux/out \
     --output build/knet-gateway --ping --dns
+```
+
+The local HTTP test uses an ephemeral host loopback server behind
+the gateway to exercise chunked and close-delimited downloads, cleanup
+on truncation and protection against overwriting files. The live test
+performs an actual DNS query and HTTP GET for example.com. It compares
+the file read back through `cat` with the response reconstructed from
+the captured TCP stream. It also verifies the three-way handshake, segment
+checksums, sequence continuity, both FIN acknowledgments and execution
+in the expected guest privilege modes. Use a fresh evidence directory
+for each run.
+
+```sh
+python3 -B tests/test_knet_http.py --local --out build/knet-linux/out \
+    --output build/knet-http-local
+python3 -B tests/test_knet_http.py --out build/knet-linux/out \
+    --output build/knet-http-live
 ```
 
 ## Upstream Linux networking

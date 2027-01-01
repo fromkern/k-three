@@ -108,9 +108,11 @@ The readback check also works on the UART-only launcher.
 The Trinitas `vmlinux` profile includes [KNet](NETWORKING.md), a guest
 IPv4 driver behind `/dev/knet`. Try `ping -v 127.0.0.1` in ksh. The
 [optional K3NIC launcher](NETWORKING.md#external-ethernet) adds Ethernet,
-ARP and outbound ICMP and UDP through a user-mode NAT gateway. The guest
-can query an IPv4 A record with `dns example.com`. TCP and a general
-socket API are still missing.
+ARP and outbound ICMP, UDP and TCP through a user-mode NAT gateway.
+Run `make boot-knet KNET_NAT=1` with the KNet build. In ksh,
+`wget http://example.com` saves the response to a new `index.html`.
+The [HTTP client](NETWORKING.md#http-downloads) supports one connection
+at a time. TLS and a general socket API are still missing.
 
 The separate upstream Linux `NET` and `INET` port uses `network_defconfig`.
 Kbuild compiles its ping socket, IPv4 protocol registration and loopback
