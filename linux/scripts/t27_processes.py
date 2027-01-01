@@ -94,9 +94,14 @@ def build(work, services=False):
               'kutils/src/text.c', 'kutils/src/system.c')]
     # Reuse ksh's actual filesystem applets and give the standalone kfetch
     # process its own identity without changing the console's built-in.
-    inputs.extend(objects[name] for name in ('klibc/src/stat.c',
-                  'ksh/src/directory.c', 'ksh/src/files.c', 'ksh/src/listing.c'))
-    inputs.append(profile.compile_source('ksh/src/parser.c'))
+    # kbox receives argv from execve. Pull in the directory reader and
+    # diagnostics without the console's cd, pwd, environment and parser.
+    # The console above still links the complete original directory unit.
+    shutil.copyfile(TR/'ksh/src/directory.c', shell/'directory.c')
+    subprocess.run(['git', 'apply', '--whitespace=error', ROOT/'linux/user/kbox-listing.patch'],
+                   cwd=shell, check=True, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(build_dir)))
+    inputs.append(compile_user(shell/'directory.c', shell/'directory.k3o', '-DKBOX_LISTING_ONLY=1'))
+    inputs.extend(objects[name] for name in ('klibc/src/stat.c', 'ksh/src/files.c', 'ksh/src/listing.c'))
     shutil.copyfile(TR/'kfetch/src/linux.c', shell/'kfetch.c')
     subprocess.run(['git', 'apply', '--whitespace=error', ROOT/'linux/user/kfetch-applet.patch'],
                    cwd=shell, check=True, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(build_dir)))

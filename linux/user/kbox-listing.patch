@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: EUPL-1.2
+--- a/directory.c
++++ b/directory.c
+@@ -36,3 +36,4 @@
++#ifndef KBOX_LISTING_ONLY
+ /* Linux getcwd includes the terminating cell in the returned length. */
+ static int current_path(char *path)
+ {
+@@ -108,4 +109,5 @@
+     return previous && (say(1, path) || say(1, "\n"));
+ }
+-
++#endif
++
+ struct list_options {

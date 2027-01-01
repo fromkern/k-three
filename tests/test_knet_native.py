@@ -28,7 +28,7 @@ def main():
     vm = os.environ.get('K3VM', ROOT/'build/k3vm')
     units = ['klibc/src/start', 'klibc/src/io', 'klibc/src/string', 'klibc/src/linux',
              'kutils/src/app', 'kutils/src/text', 'kutils/src/system', 'klibc/src/stat',
-             'ksh/src/directory', 'ksh/src/files', 'ksh/src/listing', 'ksh/src/parser',
+             'shell/directory', 'ksh/src/files', 'ksh/src/listing',
              'shell/kfetch', 'ping', 'tls13', 'kbox', 'data']
     objects = [user/(unit+'.k3o') for unit in units]
     with tempfile.TemporaryDirectory() as directory:
