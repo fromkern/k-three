@@ -50,7 +50,7 @@ hardware page-table walker. Packed words use two bits per trit; VM backing uses
 | `k3cc` | Experimental C subset with word pointers, arrays, simple structs and native word-sized storage |
 | Native compiler driver and K3O linker | Build the patched kernel with Kbuild and use ELF to transport T27 cells and relocations |
 | Forth and K3-OS | Experimental Forth tooling and an assembly monitor with host services |
-| Devices | Simulated UART, instruction timer, IRQs, PRNG, LEDs, RAM or file-backed T27 disk, text display and 324×216 RGB framebuffer |
+| Devices | Simulated UART, instruction timer, IRQs, PRNG, LEDs, RAM or file-backed T27 disk, text display and 324×216 or 486×324 RGB framebuffer |
 | Native kernel prerequisites | Tested guest faults/retry, privilege separation, user copies, local atomics and two-task timer preemption |
 | [Linux port](linux/README.md) | Patched Linux 6.18.67 UP NOMMU boots in K3VM and runs a multi-process Trinitas shell |
 | RTL and FPGA | Planned; no verified implementation in this repository |
@@ -143,6 +143,8 @@ for backup, comparison and recovery commands.
 For a graphical session on the original console image, start it with `make boot-kwm` and
 enter `kwm` at the guest prompt. The [KWM guide](Documentation/k3/37-framebuffer-kwm.md)
 covers the optional Python Tk viewer, guest window controls and driver tests.
+Use `make boot-kwm KWM_WIDE=1` for the 486×324 desktop with the terminal,
+system monitor, file browser, balanced ternary calculator and architecture view.
 
 ## Component experiments
 
