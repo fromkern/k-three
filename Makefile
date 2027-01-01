@@ -546,6 +546,7 @@ native-boot: $(BUILD)/k3cc $(BUILD)/k3asm
 
 .PHONY: boot-vmlinux boot-trinitas boot-kwm boot-services boot-knet
 boot-knet: VMLINUX_WORK ?= $(BUILD)/knet-linux
+boot-knet: K3_UART_VM = $(if $(filter 1,$(KNET_NAT)),python3 -B tools/k3net.py,$(BUILD)/k3vm)
 boot-vmlinux: VMLINUX_WORK ?= $(BUILD)/trinity/final
 # Foreground the VM in its own process group so its Ctrl-] interrupt
 # reaches the guest terminal handler without also interrupting make.
@@ -555,7 +556,7 @@ define run_linux_uart
 	@echo 'Starting Linux on K3VM. Wait for ksh$$ and press Ctrl-] to stop the VM.'
 	@$(SHELL) -c 'if test -t 0; then set -m; fi; \
 		"$$@" 2>&3 3>&- || { status=$$?; test $$status -eq 130 || exit $$status; }' \
-		k3-uart $(BUILD)/k3vm --control --memory-limit 134217728 --uart-terminal -s 0 \
+		k3-uart $(or $(K3_UART_VM),$(BUILD)/k3vm) --control --memory-limit 134217728 --uart-terminal -s 0 \
 		$(if $(2),--disk "$(2)") "$(1)" 3>&2 2<&0
 endef
 
