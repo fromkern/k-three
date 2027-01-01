@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: EUPL-1.2
 """Drive KWM on a Kbuild image and validate real guest pixels and task transitions."""
 import argparse
+from contextlib import nullcontext
 import fcntl
 import hashlib
 import json
@@ -34,7 +35,8 @@ def check_output(image, token, left=14):
                 require(pixel == expected, f'terminal output mismatch for {token!r} at {pos}')
 
 
-def exercise(vm, master, frames, dest, wide=False, files=False):
+def exercise(vm, master, frames, dest, wide=False, files=False, browser=False, live=False,
+             i3=False, tde=False):
     pixels = 486*324 if wide else PIXELS
     deadline = time.monotonic() + 600
     uart = bytearray()
@@ -87,9 +89,19 @@ def exercise(vm, master, frames, dest, wide=False, files=False):
     while not uart.endswith(PROMPT):
         receive()
     require(b'pixel readback and bounds verified' in uart, 'device check failed')
-    send(b'kwm\r')
+    send(b'tde\r' if tde else b'i3\r' if i3 else b'kweb example.com\r' if live
+         else b'kweb\r' if browser else b'kwm\r')
     receive()
     first = frame('desktop')
+    if tde:
+        from kwm_showcase import desktop
+        return desktop(vm, first, send, frame, run, receive, uart, shots)
+    if i3:
+        from kwm_showcase import tiling
+        return tiling(vm, first, send, frame, run, receive, uart, shots)
+    if browser:
+        from kwm_showcase import web
+        return web(vm, first, send, frame, run, receive, uart, shots, live)
     if files:
         from kwm_showcase import file_ops
         return file_ops(vm, send, frame, run, receive, uart, shots)
@@ -148,7 +160,7 @@ def verify_trace(trace, pcs):
     """User PCs can also be fetched in the PID 1 or kbox address space."""
     hits = {}
     for name, pc in pcs.items():
-        mode = 'user' if name == 'fn_kwm_run' else 'kernel'
+        mode = 'user' if name in ('fn_kwm_run', 'fn_web_parse', 'fn_wm_layout', 'fn_tde_panel') else 'kernel'
         pattern = rf'^fetched=(\d+) pc={pc} .*after_asid=(\d+) after_mode={mode}'
         events = [(int(step), int(asid)) for step, asid in re.findall(pattern, trace, re.M)]
         require(events and all((asid > 0) == (mode == 'user') for _, asid in events), name)
@@ -166,6 +178,15 @@ def verify_trace(trace, pcs):
     entry = [(step, asid) for step, asid in hits['fn_kwm_run'] if queries[0] < step < queries[1]]
     require(len(entry) == 1, 'missing or ambiguous KWM user entry')
     hits['fn_kwm_run'] = entry
+    if 'fn_wm_layout' in hits:
+        hits['fn_wm_layout'] = [(step, a) for step, a in hits['fn_wm_layout'] if a == entry[0][1]]
+        require(len(hits['fn_wm_layout']) >= 20, 'missing native layout execution')
+    if 'fn_tde_panel' in hits:
+        hits['fn_tde_panel'] = [(step, a) for step, a in hits['fn_tde_panel'] if a == entry[0][1]]
+        require(len(hits['fn_tde_panel']) >= 20, 'missing guest desktop panel')
+    if 'fn_web_parse' in hits:
+        hits['fn_web_parse'] = [(step, a) for step, a in hits['fn_web_parse'] if a == entry[0][1]]
+        require(len(hits['fn_web_parse']) >= 5, 'missing KWeb parser visits in desktop ASID')
     return dict(visits={name: len(events) for name, events in hits.items()},
                 kwm_first_fetch=entry[0][0], kwm_asid=entry[0][1])
 
@@ -175,9 +196,15 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--wide', action='store_true', help='run the 486x324 application and layout suite')
-    parser.add_argument('--file-ops', action='store_true', help='exercise native filesystem commands in a wide RAM session')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--i3', action='store_true', help='exercise native i3 tiling and workspaces')
+    mode.add_argument('--tde', action='store_true', help='exercise Tria Desktop in the wide guest')
+    mode.add_argument('--web', action='store_true', help='check offline KWeb in the wide desktop')
+    mode.add_argument('--web-live', action='store_true', help='also load example.com over guest HTTPS')
+    mode.add_argument('--file-ops', action='store_true', help='exercise native filesystem commands in a wide RAM session')
     args = parser.parse_args()
-    if args.file_ops:
+    browser = args.web or args.web_live
+    if args.file_ops or browser or args.i3 or args.tde:
         args.wide = True
     out, dest = args.out.resolve(), args.output.resolve()
     dest.mkdir(parents=True)
@@ -189,12 +216,16 @@ def main():
     check_vmlinux(args, watch_points(kernel, init))
     names = ['start', 'fn_start_kernel', 'fn_k3fb_init', 'fn_k3fb_read', 'fn_k3fb_write',
              'fn_k3fb_ioctl', 'fn_k3fb_rects', 'fn_sys_execve', 'fn_release_task']
-    if args.wide:
+    if args.i3 or args.tde:
+        names.append('fn_k3fb_stamps')
+    elif args.wide:
         names.extend(['fn_k3fb_stamps', 'fn_sys_getdents', 'fn_sys_statx'])
         if args.file_ops:
             names.extend(['fn_sys_mkdir', 'fn_sys_rename', 'fn_sys_unlink', 'fn_sys_utimensat'])
-        else:
+        elif not browser:
             names.append('fn_k3_sys_activity')
+        if args.web_live:
+            names.extend(['fn_knet_tcp_connect', 'fn_knet_tcp_read', 'fn_knet_crypto_call'])
     pcs = {}
     for line in (out/'System.map').read_text().splitlines():
         addr, kind, name = line.split()
@@ -203,6 +234,18 @@ def main():
             pcs[name] = int(addr, 16)
     require(len(pcs) == len(names), 'missing kernel symbols')
     pcs['fn_kwm_run'] = kwm['exports']['fn_kwm_run']
+
+    if args.i3 or args.tde:
+        pcs['fn_wm_layout'] = kwm['exports']['fn_wm_layout']
+    if args.tde:
+        pcs['fn_tde_panel'] = kwm['exports']['fn_tde_panel']
+    network = nullcontext(([], ()))
+    if browser:
+        pcs['fn_web_parse'] = kwm['exports']['fn_web_parse']
+    if args.web_live:
+        from test_knet_http import tcp_streams, tls_records
+        from k3net import devices
+        network = devices(dest/'wire.pcap')
 
     def hashes():
         return {name: hashlib.sha256((out/name).read_bytes()).hexdigest()
@@ -220,15 +263,16 @@ def main():
         command.append('--framebuffer-wide')
     for pc in pcs.values():
         command.extend(['--trace-pc', str(pc)])
-    command.append(str(args.image))
-    (dest/'command.json').write_text(json.dumps(command, indent=2)+'\n')
     try:
-        with trace.open('wb') as err:
+        with trace.open('wb') as err, network as (options, extra_fds):
+            command.extend([*options, str(args.image)])
+            (dest/'command.json').write_text(json.dumps(command, indent=2)+'\n')
             with subprocess.Popen(command, stdin=slave, stdout=subprocess.PIPE, stderr=err,
-                                  start_new_session=True, pass_fds=(sink,),
+                                  start_new_session=True, pass_fds=(sink, *extra_fds),
                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as vm:
                 try:
-                    result = exercise(vm, master, frames, dest, args.wide, args.file_ops)
+                    result = exercise(vm, master, frames, dest, args.wide, args.file_ops,
+                                      browser, args.web_live, args.i3, args.tde)
                 finally:
                     if vm.poll() is None:
                         vm.kill()
@@ -238,8 +282,23 @@ def main():
             os.close(fd)
     result.update(verify_trace(trace.read_text(), pcs))
     require(hashes() == original, 'inputs changed during execution')
+    if args.web_live:
+        sent, received, packets = tcp_streams(dest/'wire.pcap', 443)
+        require(b'example.com' in sent[:5 + int.from_bytes(sent[3:5], 'big')] and
+                tls_records(sent).count(23) >= 2 and tls_records(received).count(23) >= 2 and
+                b'GET / HTTP/' not in sent, 'missing encrypted example.com exchange')
+        result.update(tcp_packets=packets)
     result.update(sha256=original, trace_pcs=pcs)
     (dest/'execution.json').write_text(json.dumps(result, indent=2)+'\n')
+    if args.tde:
+        print('PASS: Tria Desktop shell, task buttons, settings and window state')
+        return
+    if args.i3:
+        print('PASS: native i3 layout, application menu, workspaces and input')
+        return
+    if browser:
+        print('PASS: KWeb guest HTML and navigation' + (' with live HTTPS' if args.web_live else ''))
+        return
     if args.wide:
         print('PASS: KWM applications on the wide guest framebuffer')
         return
