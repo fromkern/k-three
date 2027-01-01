@@ -59,6 +59,7 @@ userspace in the recorded build. At the prompt try these commands.
 ```sh
 pid
 run pid
+ping 127.0.0.1
 kfetch --full
 cat /etc/os-release | grep NAME > names
 cat < names
@@ -102,13 +103,17 @@ The readback check also works on the UART-only launcher.
   User code invokes Linux via `TRAP #0`. See the [syscall ABI](../Documentation/k3/03-syscall-abi.md#native-linux-entry-and-syscalls)
   and [process entry layout](../Documentation/k3/36-trinitas-linux.md#native-records-and-process-entry).
 
-## Experimental IPv4 support
+## IPv4 loopback
 
-The [network build and VM checks](NETWORKING.md) use a separate
-`network_defconfig`. The regular Trinitas image has no IP stack.
-Kbuild compiles the Linux ping socket, IPv4 protocol registration and
-loopback driver. The VM tests cover packet construction and checksums.
-The network kernel still fails to build, so the guest cannot send a ping yet.
+The Trinitas `vmlinux` profile includes [KNet](NETWORKING.md), a small
+guest kernel component for IPv4 and ICMP Echo on 127/8. Try
+`ping -v 127.0.0.1` in ksh. The command opens `/dev/knet` and checks the
+reply. There is no external network device or general socket API.
+
+The separate upstream Linux `NET` and `INET` port uses `network_defconfig`.
+Kbuild compiles its ping socket, IPv4 protocol registration and loopback
+driver individually. The full upstream network configuration still has
+compilation blockers.
 
 ## Scope and verification
 
