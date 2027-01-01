@@ -545,7 +545,7 @@ native-boot: $(BUILD)/k3cc $(BUILD)/k3asm
 	K3CC=$(abspath $(BUILD)/k3cc) K3ASM=$(abspath $(BUILD)/k3asm) python3 linux/native/boot/build.py --output $(BUILD)/native-boot
 
 .PHONY: boot-vmlinux boot-trinitas boot-kwm boot-services
-VMLINUX_WORK ?= $(BUILD)/trinity/final
+boot-vmlinux: VMLINUX_WORK ?= $(BUILD)/trinity/final
 # Foreground the VM in its own process group so its Ctrl-] interrupt
 # reaches the guest terminal handler without also interrupting make.
 define run_linux_uart
@@ -567,10 +567,12 @@ boot-vmlinux: $(BUILD)/k3vm
 		echo 'Build first with linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 "$(VMLINUX_WORK)"' >&2; exit 1; }
 	$(call run_linux_uart,$(VMLINUX_WORK)/out/vmlinux.k3b)
 
-KWM_WIDE ?= 0
+KWM_WIDE ?= 1
+# Prefer a dedicated desktop build without changing the UART image.
+boot-kwm: VMLINUX_WORK ?= $(if $(wildcard $(BUILD)/kwm-linux/out/vmlinux.k3b),$(BUILD)/kwm-linux,$(BUILD)/trinity/final)
 boot-kwm: $(BUILD)/k3vm
 	@test -f "$(VMLINUX_WORK)/out/kwm.map.json" && test -f "$(VMLINUX_WORK)/out/vmlinux.k3b" || { \
-		echo 'Build the KWM image with linux/scripts/build-trinitas.sh --vmlinux first.' >&2; exit 1; }
+		echo 'Build first with linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 "$(BUILD)/kwm-linux"' >&2; exit 1; }
 	@echo 'Type kwm at ksh$$ to open the desktop. Ctrl-] stops K3VM.'
 	python3 tools/k3display.py $(if $(filter 1,$(KWM_WIDE)),--wide) $(if $(and $(wildcard $(VMLINUX_WORK)/out/ksh.map.json),$(SERVICES_DISK)),--disk "$(SERVICES_DISK)") "$(VMLINUX_WORK)/out/vmlinux.k3b"
 

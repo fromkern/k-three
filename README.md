@@ -140,11 +140,9 @@ check free space or replace `info` with `tree` to list files. See the
 [offline disk guide](Documentation/k3/38-t27fs.md#offline-inspection-and-backup)
 for backup, comparison and recovery commands.
 
-For a graphical session on the original console image, start it with `make boot-kwm` and
-enter `kwm` at the guest prompt. The [KWM guide](Documentation/k3/37-framebuffer-kwm.md)
-covers the optional Python Tk viewer, guest window controls and driver tests.
-Use `make boot-kwm KWM_WIDE=1` for the 486×324 desktop with the terminal,
-system monitor, file browser, balanced ternary calculator and architecture view.
+Run `make boot-kwm` and enter `kwm` at the guest prompt for the 486×324 desktop.
+Use `make boot-kwm KWM_WIDE=0` for 324×216. The [KWM guide](Documentation/k3/37-framebuffer-kwm.md)
+covers the Python Tk viewer, guest window controls, applications and driver tests.
 
 ## Component experiments
 

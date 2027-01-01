@@ -15,13 +15,16 @@ and the process snapshot syscall.
 ```sh
 work="$PWD/build/kwm-linux"
 JOBS=4 linux/scripts/build-trinitas.sh --vmlinux /path/to/linux-6.18.67 "$work"
-make boot-kwm VMLINUX_WORK="$work" KWM_WIDE=1
+make boot-kwm
 ```
 
 Type `kwm --check` at the guest `ksh$` prompt to exercise readback,
 access checks and invalid batches. Then run `kwm`. The viewer opens on
 the first frame. It requires a graphical Linux session and Python Tk.
-Omit `KWM_WIDE=1` for 324×216. For a fixed integer scale, use
+The launcher uses `build/kwm-linux` when its kernel image is present and
+otherwise uses `build/trinity/final`. Override the directory with
+`VMLINUX_WORK=/path/to/work`. The default is 486×324. For 324×216 run
+`make boot-kwm KWM_WIDE=0`. For a fixed integer scale, use
 `python3 tools/k3display.py --wide --scale 3 "$work/out/vmlinux.k3b"`.
 The image boots with the existing 128 MiB VM allocation limit. Closing
 the last window returns to the UART. Ctrl-] stops the VM and discards
