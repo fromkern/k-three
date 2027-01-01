@@ -140,9 +140,16 @@ check free space or replace `info` with `tree` to list files. See the
 [offline disk guide](Documentation/k3/38-t27fs.md#offline-inspection-and-backup)
 for backup, comparison and recovery commands.
 
-Run `make boot-kwm` and enter `kwm` at the guest prompt for the 486×324 desktop.
+Run `make boot-kwm` and enter `tde` at the guest prompt for the 486×324
+[Tria Desktop](Documentation/k3/37-framebuffer-kwm.md#tria-desktop).
+Alt+Enter opens a terminal, Alt+D opens the launcher and Alt+T tiles the windows.
+Use `kwm` for the classic layout or `i3` for
+[nested tiles and workspaces](Documentation/k3/37-framebuffer-kwm.md#i3-profile).
 Use `make boot-kwm KWM_WIDE=0` for 324×216. The [KWM guide](Documentation/k3/37-framebuffer-kwm.md)
 covers the Python Tk viewer, guest window controls, applications and driver tests.
+Type `kweb` for the offline [static HTML reader](Documentation/k3/37-framebuffer-kwm.md#kweb).
+For HTTPS, start with `make boot-kwm KNET_NAT=1` and run `kweb example.com`
+at the guest prompt. KWeb renders text and links without JavaScript or CSS.
 
 ## Component experiments
 
