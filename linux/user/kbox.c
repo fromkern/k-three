@@ -47,6 +47,8 @@ static int command(int argc, char **argv, char **envp)
         ku_add(&out, "\n");
         return ku_flush(&platform.io, &out);
     }
+    if (!tr_strcmp(argv[0], "wget"))
+        return knet_wget(&platform.io, argc, argv);
     if (!tr_strcmp(argv[0], "dns"))
         return knet_dns(&platform.io, argc, argv);
     if (!tr_strcmp(argv[0], "ping"))

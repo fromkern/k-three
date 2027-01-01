@@ -143,12 +143,12 @@ static int dns_answer(const int *dns, int n, const int *query, int qlen)
     return -1;
 }
 
-static int dns_exchange(const struct tr_io *io, long fd, const char *host, long server)
+int knet_lookup(const struct tr_io *io, long fd, const char *host, long server,
+                long *address)
 {
     struct knet_flow flow;
-    struct ku_report out;
     int query[KNET_MTU], response[KNET_MTU];
-    int n, got, offset, i;
+    int n, got, offset;
     if (tr_syscall(__NR_ioctl, fd, KNET_FLOW, (long)&flow))
         return fail_dns(io, "dns: no query identifier\n", 1);
     n = dns_query(query, host, server, &flow);
@@ -171,13 +171,22 @@ static int dns_exchange(const struct tr_io *io, long fd, const char *host, long 
                         query + KNET_HEADERS, n - KNET_HEADERS);
     if (offset < 0)
         return fail_dns(io, "dns: no matching A record\n", 1);
+    *address = knet_address(response + KNET_HEADERS + offset);
+    return 0;
+}
+
+static int dns_result(const struct tr_io *io, const char *host, long address)
+{
+    struct ku_report out;
+    int octets[4], i;
+    knet_put_address(octets, address);
     out.used = 0;
     ku_add(&out, host);
     ku_add(&out, " A ");
     for (i = 0; i < 4; i++) {
         if (i)
             ku_add(&out, ".");
-        ku_number(&out, response[KNET_HEADERS + offset + i]);
+        ku_number(&out, octets[i]);
     }
     ku_add(&out, "\n");
     return ku_flush(io, &out);
@@ -185,7 +194,7 @@ static int dns_exchange(const struct tr_io *io, long fd, const char *host, long 
 
 int knet_dns(const struct tr_io *io, int argc, char **argv)
 {
-    long fd, server;
+    long fd, server, address;
     int status;
     if (argc < 2 || argc > 3)
         return fail_dns(io, "usage: dns NAME [SERVER]\n", 2);
@@ -195,8 +204,8 @@ int knet_dns(const struct tr_io *io, int argc, char **argv)
     fd = tr_open(KNET_DEVICE, 2, 0);
     if (fd < 0)
         return fail_dns(io, "dns: cannot open /dev/knet\n", 1);
-    status = dns_exchange(io, fd, argv[1], server);
+    status = knet_lookup(io, fd, argv[1], server, &address);
     if (tr_syscall(__NR_close, fd, 0, 0))
         return fail_dns(io, "dns: close failed\n", 1);
-    return status;
+    return status ? status : dns_result(io, argv[1], address);
 }
