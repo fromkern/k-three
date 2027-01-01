@@ -29,7 +29,7 @@ mappings to avoid accidental sharing. The old extension APIs were removed.
 Word accesses, fetch, LI literals, tryte operations, DMA, host buffers and image
 loading use one translation path. Device regions are reserved physical ranges,
 checked after translation, so an alias cannot turn a device into user RAM.
-Default device words 6000..6140 are supervisor-only and never executable.
+Default device words 6000..6145 are supervisor-only and never executable.
 The [graphics controller](04-mmio-peripherals.md#graphics-framebuffer)
 occupies the final eleven words. User stacks
 can occupy other words of that same page. Code/data overlapping device words

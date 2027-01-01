@@ -22,6 +22,27 @@ operations reject device ranges rather than bypassing device protection.
 | 6135..6138 | Rectangle x, y, width and height, write only |
 | 6139 | Write a color to fill the rectangle |
 | 6140 | Write 1 to present. Read 1 for a sink, 0 if absent or -1 after a failed transfer |
+| 6141 | K3NIC attachment, read 1 for an attached frame transport or 0 when absent |
+| 6142 | Append one transmit octet, write only |
+| 6143 | Write the exact buffered length to submit, or 0 to cancel. Read 1 for success, 0 for idle or -1 for failure |
+| 6144 | Poll remaining receive length or write 0 to discard the latched frame |
+| 6145 | Consume one receive octet, read only |
+
+## K3NIC Ethernet
+
+The device accepts Ethernet frames of 14 to 1514 octets without preamble
+or FCS. Each octet occupies one T27 word valued 0 through 255. The guest
+pads short outgoing frames. A transmit length mismatch faults without
+consuming the buffer. A completed submission consumes it on either success
+or transport failure. Polling 6144 latches one frame if none is pending.
+It returns 0 when idle and -1 for a malformed datagram or transport error.
+Reading an empty data port faults. Reset detaches both directions.
+
+K3VM accepts a connected Unix datagram socket via `--net-fd N`, with
+N at least 3. Reads and writes are nonblocking. Each datagram contains
+one complete frame. The socket is independent of the framebuffer sink.
+Only attach a trusted peer. The [KNet guest driver](../../linux/NETWORKING.md)
+implements ARP, routing and transport checks in supervisor code.
 
 ## Graphics framebuffer
 

@@ -1,13 +1,12 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 # IPv4 on T27
 
-## KNet loopback
+## KNet on Trinitas
 
-KNet is a small synchronous IPv4 and ICMP Echo implementation in the
-guest kernel. The regular Trinitas `vmlinux` build includes it with
-`CONFIG_K3_INITRAMFS`. The VM supplies the CPU, memory and console.
-Packet processing stays inside the guest. There is no external interface,
-host network service, UDP, TCP or Linux socket ABI.
+The regular Trinitas `vmlinux` profile includes KNet, a synchronous
+guest IPv4 implementation with loopback, ICMP Echo and UDP request/reply.
+`make boot-knet` starts with the Ethernet link disconnected. Network
+access is opt-in. Both modes run the same T27 kernel and programs.
 
 Use the [Linux build prerequisites](README.md#build-and-boot) and a new
 work directory. An existing image built before KNet needs rebuilding.
@@ -36,17 +35,72 @@ so one successful request gives two loopback transmissions and receptions.
 Exit status is 0 on success, 1 on I/O, route or validation failure and 2
 on invalid arguments.
 
+### External Ethernet
+
+The optional launcher requires a Linux host with `qemu-system-x86_64`,
+the user-mode networking backend (libslirp), Unix datagram support and
+a usable outbound network. Tested with QEMU 11.1.4. No TAP device, root
+privileges or changes to host routes are required. Use a trusted guest.
+This exposes outgoing network access, including potentially the host
+and local network. The VM is not a security sandbox.
+
+```sh
+make boot-knet KNET_NAT=1
+```
+
+At `ksh$` the first command tests the local router. The next two send
+traffic to a public address. Stop with Ctrl-].
+
+```sh
+ping -v 10.0.2.2
+ping -v 1.1.1.1
+dns example.com 1.1.1.1
+```
+
+[K3NIC](../Documentation/k3/04-mmio-peripherals.md#k3nic-ethernet) transfers
+complete Ethernet frames through a private Unix datagram socket.
+[The launcher](../tools/k3net.py) puts QEMU's network backends on a hub
+using `-machine none`. QEMU provides a user-mode NAT gateway and runs
+no guest CPU. Its “hub 0 with no nics” warning refers to the absence of
+a QEMU-emulated card. K3VM owns the NIC. Outbound ICMP depends on host
+ping socket permissions and upstream filtering. No inbound forwarding
+is configured.
+
+The [guest driver](arch/k3/kernel/knet_eth.c) uses MAC `02:54:27:27:00:01`
+and address `10.0.2.15/24`. It resolves a local neighbor or the default
+router `10.0.2.2` with ARP for every exchange. One polled transaction
+owns the link at a time. The driver handles ARP requests during that
+transaction and checks incoming IPv4, ICMP or UDP packets before delivery.
+A successful external ping counts one transmitted and one received IP
+packet. Timeouts use the device's monotonic millisecond counter. The
+guest's instruction-driven clock has a different resolution, so the
+printed ping time is unsuitable for measuring wall-clock network latency.
+
+[dns](user/dns.c) issues a recursive A query using UDP port 53 and
+defaults to 1.1.1.1. It checks the server, ports, query ID and question,
+bounds compressed names and accepts the first matching A record, including
+an in-order CNAME chain. Addresses may change between queries. The client
+supports classic replies up to 512 DNS octets. It has no TCP fallback
+or DNSSEC validation. KNet has no TCP, listening sockets, DHCP, IPv6 or
+general Linux socket ABI.
+
 ### Guest interface
 
 * [KNet](arch/k3/kernel/knet.c) registers a mode 0600 character device
   at `/dev/knet`. Open it read/write. One write submits one complete IPv4
-  datagram with source 127.0.0.1 and destination 127.0.0.1 through
-  127.255.255.254. Other networks return `ENETUNREACH`.
+  datagram. For loopback use source 127.0.0.1 and destination 127.0.0.1
+  through 127.255.255.254. External packets must use source 10.0.2.15.
+  With the link detached, external requests return `ENETUNREACH`.
 * Each wire octet occupies one cell valued 0 through 255. IPv4 and ICMP
   fields use network order. Lengths, pointers and the four counters in
   [KNET_STATS](arch/k3/include/uapi/asm/k3_knet.h) use native T27 words.
   IPv4 headers have 20 octets. Fragments and IP options are unsupported.
-  The MTU is 729 cells.
+  The MTU is 729 cells. The `KNET_FLOW` ioctl draws a 16-bit identifier
+  and a port from 49152 through 65535 using the guest random provider.
+  These values are suggestions for a request, without a port reservation.
+  Two fresh VM runs repeated the same DNS ID and source port. Do not rely
+  on unpredictable identifiers or use this prototype for trusted resolution.
+  UDP requests require a checksum. IPv4 UDP responses may omit it.
 * Each open file description owns a mutex and one packet buffer. Loopback
   delivers the request to IPv4 input. ICMP builds an Echo Reply in the
   owned buffer and sends it through routing, loopback and input again.
@@ -65,6 +119,19 @@ traffic, descriptor isolation, backpressure and short reads.
 ```sh
 python3 -B tests/test_linux_processes.py --knet --out build/knet-linux/out \
     --output build/knet-evidence
+```
+
+The offline DNS test covers both T27 pointer polarities, truncated
+records, compression loops, mismatched questions and CNAMEs. The gateway
+test compares the guest output and symbol trace with an independent
+Ethernet capture. By default it only contacts the private router. Add
+`--ping` and `--dns` to request one external ping and one example.com
+lookup at 1.1.1.1. The two flags work independently.
+
+```sh
+python3 -B tests/test_knet_native.py --workdir build/knet-linux
+python3 -B tests/test_knet_gateway.py --out build/knet-linux/out \
+    --output build/knet-gateway --ping --dns
 ```
 
 ## Upstream Linux networking

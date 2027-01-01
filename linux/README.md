@@ -103,12 +103,14 @@ The readback check also works on the UART-only launcher.
   User code invokes Linux via `TRAP #0`. See the [syscall ABI](../Documentation/k3/03-syscall-abi.md#native-linux-entry-and-syscalls)
   and [process entry layout](../Documentation/k3/36-trinitas-linux.md#native-records-and-process-entry).
 
-## IPv4 loopback
+## IPv4 networking
 
-The Trinitas `vmlinux` profile includes [KNet](NETWORKING.md), a small
-guest kernel component for IPv4 and ICMP Echo on 127/8. Try
-`ping -v 127.0.0.1` in ksh. The command opens `/dev/knet` and checks the
-reply. There is no external network device or general socket API.
+The Trinitas `vmlinux` profile includes [KNet](NETWORKING.md), a guest
+IPv4 driver behind `/dev/knet`. Try `ping -v 127.0.0.1` in ksh. The
+[optional K3NIC launcher](NETWORKING.md#external-ethernet) adds Ethernet,
+ARP and outbound ICMP and UDP through a user-mode NAT gateway. The guest
+can query an IPv4 A record with `dns example.com`. TCP and a general
+socket API are still missing.
 
 The separate upstream Linux `NET` and `INET` port uses `network_defconfig`.
 Kbuild compiles its ping socket, IPv4 protocol registration and loopback
