@@ -421,6 +421,9 @@ int kwm_run(char **envp, const char *page)
     update();
     while ((desk.count || desk.i3) && !desk.failed) {
         View *t = desk.focus < 0 ? 0 : &desk.term[desk.focus];
+        int exposed = t && !wm.mode && !wm.message &&
+                      (!desk.i3 || (wm.layers && wm.stack[wm.layers-1] == desk.focus));
+        int old_base = t ? t->calc.ternary : 0;
         wm.message = 0;
         int c = event();
         if (c == -1)
@@ -430,15 +433,37 @@ int kwm_run(char **envp, const char *page)
             if (c == '[')
                 c = escape_key();
             else if (c != 27) {
+                int focus = desk.focus, pressed = desk.pressed;
                 shortcut(t, c);
+                if (desk.tde && c == 'M' && focus == desk.focus &&
+                    !wm.message && (!wm.overlay.right || wm.mode) &&
+                    (!t || t->app != MONITOR)) {
+                    /* Press just arms the action. Acknowledge the input
+                     * without repainting identical pixels under the grab. */
+                    present();
+                    continue;
+                }
+                if (desk.tde && c == 'R' && exposed && pressed >= BUTTON &&
+                    pressed < FILE_ROW && t->app == CALC) {
+                    calc_refresh(t, old_base);
+                    present();
+                    continue;
+                }
                 c = REFRESH;
             }
         }
         if (c != REFRESH) {
             desk.pressed = 0;
-            if (desk.i3 && wm.mode)
+            if (desk.i3 && wm.mode) {
+                int mode = wm.mode, choice = wm.choice;
                 wm_input(c);
-            else if (!t && desk.tde && (c == '\r' || c == '\n'))
+                if (desk.tde && (mode == TDE_MENU || mode == TDE_PREFS) &&
+                    mode == wm.mode && c != ' ' && c != '\r' && c != '\n') {
+                    tde_selection(choice);
+                    present();
+                    continue;
+                }
+            } else if (!t && desk.tde && (c == '\r' || c == '\n'))
                 tde_key('d', 0);
             else if (!t)
                 continue;
@@ -452,23 +477,29 @@ int kwm_run(char **envp, const char *page)
                     t->length = t->cursor = 0;
                     t->input[0] = 0;
                 } else {
-                    int scroll = t->scroll;
+                    int scroll = t->scroll, cursor = t->cursor, length = t->length;
                     edit(t, c);
-                    if (!scroll && !t->scroll && (!desk.i3 || wm.stack[wm.layers-1] == desk.focus)) {
-                        prompt(t, 1);
+                    if (!scroll && !t->scroll && exposed) {
+                        if (c == 8 || c == 127 || (c >= 32 && c <= 126))
+                            prompt_edit(t, cursor, length);
+                        else prompt(t, 1);
                         present();
                         continue;
                     }
                 }
-            } else if (t->app == CALC)
+            } else if (t->app == CALC) {
                 calc_key(t, c);
-            else if (t->app == FILES)
+                if (exposed && desk.tde) {
+                    calc_refresh(t, old_base);
+                    present();
+                    continue;
+                }
+            } else if (t->app == FILES)
                 browser_key(t, c);
             else if (t->app == KWEB) {
                 int editing = t->web->editing && !t->web->error;
                 web_key(t, c);
-                if (editing && t->web->editing && !t->web->error &&
-                    (!desk.i3 || wm.stack[wm.layers-1] == desk.focus)) {
+                if (editing && t->web->editing && !t->web->error && exposed) {
                     web_address(t);
                     present();
                     continue;

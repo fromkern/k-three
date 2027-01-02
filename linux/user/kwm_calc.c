@@ -126,13 +126,11 @@ int calc_hit(View *t, int x, int y)
     return slot < tr_strlen(keys(t)) ? keys(t)[slot] : 0;
 }
 
-void calc_draw(View *t)
+static void readout(View *t)
 {
     struct calculator *c = &t->calc;
     int x = t->x + 7, y = t->y + 20;
     int cols = (t->w - 14) / 6;
-    int w = (t->w - 12) / 5, h = key_height(t);
-    const char *buttons = keys(t);
     char digits[28];
     text(x, y, c->ternary ? "BT " : "DEC", CYAN, 3);
     if (c->op) {
@@ -167,6 +165,14 @@ void calc_draw(View *t)
         if (tr_strlen(digits) > cols - 3)
             text(x + 18, y + 31, digits + cols - 3, GOLD, cols - 3);
     }
+}
+
+void calc_draw(View *t)
+{
+    struct calculator *c = &t->calc;
+    int x = t->x + 7, w = (t->w - 12) / 5, h = key_height(t);
+    const char *buttons = keys(t);
+    readout(t);
     for (int i = 0; buttons[i]; i++) {
         int bx = x - 1 + i % 5 * w, by = t->y + keypad(t) + i / 5 * h;
         int b = buttons[i];
@@ -181,4 +187,12 @@ void calc_draw(View *t)
         large(bx + (width - 2 - 5*scale)/2, by + (h - 2 - 7*scale)/2,
               cap, color == SEA ? WHITE : BLACK, scale);
     }
+}
+
+void calc_refresh(View *t, int previous_base)
+{
+    int changed = previous_base != t->calc.ternary;
+    rect(t->x+1, t->y+15, t->w-2, changed ? t->h-16 : keypad(t)-15, BLACK);
+    if (changed) calc_draw(t);
+    else readout(t);
 }

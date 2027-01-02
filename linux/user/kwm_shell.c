@@ -101,6 +101,24 @@ void prompt(View *t, int active)
         rect(x + 12 + (t->cursor - start)*6, y + 7, 5, 1, GOLD);
 }
 
+/* When neither end of an edit scrolls the line, the prefix before
+ * the changed character is already correct in scanout memory. */
+void prompt_edit(View *t, int cursor, int length)
+{
+    int width = (t->w - 14) / 6 - 2;
+    if (cursor >= width || t->cursor >= width || cursor != length ||
+        t->cursor != t->length || (length != t->length + 1 && length + 1 != t->length)) {
+        prompt(t, 1);
+        return;
+    }
+    int x = t->x + 19, y = desk.i3 ? t->y + 20 + 9*t->painted_rows : t->y + t->h - 14;
+    int pos = length < t->length ? length : t->length;
+    rect(x + pos*6, y, 11, 8, BLACK);
+    if (length < t->length && t->input[pos] != ' ')
+        glyph(x + pos*6, y, t->input[pos], WHITE);
+    rect(x + t->cursor*6, y+7, 5, 1, GOLD);
+}
+
 static int output_rows(View *t, int cols)
 {
     int rows = 0, n = 0;

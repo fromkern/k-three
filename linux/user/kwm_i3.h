@@ -28,6 +28,9 @@ struct container {
 struct workspace {
     int root, focus, full, split;
 };
+struct bounds {
+    int left, top, right, bottom;
+};
 struct manager {
     struct container node[NODES];
     struct workspace space[WORKSPACES];
@@ -37,6 +40,9 @@ struct manager {
     char input[INPUT], home[256];
     const char *message;
     int tiled, theme, plain, peek[WINDOWS];
+    /* Retain geometry only. Pixels stay in the guest framebuffer. */
+    struct bounds old[WINDOWS], overlay, damage;
+    int background, clipping;
 };
 
 void wm_init(const char *home);
@@ -90,6 +96,7 @@ void tde_icon(int app, int x, int y);
 void tde_desktop(void);
 void tde_panel(void);
 void tde_overlay(void);
+void tde_selection(int old);
 int tde_key(int key, int shift);
 void tde_input(int key);
 int tde_pick(int x, int y);

@@ -164,8 +164,18 @@ static void headers(struct container *p)
 void wm_paint(void)
 {
     struct workspace *ws = &wm.space[wm.ws];
+    if (desk.tde && !wm.overlay.right &&
+        (wm.mode == TDE_MENU || wm.mode == TDE_PREFS || wm.mode == QUIT)) {
+        /* Opening a modal does not move any of the surfaces beneath it. */
+        if (!ws->full) tde_panel();
+        tde_overlay();
+        return;
+    }
     if (desk.tde && !ws->full && !desk.zoom && ws->root < 0) tde_desktop();
-    else rect(0, 0, desk.width, desk.height, BLACK);
+    else {
+        wm.background = 0;
+        rect(0, 0, desk.width, desk.height, BLACK);
+    }
     if (!ws->full) {
         if (desk.tde) tde_panel();
         else bar();

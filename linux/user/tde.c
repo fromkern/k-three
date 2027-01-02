@@ -100,6 +100,10 @@ void tde_panel(void)
 
 static void panel_box(int x, int y, int w, int h, const char *title)
 {
+    wm.overlay.left = x;
+    wm.overlay.top = y;
+    wm.overlay.right = x+w+3;
+    wm.overlay.bottom = y+h+3;
     rect(x+3, y+3, w, h, BLACK);
     rect(x, y, w, h, tde_accent());
     rect(x+1, y+16, w-2, h-17, BLACK);
@@ -116,32 +120,51 @@ static const char *setting(int row)
     return "Done";
 }
 
+static void menu_row(int app)
+{
+    int row = desk.height-BAR-165+(app-1)*20;
+    rect(6, row, 144, 20, wm.choice == app ? SEA : BLACK);
+    if (app == LOGOUT) text(17, row+6, "X", PEACH, 1);
+    else tde_icon(app, 10, row+2);
+    text(38, row+6, tde_label(app), WHITE, 10);
+    if (app == TERMINAL) text(92, row+6, "Alt+Enter", MINT, 9);
+    if (app == TDE_SETTINGS) text(111, row+6, "Alt+,", MINT, 5);
+}
+
+static void pref_row(int row)
+{
+    int x = desk.width/2-90, ty = (desk.height-BAR)/2-47+(row-1)*18;
+    rect(x+3, ty, 174, 17, wm.choice == row ? SEA : BLACK);
+    text(x+10, ty+5, setting(row), WHITE, 25);
+    if (row <= 3) {
+        rect(x+152, ty+3, 16, 11, row == 1 ? PEACH : row == 2 ? MINT : GOLD);
+        if (row == wm.theme+1) glyph(x+158, ty+5, '*', BLACK);
+    }
+}
+
+void tde_selection(int old)
+{
+    if (old == wm.choice) return;
+    if (wm.mode == TDE_MENU) {
+        menu_row(old);
+        menu_row(wm.choice);
+    } else {
+        pref_row(old);
+        pref_row(wm.choice);
+    }
+}
+
 void tde_overlay(void)
 {
     int x = desk.width/2-90, y = (desk.height-BAR)/2;
+    wm.overlay.right = 0;
     if (wm.mode == TDE_MENU) {
         int top = desk.height-BAR-182;
         panel_box(4, top, 148, 178, "Tria Desktop");
-        for (int app = 1; app <= LOGOUT; app++) {
-            int row = top+17+(app-1)*20;
-            if (wm.choice == app) rect(6, row, 144, 20, SEA);
-            if (app == LOGOUT) text(17, row+6, "X", PEACH, 1);
-            else tde_icon(app, 10, row+2);
-            text(38, row+6, tde_label(app), WHITE, 10);
-            if (app == TERMINAL) text(92, row+6, "Alt+Enter", MINT, 9);
-            if (app == TDE_SETTINGS) text(111, row+6, "Alt+,", MINT, 5);
-        }
+        for (int app = 1; app <= LOGOUT; app++) menu_row(app);
     } else if (wm.mode == TDE_PREFS) {
         panel_box(x, y-66, 180, 132, "Desktop settings");
-        for (int row = 1; row <= PREF_COUNT; row++) {
-            int ty = y-47+(row-1)*18;
-            if (wm.choice == row) rect(x+3, ty, 174, 17, SEA);
-            text(x+10, ty+5, setting(row), WHITE, 25);
-            if (row <= 3) {
-                rect(x+152, ty+3, 16, 11, row == 1 ? PEACH : row == 2 ? MINT : GOLD);
-                if (row == wm.theme+1) glyph(x+158, ty+5, '*', BLACK);
-            }
-        }
+        for (int row = 1; row <= PREF_COUNT; row++) pref_row(row);
     } else if (wm.mode == QUIT) {
         panel_box(x, y-33, 180, 66, "End TDE session?");
         text(x+7, y-10, "All windows will close.", WHITE, 25);
@@ -151,6 +174,10 @@ void tde_overlay(void)
         text(x+98, y+12, "Enter  Exit", BLACK, 11);
     } else if (wm.message || wm.mode == SIZING) {
         int top = desk.height-BAR-21;
+        wm.overlay.left = 4;
+        wm.overlay.top = top;
+        wm.overlay.right = 179;
+        wm.overlay.bottom = top+17;
         rect(4, top, 175, 17, BLACK);
         text(10, top+5, wm.message ? wm.message : "Resize   Arrows / Esc", tde_accent(), 27);
     }

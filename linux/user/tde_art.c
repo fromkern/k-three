@@ -123,12 +123,79 @@ void tde_icon(int app, int x, int y)
     }
 }
 
+/* Opaque windows cover their previous pixels when they stay put or grow.
+ * Restore exposed background before painting the new stack in z order. */
+static void expose(struct bounds *old)
+{
+    struct bounds *b = &wm.damage;
+    if (!old->right) return;
+    if (old->left < b->left) b->left = old->left;
+    if (old->top < b->top) b->top = old->top;
+    if (old->right > b->right) b->right = old->right;
+    if (old->bottom > b->bottom) b->bottom = old->bottom;
+}
+
+static int damage(void)
+{
+    struct bounds *b = &wm.damage;
+    int style = 1 + wm.theme + 3*wm.plain;
+    int reset = wm.background != style;
+    wm.background = style;
+    b->left = desk.width;
+    b->top = desk.height;
+    b->right = b->bottom = 0;
+    expose(&wm.overlay);
+    for (int id = 0; id < WINDOWS; id++) {
+        struct bounds *old = &wm.old[id];
+        if (!wm.painted[id]) {
+            expose(old);
+            old->right = 0;
+            continue;
+        }
+        View *t = &desk.term[id];
+        int right = t->x+t->w, bottom = t->y+t->h;
+        if (old->right) {
+            int covers_x = t->x <= old->left && right >= old->right;
+            int covers_y = t->y <= old->top && bottom >= old->bottom;
+            if (!covers_x || !covers_y) {
+                /* A one-axis drag only exposes the trailing strip. */
+                if (covers_y && right >= old->right && t->x < old->right)
+                    old->right = t->x;
+                else if (covers_y && t->x <= old->left && right > old->left)
+                    old->left = right;
+                else if (covers_x && bottom >= old->bottom && t->y < old->bottom)
+                    old->bottom = t->y;
+                else if (covers_x && t->y <= old->top && bottom > old->top)
+                    old->top = bottom;
+                expose(old);
+            }
+        }
+        old->left = t->x;
+        old->top = t->y;
+        old->right = right;
+        old->bottom = bottom;
+    }
+    if (reset) {
+        b->left = b->top = 0;
+        b->right = desk.width;
+        b->bottom = desk.height-BAR;
+    }
+    wm.clipping = !reset && b->right;
+    return b->right;
+}
+
 void tde_desktop(void)
 {
+    if (!damage()) return;
     if (wm.plain) rect(0, 0, desk.width, desk.height-BAR, wm.theme == 1 ? SEA : NAVY);
     else landscape(desk.width/162);
+    wm.clipping = 0;
+    /* Icons contain transparent glyphs. Repaint a whole intersecting
+     * icon on its original backing plate, never a partial stamp. */
     for (int i = 0; i < tde_icons(); i++) {
         int app = tde_shortcut(i), y = 10+i*tde_pitch();
+        if (wm.damage.left >= 61 || y >= wm.damage.bottom || y+31 <= wm.damage.top)
+            continue;
         const char *name = tde_label(app);
         int n = tr_strlen(name)*6;
         rect(24, y+2, 20, 16, BLACK);

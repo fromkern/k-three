@@ -18,6 +18,21 @@ void wm_flush(void)
 
 void rect(int x, int y, int w, int h, int color)
 {
+    if (wm.clipping) {
+        struct bounds *b = &wm.damage;
+        if (x >= b->right || y >= b->bottom || x+w <= b->left || y+h <= b->top)
+            return;
+        if (x < b->left) {
+            w -= b->left-x;
+            x = b->left;
+        }
+        if (y < b->top) {
+            h -= b->top-y;
+            y = b->top;
+        }
+        if (x+w > b->right) w = b->right-x;
+        if (y+h > b->bottom) h = b->bottom-y;
+    }
     struct k3fb_rect *r = &desk.batch.rects[desk.batch.count++];
     r->x = x;
     r->y = y;
