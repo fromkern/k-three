@@ -115,3 +115,11 @@ Never infer copyright ownership from Git author names alone.
 
 Keep changes local and preserve existing work. Do not push or rewrite history.
 Create commits only when the current user request authorizes them. Document architectural decisions and remaining limitations plainly.
+
+## Chaos kilometre taşları
+
+Her 500 committe (500, 1000, 1500, ...) `chaos/chaos.s` dosyasının yorum
+bölümüne yeni bir Türk memesi, anekdot veya absürt hikâye ekle. Eski hikâyeler
+de uygundur. Commit sayısını `git rev-list --count HEAD` ile ve mevcut kilometre
+taşı başlıklarıyla karşılaştır; ulaşılan her eşik için tek bir kayıt tut.
+Yeni kaydı mevcut hikâyelerin ardından ekle ve assembly kodunu koru.
