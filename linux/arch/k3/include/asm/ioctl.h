@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef _ASM_K3_IOCTL_H
 #define _ASM_K3_IOCTL_H
 #define _IOC_NRBITS 8

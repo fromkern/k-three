@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 
 # Interfaces that do not require K-Three-specific implementations.
 generic-y += extable.h

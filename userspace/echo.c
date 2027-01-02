@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * userspace/echo.c - K-Three Minimal Userspace Echo (/bin/echo)
  *

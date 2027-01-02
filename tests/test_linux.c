@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * tests/test_linux.c - Test Suite for K-Three Balanced Ternary Linux Architecture
  */

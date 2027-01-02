@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Reject host compilers before producing misleading architecture objects.
 set -eu
 if [ "$#" -eq 0 ]; then

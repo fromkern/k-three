@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * userspace/cat.c - K-Three Minimal Block/VRAM Viewer (/bin/cat)
  *

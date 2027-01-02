@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Native cell addresses. Ternary alignment requires integer division,
  * not a power-of-two mask. Keep the image above the control aperture. */
 #include <generated/asm-offsets.h>

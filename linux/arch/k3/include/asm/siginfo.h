@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef _ASM_K3_SIGINFO_H
 #define _ASM_K3_SIGINFO_H
 #ifdef __K3_NATIVE_T27__

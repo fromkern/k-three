@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef _ASM_K3_POLL_H
 #define _ASM_K3_POLL_H
 #define POLLIN 0x0001

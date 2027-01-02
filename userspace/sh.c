@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * userspace/sh.c - K-Three Minimal Userspace Shell (/bin/sh)
  *

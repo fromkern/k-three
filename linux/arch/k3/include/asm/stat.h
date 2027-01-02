@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef _ASM_K3_STAT_H
 #define _ASM_K3_STAT_H
 #define S_IFMT 00170000

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * userspace/kinit.c - K-Three Linux Init Service (kinit - PID 1)
  *
